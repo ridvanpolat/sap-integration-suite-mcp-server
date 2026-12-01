@@ -16,6 +16,7 @@ import { parseEnvConfig } from "../src/config/env.js";
 import { DOMAIN_MANIFEST } from "../src/core/domains.js";
 import type { SAPDomainModule } from "../src/core/domain.js";
 import type { AccessSpec } from "../src/core/access.js";
+import { escapeTableCell } from "./markdown.js";
 
 interface JsonSchemaProperty {
   type?: string | string[];
@@ -32,10 +33,6 @@ function typeOf(p: JsonSchemaProperty): string {
   if (p.type === "array") return `${p.items ? typeOf(p.items) : "any"}[]`;
   if (Array.isArray(p.type)) return p.type.join(" | ");
   return p.type ?? "any";
-}
-
-function escapeCell(text: string): string {
-  return text.replace(/\|/g, "\\|").replace(/\n/g, " ");
 }
 
 function describeAccess(spec: AccessSpec | undefined): string {
@@ -110,7 +107,7 @@ async function main(): Promise<void> {
       for (const [name, p] of props) {
         const def = p.default !== undefined ? ` (default \`${JSON.stringify(p.default)}\`)` : "";
         lines.push(
-          `| \`${name}\` | ${escapeCell(typeOf(p))} | ${required.has(name) ? "yes" : "no"} | ${escapeCell(p.description ?? "")}${def} |`,
+          `| \`${name}\` | ${escapeTableCell(typeOf(p))} | ${required.has(name) ? "yes" : "no"} | ${escapeTableCell(`${p.description ?? ""}${def}`)} |`,
         );
       }
       lines.push("");
