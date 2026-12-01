@@ -1,9 +1,9 @@
 /**
  * tests/integration/http-exposure.test.ts
  *
- * Regression tests for finding S1 (unauthenticated HTTP transports open
- * to any origin). Each entry point runs as a child process exactly as an
- * operator starts it; nothing here reaches beyond 127.0.0.1.
+ * Regression tests for finding S1 (unauthenticated HTTP transport open to
+ * any origin). The entry point runs as a child process exactly as an operator
+ * starts it; nothing here reaches beyond 127.0.0.1.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -44,16 +44,10 @@ function rawRequest(
   });
 }
 
-const ENTRIES = [
-  {
-    name: "streamable-http",
-    entry: "src/streamable-http.ts" as const,
-    probe: { method: "POST", path: "/mcp", body: INITIALIZE },
-  },
-  { name: "sse", entry: "src/sse.ts" as const, probe: { method: "GET", path: "/sse", body: undefined } },
-];
+const entry = "src/streamable-http.ts";
+const probe = { method: "POST", path: "/mcp", body: INITIALIZE };
 
-describe.each(ENTRIES)("$name transport exposure (S1)", ({ entry, probe }) => {
+describe("Streamable HTTP transport exposure (S1)", () => {
   it("refuses to start without inbound authentication unless MCP_ALLOW_UNAUTHENTICATED=true", async () => {
     const server = await spawnEntry(entry, {});
     try {

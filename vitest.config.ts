@@ -12,7 +12,7 @@ export default defineConfig({
       include: ["src/**/*.ts"],
       // Entry points are one-line process launchers, exercised as subprocesses by
       // tests/integration (subprocess coverage is not collected).
-      exclude: ["src/generated/**", "src/index.ts", "src/sse.ts", "src/streamable-http.ts"],
+      exclude: ["src/generated/**", "src/index.ts", "src/streamable-http.ts"],
       // Ratchet: raise these when coverage improves; never lower them.
       thresholds: {
         statements: 90,

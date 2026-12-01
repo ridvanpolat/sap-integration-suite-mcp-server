@@ -24,7 +24,7 @@ without any authorization step.
   are write; everything else is read.
 - **Read-only profile**: `MCP_TOOL_PROFILE=read-only` rejects every non-read call with
   `[FORBIDDEN_BY_PROFILE]` before any upstream request (no token or CSRF call either).
-- **Scope enforcement** on HTTP transports with authentication: the tool pipeline requires the
+- **Scope enforcement** on HTTP with authentication: the tool pipeline requires the
   scope for the classified level (hierarchy per ADR 0002) and returns `[INSUFFICIENT_SCOPE]`.
 - **Event Mesh webhooks**: optional `SAP_EM_WEBHOOK_ALLOWED_HOSTS` allowlist (HTTPS only when set).
 

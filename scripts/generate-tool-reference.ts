@@ -79,7 +79,7 @@ async function main(): Promise<void> {
     "",
     "Access levels: **read** changes nothing; **write** creates or updates; **destructive** deletes, overwrites,",
     "deploys, restarts or removes messages. `MCP_TOOL_PROFILE=read-only` rejects write and destructive calls; on",
-    "authenticated HTTP transports each level needs its scope (`sap.read` ⊂ `sap.write` ⊂ `sap.destructive`).",
+    "authenticated HTTP sessions each level needs its scope (`sap.read` ⊂ `sap.write` ⊂ `sap.destructive`).",
     "",
   ];
   let currentDomain = "";
