@@ -90,7 +90,7 @@ export interface CreateServerOptions {
   config?: EnvConfig;
   name?: string;
   version?: string;
-  /** Enforce the caller's token scopes per tool call (authenticated HTTP transports). */
+  /** Enforce the caller's token scopes per tool call (authenticated HTTP sessions). */
   enforceScopes?: boolean;
   /** Scope names for read, write and destructive calls. */
   scopes?: ScopeNames;

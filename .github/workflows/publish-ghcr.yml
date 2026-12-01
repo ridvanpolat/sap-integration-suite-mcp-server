@@ -32,6 +32,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check that the release tag is the package version
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to the container registry

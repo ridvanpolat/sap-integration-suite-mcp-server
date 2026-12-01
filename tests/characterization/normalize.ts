@@ -47,23 +47,45 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
       "N1: the prompt declared a numeric argument although MCP prompt arguments are strings; it failed with -32602 for every client and now renders.",
     assertedBy: "tests/regression/review-findings.test.ts (N1)",
   },
+  {
+    id: "event-mesh-consume-default",
+    phase: 5,
+    justification:
+      "Owner decision for 2.0.0 (ADR 0003): sap_em_consume_message no longer acknowledges, and so removes, a message by default.",
+    assertedBy: "tests/characterization/catalogue.test.ts, tests/security/tool-guardrails.test.ts",
+  },
+  {
+    id: "event-mesh-qos-header",
+    phase: 5,
+    justification:
+      "The REST messaging API requires x-qos for publishing and consuming; it was never sent. Additive header.",
+    assertedBy: "tests/domains/EventMesh.test.ts",
+  },
 ];
 
 /** Record ids (tool cases, resource URIs, prompt names) whose Phase 0 record is intentionally different. */
 export const EXPECTED_RECORD_CHANGES: Readonly<Record<string, string>> = {
   "oc-troubleshoot-instance": "prompt-oc-troubleshoot-instance",
+  "sap_em_consume_message[]#required": "event-mesh-consume-default",
 };
 
-/** tools/list entry without the fields added after Phase 0 ("tool-annotations"). */
+/**
+ * tools/list entry without the fields added after Phase 0 ("tool-annotations") and without the
+ * parameter changed by "event-mesh-consume-default".
+ */
 export function normalizeTool(tool: Record<string, unknown>): Record<string, unknown> {
-  const rest = { ...tool };
+  const rest = structuredClone(tool);
   delete rest["annotations"];
+  if (rest["name"] === "sap_em_consume_message") {
+    const schema = rest["inputSchema"] as { properties: Record<string, unknown> };
+    delete schema.properties["autoAcknowledge"];
+  }
   return rest;
 }
 
-/** Outbound header names without the "correlation-header" addition. */
+/** Outbound header names without the "correlation-header" and "event-mesh-qos-header" additions. */
 function normalizeHeaderNames(names: string[]): string[] {
-  return names.filter((n) => n !== "x-correlation-id");
+  return names.filter((n) => n !== "x-correlation-id" && n !== "x-qos");
 }
 
 /** Result text with the "error-code-prefix" difference removed; applied to golden and current text alike. */

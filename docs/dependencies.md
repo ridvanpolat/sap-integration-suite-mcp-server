@@ -8,7 +8,8 @@ date on npm as of 2026-12-01. Advisories come from `npm audit`.
 ## Policy
 
 - Installs use the lockfile (`npm ci`); Dependabot proposes weekly updates (minor and patch
-  grouped, majors one by one). CI blocks high advisories in production dependencies
+  grouped, majors one by one, no majors of the Node.js typings, the base image and OpenTelemetry).
+  CI blocks high advisories in production dependencies
   (`npm audit --omit=dev --audit-level=high`) and runs dependency review on pull requests.
 - Ranges: caret by default. `@opentelemetry/api` uses a tilde range on purpose: the server's API
   minor version is the minimum an operator's preloaded SDK must provide (operations runbook §6),
@@ -37,7 +38,7 @@ builds), minus `yaml` (−1.3 MiB).
 |---|---|---|---|---|---|
 | `@modelcontextprotocol/sdk` | ^1.32.2 (1.32.2) | MIT | 6.2 MiB | 1.32.2 (2026-10-23) | MCP protocol, transports, bearer-auth middleware, Host validation. Floor raised from ^1.12.1 to the version the code is tested with. v2 deferred (ADR 0012). |
 | `zod` | ^4.6.7 (4.6.7) | MIT | 8.2 MiB | 4.6.7 (2026-10-12) | Tool input and configuration schemas. Upgraded from 3.25 to fix GHSA-mrhx-c7xc-m3w5 (high); the code imports `zod/v3`, so published schemas are unchanged (ADR 0012). |
-| `express` | ^5.3.0 (5.3.0) | MIT | 0.1 MiB | 5.3.0 (2026-10-09) | HTTP transports. body-parser advisory fixed through the lockfile. |
+| `express` | ^5.3.0 (5.3.0) | MIT | 0.1 MiB | 5.3.0 (2026-10-09) | HTTP transport. body-parser advisory fixed through the lockfile. |
 | `cors` | ^2.8.6 (2.8.6) | MIT | 36 KiB | 2.8.6 (2026-01-22) | CORS headers for allowlisted origins only. |
 | `dotenv` | ^16.4.7 (16.6.1) | BSD-2-Clause | 0.1 MiB | 18.0.10 (2026-11-09) | `.env` loading for the entry points, called through `src/config/env-file.ts`, which keeps dotenv's stdout diagnostics off (they corrupted STDIO, see CHANGELOG). 18.0.10 still exports `configDotenv` with these options; upgrade through Dependabot with the regression tests in place. Node's `process.loadEnvFile()` is an alternative that removes the dependency, but its parser differs in edge cases; not worth the behaviour risk now. |
 | `jose` | ^6.2.17 (6.2.17) | MIT | 0.5 MiB | 6.2.19 (2026-11-30) | JWT signature, issuer, audience and expiry validation with remote JWKS for inbound bearer tokens (ADR 0002). Zero dependencies, maintained, already in the tree via the SDK; loaded lazily so STDIO start-up does not pay for it. Hand-written JWT validation was rejected. |
@@ -74,7 +75,7 @@ Removed from runtime: `yaml` (used only by the generator script, now a developme
 | `@opentelemetry/sdk-trace-base` | ~2.12.1 (2.12.1) | Apache-2.0 | 0.3 MiB | 2.12.1 (2026-11-09) | In-memory span export in tests. The package is superseded by `@opentelemetry/sdk-trace` in 3.x; move the tests when the 3.x line's API requirement fits (follow-up). |
 | `@opentelemetry/core` | ~2.12.1 (2.12.1) | Apache-2.0 | 1.6 MiB | 3.1.1 (2026-11-09) | W3C trace-context propagator in tests. |
 | `@opentelemetry/context-async-hooks` | ~2.12.1 (2.12.1) | Apache-2.0 | 0.1 MiB | 3.1.1 (2026-11-09) | Context manager in tests. |
-| `@types/node` | ^22.14.1 (22.20.5) | MIT | 2.5 MiB | 26.6.11 (2026-11-26) | Node typings, kept at the supported floor (Node 22) so newer APIs are not used by accident. |
+| `@types/node` | ^24.19.4 (24.19.4) | MIT | 2.7 MiB | 26.6.11 (2026-11-26) | Node typings, kept at the supported line (Node 24) so newer APIs are not used by accident. |
 | `@types/express`, `@types/cors` | ^5.0.6, ^2.8.19 | MIT | 44 KiB | 5.0.6 (2025-12-01), 2.8.19 (2025-06-07) | Typings. |
 | `yaml` | ^2.9.1 (2.9.1) | ISC | 1.3 MiB | 2.9.1 (2026-09-11) | Generator script only (`npm run generate`). |
 | `openapi-typescript` | ^7.6.1 (7.13.0) | MIT | 1.1 MiB | 7.13.0 (2026-02-11) | Generator script only. |

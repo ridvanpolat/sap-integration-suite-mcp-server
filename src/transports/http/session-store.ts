@@ -1,7 +1,7 @@
 /**
  * src/transports/http/session-store.ts
  *
- * Session store abstraction for the HTTP transports (docs/adr/0004). Only an
+ * Session store abstraction for the HTTP transport (docs/adr/0004). Only an
  * in-memory implementation exists: MCP SDK transports hold live sockets and
  * cannot be serialized, so a shared store could only move routing state. The
  * interface keeps quotas and eviction independent of the storage.
@@ -15,7 +15,7 @@ export interface SessionRecord<T> {
   readonly subject?: string;
   readonly value: T;
   lastActive: number;
-  /** Open HTTP responses (an SSE stream counts as one). */
+  /** Open HTTP responses (an event stream counts as one). */
   openRequests: number;
 }
 

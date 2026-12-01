@@ -1,5 +1,5 @@
-# Weekly dependency updates: npm (minor/patch grouped), GitHub Actions (SHA pins)
-# and the Docker base image digest.
+# Weekly dependency updates: npm (minor and patch grouped), GitHub Actions (SHA pins, one pull
+# request) and the digest of the container base image.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -9,12 +9,34 @@ updates:
     open-pull-requests-limit: 10
     groups:
       minor-and-patch:
+        patterns: ["*"]
+        exclude-patterns: ["@opentelemetry/*"]
         update-types: [minor, patch]
+      opentelemetry:
+        patterns: ["@opentelemetry/*"]
+    ignore:
+      # The typings follow the supported Node.js line (docs/adr/0009).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # The API minor version is what an operator's preloaded SDK must provide, and the other
+      # packages follow it: both move deliberately (docs/dependencies.md).
+      - dependency-name: "@opentelemetry/api"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "@opentelemetry/*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      # The CodeQL steps only work with the same version of the action.
+      actions:
+        patterns: ["*"]
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # The image follows the supported Node.js line (docs/adr/0009).
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]

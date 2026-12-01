@@ -6,14 +6,17 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [2.0.0] - 2026-12-01
 
-Hardening release. Tool names, input schemas and success-result shapes are unchanged
-(verified against golden snapshots of `tools/list` and of the outbound request of every tool
-action). Behaviour that clients or operators can observe changed as listed under
-**Breaking** below; each entry has a migration step.
+Hardening release. Tool names, parameters and success-result shapes are unchanged, except for one
+default (`autoAcknowledge`, below); this is verified against golden snapshots of `tools/list` and of
+the outbound request of every tool action. Behaviour that clients or operators can observe changed
+as listed under **Breaking**; each entry has a migration step.
 
 ### Breaking
 
-- **HTTP transports fail closed.** SSE and Streamable HTTP refuse to start unless inbound
+- **The HTTP+SSE transport is removed** (`dist/sse.js`, `npm run start:sse` and the `/sse` and
+  `/messages` endpoints). *Migrate*: start Streamable HTTP (`dist/streamable-http.js`, default port
+  3001) and point clients at `/mcp`.
+- **The HTTP transport fails closed.** Streamable HTTP refuses to start unless inbound
   authentication is configured (`MCP_AUTH_ISSUER`, `MCP_AUTH_AUDIENCE`) or
   `MCP_ALLOW_UNAUTHENTICATED=true` is set. Unauthenticated requests receive `401` with a
   `WWW-Authenticate: Bearer resource_metadata=…` challenge.
@@ -45,6 +48,9 @@ action). Behaviour that clients or operators can observe changed as listed under
   well-formed OData key predicates; malformed ones are rejected with `[INVALID_REQUEST]` instead of
   being pasted into the URL. Navigation properties (`sap_ia_get_entity`) may contain letters, digits,
   `_`, `$`, `-` and `/` only. Path segments `.` and `..` are rejected.
+- **Event Mesh messages stay in the queue.** `sap_em_consume_message` no longer acknowledges a
+  message by default, so reading it does not remove it. *Migrate*: pass `autoAcknowledge: true`
+  where the message should be removed.
 - **Retries and limits.** GET/HEAD requests are retried up to 3 times on network errors, 429, 502,
   503 and 504; responses above 16 MiB and malformed JSON success bodies now fail
   (`[PAYLOAD_TOO_LARGE]`, `[UPSTREAM_INVALID_RESPONSE]`); result text above 1 MiB is truncated
@@ -56,7 +62,8 @@ action). Behaviour that clients or operators can observe changed as listed under
   `MCP_MAX_SESSIONS_PER_CLIENT`, `MCP_MAX_CONCURRENT_TOOL_CALLS`, `SAP_MAX_CONCURRENCY`,
   `SAP_MAX_QUEUE` or `SAP_CIRCUIT_FAILURE_THRESHOLD`; `0` disables all of them except the session
   quota and the queue.
-- **Node.js 22 or later** (`engines`), as Node.js 20 reached end of life on 2026-04-30.
+- **Node.js 24 or later** (`engines`). CI, the container image and the typings use the same line.
+  *Migrate*: upgrade Node.js; npm warns about the engine mismatch on older versions.
 - **Library surface.** `src/app.ts` no longer exports a `server` singleton created at import time;
   call `createServer()`. The `setXClient` hooks of the domain modules were removed; domain modules
   take a `DomainContext` (see `createDomainContext`). The package no longer ships source maps,
@@ -64,7 +71,7 @@ action). Behaviour that clients or operators can observe changed as listed under
 
 ### Added
 
-- OAuth 2.0 resource-server support for HTTP transports: JWT validation against the issuer's JWKS
+- OAuth 2.0 resource-server support for the HTTP transport: JWT validation against the issuer's JWKS
   (OIDC or RFC 8414 discovery, exact issuer match), audience binding, algorithm allowlist,
   hierarchical scopes, RFC 9728 Protected Resource Metadata, subject-bound sessions, per-client
   session quota and rate limit.
@@ -77,7 +84,7 @@ action). Behaviour that clients or operators can observe changed as listed under
   `X-Correlation-ID` on SAP requests, OpenTelemetry spans (tool and upstream) with W3C trace
   context, Prometheus metrics on `MCP_METRICS_PORT`, `/livez` and `/readyz` (`degraded` when a domain
   circuit is open or a domain failed to load), graceful drain on SIGTERM.
-- `bin` entries (`sap-integration-suite-mcp-server`, `-http`, `-sse`), `files` allowlist.
+- `bin` entries (`sap-integration-suite-mcp-server` and `-http`), `files` allowlist.
 - Opt-in `sap_export_get` tool for automated pipelines (versioned 1.1.0 in the repository, not
   published before).
 - CI (lint, type checks, formatting, coverage gates, build, audit, pack, secret scanning,
@@ -101,10 +108,6 @@ action). Behaviour that clients or operators can observe changed as listed under
   installs production dependencies with `npm ci --omit=dev`, runs under `tini`, declares a health
   check and supports a read-only root filesystem. Release images are built without a layer cache.
 
-### Deprecated
-
-- The HTTP+SSE transport (`src/sse.ts`); use Streamable HTTP. A warning is logged at start-up.
-
 ### Fixed
 
 - Key predicates, path segments and OData `$filter` literals are validated, encoded and escaped.
@@ -113,6 +116,8 @@ action). Behaviour that clients or operators can observe changed as listed under
   longer produce duplicated paths.
 - `createServer({ config })` now uses the passed configuration for the SAP clients (they read
   `process.env` before).
+- Event Mesh publishing and consuming send the `x-qos` header that SAP requires: 0 for publishing to
+  queues and topics, 1 for consuming, so that a message stays in the queue until it is acknowledged.
 - The `oc-troubleshoot-instance` prompt accepts its `instanceId` argument (MCP prompt arguments are
   strings; it failed for every client).
 - `.env` loading can no longer write to stdout: with `DOTENV_CONFIG_DEBUG=true` or
