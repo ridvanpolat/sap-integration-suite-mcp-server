@@ -519,7 +519,7 @@ This rewrites `src/generated/`. The generated types are not imported by the serv
 ## Docker & Containerization
 
 The multi-stage `Dockerfile`:
-- uses `node:24-alpine` pinned by digest (Dependabot updates it);
+- uses `node:24-alpine` pinned by digest (Dependabot updates it) and applies Alpine security updates while building;
 - installs production dependencies with `npm ci --omit=dev` and copies only the compiled `dist/`;
 - runs as the unprivileged `node` user under `tini`, works with a read-only root filesystem (`--read-only --tmpfs /tmp`), and declares a `HEALTHCHECK` against `/livez`;
 - defaults to Streamable HTTP on port 3000 with `HOST=0.0.0.0`; the HTTP transports still require authentication or the explicit opt-out.
