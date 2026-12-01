@@ -193,8 +193,9 @@ Set the orchestrator's termination grace period above `MCP_SHUTDOWN_GRACE_MS`.
 
 ## 9. Container hardening
 
-The image runs as the `node` user under `tini`, contains production dependencies only and pins its
-base image by digest. Recommended runtime settings:
+The image (published for `linux/amd64`) runs as the `node` user under `tini`, contains production
+dependencies only, pins its base image by digest and applies Alpine security updates while building.
+Recommended runtime settings:
 
 ```bash
 docker run --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \

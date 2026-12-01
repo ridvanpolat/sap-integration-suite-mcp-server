@@ -95,9 +95,9 @@ action). Behaviour that clients or operators can observe changed as listed under
   unchanged); MCP SDK declared as `^1.32.2`; `yaml` moved to devDependencies; `jose` and
   `@opentelemetry/api` added as runtime dependencies.
 - `serverInfo.version` reports the package version (was hard-coded `1.0.0`).
-- The container image pins its base by digest, installs production dependencies with
-  `npm ci --omit=dev`, runs under `tini`, declares a health check and supports a read-only root
-  filesystem.
+- The container image pins its base by digest, applies Alpine security updates while building,
+  installs production dependencies with `npm ci --omit=dev`, runs under `tini`, declares a health
+  check and supports a read-only root filesystem. Release images are built without a layer cache.
 
 ### Deprecated
 

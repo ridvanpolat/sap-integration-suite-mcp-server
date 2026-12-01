@@ -3,7 +3,8 @@
 # SAP Integration Suite MCP Server — container image
 #
 # - Base image pinned by digest (node:24-alpine, multi-arch index); Dependabot
-#   updates the digest.
+#   updates the digest. Alpine security updates are applied while building,
+#   because a pinned base can lag behind them.
 # - Production dependencies installed with `npm ci --omit=dev` in the final stage.
 # - Runs as the unprivileged `node` user under tini; compatible with a read-only
 #   root filesystem (`--read-only --tmpfs /tmp`).
@@ -36,7 +37,7 @@ LABEL org.opencontainers.image.title="sap-integration-suite-mcp-server" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 
-RUN apk add --no-cache tini
+RUN apk upgrade --no-cache && apk add --no-cache tini
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
