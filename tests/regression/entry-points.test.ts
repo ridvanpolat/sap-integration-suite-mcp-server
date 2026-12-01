@@ -5,7 +5,7 @@
  * removed in 2.0.0 (docs/adr/0010).
  */
 
-import { existsSync, globSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { describe, it, expect } from "vitest";
@@ -45,9 +45,11 @@ describe("entry points", () => {
   });
 
   it("do not use the SDK's SSE transport", () => {
-    const sources = globSync("src/**/*.ts", { cwd: REPO_ROOT, exclude: (f) => String(f).includes("generated") });
+    const sources = readdirSync(path.join(REPO_ROOT, "src"), { recursive: true, encoding: "utf8" }).filter(
+      (file) => file.endsWith(".ts") && !file.startsWith("generated"),
+    );
     expect(sources.length).toBeGreaterThan(50);
-    const users = sources.filter((file) => read(file).includes("SSEServerTransport"));
+    const users = sources.filter((file) => read(path.join("src", file)).includes("SSEServerTransport"));
     expect(users).toEqual([]);
     expect(existsSync(path.join(REPO_ROOT, "src/sse.ts"))).toBe(false);
   });

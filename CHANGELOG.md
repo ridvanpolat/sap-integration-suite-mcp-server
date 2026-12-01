@@ -62,7 +62,8 @@ as listed under **Breaking**; each entry has a migration step.
   `MCP_MAX_SESSIONS_PER_CLIENT`, `MCP_MAX_CONCURRENT_TOOL_CALLS`, `SAP_MAX_CONCURRENCY`,
   `SAP_MAX_QUEUE` or `SAP_CIRCUIT_FAILURE_THRESHOLD`; `0` disables all of them except the session
   quota and the queue.
-- **Node.js 22 or later** (`engines`), as Node.js 20 reached end of life on 2026-04-30.
+- **Node.js 24 or later** (`engines`). CI, the container image and the typings use the same line.
+  *Migrate*: upgrade Node.js; npm warns about the engine mismatch on older versions.
 - **Library surface.** `src/app.ts` no longer exports a `server` singleton created at import time;
   call `createServer()`. The `setXClient` hooks of the domain modules were removed; domain modules
   take a `DomainContext` (see `createDomainContext`). The package no longer ships source maps,

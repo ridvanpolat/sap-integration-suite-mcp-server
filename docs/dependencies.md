@@ -74,7 +74,7 @@ Removed from runtime: `yaml` (used only by the generator script, now a developme
 | `@opentelemetry/sdk-trace-base` | ~2.12.1 (2.12.1) | Apache-2.0 | 0.3 MiB | 2.12.1 (2026-11-09) | In-memory span export in tests. The package is superseded by `@opentelemetry/sdk-trace` in 3.x; move the tests when the 3.x line's API requirement fits (follow-up). |
 | `@opentelemetry/core` | ~2.12.1 (2.12.1) | Apache-2.0 | 1.6 MiB | 3.1.1 (2026-11-09) | W3C trace-context propagator in tests. |
 | `@opentelemetry/context-async-hooks` | ~2.12.1 (2.12.1) | Apache-2.0 | 0.1 MiB | 3.1.1 (2026-11-09) | Context manager in tests. |
-| `@types/node` | ^22.14.1 (22.20.5) | MIT | 2.5 MiB | 26.6.11 (2026-11-26) | Node typings, kept at the supported floor (Node 22) so newer APIs are not used by accident. |
+| `@types/node` | ^24.19.4 (24.19.4) | MIT | 2.7 MiB | 26.6.11 (2026-11-26) | Node typings, kept at the supported line (Node 24) so newer APIs are not used by accident. |
 | `@types/express`, `@types/cors` | ^5.0.6, ^2.8.19 | MIT | 44 KiB | 5.0.6 (2025-12-01), 2.8.19 (2025-06-07) | Typings. |
 | `yaml` | ^2.9.1 (2.9.1) | ISC | 1.3 MiB | 2.9.1 (2026-09-11) | Generator script only (`npm run generate`). |
 | `openapi-typescript` | ^7.6.1 (7.13.0) | MIT | 1.1 MiB | 7.13.0 (2026-02-11) | Generator script only. |
