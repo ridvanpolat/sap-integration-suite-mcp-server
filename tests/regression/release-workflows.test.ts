@@ -85,7 +85,9 @@ describe("publish.yml", () => {
       expect(step.env ?? {}).not.toHaveProperty("NODE_AUTH_TOKEN");
     }
     expect(steps.at(-1)?.run).toBe("npm publish --provenance --access public");
-    expect(steps.map((s) => s.run)).toContain("npm ci");
+    // The job can obtain the publishing identity, so no dependency may run install scripts in it.
+    const installs = steps.map((s) => s.run ?? "").filter((run) => /\bnpm (ci|install|i)\b/.test(run));
+    expect(installs).toEqual(["npm ci --ignore-scripts"]);
   });
 });
 
