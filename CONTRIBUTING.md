@@ -7,7 +7,7 @@ npm ci
 npm run verify   # lint, type checks, formatting, tests with coverage gates, build
 ```
 
-Node.js 22, 24 or 26. Tests never touch the network: `tests/setup/no-network.ts` fails any test that
+Node.js 24. Tests never touch the network: `tests/setup/no-network.ts` fails any test that
 opens a connection to a non-loopback host. Stub SAP with MSW, the harness's `fetch` stub
 (`tests/characterization/harness.ts`) or the local stub server (`tests/support/stub-sap.ts`).
 

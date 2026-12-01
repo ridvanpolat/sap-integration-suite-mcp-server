@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/sap-integration-suite-mcp-server.svg?style=flat-square&color=brightgreen)](https://www.npmjs.com/package/sap-integration-suite-mcp-server)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-blue.svg?style=flat-square)](https://www.typescriptlang.org/)
-[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-green.svg?style=flat-square)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D24-green.svg?style=flat-square)](https://nodejs.org/)
 [![Docker](https://img.shields.io/badge/Docker-Node%2024--alpine-blue.svg?style=flat-square)](Dockerfile)
 [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-1.32-orange.svg?style=flat-square)](https://modelcontextprotocol.io/)
 [![CI](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml)
@@ -401,7 +401,7 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 
 ### Prerequisites
 
-- **Node.js**: 22, 24 or 26 (maintained LTS lines, all tested in CI; the container image uses 24; see [ADR 0009](docs/adr/0009-node-lts-policy.md))
+- **Node.js**: 24 or later (CI and the container image use 24; see [ADR 0009](docs/adr/0009-node-lts-policy.md))
 - **npm**: 10 or higher
 
 ### Installation
