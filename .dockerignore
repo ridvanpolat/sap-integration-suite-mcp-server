@@ -1,8 +1,7 @@
-node_modules
-dist
-.git
-.github
-.vscode
-coverage
-.env
-*.log
+# Allowlist: the build only needs the manifests, the compiler configuration and the sources.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/
+src/generated/

@@ -1,0 +1,180 @@
+[
+  {
+    "name": "cpi-troubleshoot-failed-messages",
+    "description": "Analyzes recent failed message executions in SAP Cloud Integration and provides root-cause diagnosis.",
+    "arguments": [
+      {
+        "name": "messageGuid",
+        "description": "Specific Message GUID to investigate (optional; if omitted, checks recent failures)",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "cpi-audit-security-artifacts",
+    "description": "Audits Keystore certificates, credentials, and user mappings in SAP Cloud Integration."
+  },
+  {
+    "name": "cpi-inspect-package",
+    "description": "Inspects an Integration Package, its designtime artifacts, and their runtime deployment status.",
+    "arguments": [
+      {
+        "name": "packageId",
+        "description": "The Technical ID of the Integration Package to inspect",
+        "required": true
+      }
+    ]
+  },
+  {
+    "name": "apim-troubleshoot-proxy",
+    "description": "Investigates errors, latency bottlenecks, and policy failures on an API Proxy.",
+    "arguments": [
+      {
+        "name": "proxyName",
+        "description": "The name of the API Proxy to troubleshoot",
+        "required": true
+      }
+    ]
+  },
+  {
+    "name": "apim-audit-api-products",
+    "description": "Audits API Products, publication status, quota limits, and associated API Proxies."
+  },
+  {
+    "name": "apim-inspect-provider",
+    "description": "Inspects backend API Provider destinations, host parameters, and SSL connection security.",
+    "arguments": [
+      {
+        "name": "providerName",
+        "description": "The name of the backend API Provider destination to inspect",
+        "required": true
+      }
+    ]
+  },
+  {
+    "name": "em-troubleshoot-queue",
+    "description": "Diagnoses queue backlog, message congestion, unacknowledged message spikes, and dead-letter queues in SAP Event Mesh.",
+    "arguments": [
+      {
+        "name": "queueName",
+        "description": "The name of the Event Mesh queue to troubleshoot",
+        "required": true
+      }
+    ]
+  },
+  {
+    "name": "em-audit-webhook-subscriptions",
+    "description": "Audits all Event Mesh webhook push subscriptions, handshake statuses, and delivery health."
+  },
+  {
+    "name": "ia-assess-interface-request",
+    "description": "Guides the architect in evaluating an interface request against ISA-M policies and identifying recommended integration technologies.",
+    "arguments": [
+      {
+        "name": "name",
+        "description": "Name or business title of the interface request",
+        "required": true
+      },
+      {
+        "name": "sourceApplication",
+        "description": "Source application name or ID",
+        "required": true
+      },
+      {
+        "name": "targetApplication",
+        "description": "Target application name or ID",
+        "required": true
+      },
+      {
+        "name": "style",
+        "description": "Integration style (e.g. 'Process', 'Data', 'Event', 'Analytics')",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "ia-audit-technologies",
+    "description": "Performs an architecture audit of all registered integration technologies, active instances, and mapped key characteristics."
+  },
+  {
+    "name": "ia-review-landscape-message-flows",
+    "description": "Analyzes landscape message flows and integration flows between applications to ensure ISA-M architectural governance compliance.",
+    "arguments": [
+      {
+        "name": "domain",
+        "description": "Optional Domain name or ID filter (e.g. 'A2A', 'B2B')",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "oc-inspect-connector",
+    "description": "Guided exploration of an Open Connectors connector: authentication, parameters, and supported objects.",
+    "arguments": [
+      {
+        "name": "elementKey",
+        "description": "The connector element key to inspect (e.g. 'salesforce', 'hubspot', 'servicenow')",
+        "required": true
+      }
+    ]
+  },
+  {
+    "name": "oc-troubleshoot-instance",
+    "description": "Diagnoses health and configuration issues with an Open Connectors instance.",
+    "arguments": [
+      {
+        "name": "instanceId",
+        "description": "Numeric instance ID to troubleshoot",
+        "required": true
+      }
+    ]
+  },
+  {
+    "name": "oc-design-vdr",
+    "description": "Guides the architect in designing a canonical Virtual Data Resource (VDR) and mapping vendor field transformations.",
+    "arguments": [
+      {
+        "name": "vdrName",
+        "description": "The canonical resource name (e.g. 'my-contacts', 'my-invoices')",
+        "required": true
+      }
+    ]
+  },
+  {
+    "name": "eic-troubleshoot-component",
+    "description": "Analyze and troubleshoot unhealthy Edge Integration Cell components, pods, restart counts, events, and metrics.",
+    "arguments": [
+      {
+        "name": "componentId",
+        "description": "Target Component ID (e.g. 'WORKER', 'SOLACE', 'REDIS')",
+        "required": false
+      },
+      {
+        "name": "podName",
+        "description": "Target Kubernetes pod name",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "eic-troubleshoot-failed-messages",
+    "description": "Guide root-cause analysis for failed message processing logs on Edge Integration Cell, inspect error stack traces, and manage error queues.",
+    "arguments": [
+      {
+        "name": "messageGuid",
+        "description": "MPL Message GUID to inspect",
+        "required": false
+      },
+      {
+        "name": "queueName",
+        "description": "JMS/messaging queue to inspect",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "eic-audit-edge-node",
+    "description": "Perform a comprehensive operational health audit of an Edge Integration Cell node across components, broker queues, background jobs, and data stores.",
+    "arguments": []
+  }
+]

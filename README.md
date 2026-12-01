@@ -2,13 +2,15 @@
 
 [![npm version](https://img.shields.io/npm/v/sap-integration-suite-mcp-server.svg?style=flat-square&color=brightgreen)](https://www.npmjs.com/package/sap-integration-suite-mcp-server)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-blue.svg?style=flat-square)](https://www.typescriptlang.org/)
-[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.0.0-green.svg?style=flat-square)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-green.svg?style=flat-square)](https://nodejs.org/)
 [![Docker](https://img.shields.io/badge/Docker-Node%2024--alpine-blue.svg?style=flat-square)](Dockerfile)
-[![Protocol](https://img.shields.io/badge/MCP-1.12.1-orange.svg?style=flat-square)](https://modelcontextprotocol.io/)
-[![Vitest](https://img.shields.io/badge/Tests-129%2F129%20Passed-brightgreen.svg?style=flat-square)](https://vitest.dev/)
+[![MCP SDK](https://img.shields.io/badge/MCP%20SDK-1.32-orange.svg?style=flat-square)](https://modelcontextprotocol.io/)
+[![CI](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache--2.0-yellow.svg?style=flat-square)](LICENSE)
 
-An enterprise-grade, production-ready **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. Built on the official `@modelcontextprotocol/sdk` using the higher-level `McpServer` abstraction, this server unifies access across six distinct SAP components. With a fully decoupled architecture, it supports multiple transports—**Standard Input/Output (STDIO)**, **Server-Sent Events (SSE)**, and modern **Streamable HTTP**—enabling AI agents (such as Claude Desktop, Cursor IDE, VS Code, and Zed) to securely inspect, monitor, diagnose, and manage mission-critical SAP integration landscapes.
+A **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. It gives AI clients (Claude Desktop, Cursor, VS Code, Zed, or any MCP client) 45 tools, 21 resources and 17 prompts across six SAP services — Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell — over **STDIO**, **Streamable HTTP** and the deprecated **HTTP+SSE** transport. It is built on the official `@modelcontextprotocol/sdk`.
+
+What the server does to make that safe to run is described in [Security & Compliance](#security--compliance) and the [architecture decision records](docs/adr/README.md); how to operate it is in the [operations runbook](docs/operations.md).
 
 ---
 
@@ -44,6 +46,7 @@ An enterprise-grade, production-ready **Model Context Protocol (MCP)** server fo
   - [Zed Editor](#zed-editor)
   - [Remote / Network Clients (SSE & Streamable HTTP)](#remote--network-clients-sse--streamable-http)
 - [Security & Compliance](#security--compliance)
+- [Further Documentation](#further-documentation)
 - [License](#license)
 
 ---
@@ -83,13 +86,13 @@ The **SAP Integration Suite MCP Server** decouples core business logic from tran
 │      └──────┘     └──────┘      └───────┘     └───────┘   └───────┘    │
 │                                                                        │
 │   ┌────────────────────────────────────────────────────────────────┐   │
-│   │ Enterprise Core (ApiClient Factory)                           │   │
-│   │  • OAuth2 Token Cache & Automatic Refresh                      │   │
-│   │  • Automatic X-CSRF-Token Handshake & Cookie Persistence       │   │
-│   │  • OData v2/v4 JSON Enforcement & Response Unwrapping          │   │
-│   │  • Context Window Protection (Result Truncation & hasMore)     │   │
-│   │  • Zero-STDIO Pollution (Server Logging Protocol + Stderr)    │   │
-│   │  • Sensitive Header Scrubbing (Authorization, CSRF, Cookies)   │   │
+│   │ Core (tool pipeline + SAP client, src/core)                    │   │
+│   │  • Access classification, read-only profile, scope checks      │   │
+│   │  • OAuth2 token cache, CSRF handshake, cookie jar              │   │
+│   │  • Deadlines, retries, circuit breaker, bulkhead, byte limits  │   │
+│   │  • OData builders (escaped keys and filters), URL origin guard │   │
+│   │  • Output redaction, stable error codes                        │   │
+│   │  • JSON logs on stderr, audit records, metrics, tracing        │   │
 │   └────────────────────────────────────────────────────────────────┘   │
 └───────────────────────────────────▲────────────────────────────────────┘
                                     │ HTTPS / REST / OData
@@ -107,27 +110,23 @@ The **SAP Integration Suite MCP Server** decouples core business logic from tran
 The server supports three distinct transport modes, allowing flexible deployment across local developer desktops, network gateways, container runtimes, and remote AI workflows:
 
 ### 1. Standard Input/Output (`STDIO`) — `src/index.ts`
-- **Default for Local AI Clients**: Ideal for Claude Desktop, Cursor IDE, VS Code (Cline), and Zed running as child processes.
-- **Protocol**: Raw JSON-RPC 2.0 frames over `stdin` and `stdout`.
-- **Cleanliness**: Enforces strict STDIO hygiene; zero application logging to stdout.
+- **For local AI clients** that start the server as a child process (Claude Desktop, Cursor, VS Code, Zed).
+- **Protocol**: JSON-RPC 2.0 frames over `stdin`/`stdout`. stdout carries nothing else; logs are JSON lines on stderr.
+- **Credentials**: SAP credentials come from the environment, as the MCP authorization specification recommends for STDIO. The process exits when the client closes stdin.
 
-### 2. Server-Sent Events (`SSE`) — `src/sse.ts`
-- **HTTP-Exposed Transport**: Exposes the MCP server over HTTP using Server-Sent Events, enabling remote or web-based MCP client connections.
-- **Endpoints**:
-  - `GET /sse` (and alias `GET /mcp`): Establishes the downstream SSE event stream.
-  - `POST /messages`: Handles incoming client JSON-RPC requests routed by `sessionId`.
-  - `GET /health`: Health probe returning server status and active session count.
-- **Port**: Configurable via `PORT` or `MCP_PORT` (default `3000`). Host via `HOST` (default `0.0.0.0`).
+### 2. Streamable HTTP — `src/streamable-http.ts`
+- **The current MCP HTTP transport** (protocol 2025-11-25 as implemented by the SDK).
+- **Endpoints**: `POST /mcp` (initialize and requests), `GET /mcp` (notification stream), `DELETE /mcp` (end session), `GET /livez`, `GET /readyz`, `GET /health`, and — with authentication — `GET /.well-known/oauth-protected-resource[/mcp]` (RFC 9728).
+- **Port and bind**: `PORT` or `MCP_PORT` (default `3001`), `HOST` (default `127.0.0.1`; the container image sets `0.0.0.0`).
 
-### 3. Streamable HTTP — `src/streamable-http.ts`
-- **Modern MCP Specification (2025-11-25)**: Modern streamable HTTP transport providing bidirectional streaming, resumability, and stateful session tracking.
-- **Endpoints**:
-  - `POST /mcp`: Handles session initialization and incoming JSON-RPC calls.
-  - `GET /mcp`: SSE notification streaming for the active session.
-  - `DELETE /mcp`: Explicit session termination.
-  - `GET /health`: Health probe returning server status and active session count.
-- **Features**: Includes automatic idle session reaping (30-minute timeout) and connection tracking.
-- **Port**: Configurable via `PORT` or `MCP_PORT` (default `3001`). Host via `HOST` (default `0.0.0.0`).
+### 3. HTTP+SSE (deprecated) — `src/sse.ts`
+- Deprecated by MCP since protocol 2025-03-26; kept for older clients and scheduled for removal (see [ADR 0010](docs/adr/0010-generated-code-and-sse.md)).
+- **Endpoints**: `GET /sse` (alias `GET /mcp`), `POST /messages` (alias `/message`), `GET /livez`, `GET /readyz`, `GET /health`.
+- **Port**: `PORT` or `MCP_PORT` (default `3000`).
+
+### HTTP transports refuse to start without authentication
+
+Both HTTP transports validate OAuth 2.0 bearer tokens (JWT, signature checked against the issuer's JWKS, plus issuer, audience and expiry) and enforce scopes per tool call. Configure `MCP_AUTH_ISSUER` and `MCP_AUTH_AUDIENCE`, or set `MCP_ALLOW_UNAUTHENTICATED=true` to run without authentication (a warning is logged at every start). CORS is off unless `MCP_CORS_ORIGINS` lists origins, a request with any other `Origin` receives 403, and the `Host` header is validated (`MCP_ALLOWED_HOSTS`). Sessions are bound to the token subject, limited per client and evicted when idle. See [ADR 0002](docs/adr/0002-inbound-authentication-http.md).
 
 ---
 
@@ -144,16 +143,16 @@ The server unifies access across six major SAP Integration Suite components:
 
 ---
 
-## Enterprise Resilience & Security Core
+## Resilience & Security Core
 
-The server addresses common pitfalls encountered when interfacing AI clients with enterprise SAP services:
-
-- **Strict Stdio Cleanliness**: When operating over `StdioServerTransport`, any accidental `console.log` or `console.error` will corrupt JSON-RPC frames and crash the MCP connection. The server enforces zero console output: all diagnostic logs are sent using the MCP server logging protocol (`sendLoggingMessage`), with unhandled startup exceptions safely routed to `stderr`.
-- **Transparent OAuth2 Token Lifecycle**: Implements an in-memory OAuth2 bearer token cache per domain. Tokens are validated, cached, and automatically refreshed with an eager 60-second buffer before expiration.
-- **Automated CSRF Token & Cookie Handshake**: Mutating HTTP requests (`POST`, `PUT`, `PATCH`, `DELETE`) automatically trigger an `X-CSRF-Token: Fetch` handshake against the domain's service endpoint via `HEAD` or `GET`. The resulting `X-CSRF-Token` and session cookies are persisted in memory and attached to subsequent state-changing operations.
-- **OData Quirks & JSON Enforcement**: Automatically forces `Accept: application/json` on all requests to prevent SAP services from returning XML. Automatically unwraps nested OData responses across versions (`d.results` and `d` for OData v2, `value` for OData v4).
-- **Context Window Protection**: Massive payloads can overwhelm LLM token limits and degrade model reasoning. The server automatically caps array responses to a configurable threshold (`SAP_MAX_RESULTS`, default `50`), appending a `hasMore: true` flag and total record counts to signal pagination to the LLM.
-- **Sanitized Logging**: Request and response log messages automatically redact sensitive headers, including `Authorization`, `Cookie`, `Set-Cookie`, `X-CSRF-Token`, and API secrets.
+- **Tool guardrails**: every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). `MCP_TOOL_PROFILE=read-only` rejects every write or destructive call before any SAP request. On authenticated HTTP transports each call needs the scope for its level (`sap.read` ⊂ `sap.write` ⊂ `sap.destructive`, names configurable).
+- **Safe URLs**: key predicates and `$filter` literals are built with escaping (`O'Brien` → `'O''Brien'`), caller-supplied predicates are parsed and re-serialized, path segments are encoded and `.`/`..` rejected, absolute URLs are only followed to the configured origin, and SAP and token URLs must use HTTPS (loopback hosts excepted for development).
+- **OAuth2 and CSRF**: tokens and CSRF tokens are cached per domain, refreshed single-flight, invalidated only when they fail, and never cached after a failed refresh. A 401 triggers one token refresh; a 403 on a mutation triggers one CSRF refresh.
+- **Upstream resilience**: one deadline per attempt covers headers and body (`SAP_TIMEOUT_MS`); MCP cancellation aborts the SAP request; GET/HEAD are retried with exponential backoff, full jitter and `Retry-After`; a circuit breaker and a concurrency bulkhead protect each domain; bodies are capped while streaming (`SAP_MAX_RESPONSE_BYTES`). See [ADR 0005](docs/adr/0005-upstream-resilience.md).
+- **Context window protection**: collections are truncated to `SAP_MAX_RESULTS` (default 50) with a pagination note, and result text is capped at `MCP_MAX_RESULT_BYTES` (default 1 MiB).
+- **Output redaction**: credential-like fields (passwords, secrets, API keys, tokens) and Key-Value Map values are masked as `[REDACTED]` in tool results; error results keep SAP's message but not query values or raw HTML. `MCP_REDACT_SECRETS=false` opts out. See [ADR 0008](docs/adr/0008-output-redaction.md).
+- **Stable error codes**: every error result starts with a code such as `[UPSTREAM_NOT_FOUND]` or `[FORBIDDEN_BY_PROFILE]` ([ADR 0007](docs/adr/0007-error-model.md)).
+- **Observability**: structured JSON logs on stderr with redaction, audit records for every write and destructive call, optional Prometheus metrics (`MCP_METRICS_PORT`) and OpenTelemetry tracing ([ADR 0006](docs/adr/0006-observability.md)).
 
 
 ---
@@ -203,7 +202,7 @@ cp .env.example .env
 | `SAP_OC_USER_SECRET` | User Secret (Header: `User <secret>`) | `usr_secret_abc...` |
 | `SAP_OC_ORG_SECRET` | Organization Secret (Header: `Organization <secret>`) | `org_secret_xyz...` |
 | **Edge Integration Cell (EIC)** | | |
-| `SAP_EIC_URL` | Edge Integration Cell local / cluster URL | `https://<edge-node-host>/api/v1` |
+| `SAP_EIC_URL` | Edge Integration Cell host (the server appends `/api/v1/...` and `/local/api/...`) | `https://<edge-node-host>` |
 | `SAP_EIC_TOKEN_URL` | OAuth2 Token Endpoint | `https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token` |
 | `SAP_EIC_CLIENT_ID` | OAuth2 Client ID | `sb-clone-eic!b1234...` |
 | `SAP_EIC_CLIENT_SECRET`| OAuth2 Client Secret | `secret...` |
@@ -212,6 +211,16 @@ cp .env.example .env
 | `LOG_LEVEL` | Logging verbosity: `debug`, `info`, `warn`, `error` (Default: `info`) | `info` |
 | `MCP_ENABLE_EXPORT_TOOL` | Registers the read-only `sap_export_get` tool for automated pipelines (Default: `false`) | `true` |
 | `SAP_EXPORT_MAX_BYTES` | Maximum response size returned by `sap_export_get`, in bytes (Default: `15728640` = 15 MB) | `15728640` |
+| `MCP_TOOL_PROFILE` | `full` (default) or `read-only` (rejects write and destructive calls) | `read-only` |
+| `MCP_REDACT_SECRETS` | Mask credential-like fields in tool output (Default: `true`) | `true` |
+| `SAP_EM_WEBHOOK_ALLOWED_HOSTS` | Optional allowlist for Event Mesh webhook endpoints (`*.example.com` allowed); HTTPS only when set | `hooks.example.com` |
+| **HTTP transports** | | |
+| `MCP_AUTH_ISSUER` / `MCP_AUTH_AUDIENCE` | OIDC issuer and accepted token audience(s); required unless `MCP_ALLOW_UNAUTHENTICATED=true` | `https://idp.example.com`, `https://mcp.example.com/mcp` |
+| `MCP_ALLOW_UNAUTHENTICATED` | Explicit opt-out from inbound authentication (Default: `false`) | `false` |
+| `HOST` / `PORT` | Bind address (Default: `127.0.0.1`) and port (`3001` Streamable HTTP, `3000` SSE) | `0.0.0.0`, `3000` |
+| `MCP_CORS_ORIGINS` / `MCP_ALLOWED_HOSTS` | Browser origins allowed by CORS; accepted `Host` names | `https://console.example.com` |
+
+Resilience, limit and observability settings (`SAP_TIMEOUT_MS`, `SAP_RETRY_*`, `SAP_CIRCUIT_*`, `SAP_MAX_CONCURRENCY`, `MCP_MAX_RESULT_BYTES`, `MCP_METRICS_PORT`, session limits and more) are listed with their defaults in [`.env.example`](.env.example) and the [operations runbook](docs/operations.md).
 
 
 ---
@@ -236,8 +245,9 @@ Guarantees:
   - A path must start with `/`.
   - It must not contain a host or scheme, traversal segments (`.`, `..`, or percent-encoded variants), `?`, `#`, `\`, whitespace or control characters.
   - Query parameters go through `query`.
-- **Size caps.** Binary bodies are streamed and rejected once they exceed the limit (`[PAYLOAD_TOO_LARGE]`, HTTP 413 semantics).
-- **Stable error markers.** `[DOMAIN_NOT_CONFIGURED]`, `[INVALID_REQUEST]` and `[PAYLOAD_TOO_LARGE]` prefix error texts so pipelines can branch on them.
+- **Size caps.** JSON and binary bodies are streamed and rejected once they exceed the limit (`[PAYLOAD_TOO_LARGE]`), before anything is buffered.
+- **Redaction.** JSON output follows the same redaction policy as the other tools; binary archives are returned unchanged.
+- **Stable error codes.** `[DOMAIN_NOT_CONFIGURED]`, `[INVALID_REQUEST]`, `[PAYLOAD_TOO_LARGE]` and the other codes of the [error model](docs/adr/0007-error-model.md) prefix error texts so pipelines can branch on them.
 
 > Clients that share a server with interactive LLM agents should hide `sap_export_get` from the agent's tool list, because raw pages and base64 archives are not suitable for chat context.
 
@@ -395,8 +405,8 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 
 ### Prerequisites
 
-- **Node.js**: Version `20.0.0` or higher
-- **npm**: Version `10.0.0` or higher
+- **Node.js**: 22, 24 or 26 (maintained LTS lines, all tested in CI; the container image uses 24; see [ADR 0009](docs/adr/0009-node-lts-policy.md))
+- **npm**: 10 or higher
 
 ### Installation
 
@@ -417,18 +427,24 @@ The project includes purpose-built scripts for development, testing, and product
 | `npm run start:stdio` | STDIO (Production) | Runs the compiled server over STDIO (`node dist/index.js`) |
 | `npm run start:sse` | SSE (Production) | Runs the compiled server over SSE (`node dist/sse.js`) |
 | `npm run start:streamable-http` | Streamable HTTP (Prod) | Runs compiled server over Streamable HTTP (`node dist/streamable-http.js`) |
-| `npm run dev:stdio` | STDIO (TypeScript) | Runs STDIO mode using `ts-node` (`ts-node src/index.ts`) |
-| `npm run dev:sse` | SSE (TypeScript) | Runs SSE mode using `ts-node` (`ts-node src/sse.ts`) |
-| `npm run dev:streamable-http` | Streamable HTTP (TS) | Runs Streamable HTTP mode using `ts-node` (`ts-node src/streamable-http.ts`) |
-| `npm run run:stdio` | STDIO (Dev Reload) | Live-reloading STDIO runner using `ts-node-dev` |
-| `npm run run:sse` | SSE (Dev Reload) | Live-reloading SSE runner using `ts-node-dev` |
-| `npm run run:streamable-http` | Streamable HTTP (Reload)| Live-reloading Streamable HTTP runner using `ts-node-dev` |
-| `npm run dev` | STDIO (tsx) | Fast local development runner using `tsx` |
-| `npm test` | Testing | Runs test suite once using Vitest (`vitest run`) |
-| `npm run test:watch` | Testing | Runs tests in interactive watch mode (`vitest`) |
-| `npm run lint` | Typecheck | Static type checking with `tsc --noEmit` |
-| `npm run build` | Build | Compiles TypeScript source to `dist/` (`tsc`) |
-| `npm run generate` | Code Generation | Re-generates TypeScript types and Zod metadata from `/specs` |
+| `npm run dev:stdio` | STDIO (TypeScript) | Runs STDIO mode with `tsx` (`tsx src/index.ts`) |
+| `npm run dev:sse` | SSE (TypeScript) | Runs SSE mode with `tsx` |
+| `npm run dev:streamable-http` | Streamable HTTP (TS) | Runs Streamable HTTP mode with `tsx` |
+| `npm run run:stdio` | STDIO (Dev Reload) | Live-reloading STDIO runner (`tsx watch`) |
+| `npm run run:sse` | SSE (Dev Reload) | Live-reloading SSE runner (`tsx watch`) |
+| `npm run run:streamable-http` | Streamable HTTP (Reload)| Live-reloading Streamable HTTP runner (`tsx watch`) |
+| `npm run dev` | STDIO (tsx) | Alias of `dev:stdio` |
+| `npm test` | Testing | Runs the test suite once (`vitest run`) |
+| `npm run test:coverage` | Testing | Runs the tests with the coverage gates |
+| `npm run test:watch` | Testing | Runs tests in watch mode |
+| `npm run lint` | Lint | `tsc --noEmit` and ESLint (type-aware rules) |
+| `npm run typecheck:test` | Lint | Type-checks tests and scripts (`tsconfig.test.json`) |
+| `npm run format` / `format:check` | Formatting | Prettier |
+| `npm run verify` | Gate | Lint, type checks, formatting, tests with coverage, build |
+| `npm run build` | Build | Cleans `dist/` and compiles `src/` |
+| `npm run docs:tools` | Docs | Regenerates [`docs/tools.md`](docs/tools.md) from the tool schemas |
+| `npm run perf` | Performance | Load test against a local stub ([docs/performance.md](docs/performance.md)) |
+| `npm run generate` | Code Generation | Regenerates `src/generated/` from `specs/` (not compiled; see ADR 0010) |
 
 ### Local Development & Typecheck
 
@@ -442,13 +458,20 @@ npm run dev
 npm run run:sse
 npm run run:streamable-http
 
-# Perform static type checking
-npm run lint
+# Lint, type checks, formatting, tests with coverage and build — the CI gate
+npm run verify
 ```
 
 ### Running the Test Suite
 
-The test suite contains **129 automated unit and integration tests** across **10 test suites** built with Vitest and MSW (Mock Service Worker), providing complete coverage of OAuth2 flows, CSRF token handshakes, transport entry points (STDIO, SSE, Streamable HTTP), pagination, payload truncation, and error states without making external network calls:
+The tests run with Vitest and never touch the network: a global guard fails any test that opens a connection to a non-loopback host, and SAP is replaced by MSW, a stubbed `fetch` or a local stub server. The suite has these layers:
+
+- **Characterization**: the tool catalogue and the outbound request (method, URL, header names) of every tool action, compared with immutable Phase 0 golden files (`tests/characterization`).
+- **Unit and property tests** for the OData builder, error model, redaction, access classification and configuration (`tests/core`).
+- **Security regressions** for each finding of the review (`tests/security`, `tests/regression`).
+- **Fault injection** against a local stub SAP server: 5xx, 429 with `Retry-After`, stalled bodies, slow headers, malformed JSON, oversized bodies, connection resets, token expiry, circuit breaker, bulkhead and cancellation (`tests/resilience`).
+- **Transport integration**: STDIO, SSE and Streamable HTTP as child processes, with real JWTs from a local issuer (`tests/integration`, `tests/transports`).
+- **Observability**: log schema, secret scanning of all log output, audit records, metrics and an end-to-end trace (`tests/observability`).
 
 ```bash
 # Run test suite once
@@ -458,17 +481,7 @@ npm test
 npm run test:watch
 ```
 
-Test coverage summary:
-- `tests/core/apiClient.test.ts` (26 tests)
-- `tests/core/app.test.ts` (4 tests)
-- `tests/core/sse.test.ts` (3 tests)
-- `tests/core/streamable-http.test.ts` (7 tests)
-- `tests/domains/CloudIntegration.test.ts` (15 tests)
-- `tests/domains/APIManagement.test.ts` (13 tests)
-- `tests/domains/EventMesh.test.ts` (12 tests)
-- `tests/domains/IntegrationAssessment.test.ts` (19 tests)
-- `tests/domains/OpenConnectors.test.ts` (14 tests)
-- `tests/domains/EdgeIntegrationCell.test.ts` (16 tests)
+Coverage gates are enforced in CI (`vitest.config.ts`).
 
 ### Building for Production
 
@@ -484,11 +497,11 @@ Verify production entry points run cleanly:
 # STDIO entry point
 npm run start:stdio
 
-# SSE entry point (http://localhost:3000/sse)
-npm run start:sse
-
-# Streamable HTTP entry point (http://localhost:3001/mcp)
+# Streamable HTTP entry point (http://127.0.0.1:3001/mcp) — needs MCP_AUTH_* or MCP_ALLOW_UNAUTHENTICATED=true
 npm run start:streamable-http
+
+# SSE entry point (http://127.0.0.1:3000/sse, deprecated)
+npm run start:sse
 ```
 
 ### Generating Types & Metadata from OpenAPI Specs
@@ -499,17 +512,17 @@ If you update the OpenAPI/Swagger YAML specifications in the `specs/` directory,
 npm run generate
 ```
 
-This updates `src/generated/{Domain}/metadata.ts` with operations, entities, and enums used for strict runtime validation.
+This rewrites `src/generated/`. The generated types are not imported by the server and are excluded from the build and the package; whether to keep or delete them is an open owner decision ([ADR 0010](docs/adr/0010-generated-code-and-sse.md)).
 
 ---
 
 ## Docker & Containerization
 
-The server provides a production-grade multi-stage `Dockerfile` based on `node:24-alpine`:
-- **Node.js 24 Alpine Base**: Lightweight, secure container base.
-- **Multi-Stage Build**: Development dependencies and TypeScript tooling are discarded in the final image.
-- **Security**: Runs under the unprivileged `node` user with non-root permissions.
-- **Flexible Entrypoints**: Supports running in STDIO, SSE, or Streamable HTTP modes.
+The multi-stage `Dockerfile`:
+- uses `node:24-alpine` pinned by digest (Dependabot updates it);
+- installs production dependencies with `npm ci --omit=dev` and copies only the compiled `dist/`;
+- runs as the unprivileged `node` user under `tini`, works with a read-only root filesystem (`--read-only --tmpfs /tmp`), and declares a `HEALTHCHECK` against `/livez`;
+- defaults to Streamable HTTP on port 3000 with `HOST=0.0.0.0`; the HTTP transports still require authentication or the explicit opt-out.
 
 ### 1. Pull the Docker Image from GHCR
 
@@ -521,10 +534,13 @@ docker pull ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:latest
 
 ### 2. Run Container in STDIO Mode
 
+The image's default command starts Streamable HTTP, so name the STDIO entry point explicitly:
+
 ```bash
-docker run -i --rm \
+docker run -i --rm --no-healthcheck \
   --env-file .env \
-  ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:latest
+  ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:latest \
+  node dist/index.js
 ```
 
 ### 3. Run Container in SSE Mode (Port 3000)
@@ -532,16 +548,17 @@ docker run -i --rm \
 ```bash
 docker run -d --rm \
   --name sap-mcp-sse \
-  -p 3000:3000 \
+  -p 127.0.0.1:3000:3000 \
   --env-file .env \
+  -e MCP_AUTH_ISSUER=https://idp.example.com -e MCP_AUTH_AUDIENCE=https://mcp.example.com/sse \
   ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:latest \
   node dist/sse.js
 ```
 
 Check health status:
 ```bash
-curl http://localhost:3000/health
-# {"status":"ok","transport":"sse","activeSessions":0}
+curl http://localhost:3000/livez
+# {"status":"ok"}
 ```
 
 ### 4. Run Container in Streamable HTTP Mode (Port 3001)
@@ -549,17 +566,22 @@ curl http://localhost:3000/health
 ```bash
 docker run -d --rm \
   --name sap-mcp-http \
-  -p 3001:3001 \
+  --read-only --tmpfs /tmp \
+  -p 127.0.0.1:3001:3001 \
   -e PORT=3001 \
+  -e MCP_AUTH_ISSUER=https://idp.example.com \
+  -e MCP_AUTH_AUDIENCE=https://mcp.example.com/mcp \
+  -e MCP_ALLOWED_HOSTS=mcp.example.com \
   --env-file .env \
-  ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:latest \
-  node dist/streamable-http.js
+  ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:latest
 ```
 
-Check health status:
+Check liveness and readiness:
 ```bash
-curl http://localhost:3001/health
-# {"status":"ok","transport":"streamable-http","activeSessions":0}
+curl http://localhost:3001/livez
+# {"status":"ok"}
+curl http://localhost:3001/readyz
+# {"status":"ready"}
 ```
 
 
@@ -602,7 +624,7 @@ Edit your Claude Desktop configuration file:
 }
 ```
 
-> **Tip**: If you prefer running without pre-compiling, use `npx tsx` instead of `node`:
+> **Tip**: The package also installs a `sap-integration-suite-mcp-server` command (STDIO), so `"command": "npx", "args": ["-y", "sap-integration-suite-mcp-server"]` works without cloning. To run from source without compiling, use `npx tsx`:
 > ```json
 > "command": "npx",
 > "args": ["tsx", "/path/to/sap-integration-suite-mcp-server/src/index.ts"]
@@ -687,9 +709,9 @@ In Zed, add the context server definition to your `settings.json`:
 
 ### Remote / Network Clients (SSE & Streamable HTTP)
 
-When running the MCP server inside Docker, a remote Kubernetes pod, or as a background service, clients can connect directly over HTTP without managing child processes:
+When the server runs in a container, a Kubernetes pod or as a service, clients connect over HTTP. Every request must carry `Authorization: Bearer <access token>` issued by the configured issuer for the configured audience; clients that implement MCP authorization discover the issuer from the `401` challenge and the protected-resource metadata. For local experiments only, start the server with `MCP_ALLOW_UNAUTHENTICATED=true`.
 
-#### Server-Sent Events (SSE) Endpoint
+#### Server-Sent Events (SSE) Endpoint (deprecated)
 
 Start the server using `npm run start:sse` (or Docker port 3000):
 
@@ -705,13 +727,14 @@ Start the server using `npm run start:sse` (or Docker port 3000):
 
 #### Streamable HTTP Endpoint
 
-Start the server using `npm run start:streamable-http` (or Docker port 3001):
+Start the server using `npm run start:streamable-http` (port 3001; the Docker image uses 3000):
 
 ```json
 {
   "mcpServers": {
     "sap-integration-suite-http": {
-      "url": "http://localhost:3001/mcp"
+      "url": "http://localhost:3001/mcp",
+      "headers": { "Authorization": "Bearer <access token>" }
     }
   }
 }
@@ -730,9 +753,12 @@ You can also run the containerized server directly through any MCP client suppor
         "run",
         "-i",
         "--rm",
+        "--no-healthcheck",
         "--env-file",
         "/path/to/.env",
-        "sap-integration-suite-mcp-server:latest"
+        "ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:latest",
+        "node",
+        "dist/index.js"
       ]
     }
   }
@@ -743,10 +769,24 @@ You can also run the containerized server directly through any MCP client suppor
 
 ## Security & Compliance
 
-- **Zero Credential Storage**: No secrets, tokens, or credentials are stored on disk. All tokens reside in transient memory and expire according to OAuth2 specifications.
-- **Strict Network Scrubbing**: Headers containing authentication material (`Authorization`, `Cookie`, `X-CSRF-Token`, `User`, `Organization`) are stripped prior to generating MCP log entries.
-- **Principle of Least Privilege**: When creating BTP service bindings or service keys, grant only the specific scopes required for your intended workflows (e.g. read-only monitoring vs. deployment capabilities).
-- **Transport Security**: All external API traffic requires TLS/HTTPS connections. Plaintext HTTP connections to SAP endpoints are rejected by configuration validation.
+- **Identity model**: each SAP domain uses one technical identity per process (OAuth2 client credentials or Open Connectors secrets). Every authenticated MCP user acts in SAP with that identity; per-user identity toward SAP is not implemented ([ADR 0011](docs/adr/0011-per-user-identity-toward-sap.md)). Grant the SAP service keys only the roles you need, and use `MCP_TOOL_PROFILE=read-only` for monitoring deployments.
+- **Inbound authentication**: the HTTP transports require OAuth 2.0 bearer tokens or the explicit `MCP_ALLOW_UNAUTHENTICATED=true` opt-out; STDIO relies on the local process boundary.
+- **No credential storage**: tokens and CSRF state live in process memory only.
+- **Log hygiene**: logs never contain authorization headers, cookies, CSRF tokens, client secrets or request payloads at info level; a test scans all log output for these patterns.
+- **Transport security**: SAP service and token URLs must use HTTPS; plain HTTP is rejected by configuration validation except for loopback hosts (local development).
+- **Model-facing output**: secrets are masked by default and SAP-sourced text is returned as data. Treat tool results as untrusted input in your agent.
+- **Reporting vulnerabilities**: see [SECURITY.md](SECURITY.md).
+
+---
+
+## Further Documentation
+
+- [Operations runbook](docs/operations.md): ports, environment variables, probes, metrics, logs, tracing, scaling and shutdown
+- [Tool reference](docs/tools.md): every tool with access level, annotations and parameters (generated)
+- [Architecture decision records](docs/adr/README.md)
+- [Performance budgets and capacity model](docs/performance.md)
+- [Dependency decision log](docs/dependencies.md)
+- [Changelog](CHANGELOG.md), [Contributing](CONTRIBUTING.md), [Security policy](SECURITY.md)
 
 ---
 

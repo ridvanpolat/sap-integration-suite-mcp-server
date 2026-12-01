@@ -1,7 +1,7 @@
 /**
  * src/core/export.ts
  *
- * Read-only export tool (`sap_export_get`) for automated, 
+ * Read-only export tool (`sap_export_get`) for automated,
  * non-interactive clients.
  *
  * Unlike the semantic domain tools, this tool:
@@ -16,18 +16,20 @@
  * clients keep the curated semantic tool surface by default.
  */
 
-import { z } from "zod";
+import { z } from "zod/v3";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { DEFAULT_EXPORT_MAX_BYTES, type EnvConfig } from "../config/env.js";
+import { DEFAULT_EXPORT_MAX_BYTES, domainConfig, type EnvConfig } from "../config/env.js";
+import { DOMAIN_KEYS, manifestEntry, type DomainKey } from "./domains.js";
 import {
-  SapApiError,
   createDomainApiClient,
   createMcpErrorResult,
   type BinaryPayload,
   type Logger,
   type SapApiClient,
 } from "./apiClient.js";
+import { DEFAULT_TOOL_POLICY, registerTool, type ToolPolicy, type ToolTelemetry } from "./tools.js";
+import { redactSensitive } from "./redaction.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -35,16 +37,10 @@ import {
 
 export const EXPORT_TOOL_NAME = "sap_export_get";
 
-export const EXPORT_DOMAINS = [
-  "cloud-integration",
-  "api-management",
-  "event-mesh",
-  "integration-assessment",
-  "open-connectors",
-  "edge-integration-cell",
-] as const;
+/** Every domain of the manifest; a call to an unconfigured domain is rejected. */
+export const EXPORT_DOMAINS = DOMAIN_KEYS;
 
-export type ExportDomain = (typeof EXPORT_DOMAINS)[number];
+export type ExportDomain = DomainKey;
 
 /** Stable marker prefixes so automated clients can branch on error classes. */
 export const EXPORT_ERROR_MARKERS = {
@@ -61,20 +57,7 @@ const MAX_PATH_LENGTH = 2048;
 
 /** Returns the configured base URL for a domain, if any. */
 export function getDomainBaseUrl(domain: ExportDomain, config: EnvConfig): string | undefined {
-  switch (domain) {
-    case "cloud-integration":
-      return config.cpi.url;
-    case "api-management":
-      return config.apim.url;
-    case "event-mesh":
-      return config.em.url;
-    case "integration-assessment":
-      return config.ia.url;
-    case "open-connectors":
-      return config.oc.url;
-    case "edge-integration-cell":
-      return config.eic.url;
-  }
+  return domainConfig(config, manifestEntry(domain)).url;
 }
 
 /**
@@ -196,6 +179,10 @@ function resourceUri(domain: ExportDomain, requestUrl: string | undefined, fallb
 export interface ExportToolDependencies {
   /** Overrides API client creation (dependency injection for tests). */
   clientFactory?: (domain: ExportDomain) => SapApiClient;
+  /** Tool policy (profile, scopes, redaction); defaults to DEFAULT_TOOL_POLICY. */
+  policy?: ToolPolicy;
+  /** Logs, metrics, audit and lifecycle sinks. */
+  telemetry?: ToolTelemetry;
 }
 
 /**
@@ -220,135 +207,155 @@ export function registerExportTool(
   const getClient = (domain: ExportDomain): SapApiClient => {
     const cached = clients.get(domain);
     if (cached) return cached;
-    const client = deps.clientFactory
-      ? deps.clientFactory(domain)
-      : createDomainApiClient(domain, config, log);
+    const client = deps.clientFactory ? deps.clientFactory(domain) : createDomainApiClient(domain, config, log);
     clients.set(domain, client);
     return client;
   };
 
-  server.tool(
-    EXPORT_TOOL_NAME,
-    "Read-only raw GET export for automated pipelines. Returns untruncated JSON bodies with an absolute " +
-      "'nextLink' for pagination, or binary bodies (e.g. artifact ZIPs via $value) as base64 resource blobs. " +
-      "Paths are relative to the configured domain base URL.",
+  const policy = deps.policy ?? DEFAULT_TOOL_POLICY;
+  const exportShape = {
+    domain: z
+      .enum(EXPORT_DOMAINS)
+      .describe("SAP Integration Suite domain whose configured base URL the request targets"),
+    path: z
+      .string()
+      .optional()
+      .describe(
+        "Path relative to the domain base URL, e.g. /api/v1/IntegrationDesigntimeArtifacts(Id='Flow_1',Version='active')/$value. Mutually exclusive with nextLink.",
+      ),
+    nextLink: z
+      .string()
+      .optional()
+      .describe(
+        "Absolute pagination link from a previous result's 'nextLink'. Mutually exclusive with path and query.",
+      ),
+    query: z
+      .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+      .optional()
+      .describe("Query parameters such as $filter, $top, $expand or $select"),
+    format: z
+      .enum(["json", "binary"])
+      .default("json")
+      .describe("json: full body as text ({status, data, nextLink}); binary: base64 resource blob plus metadata"),
+    maxBytes: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe("Optional response size limit in bytes (capped by SAP_EXPORT_MAX_BYTES)"),
+  };
+
+  const resolveClient = (): SapApiClient => {
+    throw new Error("export tool resolves clients per domain");
+  };
+  registerTool(
+    server,
+    { resolveClient, policy, domain: "export", telemetry: deps.telemetry },
     {
-      domain: z
-        .enum(EXPORT_DOMAINS)
-        .describe("SAP Integration Suite domain whose configured base URL the request targets"),
-      path: z
-        .string()
-        .optional()
-        .describe(
-          "Path relative to the domain base URL, e.g. /api/v1/IntegrationDesigntimeArtifacts(Id='Flow_1',Version='active')/$value. Mutually exclusive with nextLink.",
-        ),
-      nextLink: z
-        .string()
-        .optional()
-        .describe("Absolute pagination link from a previous result's 'nextLink'. Mutually exclusive with path and query."),
-      query: z
-        .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
-        .optional()
-        .describe("Query parameters such as $filter, $top, $expand or $select"),
-      format: z
-        .enum(["json", "binary"])
-        .default("json")
-        .describe("json: full body as text ({status, data, nextLink}); binary: base64 resource blob plus metadata"),
-      maxBytes: z
-        .number()
-        .int()
-        .positive()
-        .optional()
-        .describe("Optional response size limit in bytes (capped by SAP_EXPORT_MAX_BYTES)"),
-    },
-    async (args): Promise<CallToolResult> => {
-      const M = EXPORT_ERROR_MARKERS;
-      try {
-        if (!activeDomains.includes(args.domain)) {
-          return errorResult(`${M.domainNotConfigured} Domain "${args.domain}" is not configured on this MCP server.`);
-        }
-
-        const hasPath = typeof args.path === "string" && args.path.length > 0;
-        const hasNext = typeof args.nextLink === "string" && args.nextLink.length > 0;
-        if (hasPath === hasNext) {
-          return errorResult(`${M.invalidRequest} Provide exactly one of 'path' or 'nextLink'.`);
-        }
-
-        let target: string;
-        let query: Record<string, string | number | boolean> | undefined;
-        if (hasNext) {
-          if (args.query && Object.keys(args.query).length > 0) {
-            return errorResult(`${M.invalidRequest} 'query' cannot be combined with 'nextLink'.`);
+      name: EXPORT_TOOL_NAME,
+      description:
+        "Read-only raw GET export for automated pipelines. Returns untruncated JSON bodies with an absolute " +
+        "'nextLink' for pagination, or binary bodies (e.g. artifact ZIPs via $value) as base64 resource blobs. " +
+        "Paths are relative to the configured domain base URL.",
+      access: { level: "read" },
+      inputSchema: exportShape,
+      handler: async (args): Promise<CallToolResult> => {
+        const M = EXPORT_ERROR_MARKERS;
+        try {
+          if (!activeDomains.includes(args.domain)) {
+            return errorResult(
+              `${M.domainNotConfigured} Domain "${args.domain}" is not configured on this MCP server.`,
+            );
           }
-          const baseUrl = getDomainBaseUrl(args.domain, config);
-          const problem = baseUrl ? validateNextLink(args.nextLink as string, baseUrl) : "domain base URL is not configured";
-          if (problem) {
-            return errorResult(`${M.invalidRequest} ${problem}`);
-          }
-          target = args.nextLink as string;
-        } else {
-          const problem = validateExportPath(args.path as string);
-          if (problem) {
-            return errorResult(`${M.invalidRequest} ${problem}`);
-          }
-          target = args.path as string;
-          query = args.query;
-        }
 
-        const limit = Math.min(args.maxBytes ?? ceiling, ceiling);
-        const client = getClient(args.domain);
+          const hasPath = typeof args.path === "string" && args.path.length > 0;
+          const hasNext = typeof args.nextLink === "string" && args.nextLink.length > 0;
+          if (hasPath === hasNext) {
+            return errorResult(`${M.invalidRequest} Provide exactly one of 'path' or 'nextLink'.`);
+          }
 
-        if (args.format === "binary") {
-          const res = await client.request<BinaryPayload>({
+          let target: string;
+          let query: Record<string, string | number | boolean> | undefined;
+          if (hasNext) {
+            if (args.query && Object.keys(args.query).length > 0) {
+              return errorResult(`${M.invalidRequest} 'query' cannot be combined with 'nextLink'.`);
+            }
+            const baseUrl = getDomainBaseUrl(args.domain, config);
+            const problem = baseUrl
+              ? validateNextLink(args.nextLink as string, baseUrl)
+              : "domain base URL is not configured";
+            if (problem) {
+              return errorResult(`${M.invalidRequest} ${problem}`);
+            }
+            target = args.nextLink as string;
+          } else {
+            const problem = validateExportPath(args.path as string);
+            if (problem) {
+              return errorResult(`${M.invalidRequest} ${problem}`);
+            }
+            target = args.path as string;
+            query = args.query;
+          }
+
+          const limit = Math.min(args.maxBytes ?? ceiling, ceiling);
+          const client = getClient(args.domain);
+
+          if (args.format === "binary") {
+            const res = await client.request<BinaryPayload>({
+              method: "GET",
+              path: target,
+              query,
+              skipUnwrap: true,
+              responseType: "binary",
+              maxResponseBytes: limit,
+            });
+            const payload = res.data;
+            return {
+              content: [
+                {
+                  type: "resource",
+                  resource: {
+                    uri: resourceUri(args.domain, res.url, target),
+                    mimeType: payload.contentType,
+                    blob: payload.base64,
+                  },
+                },
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    status: res.status,
+                    contentType: payload.contentType,
+                    sizeBytes: payload.sizeBytes,
+                    sha256: payload.sha256,
+                  }),
+                },
+              ],
+            };
+          }
+
+          // The byte limit applies while the body streams, before anything is buffered.
+          const res = await client.request({
             method: "GET",
             path: target,
             query,
             skipUnwrap: true,
-            responseType: "binary",
             maxResponseBytes: limit,
           });
-          const payload = res.data;
-          return {
-            content: [
-              {
-                type: "resource",
-                resource: {
-                  uri: resourceUri(args.domain, res.url, target),
-                  mimeType: payload.contentType,
-                  blob: payload.base64,
-                },
-              },
-              {
-                type: "text",
-                text: JSON.stringify({
-                  status: res.status,
-                  contentType: payload.contentType,
-                  sizeBytes: payload.sizeBytes,
-                  sha256: payload.sha256,
-                }),
-              },
-            ],
-          };
+          const nextLink = extractNextLink(res.raw, res.url) ?? null;
+          const data = redactSensitive(res.data, { enabled: policy.redactSecrets });
+          const text = JSON.stringify({ status: res.status, data, nextLink });
+          const size = Buffer.byteLength(text, "utf8");
+          if (size > limit) {
+            return errorResult(
+              `${M.payloadTooLarge} JSON response is ${size} bytes, above the ${limit} byte export limit. Request a smaller page (e.g. lower $top).`,
+            );
+          }
+          return { content: [{ type: "text", text }] };
+        } catch (err) {
+          // Upstream size violations already carry the [PAYLOAD_TOO_LARGE] code.
+          return createMcpErrorResult(err);
         }
-
-        const res = await client.request({ method: "GET", path: target, query, skipUnwrap: true });
-        const nextLink = extractNextLink(res.raw, res.url) ?? null;
-        const text = JSON.stringify({ status: res.status, data: res.data, nextLink });
-        const size = Buffer.byteLength(text, "utf8");
-        if (size > limit) {
-          return errorResult(
-            `${M.payloadTooLarge} JSON response is ${size} bytes, above the ${limit} byte export limit. Request a smaller page (e.g. lower $top).`,
-          );
-        }
-        return { content: [{ type: "text", text }] };
-      } catch (err) {
-        const result = createMcpErrorResult(err);
-        if (err instanceof SapApiError && err.status === 413) {
-          const first = result.content[0];
-          if (first) first.text = `${M.payloadTooLarge} ${first.text}`;
-        }
-        return result;
-      }
+      },
     },
   );
 }

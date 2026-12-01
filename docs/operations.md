@@ -1,0 +1,236 @@
+# Operations runbook
+
+How to run, observe and troubleshoot the SAP Integration Suite MCP server. Design rationale is in
+the [ADRs](adr/README.md); every variable with its default is in [`.env.example`](../.env.example).
+
+## 1. Entry points and ports
+
+| Transport | Command (npm `bin`) | Default bind | Endpoints |
+|---|---|---|---|
+| STDIO | `node dist/index.js` (`sap-integration-suite-mcp-server`) | — | stdin/stdout; stdout carries MCP frames only |
+| Streamable HTTP | `node dist/streamable-http.js` (`…-http`) | `127.0.0.1:3001` | `POST/GET/DELETE /mcp`, probes |
+| HTTP+SSE (deprecated) | `node dist/sse.js` (`…-sse`) | `127.0.0.1:3000` | `GET /sse` (alias `/mcp`), `POST /messages` (alias `/message`), probes |
+| Operations listener (optional) | started by any transport when `MCP_METRICS_PORT` is set | `127.0.0.1:<MCP_METRICS_PORT>` | `GET /metrics`, `/status`, `/livez` |
+
+`PORT` (alias `MCP_PORT`) and `HOST` choose the HTTP bind. The container image sets `HOST=0.0.0.0`
+and `PORT=3000` and starts Streamable HTTP; override the command for the other transports.
+
+The server speaks plain HTTP. Terminate TLS at a gateway or ingress in front of it; the HTTPS-only
+rule applies to the SAP and token URLs the server calls.
+
+## 2. Configuration
+
+- A domain is active only when its URL is set (`SAP_CPI_URL`, `SAP_APIM_URL`, `SAP_EM_URL`,
+  `SAP_IA_URL`, `SAP_OC_URL`, `SAP_EIC_URL`); the export tool only with `MCP_ENABLE_EXPORT_TOOL=true`.
+- The configuration is validated once at start-up. Invalid values stop the process with exit code 1
+  and a `server.fatal` log line listing each problem (`Environment validation failed: • …`).
+- `.env` is read from the working directory by the entry points (`DOTENV_CONFIG_PATH` selects
+  another file; variables already set win unless `DOTENV_CONFIG_OVERRIDE=true`). dotenv's own
+  diagnostics are always off because they would be written to stdout. In containers and
+  orchestrators pass variables from the secret store instead; never bake secrets into images.
+
+### Production checklist (HTTP transports)
+
+1. Inbound authentication: `MCP_AUTH_ISSUER` and `MCP_AUTH_AUDIENCE` (the server refuses to start
+   without them unless `MCP_ALLOW_UNAUTHENTICATED=true`). Set `MCP_PUBLIC_URL` when the audience
+   is not the server's https URL. Issue tokens with `sap.read`, `sap.write` or `sap.destructive`
+   (configurable names; each level includes the lower ones).
+2. Exposure: bind to the interface you need (`HOST`); list the public hostnames in
+   `MCP_ALLOWED_HOSTS`; list browser origins in `MCP_CORS_ORIGINS` only if browsers connect.
+3. Behind a proxy: set `MCP_TRUST_PROXY` (hop count or address list) so rate limits and session
+   quotas key on the client address, not the proxy.
+4. Least privilege: give each SAP service key only the roles the deployment needs; use
+   `MCP_TOOL_PROFILE=read-only` for monitoring deployments.
+5. Keep `MCP_REDACT_SECRETS=true` unless the model deployment is approved for credentials.
+6. Turn on metrics (`MCP_METRICS_PORT`) and keep the listener on a private interface.
+
+## 3. Probes
+
+| Path | Port | Meaning | Status codes |
+|---|---|---|---|
+| `/livez` | MCP and operations | process is running | 200 |
+| `/readyz` | MCP | `ready`; `degraded` when a domain circuit is not closed or a domain failed to load; `draining` during shutdown | 200 (ready, degraded), 503 (draining) |
+| `/health` | MCP | compatibility probe, `{status, transport}` | 200 |
+| `/status` | operations only | readiness plus per-domain registration and circuit state and in-flight calls | 200, 503 when draining |
+
+Probes are answered before Host validation, origin checks and authentication, and reveal no
+domain names or counts on the public port. `degraded` stays 200 on purpose: an open circuit for one
+SAP domain should not take the replica out of rotation for the other domains.
+
+Kubernetes example:
+
+```yaml
+livenessProbe:  { httpGet: { path: /livez,  port: 3000 }, periodSeconds: 10 }
+readinessProbe: { httpGet: { path: /readyz, port: 3000 }, periodSeconds: 5 }
+terminationGracePeriodSeconds: 20   # > MCP_SHUTDOWN_GRACE_MS (default 10 s) + margin
+```
+
+## 4. Metrics
+
+Set `MCP_METRICS_PORT` (and `MCP_METRICS_HOST`, default `127.0.0.1`) to expose Prometheus text
+format on `/metrics`. Metrics are not collected when the port is not set.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `mcp_tool_calls_total` | counter | `tool`, `domain`, `outcome` (`success`, `error`, `denied`) |
+| `mcp_tool_errors_total` | counter | `tool`, `domain`, `code` (error code, see below) |
+| `mcp_tool_call_duration_seconds` | histogram | `tool`, `domain` |
+| `sap_upstream_requests_total` | counter | `domain`, `method`, `status` (`2xx`…`5xx`, `timeout`, `network`, `cancelled`, `too_large`) |
+| `sap_upstream_request_duration_seconds` | histogram | `domain`, `method` |
+| `sap_upstream_retries_total` | counter | `domain`, `reason` (`status` for 429/502/503/504, `network`, `unauthorized`, `csrf`) |
+| `sap_oauth_token_refresh_total` | counter | `domain`, `outcome` |
+| `sap_csrf_token_refresh_total` | counter | `domain`, `outcome` |
+| `sap_circuit_state` | gauge | `domain` (0 closed, 1 half-open, 2 open) |
+| `mcp_sessions_active` | gauge | `transport` |
+| `mcp_sessions_created_total` | counter | `transport` |
+| `mcp_sessions_evicted_total` | counter | `transport`, `reason` (`idle`, `shutdown`) |
+| `mcp_http_rejections_total` | counter | `reason` (`host`, `origin`, `unauthorized`, `rate_limit`, `session_cap`, `session_quota`) |
+| `process_resident_memory_bytes`, `nodejs_heap_used_bytes`, `process_cpu_seconds_total` | gauge/counter | — |
+
+Suggested alerts:
+
+- `sap_circuit_state == 2` for more than 5 minutes: SAP domain unavailable or credentials broken.
+- `rate(mcp_tool_errors_total{code=~"UPSTREAM_(UNAUTHORIZED|FORBIDDEN)"}[5m]) > 0`: SAP credentials
+  or roles changed.
+- `rate(sap_upstream_retries_total{reason="status"}[5m])` rising: SAP throttling (429) or gateway
+  errors (502–504); lower `SAP_MAX_CONCURRENCY` or spread load.
+- `rate(mcp_http_rejections_total{reason="unauthorized"}[5m])` spikes: token problems or probing.
+- `mcp_sessions_active` close to `MCP_MAX_SESSIONS`: scale out or lower `MCP_SESSION_IDLE_MS`.
+
+## 5. Logs
+
+One JSON object per line on **stderr**; stdout is reserved for MCP frames. `LOG_LEVEL` is `debug`,
+`info` (default), `warn` or `error`. Common fields: `timestamp`, `level`, `event`, `message`.
+Credentials, cookies, tokens, authorization headers and query values are masked before a line is
+written; payloads are never logged at `info` or above. `sessionId` is a SHA-256 prefix of the MCP
+session id, or `local` for STDIO.
+
+| Event | Level | Fields / meaning |
+|---|---|---|
+| `server.listening` | info | `transport`, `host`, `port`, `url`, `authentication`, `domains` |
+| `server.connected` | info | STDIO session connected; `domains` |
+| `server.startup_warning` | warn | authentication disabled, Host not validated on a public bind, SSE deprecated |
+| `server.metrics.listening` | info | operations listener `host`, `port` |
+| `server.lifecycle` | info/warn/error | domain registration (`Registered domain: …`, `Failed to register domain …`), tool profile |
+| `server.log` | any | messages of the legacy `createLogger(server)` function exported for library users |
+| `tool.call` | info (warn on error) | `toolName`, `domain`, `access`, `action`, `outcome`, `errorCode`, `durationMs`, `sessionId`, `requestId` |
+| `audit` | info, **always written** | every write or destructive call and every denied call: `subject`, `toolName`, `action`, `access`, `targets`, `outcome`, `errorCode`, `domain`, `sessionId`, `requestId` |
+| `sap.circuit` | warn | `domain`, `state` (open, half-open, closed) |
+| `sap.http` | debug (warn for refreshes) | SAP method, path with masked query, sanitized headers; token and CSRF refreshes |
+| `http.error` | error | unexpected transport error |
+| `server.shutdown`, `server.draining` | info | shutdown reason; in-flight calls left after the drain wait |
+| `server.shutdown_timeout`, `server.shutdown_error`, `server.fatal` | error | shutdown overran the grace period, failed, or start-up failed |
+
+Audit records are written regardless of `LOG_LEVEL`. Ship stderr to a store with retention that
+matches your audit requirements; the server keeps no audit history of its own.
+
+## 6. Tracing
+
+The server uses only `@opentelemetry/api`; without a registered SDK tracing is a no-op and costs
+nothing. To export spans, preload an SDK with `node --import`. Span names and attributes are listed
+in [ADR 0006](adr/0006-observability.md): one `tools/call <tool>` SERVER span per tool call (joined
+to the caller's trace when the request `_meta` carries `traceparent`), one `SAP <METHOD>` CLIENT
+span per upstream attempt, and `traceparent` forwarded to SAP.
+
+Minimal preload (`otel/preload.mjs`), verified against the built server with
+`@opentelemetry/sdk-trace-base` 2.12 and an in-process exporter:
+
+```js
+import { context, propagation, trace } from "@opentelemetry/api";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
+import { W3CTraceContextPropagator } from "@opentelemetry/core";
+import { BasicTracerProvider, BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
+import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http"; // your exporter
+
+context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+propagation.setGlobalPropagator(new W3CTraceContextPropagator());
+trace.setGlobalTracerProvider(
+  new BasicTracerProvider({ spanProcessors: [new BatchSpanProcessor(new OTLPTraceExporter())] }),
+);
+```
+
+Install these packages next to the preload (for example in `/app/otel` of a derived image) and
+start with `NODE_OPTIONS="--import /app/otel/preload.mjs"`. Rules:
+
+- The preload's `@opentelemetry/api` must be 1.x with a minor version at least that of the
+  server's (1.9); otherwise the server's API ignores the registered provider and tracing stays off.
+- Never use an exporter that writes to stdout (for example `ConsoleSpanExporter`) with STDIO: it
+  corrupts the MCP stream.
+- The exporter of the example above is not exercised by this repository's tests. Spans still in
+  the batch when the process exits after the drain may be lost; shorten `OTEL_BSP_SCHEDULE_DELAY`
+  if that matters.
+
+## 7. Capacity and scaling
+
+Measured budgets and the capacity model are in [performance.md](performance.md). In short, per
+instance: about 90 MiB RSS idle plus 0.3 MiB per open session; tool-pipeline overhead about
+0.5 ms per call; per SAP domain at most `SAP_MAX_CONCURRENCY` (16) requests in flight with
+`SAP_MAX_QUEUE` (64) waiting; `MCP_MAX_CONCURRENT_TOOL_CALLS` (8) per session.
+
+- **One SAP identity per process.** Run a separate deployment per SAP tenant or per identity.
+- **Sessions live in process memory.** With more than one replica, route on `Mcp-Session-Id`
+  (session affinity) for Streamable HTTP, and keep SSE connections sticky. A request that reaches
+  another replica receives 404 "Session not found" and the client must initialize again.
+  Stateless operation is proposed in [ADR 0004](adr/0004-scale-out-and-session-model.md) and needs
+  an owner decision.
+- Limits: `MCP_MAX_SESSIONS` (1000) per process, `MCP_MAX_SESSIONS_PER_CLIENT` (20),
+  `MCP_SESSION_IDLE_MS` (30 min), `MCP_RATE_LIMIT_PER_MINUTE` (600 per client),
+  `MCP_MAX_BODY_BYTES` (10 MiB). For a 256 MiB memory limit set `MCP_MAX_SESSIONS` to about 400.
+
+## 8. Shutdown
+
+On SIGTERM or SIGINT the HTTP transports:
+
+1. report `draining` on `/readyz` (503) and refuse new sessions with 503 and `Retry-After: 5`;
+2. stop accepting connections and wait for in-flight tool calls for up to 80 % of
+   `MCP_SHUTDOWN_GRACE_MS` (default 10 s);
+3. close the remaining sessions, which cancels their SAP requests, close the operations listener,
+   and exit with code 0.
+
+If shutdown takes longer than `MCP_SHUTDOWN_GRACE_MS`, the process exits with code 1
+(`server.shutdown_timeout`). STDIO exits when the client closes stdin or on a signal (5 s grace).
+Set the orchestrator's termination grace period above `MCP_SHUTDOWN_GRACE_MS`.
+
+## 9. Container hardening
+
+The image runs as the `node` user under `tini`, contains production dependencies only and pins its
+base image by digest. Recommended runtime settings:
+
+```bash
+docker run --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  --memory 512m -p 3000:3000 --env-file .env ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:<version>
+```
+
+Images published by the current release workflow carry a build provenance attestation (images up to
+1.0.8 do not); verify it with
+`gh attestation verify oci://ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:<version> --owner ridvanpolat`.
+The CI container job scans the image with Trivy and produces a CycloneDX SBOM artefact.
+
+## 10. Troubleshooting
+
+| Symptom | Likely cause | Action |
+|---|---|---|
+| Start-up fails: `Refusing to start an HTTP transport without inbound authentication` | fail-closed default | configure `MCP_AUTH_ISSUER`/`MCP_AUTH_AUDIENCE`, or opt out explicitly |
+| Start-up fails: `… must use https://` | `http://` SAP or token URL | use `https://` (plain http only for loopback) |
+| Start-up fails: `Environment validation failed` | invalid variable | fix the listed variables; see `.env.example` |
+| `No SAP domains are configured` warning, no tools | no `SAP_*_URL` set | set at least one domain URL |
+| 401 with `WWW-Authenticate: Bearer …` | missing, expired or invalid token; wrong `aud` or `iss`; algorithm not in `MCP_AUTH_ALGORITHMS` | check the token claims against the configuration |
+| 403 `insufficient_scope` on connect | token lacks the read scope | grant `sap.read` (or the configured name) |
+| Tool result `[INSUFFICIENT_SCOPE]` | token lacks `sap.write` / `sap.destructive` for that action | grant the scope, or use a read-only workflow |
+| Tool result `[FORBIDDEN_BY_PROFILE]` | `MCP_TOOL_PROFILE=read-only` | intended; use a full-profile deployment for changes |
+| 500 `server_error` on every request | the issuer's JWKS cannot be fetched | check egress to the issuer and `MCP_AUTH_JWKS_URI` |
+| 403 `Forbidden: origin not allowed` | browser `Origin` not in `MCP_CORS_ORIGINS` | add the origin |
+| 403 `Invalid Host…` | Host header not allowed | add the hostname to `MCP_ALLOWED_HOSTS` |
+| 404 `Session not found` | session idle-evicted, created on another replica, or opened by another token subject | re-initialize; configure session affinity |
+| 429 `Too many requests` / `Too many open sessions for this client` | per-client rate limit or session quota | honour `Retry-After`; raise the limit if legitimate |
+| 503 `Server is shutting down` | draining | retry against another replica |
+| Tool result `[CONCURRENCY_LIMIT]` | per-session limit or full domain bulkhead | reduce parallel calls; tune `MCP_MAX_CONCURRENT_TOOL_CALLS`, `SAP_MAX_CONCURRENCY`, `SAP_MAX_QUEUE` |
+| Tool result `[UPSTREAM_UNAVAILABLE]` quickly for one domain | circuit open after repeated failures | check `sap.circuit` logs and `/status`; it probes again after `SAP_CIRCUIT_RESET_MS` |
+| Tool result `[UPSTREAM_TIMEOUT]` | SAP slower than `SAP_TIMEOUT_MS` | narrow the query or raise the timeout |
+| Tool result `[PAYLOAD_TOO_LARGE]` | SAP response above `SAP_MAX_RESPONSE_BYTES` | use `$select`/`$top`, or raise the limit |
+| Tool result `[UPSTREAM_URL_REJECTED]` | SAP returned a link to another origin | intended: credentials are never sent to other origins |
+| Tool result `[UPSTREAM_UNAUTHORIZED]` after a token refresh | wrong client credentials or token URL | check the service key |
+| STDIO client reports parse errors | something writes to stdout (for example a preload or exporter) | send diagnostics to stderr only |
+
+For more detail set `LOG_LEVEL=debug`: SAP requests are logged with method, path, masked query and
+sanitized headers. Debug logs still never contain tokens, secrets or bodies.

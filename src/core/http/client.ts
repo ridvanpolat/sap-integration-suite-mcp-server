@@ -1,0 +1,362 @@
+/**
+ * src/core/http/client.ts
+ *
+ * SAP API client: orchestrates one logical request through the bulkhead,
+ * the circuit breaker and up to `retry.maxAttempts` attempts (idempotent
+ * methods only), with one OAuth2 refresh on 401 and one CSRF refresh on 403.
+ * `withContext()` returns a request-scoped view that carries the caller's
+ * cancellation signal and correlation headers while sharing all state.
+ */
+
+import { SapApiError } from "../errors.js";
+import { redactUrl, sanitizeHeaders } from "../redaction.js";
+import { createAuthProvider, OAuth2ClientCredentialsProvider, type AuthProvider } from "./auth.js";
+import { toApiResponse, transportError } from "./response.js";
+import { RequestVerbs, ScopedClient } from "./verbs.js";
+import { CsrfManager } from "./csrf.js";
+import {
+  Bulkhead,
+  BulkheadRejectedError,
+  CircuitBreaker,
+  DEFAULT_RETRY_POLICY,
+  RETRYABLE_STATUSES,
+  backoffDelay,
+  parseRetryAfter,
+  sleep,
+  type CircuitState,
+  type RetryPolicy,
+} from "./resilience.js";
+import {
+  BodyTooLargeError,
+  DeadlineExceededError,
+  NetworkError,
+  fetchAttempt,
+  type AttemptResult,
+  type FetchLike,
+} from "./transport.js";
+import { buildRequestUrl } from "./url.js";
+import { upstreamAttributes, withUpstreamSpan } from "../tracing.js";
+import type {
+  ApiClientOptions,
+  ApiResponse,
+  ClientTelemetry,
+  HttpMethod,
+  LogLevel,
+  Logger,
+  RequestContext,
+  RequestOptions,
+  SapClient,
+} from "./types.js";
+
+export type {
+  ApiClientOptions,
+  ApiResponse,
+  BinaryPayload,
+  ClientTelemetry,
+  HttpMethod,
+  LogLevel,
+  Logger,
+  RequestContext,
+  RequestOptions,
+  SapClient,
+} from "./types.js";
+
+const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+interface AttemptPlan {
+  readonly method: HttpMethod;
+  readonly url: string;
+  readonly idempotent: boolean;
+  readonly useCsrf: boolean;
+  readonly isBinary: boolean;
+  readonly maxBytes: number;
+}
+
+interface RetryState {
+  retries: number;
+  authRetried: boolean;
+  csrfRetried: boolean;
+}
+
+/** Serializes a request body; objects become JSON unless a Content-Type was set. */
+function encodeBody(body: unknown, headers: Record<string, string>): string | Uint8Array | undefined {
+  if (body === undefined || body === null) return undefined;
+  if (typeof body === "string" || body instanceof Uint8Array) return body;
+  headers["Content-Type"] ??= "application/json";
+  return JSON.stringify(body);
+}
+
+export class SapApiClient extends RequestVerbs {
+  private readonly baseUrl: string;
+  private readonly domain: string;
+  private readonly csrfEnabled: boolean;
+  private readonly maxResults: number;
+  private readonly timeoutMs: number;
+  private readonly maxResponseBytes: number;
+  private readonly retry: RetryPolicy;
+  private readonly logger: Logger;
+  private readonly fetchImpl?: FetchLike;
+  private readonly telemetry: ClientTelemetry;
+  private readonly authProvider: AuthProvider;
+  private readonly csrf: CsrfManager;
+  private readonly breaker: CircuitBreaker;
+  private readonly bulkhead: Bulkhead;
+
+  constructor(options: ApiClientOptions) {
+    super();
+    this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+    this.domain = options.domain ?? new URL(this.baseUrl).host;
+    this.csrfEnabled = options.csrfEnabled !== false;
+    this.maxResults = options.maxResults ?? 50;
+    this.timeoutMs = options.timeoutMs ?? 30_000;
+    this.maxResponseBytes = options.maxResponseBytes ?? 16 * 1024 * 1024;
+    this.retry = { ...DEFAULT_RETRY_POLICY, ...options.retry };
+    this.logger = options.logger ?? (() => undefined);
+    this.fetchImpl = options.fetch;
+    this.telemetry = options.telemetry ?? {};
+    const log = (level: "debug" | "warn", message: string) => this.log(level, message);
+    this.authProvider = createAuthProvider(options.auth, {
+      timeoutMs: this.timeoutMs,
+      retry: this.retry,
+      fetchImpl: this.fetchImpl,
+      log,
+      onTokenRefresh: (outcome) => this.telemetry.onTokenRefresh?.(outcome),
+    });
+    this.csrf = new CsrfManager({
+      url: buildRequestUrl(this.baseUrl, options.csrfFetchPath ?? "/"),
+      timeoutMs: this.timeoutMs,
+      authorization: () => this.authProvider.authorization(),
+      fetchImpl: this.fetchImpl,
+      log,
+      onRefresh: (outcome) => this.telemetry.onCsrfRefresh?.(outcome),
+    });
+    const breaker = options.circuitBreaker ?? { failureThreshold: 5, resetMs: 30_000 };
+    this.breaker = new CircuitBreaker({ ...breaker, onStateChange: (s) => this.telemetry.onCircuitStateChange?.(s) });
+    const bulkhead = options.bulkhead ?? { maxConcurrent: 16, maxQueue: 64 };
+    this.bulkhead = new Bulkhead(bulkhead.maxConcurrent, bulkhead.maxQueue);
+  }
+
+  private log(level: LogLevel, message: string): void {
+    try {
+      this.logger(level, message);
+    } catch {
+      // A failing logger must never fail a request.
+    }
+  }
+
+  /** Current circuit state (cached health signal for readiness). */
+  get circuitState(): CircuitState {
+    return this.breaker.state;
+  }
+
+  /** Request-scoped view: same state, caller's signal and headers. */
+  withContext(context: RequestContext): SapClient {
+    return new ScopedClient(this, context);
+  }
+
+  /** OAuth2 access token (compatibility helper). */
+  async getAccessToken(): Promise<string> {
+    if (!(this.authProvider instanceof OAuth2ClientCredentialsProvider)) {
+      throw new Error("Cannot get OAuth2 access token: client is not configured with OAuth2.");
+    }
+    return this.authProvider.getAccessToken();
+  }
+
+  async fetchCsrfToken(forceRefresh = false): Promise<{ token: string; cookies: string[] }> {
+    const state = await this.csrf.get(undefined, forceRefresh);
+    return { token: state.token, cookies: [...state.cookies] };
+  }
+
+  invalidateCsrfToken(): void {
+    this.csrf.invalidate();
+  }
+
+  async request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
+    const method = (options.method ?? "GET").toUpperCase() as HttpMethod;
+    const url = buildRequestUrl(this.baseUrl, options.path, options.query, method);
+    let release: () => void;
+    try {
+      release = await this.bulkhead.acquire(options.signal);
+    } catch (err) {
+      if (err instanceof BulkheadRejectedError) {
+        throw new SapApiError({
+          message: err.message,
+          status: 503,
+          statusText: "Concurrency Limit",
+          url,
+          method,
+          code: "CONCURRENCY_LIMIT",
+        });
+      }
+      throw err;
+    }
+    try {
+      if (!this.breaker.tryAcquire()) {
+        throw new SapApiError({
+          message: `SAP service unavailable: circuit open after repeated failures (retry in ${Math.ceil(this.breaker.retryInMs() / 1000)}s)`,
+          status: 503,
+          statusText: "Circuit Open",
+          url,
+          method,
+          code: "UPSTREAM_UNAVAILABLE",
+        });
+      }
+      let outcome: "success" | "failure" | "neutral" = "neutral";
+      try {
+        const response = await this.execute<T>(options, method, url);
+        outcome = "success";
+        return response;
+      } catch (err) {
+        const healthFailure =
+          err instanceof SapApiError &&
+          (err.code === "UPSTREAM_TIMEOUT" ||
+            err.code === "UPSTREAM_NETWORK_ERROR" ||
+            (err.status >= 500 && err.code !== "CONCURRENCY_LIMIT"));
+        outcome = healthFailure ? "failure" : "neutral";
+        throw err;
+      } finally {
+        if (outcome === "success") this.breaker.onSuccess();
+        else if (outcome === "failure") this.breaker.onFailure();
+        else this.breaker.onNeutral();
+      }
+    } finally {
+      release();
+    }
+  }
+
+  private async buildHeaders(options: RequestOptions, useCsrf: boolean, isBinary: boolean) {
+    const headers: Record<string, string> = { Accept: isBinary ? "*/*" : "application/json" };
+    const authorization = await this.authProvider.authorization(options.signal);
+    if (authorization) headers["Authorization"] = authorization;
+    if (options.headers) Object.assign(headers, options.headers);
+    let csrfToken: string | undefined;
+    if (useCsrf) {
+      const state = await this.csrf.get(options.signal);
+      csrfToken = state.token;
+      headers["X-CSRF-Token"] = state.token;
+      if (state.cookies.length > 0) headers["Cookie"] = state.cookies.join("; ");
+    }
+    return { headers, authorization, csrfToken };
+  }
+
+  private async execute<T>(options: RequestOptions, method: HttpMethod, url: string): Promise<ApiResponse<T>> {
+    const plan: AttemptPlan = {
+      method,
+      url,
+      idempotent: method === "GET" || method === "HEAD",
+      useCsrf: MUTATING.has(method) && this.csrfEnabled && !options.skipCsrf,
+      isBinary: options.responseType === "binary",
+      maxBytes: Math.min(options.maxResponseBytes ?? this.maxResponseBytes, this.maxResponseBytes),
+    };
+    const state: RetryState = { retries: 0, authRetried: false, csrfRetried: false };
+
+    for (;;) {
+      const { headers, authorization, csrfToken } = await this.buildHeaders(options, plan.useCsrf, plan.isBinary);
+      const body = encodeBody(options.body, headers);
+      this.log("debug", `HTTP ${method} ${redactUrl(url)} [Headers: ${JSON.stringify(sanitizeHeaders(headers))}]`);
+
+      let result: AttemptResult;
+      try {
+        result = await this.attemptOnce(plan, headers, body, options.signal);
+      } catch (err) {
+        if (err instanceof NetworkError && plan.idempotent && state.retries + 1 < this.retry.maxAttempts) {
+          state.retries++;
+          this.telemetry.onRetry?.("network");
+          await sleep(backoffDelay(state.retries, this.retry), options.signal);
+          continue;
+        }
+        throw transportError(err, url, method);
+      }
+
+      const delayMs = this.retryDelay(result.response, plan, state, authorization, csrfToken);
+      if (delayMs === undefined)
+        return toApiResponse<T>(result.response, result.body, options, method, url, plan.isBinary, this.maxResults);
+      if (delayMs > 0) await sleep(delayMs, options.signal);
+    }
+  }
+
+  /** One instrumented attempt: CLIENT span, trace headers, attempt metrics. */
+  private async attemptOnce(
+    plan: AttemptPlan,
+    headers: Record<string, string>,
+    body: string | Uint8Array | undefined,
+    signal?: AbortSignal,
+  ): Promise<AttemptResult> {
+    const started = Date.now();
+    try {
+      const result = await withUpstreamSpan(
+        { ...upstreamAttributes(plan.method, plan.url), "sap.domain": this.domain },
+        headers,
+        async (span) => {
+          const attempt = await fetchAttempt({
+            url: plan.url,
+            init: { method: plan.method, headers, body },
+            timeoutMs: this.timeoutMs,
+            signal,
+            read: "body",
+            maxBytes: plan.maxBytes,
+            fetchImpl: this.fetchImpl,
+          });
+          span.setAttribute("http.response.status_code", attempt.response.status);
+          return attempt;
+        },
+      );
+      this.telemetry.onAttempt?.({
+        method: plan.method,
+        outcome: result.response.status,
+        durationMs: Date.now() - started,
+      });
+      return result;
+    } catch (err) {
+      const outcome =
+        err instanceof DeadlineExceededError
+          ? "timeout"
+          : err instanceof NetworkError
+            ? "network"
+            : err instanceof BodyTooLargeError
+              ? "too_large"
+              : "cancelled";
+      this.telemetry.onAttempt?.({ method: plan.method, outcome, durationMs: Date.now() - started });
+      throw err;
+    }
+  }
+
+  /**
+   * Decides whether a response is retried: undefined means "finish with this
+   * response"; a number is the delay before the next attempt (0 = immediately).
+   */
+  private retryDelay(
+    response: Response,
+    plan: AttemptPlan,
+    state: RetryState,
+    authorization?: string,
+    csrfToken?: string,
+  ): number | undefined {
+    if (response.status === 401 && authorization && !state.authRetried && this.authProvider.invalidate(authorization)) {
+      state.authRetried = true;
+      this.telemetry.onRetry?.("unauthorized");
+      this.log(
+        "warn",
+        `Received 401 for ${plan.method} ${redactUrl(plan.url)}; refreshing the access token and retrying once`,
+      );
+      return 0;
+    }
+    if (response.status === 403 && plan.useCsrf && !state.csrfRetried) {
+      state.csrfRetried = true;
+      this.telemetry.onRetry?.("csrf");
+      this.log(
+        "warn",
+        `Received 403 Forbidden for ${plan.method} ${redactUrl(plan.url)}. Invalidating CSRF token and retrying...`,
+      );
+      this.csrf.invalidate(csrfToken);
+      return 0;
+    }
+    if (!RETRYABLE_STATUSES.has(response.status) || !plan.idempotent || state.retries + 1 >= this.retry.maxAttempts)
+      return undefined;
+    const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
+    if (retryAfter !== undefined && retryAfter > this.retry.maxRetryAfterMs) return undefined;
+    state.retries++;
+    this.telemetry.onRetry?.("status");
+    return retryAfter ?? backoffDelay(state.retries, this.retry);
+  }
+}

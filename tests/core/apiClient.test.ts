@@ -27,7 +27,7 @@ import {
   createMcpErrorResult,
   SapApiError,
 } from "../../src/core/apiClient.js";
-import type { EnvConfig } from "../../src/config/env.js";
+import { parseEnvConfig, type EnvConfig } from "../../src/config/env.js";
 
 const BASE_URL = "https://tenant-tmn.hci.eu10.hana.ondemand.com";
 const TOKEN_URL = "https://oauth.authentication.eu10.hana.ondemand.com/oauth/token";
@@ -190,7 +190,7 @@ describe("MCP Result Helpers", () => {
     const err = new Error("Connection failed");
     const res = createMcpErrorResult(err);
     expect(res.isError).toBe(true);
-    expect(res.content[0]?.text).toBe("Unexpected error: Connection failed");
+    expect(res.content[0]?.text).toBe("[INTERNAL_ERROR] Unexpected error: Connection failed");
   });
 });
 
@@ -202,7 +202,7 @@ describe("SapApiClient OAuth2 Authentication", () => {
     let tokenRequestsCount = 0;
 
     server.use(
-      http.post(TOKEN_URL, async ({ request }) => {
+      http.post(TOKEN_URL, ({ request }) => {
         tokenRequestsCount++;
         const authHeader = request.headers.get("Authorization");
         expect(authHeader).toBe(`Basic ${Buffer.from("client_id_1:client_secret_1").toString("base64")}`);
@@ -272,11 +272,7 @@ describe("SapApiClient OAuth2 Authentication", () => {
     });
 
     // Fire 3 parallel requests
-    await Promise.all([
-      client.get("/item"),
-      client.get("/item"),
-      client.get("/item"),
-    ]);
+    await Promise.all([client.get("/item"), client.get("/item"), client.get("/item")]);
 
     expect(tokenCalls).toBe(1);
   });
@@ -418,7 +414,7 @@ describe("CSRF Handshake & Retry", () => {
         headers.set("Set-Cookie", `JSESSIONID=sess_${csrfFetches}`);
         return new HttpResponse(null, { headers });
       }),
-      http.post(`${BASE_URL}/api/v1/Deploy`, async ({ request }) => {
+      http.post(`${BASE_URL}/api/v1/Deploy`, ({ request }) => {
         postAttempts++;
         const token = request.headers.get("X-CSRF-Token");
 
@@ -521,9 +517,7 @@ describe("Error Handling", () => {
       loggedMessages.push({ level, msg });
     };
 
-    server.use(
-      http.get(`${BASE_URL}/log-test`, () => HttpResponse.json({ ok: true })),
-    );
+    server.use(http.get(`${BASE_URL}/log-test`, () => HttpResponse.json({ ok: true })));
 
     const client = createApiClient({
       baseUrl: BASE_URL,
@@ -544,6 +538,7 @@ describe("Error Handling", () => {
 // ---------------------------------------------------------------------------
 describe("createDomainApiClient", () => {
   const dummyEnv: EnvConfig = {
+    ...parseEnvConfig({}),
     cpi: {
       url: "https://cpi.example.com",
       tokenUrl: "https://cpi-oauth.example.com/token",
@@ -572,6 +567,7 @@ describe("createDomainApiClient", () => {
     },
     maxResults: 50,
     logLevel: "info",
+    exportTool: { enabled: false, maxBytes: 15 * 1024 * 1024 },
   };
 
   it("instantiates domain client for Cloud Integration with OAuth2", () => {

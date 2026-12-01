@@ -1,0 +1,144 @@
+/**
+ * src/domains/EventMesh/tools/messaging.ts
+ *
+ * sap_em_publish_message, sap_em_consume_message.
+ */
+
+import { z } from "zod/v3";
+import { defineTool } from "../../../core/tools.js";
+import { pathSegment } from "../../../core/odata.js";
+import { EM_PATHS, resolveEmPath } from "../shared.js";
+
+export const messagingTools = [
+  defineTool({
+    name: "sap_em_publish_message",
+    description: "Publish messages synchronously to an Event Mesh queue, topic, or CloudEvents endpoint.",
+    access: { level: "write" },
+    inputSchema: {
+      destinationType: z
+        .enum(["queue", "topic", "cloudevent"])
+        .describe("Type of destination: queue, topic, or cloudevent"),
+      destination: z.string().describe("Queue name or topic path (e.g. 'orders/created' or 'sales.events')"),
+      payload: z.unknown().describe("Message payload body (JSON object, string, or binary data)"),
+      contentType: z
+        .string()
+        .optional()
+        .default("application/json")
+        .describe("Payload MIME type (defaults to 'application/json')"),
+      cloudEventOptions: z
+        .object({
+          source: z.string().optional().describe("CloudEvents source URI (e.g. '/sap/s4/order')"),
+          type: z.string().optional().describe("CloudEvents type (e.g. 'sap.s4.beh.order.Created.v1')"),
+          id: z.string().optional().describe("CloudEvents unique event ID"),
+          subject: z.string().optional().describe("CloudEvents subject filter"),
+        })
+        .optional()
+        .describe("CloudEvents metadata attributes (used when destinationType is 'cloudevent')"),
+    },
+    handler: async (args, ctx) => {
+      const client = ctx.client;
+
+      if (args.destinationType === "queue") {
+        const encodedQueue = pathSegment(args.destination);
+        const path = resolveEmPath(`queues/${encodedQueue}/messages`, EM_PATHS.MESSAGING);
+        const res = await client.post(path, args.payload, undefined, {
+          "Content-Type": args.contentType || "application/json",
+        });
+        return ctx.ok(
+          res.data || {
+            success: true,
+            destinationType: "queue",
+            destination: args.destination,
+          },
+        );
+      }
+
+      if (args.destinationType === "topic") {
+        const encodedTopic = pathSegment(args.destination);
+        const path = resolveEmPath(`topics/${encodedTopic}/messages`, EM_PATHS.MESSAGING);
+        const res = await client.post(path, args.payload, undefined, {
+          "Content-Type": args.contentType || "application/json",
+        });
+        return ctx.ok(
+          res.data || {
+            success: true,
+            destinationType: "topic",
+            destination: args.destination,
+          },
+        );
+      }
+
+      if (args.destinationType === "cloudevent") {
+        const ceId = args.cloudEventOptions?.id || `ce_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+
+        const structuredEvent = {
+          specversion: "1.0",
+          id: ceId,
+          source: args.cloudEventOptions?.source || "/sap/mcp/event-mesh",
+          type: args.cloudEventOptions?.type || args.destination || "sap.event.generic",
+          subject: args.cloudEventOptions?.subject,
+          time: new Date().toISOString(),
+          datacontenttype: "application/json",
+          data: args.payload,
+        };
+
+        const path = resolveEmPath("events", EM_PATHS.EVENTS);
+        const res = await client.post(path, structuredEvent, undefined, {
+          "Content-Type": "application/cloudevents+json",
+        });
+        const serverResponse = res.data && typeof res.data === "object" ? res.data : { response: res.data };
+        return ctx.ok({
+          ...serverResponse,
+          success: true,
+          destinationType: "cloudevent",
+          eventId: ceId,
+          eventType: structuredEvent.type,
+        });
+      }
+
+      return ctx.fail("INVALID_REQUEST", `Unsupported destinationType: ${String(args.destinationType)}`);
+    },
+  }),
+  defineTool({
+    name: "sap_em_consume_message",
+    description: "Consume messages from a specified Event Mesh queue, with optional automatic acknowledgement.",
+    access: {
+      // Acknowledging removes the message from the queue.
+      classify: (args) => (args["autoAcknowledge"] === false ? "write" : "destructive"),
+      levels: ["write", "destructive"],
+    },
+    inputSchema: {
+      queueName: z.string().describe("The name of the queue to consume messages from"),
+      autoAcknowledge: z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe("Automatically acknowledge the consumed message upon retrieval (defaults to true)"),
+    },
+    handler: async (args, ctx) => {
+      const client = ctx.client;
+      const encodedQueue = pathSegment(args.queueName);
+      const path = resolveEmPath(`queues/${encodedQueue}/messages/consumption`, EM_PATHS.MESSAGING);
+
+      const res = await client.post(path);
+      const messageId = res.headers["x-message-id"];
+
+      let ackStatus = "not_acknowledged";
+      if (args.autoAcknowledge && messageId) {
+        const ackPath = resolveEmPath(
+          `queues/${encodedQueue}/messages/${pathSegment(messageId)}/acknowledgement`,
+          EM_PATHS.MESSAGING,
+        );
+        await client.post(ackPath);
+        ackStatus = "acknowledged";
+      }
+
+      return ctx.ok({
+        queue: args.queueName,
+        messageId: messageId || "unknown",
+        acknowledgement: ackStatus,
+        payload: res.data,
+      });
+    },
+  }),
+];

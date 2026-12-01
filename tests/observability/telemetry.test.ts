@@ -1,0 +1,370 @@
+/**
+ * tests/observability/telemetry.test.ts
+ *
+ * Phase 4 acceptance: structured JSON logs with the documented schema and no
+ * secrets, audit records for mutating calls, the correlation header,
+ * Prometheus metrics (including the separate listener), readiness, and one
+ * end-to-end traced tool call with linked spans.
+ */
+
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { SpanStatusCode, context, propagation, trace } from "@opentelemetry/api";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
+import { W3CTraceContextPropagator } from "@opentelemetry/core";
+import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
+import {
+  connectHarness,
+  createFetchRecorder,
+  CHARACTERIZATION_ENV,
+  type ConnectedHarness,
+} from "../characterization/harness.js";
+import { createRuntime } from "../../src/runtime.js";
+import { parseEnvConfig } from "../../src/config/env.js";
+import { readiness, startMetricsServer } from "../../src/transports/metrics-server.js";
+import { createLogger } from "../../src/core/logger.js";
+import { registerActiveDomains } from "../../src/core/registry.js";
+import { DEFAULT_TOOL_POLICY } from "../../src/core/tools.js";
+
+let h: ConnectedHarness | undefined;
+
+afterEach(async () => {
+  await h?.close();
+  h = undefined;
+});
+
+function captureStderr() {
+  const lines: string[] = [];
+  const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
+    lines.push(
+      ...String(chunk)
+        .split("\n")
+        .filter((l) => l.length > 0),
+    );
+    return true;
+  });
+  return {
+    lines,
+    restore: () => spy.mockRestore(),
+    records: () => lines.map((l) => JSON.parse(l) as Record<string, unknown>),
+  };
+}
+
+const SECRETS = [
+  "cpi-secret-value",
+  "apim-secret-value",
+  "oc-user-secret-value",
+  "oc-org-secret-value",
+  "stub-access-token",
+  "stub-csrf-token",
+  "stub-session",
+  "kvm-secret-value",
+  Buffer.from("cpi-client:cpi-secret-value").toString("base64"),
+];
+
+describe("structured logs", () => {
+  it("writes one JSON record per tool call with the documented schema and no payloads", async () => {
+    const out = captureStderr();
+    try {
+      h = await connectHarness({ ...CHARACTERIZATION_ENV, LOG_LEVEL: "info" });
+      await h.client.callTool({
+        name: "sap_cpi_query_entities",
+        arguments: { entity: "IntegrationPackages", filter: "Name eq 'payload-marker'" },
+      });
+      await h.client.callTool({ name: "sap_cpi_manage_designtime_artifact", arguments: { action: "get" } });
+    } finally {
+      out.restore();
+    }
+    const records = out.records();
+    const calls = records.filter((r) => r["event"] === "tool.call");
+    expect(calls).toHaveLength(2);
+    for (const r of calls) {
+      for (const key of [
+        "timestamp",
+        "level",
+        "event",
+        "toolName",
+        "domain",
+        "sessionId",
+        "requestId",
+        "durationMs",
+        "outcome",
+      ]) {
+        expect(r, key).toHaveProperty(key);
+      }
+    }
+    expect(calls[0]).toMatchObject({
+      level: "info",
+      toolName: "sap_cpi_query_entities",
+      domain: "cloud-integration",
+      outcome: "success",
+    });
+    expect(calls[1]).toMatchObject({ level: "warn", outcome: "error", errorCode: "INVALID_REQUEST" });
+    expect(out.lines.join("\n")).not.toContain("payload-marker");
+  });
+
+  it("never writes secrets, tokens, cookies or authorization values, even at debug level", async () => {
+    const out = captureStderr();
+    try {
+      h = await connectHarness({ ...CHARACTERIZATION_ENV, LOG_LEVEL: "debug" });
+      h.recorder.respondWith(({ url }) =>
+        url.pathname.includes("keyMapEntryValues")
+          ? Response.json({ d: { results: [{ name: "k", value: "kvm-secret-value" }] } })
+          : undefined,
+      );
+      await h.client.callTool({ name: "sap_cpi_manage_package", arguments: { action: "create", packageId: "P1" } });
+      await h.client.callTool({
+        name: "sap_apim_manage_key_value_map",
+        arguments: { action: "list_entries", mapName: "M" },
+      });
+      await h.client.callTool({ name: "sap_oc_manage_hub", arguments: { action: "list" } });
+    } finally {
+      out.restore();
+    }
+    const text = out.lines.join("\n");
+    expect(out.lines.length).toBeGreaterThan(5);
+    for (const secret of SECRETS) expect(text, secret).not.toContain(secret);
+    expect(text).not.toMatch(/Bearer\s+(?!\[REDACTED\])[A-Za-z0-9._-]{8,}/);
+    expect(text).not.toMatch(/"(authorization|cookie|x-csrf-token)":"(?!\[REDACTED\])/i);
+    for (const line of out.lines) expect(() => JSON.parse(line) as unknown).not.toThrow();
+  });
+
+  it("masks credential-like keys and credential patterns in arbitrary fields", () => {
+    const lines: string[] = [];
+    const logger = createLogger({ level: "debug", sink: (l) => lines.push(l) });
+    logger.info("probe", {
+      password: "p1",
+      nested: { client_secret: "s1" },
+      message: "Authorization: Bearer abcdefghijklmnop",
+      cookie: "JSESSIONID=xyz",
+    });
+    const record = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
+    expect(record).toMatchObject({
+      password: "[REDACTED]",
+      nested: { client_secret: "[REDACTED]" },
+      cookie: "[REDACTED]",
+    });
+    expect(String(record["message"])).toBe("Authorization: Bearer [REDACTED]");
+  });
+});
+
+describe("audit records", () => {
+  it("records write and destructive calls with subject, target identifiers and outcome, but no payload", async () => {
+    const out = captureStderr();
+    try {
+      h = await connectHarness();
+      await h.client.callTool({ name: "sap_cpi_manage_package", arguments: { action: "delete", packageId: "PKG_42" } });
+      await h.client.callTool({
+        name: "sap_em_publish_message",
+        arguments: { destinationType: "topic", destination: "a/b", payload: { secretPayload: "do-not-log" } },
+      });
+      await h.client.callTool({ name: "sap_cpi_manage_package", arguments: { action: "get", packageId: "PKG_42" } });
+    } finally {
+      out.restore();
+    }
+    const audits = out.records().filter((r) => r["event"] === "audit");
+    expect(audits).toHaveLength(2);
+    expect(audits[0]).toMatchObject({
+      subject: "unauthenticated",
+      toolName: "sap_cpi_manage_package",
+      action: "delete",
+      access: "destructive",
+      targets: { packageId: "PKG_42" },
+      outcome: "success",
+    });
+    expect(audits[1]).toMatchObject({
+      toolName: "sap_em_publish_message",
+      access: "write",
+      targets: { destinationType: "topic", destination: "a/b" },
+    });
+    expect(out.lines.join("\n")).not.toContain("do-not-log");
+  });
+
+  it("records calls denied by the read-only profile", async () => {
+    const out = captureStderr();
+    try {
+      h = await connectHarness({ ...CHARACTERIZATION_ENV, MCP_TOOL_PROFILE: "read-only", LOG_LEVEL: "error" });
+      await h.client.callTool({ name: "sap_em_manage_queue", arguments: { action: "purge", queueName: "Q1" } });
+    } finally {
+      out.restore();
+    }
+    const audits = out.records().filter((r) => r["event"] === "audit");
+    expect(audits).toEqual([
+      expect.objectContaining({
+        toolName: "sap_em_manage_queue",
+        outcome: "denied",
+        errorCode: "FORBIDDEN_BY_PROFILE",
+      }),
+    ]);
+  });
+});
+
+describe("correlation", () => {
+  it("sends X-Correlation-ID with the session reference and JSON-RPC request id", async () => {
+    h = await connectHarness();
+    await h.client.callTool({ name: "sap_cpi_query_entities", arguments: { entity: "IntegrationPackages" } });
+    const api = h.recorder.calls.filter((c) => c.kind === "api");
+    expect(api[0]?.correlationId).toMatch(/^(local|[0-9a-f]{16})\.\d+$/);
+  });
+});
+
+describe("metrics", () => {
+  it("exposes tool, upstream and refresh metrics in Prometheus format on a separate listener", async () => {
+    // SAP is stubbed through the runtime only; the global fetch below talks to the loopback listener.
+    const recorder = createFetchRecorder();
+    const runtime = createRuntime(
+      parseEnvConfig({ SAP_CPI_URL: "https://cpi.example.test", MCP_METRICS_PORT: "0", LOG_LEVEL: "error" }),
+      {
+        fetch: recorder.fetchImpl,
+      },
+    );
+    runtime.instruments.toolCalls.inc({
+      tool: "sap_cpi_query_entities",
+      domain: "cloud-integration",
+      outcome: "success",
+    });
+    await runtime.domain("cloud-integration")?.client.get("/api/v1/IntegrationPackages");
+    const server = await startMetricsServer(runtime);
+    try {
+      const address = server?.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      const body = await (await fetch(`http://127.0.0.1:${port}/metrics`)).text();
+      expect(body).toContain(
+        'mcp_tool_calls_total{tool="sap_cpi_query_entities",domain="cloud-integration",outcome="success"} 1',
+      );
+      expect(body).toContain('sap_upstream_requests_total{domain="cloud-integration",method="GET",status="2xx"} 1');
+      expect(body).toMatch(
+        /sap_upstream_request_duration_seconds_bucket\{domain="cloud-integration",method="GET",le="\+Inf"\} 1/,
+      );
+      expect(body).toContain("process_resident_memory_bytes");
+      const status = (await (await fetch(`http://127.0.0.1:${port}/status`)).json()) as {
+        status: string;
+        domains: unknown[];
+      };
+      expect(status).toMatchObject({ status: "ready", domains: [{ domain: "cloud-integration", circuit: "closed" }] });
+    } finally {
+      server?.close();
+    }
+  });
+
+  it("is a no-op unless configured", () => {
+    const runtime = createRuntime(parseEnvConfig({}));
+    expect(runtime.metrics.enabled).toBe(false);
+    expect(runtime.metrics.render()).toBe("");
+  });
+
+  it("reports a domain that failed to register as degraded and keeps the others working", async () => {
+    const runtime = createRuntime(
+      parseEnvConfig({ SAP_CPI_URL: "https://cpi.example.test", SAP_EM_URL: "https://em.example.test" }),
+      { logger: createLogger({ level: "error", sink: () => undefined }) },
+    );
+    expect(readiness(runtime).status).toBe("ready");
+    // Simulate a domain module that cannot be loaded.
+    const broken = runtime.domains[1];
+    if (!broken) throw new Error("expected two domains");
+    Object.assign(broken, { entry: { ...broken.entry, module: "DoesNotExist" } });
+    const registered = await registerActiveDomains(
+      new McpServer({ name: "test", version: "1.0.0" }),
+      runtime,
+      DEFAULT_TOOL_POLICY,
+      () => undefined,
+    );
+    expect(registered).toHaveLength(1);
+    expect(readiness(runtime)).toMatchObject({
+      status: "degraded",
+      domains: [
+        { domain: "cloud-integration", circuit: "closed", registration: "ok" },
+        { domain: "event-mesh", circuit: "closed", registration: "failed" },
+      ],
+    });
+  });
+
+  it("reports draining in readiness", () => {
+    const runtime = createRuntime(parseEnvConfig({ SAP_CPI_URL: "https://cpi.example.test" }));
+    expect(readiness(runtime).status).toBe("ready");
+    runtime.lifecycle.draining = true;
+    expect(readiness(runtime).status).toBe("draining");
+  });
+});
+
+describe("tracing", () => {
+  it("links a tool span, its upstream child span and the caller's trace context", async () => {
+    const exporter = new InMemorySpanExporter();
+    const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+    const manager = new AsyncLocalStorageContextManager().enable();
+    context.setGlobalContextManager(manager);
+    trace.setGlobalTracerProvider(provider);
+    propagation.setGlobalPropagator(new W3CTraceContextPropagator());
+    try {
+      h = await connectHarness();
+      const callerTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
+      await h.client.callTool({
+        name: "sap_cpi_query_entities",
+        arguments: { entity: "IntegrationPackages", top: 5 },
+        _meta: { traceparent: `00-${callerTrace}-00f067aa0ba902b7-01` },
+      });
+      await provider.forceFlush();
+      const spans = exporter.getFinishedSpans();
+      // OpenTelemetry MCP conventions: "{mcp.method.name} {gen_ai.tool.name}".
+      const tool = spans.find((s) => s.name === "tools/call sap_cpi_query_entities");
+      const upstream = spans.find((s) => s.name === "SAP GET");
+      expect(tool).toBeDefined();
+      expect(upstream).toBeDefined();
+      expect(tool?.spanContext().traceId).toBe(callerTrace);
+      expect(upstream?.spanContext().traceId).toBe(callerTrace);
+      expect(upstream?.parentSpanContext?.spanId).toBe(tool?.spanContext().spanId);
+      expect(tool?.attributes).toMatchObject({
+        "mcp.method.name": "tools/call",
+        "gen_ai.tool.name": "sap_cpi_query_entities",
+        "gen_ai.operation.name": "execute_tool",
+        "jsonrpc.request.id": expect.any(String) as unknown,
+        "mcp.tool.outcome": "success",
+      });
+      expect(tool?.attributes["error.type"]).toBeUndefined();
+      expect(upstream?.attributes["http.response.status_code"]).toBe(200);
+      // OpenTelemetry HTTP client conventions: host and port, path and query are separate
+      // attributes; query values stay masked.
+      expect(upstream?.attributes["server.address"]).not.toContain(":");
+      expect(upstream?.attributes["server.port"]).toBe(443);
+      expect(upstream?.attributes["url.path"]).toMatch(/^\/[^?]*\/IntegrationPackages$/);
+      expect(upstream?.attributes["url.query"]).toMatch(/^[$\w]+=…(&[$\w]+=…)*$/);
+      expect(String(upstream?.attributes["url.query"])).not.toContain("5");
+      const sent = h.recorder.calls.find((c) => c.kind === "api");
+      expect(sent?.traceparent).toContain(callerTrace);
+      expect(sent?.traceparent).toContain(upstream?.spanContext().spanId ?? "missing");
+    } finally {
+      trace.disable();
+      context.disable();
+      propagation.disable();
+      manager.disable();
+      await provider.shutdown();
+    }
+  });
+
+  it("marks a failed tool call with error.type and an error status", async () => {
+    const exporter = new InMemorySpanExporter();
+    const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+    const manager = new AsyncLocalStorageContextManager().enable();
+    context.setGlobalContextManager(manager);
+    trace.setGlobalTracerProvider(provider);
+    try {
+      h = await connectHarness();
+      h.recorder.respondWith(() => new Response(JSON.stringify({ error: { message: "missing" } }), { status: 404 }));
+      const result = await h.client.callTool({
+        name: "sap_cpi_get_entity",
+        arguments: { entity: "IntegrationPackages", id: "P404" },
+      });
+      expect(result.isError).toBe(true);
+      await provider.forceFlush();
+      const tool = exporter.getFinishedSpans().find((s) => s.name === "tools/call sap_cpi_get_entity");
+      expect(tool?.attributes["error.type"]).toBe("UPSTREAM_NOT_FOUND");
+      expect(tool?.attributes["mcp.tool.outcome"]).toBe("error");
+      expect(tool?.status.code).toBe(SpanStatusCode.ERROR);
+    } finally {
+      trace.disable();
+      context.disable();
+      manager.disable();
+      await provider.shutdown();
+    }
+  });
+});

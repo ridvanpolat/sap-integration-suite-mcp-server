@@ -20,12 +20,13 @@ import { setupServer } from "msw/node";
 import { http, HttpResponse } from "msw";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
-import EdgeIntegrationCellDomain, {
-  setEdgeIntegrationCellClient,
-  EIC_PATHS,
-} from "../../src/domains/EdgeIntegrationCell/index.js";
+import EdgeIntegrationCellDomain, { EIC_PATHS } from "../../src/domains/EdgeIntegrationCell/index.js";
+import { createDomainContext } from "../../src/core/domain.js";
+import { parseEnvConfig } from "../../src/config/env.js";
 import { createApiClient } from "../../src/core/apiClient.js";
 import { registerActiveDomains } from "../../src/core/registry.js";
+import { createRuntime } from "../../src/runtime.js";
+import { DEFAULT_TOOL_POLICY } from "../../src/core/tools.js";
 
 const BASE_URL = "https://eic-runtime.edge.internal.corp:8443";
 
@@ -47,10 +48,9 @@ describe("Edge Integration Cell Domain Module", () => {
   it("registers successfully via registerActiveDomains in registry", async () => {
     const testMcp = new McpServer({ name: "test-reg", version: "1.0.0" });
     const logs: string[] = [];
-    const registered = await registerActiveDomains(
-      testMcp,
-      ["edge-integration-cell"],
-      (_level, msg) => logs.push(msg),
+    const runtime = createRuntime(parseEnvConfig({ SAP_EIC_URL: BASE_URL }));
+    const registered = await registerActiveDomains(testMcp, runtime, DEFAULT_TOOL_POLICY, (_level, msg) =>
+      logs.push(msg),
     );
 
     expect(registered).toContain("Edge Integration Cell");
@@ -66,22 +66,21 @@ describe("Edge Integration Cell Tools Execution", () => {
       baseUrl: BASE_URL,
       csrfEnabled: false,
     });
-    setEdgeIntegrationCellClient(testClient);
 
     mcpServer = new McpServer({
       name: "test-eic-server",
       version: "1.0.0",
     });
 
-    EdgeIntegrationCellDomain.registerTools(mcpServer, testClient);
-    EdgeIntegrationCellDomain.registerResources(mcpServer);
+    const ctx = createDomainContext({ client: testClient, config: parseEnvConfig({}) });
+    EdgeIntegrationCellDomain.registerTools(mcpServer, ctx);
+    EdgeIntegrationCellDomain.registerResources(mcpServer, ctx);
     EdgeIntegrationCellDomain.registerPrompts(mcpServer);
   });
 
-  async function callTool(name: string, args: Record<string, unknown>) {
-    const registeredTools = (
-      mcpServer as unknown as { _registeredTools: Record<string, { handler: Function }> }
-    )._registeredTools;
+  function callTool(name: string, args: Record<string, unknown>) {
+    const registeredTools = (mcpServer as unknown as { _registeredTools: Record<string, { handler: Function }> })
+      ._registeredTools;
     const tool = registeredTools[name];
     if (!tool) {
       throw new Error(`Tool "${name}" is not registered on McpServer.`);
@@ -126,9 +125,7 @@ describe("Edge Integration Cell Tools Execution", () => {
           expect(url.searchParams.get("$filter")).toBe("Status eq 'FAILED'");
           return HttpResponse.json({
             d: {
-              results: [
-                { MessageGuid: "msg-123", Status: "FAILED", IntegrationFlowName: "OrderFlow" },
-              ],
+              results: [{ MessageGuid: "msg-123", Status: "FAILED", IntegrationFlowName: "OrderFlow" }],
             },
           });
         }),
@@ -199,9 +196,12 @@ describe("Edge Integration Cell Tools Execution", () => {
             value: [{ Message: "Pod restarted successfully", Type: "NORMAL", OccurrenceCount: 1 }],
           });
         }),
-        http.get(`${BASE_URL}${EIC_PATHS.COMPONENTS_JOBS}/Components/WORKER/Pods/worker-pod-0/Metrics/cpu_usage`, () => {
-          return HttpResponse.json({ MetricKey: "cpu_usage", MetricValue: "45%" });
-        }),
+        http.get(
+          `${BASE_URL}${EIC_PATHS.COMPONENTS_JOBS}/Components/WORKER/Pods/worker-pod-0/Metrics/cpu_usage`,
+          () => {
+            return HttpResponse.json({ MetricKey: "cpu_usage", MetricValue: "45%" });
+          },
+        ),
         http.get(`${BASE_URL}${EIC_PATHS.COMPONENTS_JOBS}/Components/WORKER/RuntimeParameters/log_level`, () => {
           return HttpResponse.json({ ID: "log_level", IsDefault: true });
         }),
@@ -312,21 +312,32 @@ describe("Edge Integration Cell Tools Execution", () => {
             d: { MessageGuid: "msg-err-456", Status: "FAILED", IntegrationFlowName: "InvoiceFlow" },
           });
         }),
-        http.get(new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageProcessingLogs\\('msg-err-456'\\)/ErrorInformation$`), () => {
-          return HttpResponse.json({
-            d: { LastErrorModelStepId: "Call_Payment_Service", Type: "HTTP_500" },
-          });
-        }),
-        http.get(new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageProcessingLogs\\('msg-err-456'\\)/ErrorInformation/\\$value$`), () => {
-          return new HttpResponse("java.lang.RuntimeException: Payment gateway connection timed out", {
-            headers: { "Content-Type": "text/plain" },
-          });
-        }),
-        http.get(new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageProcessingLogs\\('msg-err-456'\\)/Attachments$`), () => {
-          return HttpResponse.json({
-            d: { results: [{ Id: "att-1", Name: "trace.txt" }] },
-          });
-        }),
+        http.get(
+          new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageProcessingLogs\\('msg-err-456'\\)/ErrorInformation$`),
+          () => {
+            return HttpResponse.json({
+              d: { LastErrorModelStepId: "Call_Payment_Service", Type: "HTTP_500" },
+            });
+          },
+        ),
+        http.get(
+          new RegExp(
+            `${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageProcessingLogs\\('msg-err-456'\\)/ErrorInformation/\\$value$`,
+          ),
+          () => {
+            return new HttpResponse("java.lang.RuntimeException: Payment gateway connection timed out", {
+              headers: { "Content-Type": "text/plain" },
+            });
+          },
+        ),
+        http.get(
+          new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageProcessingLogs\\('msg-err-456'\\)/Attachments$`),
+          () => {
+            return HttpResponse.json({
+              d: { results: [{ Id: "att-1", Name: "trace.txt" }] },
+            });
+          },
+        ),
       );
 
       const getRes = await callTool("sap_eic_get_message_processing_logs", {
@@ -371,16 +382,22 @@ describe("Edge Integration Cell Tools Execution", () => {
             d: { Id: "store-ent-1", MessageStoreId: "InboundOrderStore" },
           });
         }),
-        http.get(new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageStoreEntries\\('store-ent-1'\\)/\\$value$`), () => {
-          return new HttpResponse("<Order><Id>1001</Id></Order>", {
-            headers: { "Content-Type": "application/xml" },
-          });
-        }),
-        http.get(new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageStoreEntries\\('store-ent-1'\\)/Properties$`), () => {
-          return HttpResponse.json({
-            d: { results: [{ Name: "CamelHttpUri", Value: "https://backend/orders" }] },
-          });
-        }),
+        http.get(
+          new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageStoreEntries\\('store-ent-1'\\)/\\$value$`),
+          () => {
+            return new HttpResponse("<Order><Id>1001</Id></Order>", {
+              headers: { "Content-Type": "application/xml" },
+            });
+          },
+        ),
+        http.get(
+          new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageStoreEntries\\('store-ent-1'\\)/Properties$`),
+          () => {
+            return HttpResponse.json({
+              d: { results: [{ Name: "CamelHttpUri", Value: "https://backend/orders" }] },
+            });
+          },
+        ),
       );
 
       const entryRes = await callTool("sap_eic_manage_message_store", {
@@ -422,11 +439,16 @@ describe("Edge Integration Cell Tools Execution", () => {
             d: { results: [{ queueName: "orders.in", numberOfMessages: 12 }] },
           });
         }),
-        http.get(new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessagingMessages\\(jmsMessageId='ID(%3A|:)msg-101',queueName='orders\\.in'\\)/\\$value$`), () => {
-          return new HttpResponse(JSON.stringify({ orderId: "ORD-999" }), {
-            headers: { "Content-Type": "application/json" },
-          });
-        }),
+        http.get(
+          new RegExp(
+            `${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessagingMessages\\(jmsMessageId='ID(%3A|:)msg-101',queueName='orders\\.in'\\)/\\$value$`,
+          ),
+          () => {
+            return new HttpResponse(JSON.stringify({ orderId: "ORD-999" }), {
+              headers: { "Content-Type": "application/json" },
+            });
+          },
+        ),
         http.post(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MoveMessagingMessages`, () => {
           return HttpResponse.json({ operation: "MOVE", processedCount: 5 });
         }),
@@ -483,16 +505,26 @@ describe("Edge Integration Cell Tools Execution", () => {
             d: { results: [{ DataStoreName: "LocalOrderQueue", NumberOfMessages: 4 }] },
           });
         }),
-        http.get(new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/DataStoreEntries\\(Id='ent-99',DataStoreName='LocalOrderQueue',IntegrationFlow='OrderFlow',Type='default'\\)/\\$value$`), () => {
-          return new HttpResponse("PayloadData-12345", {
-            headers: { "Content-Type": "text/plain" },
-          });
-        }),
-        http.get(new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/Variables\\(VariableName='LastSyncTime',IntegrationFlow='OrderFlow'\\)/\\$value$`), () => {
-          return new HttpResponse("2026-10-11T00:00:00Z", {
-            headers: { "Content-Type": "text/plain" },
-          });
-        }),
+        http.get(
+          new RegExp(
+            `${BASE_URL}${EIC_PATHS.LOCAL_CORE}/DataStoreEntries\\(Id='ent-99',DataStoreName='LocalOrderQueue',IntegrationFlow='OrderFlow',Type='default'\\)/\\$value$`,
+          ),
+          () => {
+            return new HttpResponse("PayloadData-12345", {
+              headers: { "Content-Type": "text/plain" },
+            });
+          },
+        ),
+        http.get(
+          new RegExp(
+            `${BASE_URL}${EIC_PATHS.LOCAL_CORE}/Variables\\(VariableName='LastSyncTime',IntegrationFlow='OrderFlow'\\)/\\$value$`,
+          ),
+          () => {
+            return new HttpResponse("2026-10-11T00:00:00Z", {
+              headers: { "Content-Type": "text/plain" },
+            });
+          },
+        ),
       );
 
       const dsRes = await callTool("sap_eic_manage_data_stores", {
@@ -627,28 +659,25 @@ describe("Edge Integration Cell Tools Execution", () => {
         }),
       );
 
-      const compResource = await regResources["sap://eic/components"].readCallback(
-        new URL("sap://eic/components"),
-      );
+      const compResource = await regResources["sap://eic/components"]!.readCallback(new URL("sap://eic/components"));
       expect(compResource.contents[0].text).toContain("WORKER");
     });
 
     it("registers prompts and generates prompt messages", () => {
-      const regPrompts = (
-        mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> }
-      )._registeredPrompts;
+      const regPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> })
+        ._registeredPrompts;
 
       expect(regPrompts["eic-troubleshoot-component"]).toBeDefined();
       expect(regPrompts["eic-troubleshoot-failed-messages"]).toBeDefined();
       expect(regPrompts["eic-audit-edge-node"]).toBeDefined();
 
-      const p1 = regPrompts["eic-troubleshoot-component"].callback({ componentId: "WORKER" });
+      const p1 = regPrompts["eic-troubleshoot-component"]!.callback({ componentId: "WORKER" });
       expect(p1.messages[0].content.text).toContain('component "WORKER"');
 
-      const p2 = regPrompts["eic-troubleshoot-failed-messages"].callback({ messageGuid: "msg-777" });
+      const p2 = regPrompts["eic-troubleshoot-failed-messages"]!.callback({ messageGuid: "msg-777" });
       expect(p2.messages[0].content.text).toContain("msg-777");
 
-      const p3 = regPrompts["eic-audit-edge-node"].callback({});
+      const p3 = regPrompts["eic-audit-edge-node"]!.callback({});
       expect(p3.messages[0].content.text).toContain("Edge Integration Cell operational audit");
     });
   });
