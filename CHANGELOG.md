@@ -120,8 +120,9 @@ action). Behaviour that clients or operators can observe changed as listed under
 - Request deadlines cover response bodies and the OAuth2 token call; the CSRF GET fallback no longer
   reuses an aborted signal; a failed token or CSRF refresh is not cached; invalidation no longer
   discards a concurrently refreshed token.
-- Production dependency advisories: body-parser (high), zod (high, GHSA-mrhx-c7xc-m3w5), fast-uri,
-  ip-address, qs, hono and @hono/node-server (moderate).
+- Production dependency advisories: cross-spawn (critical, Windows only, GHSA-ghv9-86vm-4v8m; the
+  server does not use it), body-parser (high), zod (high, GHSA-mrhx-c7xc-m3w5), fast-uri, ip-address,
+  qs, hono and @hono/node-server (moderate).
 
 ### Security
 
