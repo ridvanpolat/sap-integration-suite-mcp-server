@@ -322,7 +322,7 @@ Consume messages from a specified Event Mesh queue, with optional automatic ackn
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `queueName` | string | yes | The name of the queue to consume messages from |
-| `autoAcknowledge` | boolean | no | Automatically acknowledge the consumed message upon retrieval (defaults to true) (default `true`) |
+| `autoAcknowledge` | boolean | no | Acknowledge the message upon retrieval, which removes it from the queue (defaults to false: the message stays in the queue and is delivered again) (default `false`) |
 
 ### `sap_em_manage_webhook_subscription`
 

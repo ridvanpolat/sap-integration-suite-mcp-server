@@ -55,7 +55,8 @@ describe("Characterization: outbound requests per tool", () => {
       records.push(record);
     }
 
-    const { mismatches } = compareWithGolden(records, readGolden<CaseRecord[]>("tool-outbound.json"));
+    const { mismatches, skipped } = compareWithGolden(records, readGolden<CaseRecord[]>("tool-outbound.json"));
+    expect(skipped).toEqual(["sap_em_consume_message[]#required"]);
     expect(mismatches).toEqual([]);
   });
 

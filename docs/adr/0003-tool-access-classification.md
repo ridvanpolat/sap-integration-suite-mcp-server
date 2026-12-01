@@ -28,11 +28,13 @@ without any authorization step.
   scope for the classified level (hierarchy per ADR 0002) and returns `[INSUFFICIENT_SCOPE]`.
 - **Event Mesh webhooks**: optional `SAP_EM_WEBHOOK_ALLOWED_HOSTS` allowlist (HTTPS only when set).
 
-## Default left unchanged
+## Default changed in 2.0.0
 
-`sap_em_consume_message` keeps `autoAcknowledge: true` as default. Recommendation: default to
-`false` (consume without removing) in the next major version; meanwhile the tool is annotated
-destructive and blocked by the read-only profile.
+`sap_em_consume_message` no longer acknowledges by default (`autoAcknowledge` is `false`), so reading
+a message does not remove it. The tool requests consumption with `x-qos: 1` ("at least once"), which
+SAP's REST messaging API needs for a message to stay in the queue until it is acknowledged; a message
+that is not acknowledged is delivered again. With `autoAcknowledge: true` the call is destructive and
+needs the destructive scope.
 
 ## Consequences
 

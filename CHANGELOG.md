@@ -6,10 +6,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [2.0.0] - 2026-12-01
 
-Hardening release. Tool names, input schemas and success-result shapes are unchanged
-(verified against golden snapshots of `tools/list` and of the outbound request of every tool
-action). Behaviour that clients or operators can observe changed as listed under
-**Breaking** below; each entry has a migration step.
+Hardening release. Tool names, parameters and success-result shapes are unchanged, except for one
+default (`autoAcknowledge`, below); this is verified against golden snapshots of `tools/list` and of
+the outbound request of every tool action. Behaviour that clients or operators can observe changed
+as listed under **Breaking**; each entry has a migration step.
 
 ### Breaking
 
@@ -45,6 +45,9 @@ action). Behaviour that clients or operators can observe changed as listed under
   well-formed OData key predicates; malformed ones are rejected with `[INVALID_REQUEST]` instead of
   being pasted into the URL. Navigation properties (`sap_ia_get_entity`) may contain letters, digits,
   `_`, `$`, `-` and `/` only. Path segments `.` and `..` are rejected.
+- **Event Mesh messages stay in the queue.** `sap_em_consume_message` no longer acknowledges a
+  message by default, so reading it does not remove it. *Migrate*: pass `autoAcknowledge: true`
+  where the message should be removed.
 - **Retries and limits.** GET/HEAD requests are retried up to 3 times on network errors, 429, 502,
   503 and 504; responses above 16 MiB and malformed JSON success bodies now fail
   (`[PAYLOAD_TOO_LARGE]`, `[UPSTREAM_INVALID_RESPONSE]`); result text above 1 MiB is truncated
@@ -113,6 +116,8 @@ action). Behaviour that clients or operators can observe changed as listed under
   longer produce duplicated paths.
 - `createServer({ config })` now uses the passed configuration for the SAP clients (they read
   `process.env` before).
+- Event Mesh publishing and consuming send the `x-qos` header that SAP requires: 0 for publishing to
+  queues and topics, 1 for consuming, so that a message stays in the queue until it is acknowledged.
 - The `oc-troubleshoot-instance` prompt accepts its `instanceId` argument (MCP prompt arguments are
   strings; it failed for every client).
 - `.env` loading can no longer write to stdout: with `DOTENV_CONFIG_DEBUG=true` or
