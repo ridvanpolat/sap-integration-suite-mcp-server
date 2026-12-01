@@ -165,7 +165,7 @@ To keep memory usage minimal and prevent prompt bloat in LLM contexts, the serve
 
 - **A domain is only registered if its specific `_URL` environment variable is defined.**
 - If you only need Cloud Integration and API Management, you only supply `SAP_CPI_URL` and `SAP_APIM_URL`. The other four domains remain dormant, and their tools will not be exposed to the LLM.
-- If no domain URLs are provided, the server starts in idle mode and alerts the client via MCP logging.
+- If no domain URLs are provided, the server starts in idle mode and logs a warning on stderr.
 
 ### Environment Variables Reference
 
