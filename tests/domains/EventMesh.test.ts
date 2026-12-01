@@ -202,6 +202,8 @@ describe("Event Mesh Tools & Resources Execution", () => {
     it("publishes to a queue destination", async () => {
       server.use(
         http.post(new RegExp(`${BASE_URL}${EM_PATHS.MESSAGING}/queues/inbox/messages$`), async ({ request }) => {
+          // SAP requires x-qos; 0 is the only value it accepts for publishing.
+          expect(request.headers.get("x-qos")).toBe("0");
           const body = await request.json();
           expect(body).toEqual({ orderId: "ORD-999", amount: 150 });
           return new HttpResponse(null, { status: 204 });
@@ -223,6 +225,7 @@ describe("Event Mesh Tools & Resources Execution", () => {
         http.post(
           new RegExp(`${BASE_URL}${EM_PATHS.MESSAGING}/topics/sales%2Forders/messages$`),
           async ({ request }) => {
+            expect(request.headers.get("x-qos")).toBe("0");
             const body = await request.json();
             expect(body).toEqual({ event: "OrderCreated" });
             return new HttpResponse(null, { status: 204 });
@@ -271,9 +274,44 @@ describe("Event Mesh Tools & Resources Execution", () => {
   // 4. sap_em_consume_message
   // -------------------------------------------------------------------------
   describe("sap_em_consume_message", () => {
+    it.each([undefined, false])(
+      "keeps the message in the queue when autoAcknowledge is %s",
+      async (autoAcknowledge) => {
+        let qos: string | null = null;
+        let acknowledgements = 0;
+        server.use(
+          http.post(
+            new RegExp(`${BASE_URL}${EM_PATHS.MESSAGING}/queues/inbox/messages/consumption$`),
+            ({ request }) => {
+              qos = request.headers.get("x-qos");
+              return HttpResponse.json({ orderId: "123" }, { headers: { "x-message-id": "msg-1" } });
+            },
+          ),
+          http.post(new RegExp(`${BASE_URL}${EM_PATHS.MESSAGING}/queues/inbox/messages/msg-1/acknowledgement$`), () => {
+            acknowledgements++;
+            return new HttpResponse(null, { status: 202 });
+          }),
+        );
+
+        const res = await callTool("sap_em_consume_message", { queueName: "inbox", autoAcknowledge });
+
+        expect(res.isError).toBe(false);
+        expect(JSON.parse(res.content[0].text)).toMatchObject({
+          messageId: "msg-1",
+          acknowledgement: "not_acknowledged",
+          payload: { orderId: "123" },
+        });
+        // "At least once": with 0 the service removes the message on delivery.
+        expect(qos).toBe("1");
+        expect(acknowledgements).toBe(0);
+      },
+    );
+
     it("consumes message from queue and auto-acknowledges", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${EM_PATHS.MESSAGING}/queues/inbox/messages/consumption$`), () => {
+        http.post(new RegExp(`${BASE_URL}${EM_PATHS.MESSAGING}/queues/inbox/messages/consumption$`), ({ request }) => {
+          // The message ID needed for the acknowledgement is only returned with x-qos 1.
+          expect(request.headers.get("x-qos")).toBe("1");
           const headers = new Headers();
           headers.set("x-message-id", "msg_uuid_12345");
           return HttpResponse.json({ orderId: "123", status: "PENDING" }, { status: 200, headers });

@@ -9,6 +9,14 @@ import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
 import { EM_PATHS, resolveEmPath } from "../shared.js";
 
+/**
+ * Quality of service, required by the REST messaging API. Publishing accepts only 0. Consuming with
+ * 1 ("at least once") keeps the message in the queue until it is acknowledged and returns the message
+ * ID that the acknowledgement needs; 0 removes the message on delivery.
+ */
+const PUBLISH_QOS = { "x-qos": "0" };
+const CONSUME_QOS = { "x-qos": "1" };
+
 export const messagingTools = [
   defineTool({
     name: "sap_em_publish_message",
@@ -42,6 +50,7 @@ export const messagingTools = [
         const encodedQueue = pathSegment(args.destination);
         const path = resolveEmPath(`queues/${encodedQueue}/messages`, EM_PATHS.MESSAGING);
         const res = await client.post(path, args.payload, undefined, {
+          ...PUBLISH_QOS,
           "Content-Type": args.contentType || "application/json",
         });
         return ctx.ok(
@@ -57,6 +66,7 @@ export const messagingTools = [
         const encodedTopic = pathSegment(args.destination);
         const path = resolveEmPath(`topics/${encodedTopic}/messages`, EM_PATHS.MESSAGING);
         const res = await client.post(path, args.payload, undefined, {
+          ...PUBLISH_QOS,
           "Content-Type": args.contentType || "application/json",
         });
         return ctx.ok(
@@ -104,7 +114,7 @@ export const messagingTools = [
     description: "Consume messages from a specified Event Mesh queue, with optional automatic acknowledgement.",
     access: {
       // Acknowledging removes the message from the queue.
-      classify: (args) => (args["autoAcknowledge"] === false ? "write" : "destructive"),
+      classify: (args) => ((args["autoAcknowledge"] ?? false) === false ? "write" : "destructive"),
       levels: ["write", "destructive"],
     },
     inputSchema: {
@@ -112,15 +122,17 @@ export const messagingTools = [
       autoAcknowledge: z
         .boolean()
         .optional()
-        .default(true)
-        .describe("Automatically acknowledge the consumed message upon retrieval (defaults to true)"),
+        .default(false)
+        .describe(
+          "Acknowledge the message upon retrieval, which removes it from the queue (defaults to false: the message stays in the queue and is delivered again)",
+        ),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const encodedQueue = pathSegment(args.queueName);
       const path = resolveEmPath(`queues/${encodedQueue}/messages/consumption`, EM_PATHS.MESSAGING);
 
-      const res = await client.post(path);
+      const res = await client.post(path, undefined, undefined, CONSUME_QOS);
       const messageId = res.headers["x-message-id"];
 
       let ackStatus = "not_acknowledged";

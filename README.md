@@ -312,7 +312,7 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 - `sap_em_manage_queue`: List queues, inspect queue capacity/unacknowledged message counts, create, update, purge, or delete queues.
 - `sap_em_manage_queue_subscription`: Manage topic subscriptions for queues (subscribe, unsubscribe, list).
 - `sap_em_publish_message`: Publish synchronous messages or CloudEvents to topics or queues.
-- `sap_em_consume_message`: Consume messages from a queue with automatic acknowledgment.
+- `sap_em_consume_message`: Consume a message from a queue; it stays in the queue unless `autoAcknowledge` is true.
 - `sap_em_manage_webhook_subscription`: Manage webhook push subscriptions, check handshake status, pause, or resume.
 
 #### Resources

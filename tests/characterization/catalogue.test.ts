@@ -30,6 +30,19 @@ describe("Characterization: MCP catalogue", () => {
     expect(tools.map((t) => normalizeTool(t as unknown as Record<string, unknown>))).toEqual(golden.map(normalizeTool));
   });
 
+  it("sap_em_consume_message leaves messages in the queue by default (the only changed input schema)", async () => {
+    const { tools } = await h.client.listTools();
+    const golden = readGolden<Array<{ name: string; inputSchema: unknown }>>("tools-list.json");
+    const changed = tools.filter((t) => {
+      const before = golden.find((g) => g.name === t.name);
+      return JSON.stringify(before?.inputSchema) !== JSON.stringify(t.inputSchema);
+    });
+    expect(changed.map((t) => t.name)).toEqual(["sap_em_consume_message"]);
+    const property = (changed[0]?.inputSchema.properties as Record<string, Record<string, unknown>>)["autoAcknowledge"];
+    expect(property).toMatchObject({ type: "boolean", default: false });
+    expect(property?.["description"]).toContain("defaults to false");
+  });
+
   it("tool annotations match the Phase 1 snapshot", async () => {
     const { tools } = await h.client.listTools();
     const annotations = tools.map((t) => ({ name: t.name, annotations: t.annotations }));
