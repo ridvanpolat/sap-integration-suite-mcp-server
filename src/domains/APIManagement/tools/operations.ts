@@ -1,0 +1,108 @@
+/**
+ * src/domains/APIManagement/tools/operations.ts
+ *
+ * sap_apim_get_analytics, sap_apim_manage_certificate_store.
+ */
+
+import { z } from "zod/v3";
+import { defineTool } from "../../../core/tools.js";
+import { odataAnd, odataEq, odataKey } from "../../../core/odata.js";
+import { APIM_PATHS, resolvePath } from "../shared.js";
+
+export const operationsTools = [
+  defineTool({
+    name: "sap_apim_get_analytics",
+    description:
+      "Retrieve API traffic analytics, call volume metrics, error rates, and response latency from SAP API Management.",
+    access: { level: "read" },
+    inputSchema: {
+      metric: z
+        .enum(["traffic_summary", "error_rates", "latency_analysis", "proxy_performance"])
+        .describe("Type of analytics metric report to retrieve"),
+      apiProxy: z.string().optional().describe("Filter analytics by specific API Proxy name"),
+      top: z.number().int().min(1).max(50).optional().default(20).describe("Max number of analytic records to return"),
+    },
+    handler: async (args, ctx) => {
+      const client = ctx.client;
+      const query: Record<string, string | number | undefined> = {
+        $top: args.top || 20,
+      };
+
+      const proxyFilter = args.apiProxy ? odataEq("ApiProxy", args.apiProxy) : undefined;
+      if (proxyFilter) {
+        query["$filter"] = proxyFilter;
+      }
+
+      switch (args.metric) {
+        case "traffic_summary":
+          query["$select"] = "ApiProxy,ResponseCode,CallCount,Year,Month,Day,Hour";
+          break;
+        case "error_rates":
+          query["$select"] = "ApiProxy,ResponseCode,Errors,PolicyError,TargetError,CallCount";
+          query["$filter"] = odataAnd(proxyFilter, "ResponseCode ge 400");
+          break;
+        case "latency_analysis":
+          query["$select"] = "ApiProxy,ResponseTime,TargetResponseTime,PolicyResponseTime,CallCount";
+          break;
+        case "proxy_performance":
+          query["$select"] = "ApiProxy,ResponseTime,ResponseCode,CallCount,CacheHit";
+          break;
+      }
+
+      const path = resolvePath("Results", APIM_PATHS.ANALYTICS);
+      const res = await client.get(path, query);
+      return ctx.ok(res.data, res.hasMore);
+    },
+  }),
+  defineTool({
+    name: "sap_apim_manage_certificate_store",
+    description: "Inspect Keystores, Truststores, and Certificates in SAP API Management.",
+    access: { level: "read" },
+    inputSchema: {
+      action: z
+        .enum(["list_stores", "get_store", "list_certificates"])
+        .describe("Action to perform on Certificate Stores"),
+      storeName: z
+        .string()
+        .optional()
+        .describe("Name of the Certificate Store (required for get_store and list_certificates)"),
+      storeType: z
+        .enum(["KeyStore", "TrustStore"])
+        .optional()
+        .describe("Filter stores by type (KeyStore or TrustStore)"),
+    },
+    handler: async (args, ctx) => {
+      const client = ctx.client;
+
+      if (args.action === "list_stores") {
+        const query: Record<string, string | undefined> = {};
+        if (args.storeType) {
+          query["$filter"] = odataEq("storeType", args.storeType);
+        }
+        const path = resolvePath("CertificateStores");
+        const res = await client.get(path, query);
+        return ctx.ok(res.data, res.hasMore);
+      }
+
+      if (!args.storeName) {
+        return ctx.fail("INVALID_REQUEST", `storeName is required for action: ${String(args.action)}`);
+      }
+
+      const storeKey = odataKey(args.storeName);
+
+      if (args.action === "get_store") {
+        const path = resolvePath(`CertificateStores${storeKey}`);
+        const res = await client.get(path);
+        return ctx.ok(res.data);
+      }
+
+      if (args.action === "list_certificates") {
+        const path = resolvePath(`CertificateStores${storeKey}/certificates`);
+        const res = await client.get(path);
+        return ctx.ok(res.data, res.hasMore);
+      }
+
+      return ctx.fail("INVALID_REQUEST", `Unsupported store action: ${String(args.action)}`);
+    },
+  }),
+];

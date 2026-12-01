@@ -1,0 +1,140 @@
+/**
+ * src/domains/OpenConnectors/shared.ts
+ *
+ * Paths, enums and helpers shared by the OpenConnectors tool groups.
+ */
+
+import type { ToolContext } from "../../core/tools.js";
+import type { McpToolResult } from "../../core/errors.js";
+
+// ---------------------------------------------------------------------------
+// Base Paths & Path Resolution
+// ---------------------------------------------------------------------------
+
+export const OC_PATHS = {
+  BASE: "/elements/api-v2",
+} as const;
+
+export function resolveOcPath(endpoint: string, defaultBase: string = OC_PATHS.BASE): string {
+  if (endpoint.startsWith("http://") || endpoint.startsWith("https://") || endpoint.startsWith("/elements/api-v2")) {
+    return endpoint;
+  }
+  return `${defaultBase}/${endpoint.replace(/^\/+/, "")}`;
+}
+
+// ---------------------------------------------------------------------------
+// Formula Helper
+// ---------------------------------------------------------------------------
+
+export interface FormulaArgs {
+  action: string;
+  formulaId?: number;
+  instanceId?: number;
+  executionId?: number;
+  name?: string;
+  description?: string;
+  active?: boolean;
+  trigger?: Record<string, unknown>;
+  configuration?: Record<string, unknown>;
+  steps?: Array<Record<string, unknown>>;
+  triggers?: Array<Record<string, unknown>>;
+  where?: string;
+  pageSize?: number;
+  nextPage?: string;
+}
+
+export async function executeFormulaAction(ctx: ToolContext, args: FormulaArgs): Promise<McpToolResult> {
+  const client = ctx.client;
+  const q: Record<string, string | number | undefined> = {};
+  if (args.where) q["where"] = args.where;
+  if (args.pageSize !== undefined) q["pageSize"] = args.pageSize;
+  if (args.nextPage) q["nextPage"] = args.nextPage;
+
+  switch (args.action) {
+    case "list": {
+      const res = await client.get(resolveOcPath("formulas"), q);
+      return ctx.ok(res.data, res.hasMore);
+    }
+    case "create": {
+      if (!args.name) return ctx.fail("INVALID_REQUEST", "name is required for create");
+      const res = await client.post(resolveOcPath("formulas"), {
+        name: args.name,
+        active: args.active ?? true,
+        description: args.description ?? "",
+        steps: args.steps ?? [],
+        triggers: args.triggers ?? [],
+      });
+      return ctx.ok(res.data);
+    }
+    case "execute": {
+      if (!args.instanceId) return ctx.fail("INVALID_REQUEST", "instanceId is required for execute");
+      const res = await client.post(
+        resolveOcPath(`formulas/instances/${args.instanceId}/executions`),
+        args.trigger ?? {},
+      );
+      return ctx.ok(res.data);
+    }
+    case "list_executions": {
+      if (!args.instanceId) return ctx.fail("INVALID_REQUEST", "instanceId is required for list_executions");
+      const res = await client.get(resolveOcPath(`formulas/instances/${args.instanceId}/executions`), q);
+      return ctx.ok(res.data, res.hasMore);
+    }
+    case "get_execution": {
+      if (!args.executionId) return ctx.fail("INVALID_REQUEST", "executionId is required for get_execution");
+      const res = await client.get(resolveOcPath(`formulas/instances/executions/${args.executionId}`));
+      return ctx.ok(res.data);
+    }
+    case "set_active": {
+      if (!args.instanceId || args.active === undefined) {
+        return ctx.fail("INVALID_REQUEST", "instanceId and active boolean are required for set_active");
+      }
+      const p = resolveOcPath(`formulas/instances/${args.instanceId}/active`);
+      const res = args.active ? await client.put(p) : (await client.delete(p), null);
+      return ctx.ok(res?.data || { success: true, instanceId: args.instanceId, active: args.active });
+    }
+    case "delete_instance": {
+      if (!args.instanceId) return ctx.fail("INVALID_REQUEST", "instanceId is required for delete_instance");
+      await client.delete(resolveOcPath(`formulas/instances/${args.instanceId}`));
+      return ctx.ok({ success: true, deletedInstanceId: args.instanceId });
+    }
+    case "get": {
+      if (!args.formulaId) return ctx.fail("INVALID_REQUEST", "formulaId is required for get");
+      const res = await client.get(resolveOcPath(`formulas/${args.formulaId}`));
+      return ctx.ok(res.data);
+    }
+    case "update": {
+      if (!args.formulaId) return ctx.fail("INVALID_REQUEST", "formulaId is required for update");
+      const body: Record<string, unknown> = {};
+      if (args.name !== undefined) body["name"] = args.name;
+      if (args.description !== undefined) body["description"] = args.description;
+      if (args.active !== undefined) body["active"] = args.active;
+      if (args.steps) body["steps"] = args.steps;
+      if (args.triggers) body["triggers"] = args.triggers;
+      const res = await client.put(resolveOcPath(`formulas/${args.formulaId}`), body);
+      return ctx.ok(res.data || { success: true, updatedFormulaId: args.formulaId });
+    }
+    case "delete": {
+      if (!args.formulaId) return ctx.fail("INVALID_REQUEST", "formulaId is required for delete");
+      await client.delete(resolveOcPath(`formulas/${args.formulaId}`));
+      return ctx.ok({ success: true, deletedFormulaId: args.formulaId });
+    }
+    case "list_instances": {
+      if (!args.formulaId) return ctx.fail("INVALID_REQUEST", "formulaId is required for list_instances");
+      const res = await client.get(resolveOcPath(`formulas/${args.formulaId}/instances`), q);
+      return ctx.ok(res.data, res.hasMore);
+    }
+    case "create_instance": {
+      if (!args.formulaId || !args.name) {
+        return ctx.fail("INVALID_REQUEST", "formulaId and name are required for create_instance");
+      }
+      const res = await client.post(resolveOcPath(`formulas/${args.formulaId}/instances`), {
+        name: args.name,
+        active: args.active ?? true,
+        configuration: args.configuration ?? {},
+      });
+      return ctx.ok(res.data);
+    }
+    default:
+      return ctx.fail("INVALID_REQUEST", `Unsupported formula action: ${String(args.action)}`);
+  }
+}

@@ -1,186 +1,186 @@
-import { z } from "zod";
-import "dotenv/config";
+/**
+ * src/config/env.ts
+ *
+ * Validated application configuration. Domain blocks and their environment
+ * variable names are derived from the domain manifest (src/core/domains.ts).
+ * Parsing has no side effects: `.env` files are loaded by the entry points,
+ * and nothing is cached at module scope.
+ */
+
+import { z } from "zod/v3";
+import { DOMAIN_MANIFEST, type DomainEntry, type DomainKey } from "../core/domains.js";
+import { envBoolean, envInt, envList, formatIssues, secureUrl } from "./shared.js";
 
 // ---------------------------------------------------------------------------
-// Log-level enum
+// Domain blocks — all fields optional; a domain is active when its URL is set
 // ---------------------------------------------------------------------------
-const LogLevel = z.enum(["debug", "info", "warn", "error"]).default("info");
 
-// ---------------------------------------------------------------------------
-// Reusable OAuth2 credential block
-// All fields are optional — a domain is only activated if its _URL is present.
-// ---------------------------------------------------------------------------
-const oauthBlock = (prefix: string) =>
+export interface OAuthDomainConfig {
+  url?: string;
+  tokenUrl?: string;
+  clientId?: string;
+  clientSecret?: string;
+}
+
+export interface OpenConnectorsDomainConfig {
+  url?: string;
+  userSecret?: string;
+  orgSecret?: string;
+}
+
+/** `cpi`, `apim`, `em`, `ia`, `oc`, `eic` — keyed by the manifest's configKey. */
+export type DomainConfigs = {
+  [E in DomainEntry as E["configKey"]]: E["auth"] extends "oauth2" ? OAuthDomainConfig : OpenConnectorsDomainConfig;
+};
+
+const oauthBlock = (label: string) =>
   z.object({
-    url: z.string().url().optional().describe(`${prefix} base API URL`),
-    tokenUrl: z
-      .string()
-      .url()
-      .optional()
-      .describe(`${prefix} OAuth2 token endpoint`),
-    clientId: z.string().optional().describe(`${prefix} OAuth2 client ID`),
-    clientSecret: z
-      .string()
-      .optional()
-      .describe(`${prefix} OAuth2 client secret`),
+    url: secureUrl(`${label} base API URL`).optional(),
+    tokenUrl: secureUrl(`${label} OAuth2 token endpoint`).optional(),
+    clientId: z.string().optional().describe(`${label} OAuth2 client ID`),
+    clientSecret: z.string().optional().describe(`${label} OAuth2 client secret`),
   });
 
-// ---------------------------------------------------------------------------
-// Per-domain Zod schemas
-// ---------------------------------------------------------------------------
-const CpiEnvSchema = oauthBlock("Cloud Integration");
-const ApimEnvSchema = oauthBlock("API Management");
-const EmEnvSchema = oauthBlock("Event Mesh");
-const IaEnvSchema = oauthBlock("Integration Assessment");
-const EicEnvSchema = oauthBlock("Edge Integration Cell");
+const openConnectorsBlock = (label: string) =>
+  z.object({
+    url: secureUrl(`${label} base API URL`).optional(),
+    userSecret: z.string().optional().describe(`${label} User secret`),
+    orgSecret: z.string().optional().describe(`${label} Organization secret`),
+  });
 
-const OcEnvSchema = z.object({
-  url: z.string().url().optional().describe("Open Connectors base API URL"),
-  userSecret: z
-    .string()
-    .optional()
-    .describe("Open Connectors User secret"),
-  orgSecret: z
-    .string()
-    .optional()
-    .describe("Open Connectors Organization secret"),
-});
+const domainShape: Record<string, z.ZodTypeAny> = Object.fromEntries(
+  DOMAIN_MANIFEST.map((d) => [
+    d.configKey,
+    d.auth === "oauth2" ? oauthBlock(d.displayName) : openConnectorsBlock(d.displayName),
+  ]),
+);
 
 // ---------------------------------------------------------------------------
-// Read-only export tool (sap_export_get) for automated pipelines
-// Disabled by default so interactive (LLM) clients keep the semantic tool set.
+// Global settings
 // ---------------------------------------------------------------------------
+
 export const DEFAULT_EXPORT_MAX_BYTES = 15 * 1024 * 1024;
 
+/** Read-only export tool for automated pipelines (disabled by default). */
 const ExportToolEnvSchema = z.object({
-  enabled: z.preprocess(
-    (val) => (typeof val === "string" ? ["1", "true", "yes", "on"].includes(val.trim().toLowerCase()) : val),
-    z.boolean().default(false),
-  ),
-  maxBytes: z.preprocess(
-    (val) => (val !== undefined && val !== "" ? Number(val) : undefined),
-    z.number().int().positive().default(DEFAULT_EXPORT_MAX_BYTES),
-  ),
+  enabled: envBoolean(false),
+  maxBytes: envInt(DEFAULT_EXPORT_MAX_BYTES),
 });
 
-// ---------------------------------------------------------------------------
-// Composite schema — validated once at startup
-// ---------------------------------------------------------------------------
-const EnvSchema = z.object({
-  // Cloud Integration
-  cpi: CpiEnvSchema,
-  // API Management
-  apim: ApimEnvSchema,
-  // Event Mesh
-  em: EmEnvSchema,
-  // Integration Assessment
-  ia: IaEnvSchema,
-  // Open Connectors
-  oc: OcEnvSchema,
-  // Edge Integration Cell
-  eic: EicEnvSchema,
-  // Global
-  maxResults: z.preprocess(
-    (val) => (val !== undefined && val !== "" ? Number(val) : undefined),
-    z.number().int().positive().default(50),
-  ),
-  logLevel: LogLevel,
-  // Read-only export tool (MCP_ENABLE_EXPORT_TOOL / SAP_EXPORT_MAX_BYTES)
+/** Upstream resilience (docs/adr/0005-upstream-resilience.md). */
+const ResilienceEnvSchema = z.object({
+  timeoutMs: envInt(30_000, { min: 100 }),
+  retryMaxAttempts: envInt(3, { min: 1, max: 10 }),
+  retryBaseDelayMs: envInt(200, { min: 1 }),
+  retryMaxDelayMs: envInt(5_000, { min: 1 }),
+  retryMaxRetryAfterMs: envInt(30_000, { min: 0 }),
+  circuitFailureThreshold: envInt(5, { min: 0 }),
+  circuitResetMs: envInt(30_000, { min: 100 }),
+  maxConcurrency: envInt(16, { min: 0 }),
+  maxQueue: envInt(64, { min: 0 }),
+  maxResponseBytes: envInt(16 * 1024 * 1024, { min: 1024 }),
+});
+
+const GlobalSchema = z.object({
+  maxResults: envInt(50),
+  logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
   exportTool: ExportToolEnvSchema.default({}),
+  /** "full" (default) or "read-only" (rejects write and destructive calls). */
+  toolProfile: z.enum(["full", "read-only"]).default("full"),
+  /** Mask credential-like fields in model-facing output (MCP_REDACT_SECRETS=false opts out). */
+  redactSecrets: envBoolean(true),
+  /** Optional host allowlist for Event Mesh webhook endpoints. */
+  emWebhookAllowedHosts: envList(),
+  resilience: ResilienceEnvSchema.default({}),
+  /** Byte cap for model-facing tool result text. */
+  maxResultBytes: envInt(1024 * 1024, { min: 1024 }),
+  /** Concurrent tool calls per MCP session (0 disables the limit). */
+  maxConcurrentToolCalls: envInt(8, { min: 0 }),
+  /** Prometheus endpoint on a separate listener; disabled unless MCP_METRICS_PORT is set. */
+  metrics: z
+    .object({
+      port: z.preprocess(
+        (v) => (v === undefined || v === "" ? undefined : Number(v)),
+        z.number().int().min(0).max(65535).optional(),
+      ),
+      host: z.string().min(1).default("127.0.0.1"),
+    })
+    .default({}),
 });
 
-export type EnvConfig = z.infer<typeof EnvSchema>;
+const EnvSchema = GlobalSchema.extend(domainShape);
+
+export type EnvConfig = z.infer<typeof GlobalSchema> & DomainConfigs;
 
 // ---------------------------------------------------------------------------
-// Map raw process.env → structured input for the schema
+// Environment mapping
 // ---------------------------------------------------------------------------
-function mapProcessEnv(): z.input<typeof EnvSchema> {
-  const e = process.env;
+
+function mapEnv(e: Record<string, string | undefined>): Record<string, unknown> {
+  const domains = Object.fromEntries(
+    DOMAIN_MANIFEST.map((d) => [
+      d.configKey,
+      d.auth === "oauth2"
+        ? {
+            url: e[`${d.envPrefix}_URL`],
+            tokenUrl: e[`${d.envPrefix}_TOKEN_URL`],
+            clientId: e[`${d.envPrefix}_CLIENT_ID`],
+            clientSecret: e[`${d.envPrefix}_CLIENT_SECRET`],
+          }
+        : {
+            url: e[`${d.envPrefix}_URL`],
+            userSecret: e[`${d.envPrefix}_USER_SECRET`],
+            orgSecret: e[`${d.envPrefix}_ORG_SECRET`],
+          },
+    ]),
+  );
   return {
-    cpi: {
-      url: e["SAP_CPI_URL"],
-      tokenUrl: e["SAP_CPI_TOKEN_URL"],
-      clientId: e["SAP_CPI_CLIENT_ID"],
-      clientSecret: e["SAP_CPI_CLIENT_SECRET"],
+    ...domains,
+    maxResults: e["SAP_MAX_RESULTS"],
+    logLevel: e["LOG_LEVEL"] || undefined,
+    exportTool: { enabled: e["MCP_ENABLE_EXPORT_TOOL"], maxBytes: e["SAP_EXPORT_MAX_BYTES"] },
+    toolProfile: e["MCP_TOOL_PROFILE"] || undefined,
+    redactSecrets: e["MCP_REDACT_SECRETS"],
+    emWebhookAllowedHosts: e["SAP_EM_WEBHOOK_ALLOWED_HOSTS"],
+    resilience: {
+      timeoutMs: e["SAP_TIMEOUT_MS"],
+      retryMaxAttempts: e["SAP_RETRY_MAX_ATTEMPTS"],
+      retryBaseDelayMs: e["SAP_RETRY_BASE_DELAY_MS"],
+      retryMaxDelayMs: e["SAP_RETRY_MAX_DELAY_MS"],
+      retryMaxRetryAfterMs: e["SAP_RETRY_MAX_RETRY_AFTER_MS"],
+      circuitFailureThreshold: e["SAP_CIRCUIT_FAILURE_THRESHOLD"],
+      circuitResetMs: e["SAP_CIRCUIT_RESET_MS"],
+      maxConcurrency: e["SAP_MAX_CONCURRENCY"],
+      maxQueue: e["SAP_MAX_QUEUE"],
+      maxResponseBytes: e["SAP_MAX_RESPONSE_BYTES"],
     },
-    apim: {
-      url: e["SAP_APIM_URL"],
-      tokenUrl: e["SAP_APIM_TOKEN_URL"],
-      clientId: e["SAP_APIM_CLIENT_ID"],
-      clientSecret: e["SAP_APIM_CLIENT_SECRET"],
-    },
-    em: {
-      url: e["SAP_EM_URL"],
-      tokenUrl: e["SAP_EM_TOKEN_URL"],
-      clientId: e["SAP_EM_CLIENT_ID"],
-      clientSecret: e["SAP_EM_CLIENT_SECRET"],
-    },
-    ia: {
-      url: e["SAP_IA_URL"],
-      tokenUrl: e["SAP_IA_TOKEN_URL"],
-      clientId: e["SAP_IA_CLIENT_ID"],
-      clientSecret: e["SAP_IA_CLIENT_SECRET"],
-    },
-    oc: {
-      url: e["SAP_OC_URL"],
-      userSecret: e["SAP_OC_USER_SECRET"],
-      orgSecret: e["SAP_OC_ORG_SECRET"],
-    },
-    eic: {
-      url: e["SAP_EIC_URL"],
-      tokenUrl: e["SAP_EIC_TOKEN_URL"],
-      clientId: e["SAP_EIC_CLIENT_ID"],
-      clientSecret: e["SAP_EIC_CLIENT_SECRET"],
-    },
-    maxResults: e["SAP_MAX_RESULTS"] !== undefined ? e["SAP_MAX_RESULTS"] : undefined,
-    logLevel: (e["LOG_LEVEL"] as "debug" | "info" | "warn" | "error" | undefined),
-    exportTool: {
-      enabled: e["MCP_ENABLE_EXPORT_TOOL"],
-      maxBytes: e["SAP_EXPORT_MAX_BYTES"],
-    },
+    maxResultBytes: e["MCP_MAX_RESULT_BYTES"],
+    maxConcurrentToolCalls: e["MCP_MAX_CONCURRENT_TOOL_CALLS"],
+    metrics: { port: e["MCP_METRICS_PORT"], host: e["MCP_METRICS_HOST"] || undefined },
   };
 }
 
-// ---------------------------------------------------------------------------
-// Parse & freeze config — exported singleton
-// ---------------------------------------------------------------------------
-let _config: EnvConfig | undefined;
-
 /**
- * Lazily parse and validate the environment.
- * Throws a `ZodError` with human-readable messages on startup if any
- * required variables are malformed.
+ * Parses and validates an environment map without side effects.
+ * Throws an Error listing every malformed variable.
  */
-export function loadEnvConfig(): EnvConfig {
-  if (_config) return _config;
-
-  const result = EnvSchema.safeParse(mapProcessEnv());
-
-  if (!result.success) {
-    const formatted = result.error.issues
-      .map((i) => `  • ${i.path.join(".")}: ${i.message}`)
-      .join("\n");
-    throw new Error(
-      `Environment validation failed:\n${formatted}\n\nSee .env.example for the required variables.`,
-    );
-  }
-
-  _config = Object.freeze(result.data);
-  return _config;
+export function parseEnvConfig(env: Record<string, string | undefined>): EnvConfig {
+  const result = EnvSchema.safeParse(mapEnv(env));
+  if (!result.success) throw formatIssues(result.error);
+  return Object.freeze(result.data as unknown as EnvConfig);
 }
 
-/**
- * Returns the list of domain keys whose base URL is configured (i.e. active).
- */
-export function getActiveDomains(config: EnvConfig): string[] {
-  const domainKeys: Array<{ key: string; url: string | undefined }> = [
-    { key: "cloud-integration", url: config.cpi.url },
-    { key: "api-management", url: config.apim.url },
-    { key: "event-mesh", url: config.em.url },
-    { key: "integration-assessment", url: config.ia.url },
-    { key: "open-connectors", url: config.oc.url },
-    { key: "edge-integration-cell", url: config.eic.url },
-  ];
+/** Parses the current process environment (no caching). */
+export function loadEnvConfig(): EnvConfig {
+  return parseEnvConfig(process.env);
+}
 
-  return domainKeys.filter((d) => d.url !== undefined).map((d) => d.key);
+/** The configuration block of one domain. */
+export function domainConfig(config: EnvConfig, entry: DomainEntry): OAuthDomainConfig | OpenConnectorsDomainConfig {
+  return config[entry.configKey];
+}
+
+/** Keys of the domains whose base URL is configured, in manifest order. */
+export function getActiveDomains(config: EnvConfig): DomainKey[] {
+  return DOMAIN_MANIFEST.filter((d) => domainConfig(config, d).url !== undefined).map((d) => d.key);
 }

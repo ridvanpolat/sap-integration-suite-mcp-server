@@ -6,13 +6,19 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { createServer, server, createLogger } from "../../src/app.js";
-import type { EnvConfig } from "../../src/config/env.js";
+import { createServer, createLogger } from "../../src/app.js";
+import { parseEnvConfig, type EnvConfig } from "../../src/config/env.js";
 
 describe("Core App (src/app.ts)", () => {
-  it("exports a configured, un-connected McpServer instance singleton", () => {
-    expect(server).toBeInstanceOf(McpServer);
-    expect(server.server).toBeDefined();
+  // A5: importing src/app.ts no longer creates a server (the former `server` singleton
+  // export was built with top-level await); every call returns a new, un-connected server.
+  it("creates a new un-connected McpServer per call without import-time side effects", async () => {
+    const first = await createServer();
+    const second = await createServer();
+    expect(first).toBeInstanceOf(McpServer);
+    expect(first.server).toBeDefined();
+    expect(first).not.toBe(second);
+    expect(first.isConnected()).toBe(false);
   });
 
   it("creates a new McpServer instance via createServer factory", async () => {
@@ -27,6 +33,7 @@ describe("Core App (src/app.ts)", () => {
 
   it("configures server with specific active domains from provided config", async () => {
     const mockConfig: EnvConfig = {
+      ...parseEnvConfig({}),
       cpi: {
         url: "https://tenant-tmn.hci.eu10.hana.ondemand.com",
         tokenUrl: "https://oauth.authentication.eu10.hana.ondemand.com/oauth/token",
@@ -40,6 +47,7 @@ describe("Core App (src/app.ts)", () => {
       eic: {},
       maxResults: 25,
       logLevel: "info",
+      exportTool: { enabled: false, maxBytes: 15 * 1024 * 1024 },
     };
 
     const domainServer = await createServer({ config: mockConfig });
@@ -47,20 +55,22 @@ describe("Core App (src/app.ts)", () => {
   });
 
   it("createLogger falls back to process.stderr when transport is not connected", () => {
-    const testServer = new McpServer(
-      { name: "test-logger", version: "1.0.0" },
-      { capabilities: { logging: {} } },
-    );
+    const testServer = new McpServer({ name: "test-logger", version: "1.0.0" }, { capabilities: { logging: {} } });
 
     const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const log = createLogger(testServer);
 
     log("info", "Test log message");
 
-    // sendLoggingMessage rejects with 'Not connected' asynchronously, falling back to stderr
+    // O1: records are structured JSON lines on stderr (MCP forwarding is skipped while not connected).
     return new Promise<void>((resolve) => {
       setTimeout(() => {
-        expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining("[MCP-INFO] Test log message\n"));
+        const lines = stderrSpy.mock.calls.map((c) => String(c[0]));
+        const record = lines
+          .map((l) => JSON.parse(l) as Record<string, unknown>)
+          .find((r) => r["message"] === "Test log message");
+        expect(record).toMatchObject({ level: "info", event: "server.log", message: "Test log message" });
+        expect(typeof record?.["timestamp"]).toBe("string");
         stderrSpy.mockRestore();
         resolve();
       }, 50);

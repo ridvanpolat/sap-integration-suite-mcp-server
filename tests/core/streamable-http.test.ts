@@ -1,20 +1,25 @@
 /**
  * tests/core/streamable-http.test.ts
  *
- * Unit tests for the Streamable HTTP transport entry point (src/streamable-http.ts).
+ * Unit tests for the Streamable HTTP transport application (src/transports/http/streamable-app.ts).
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import type { Server } from "node:http";
-import { createStreamableHttpApp } from "../../src/streamable-http.js";
+import { createStreamableHttpApp } from "../../src/transports/http/streamable-app.js";
+import { parseHttpConfig } from "../../src/config/http.js";
+import { createServer } from "../../src/app.js";
 
-describe("Streamable HTTP Transport (src/streamable-http.ts)", () => {
+describe("Streamable HTTP Transport (src/transports/http/streamable-app.ts)", () => {
   let server: Server;
   let baseUrl: string;
   let closeApp: () => Promise<void>;
 
   beforeAll(async () => {
-    const { app, close } = createStreamableHttpApp();
+    const { app, close } = createStreamableHttpApp({
+      http: parseHttpConfig({ MCP_ALLOW_UNAUTHENTICATED: "true" }, 0),
+      createSessionServer: () => createServer(),
+    });
     closeApp = close;
     await new Promise<void>((resolve) => {
       server = app.listen(0, "127.0.0.1", () => {
@@ -38,11 +43,11 @@ describe("Streamable HTTP Transport (src/streamable-http.ts)", () => {
     const res = await fetch(`${baseUrl}/health`);
     expect(res.status).toBe(200);
 
-    const json = await res.json();
+    const json = (await res.json()) as { error: { message: string } };
+    // O2: the public health endpoint no longer reveals internal counts.
     expect(json).toEqual({
       status: "ok",
       transport: "streamable-http",
-      activeSessions: 0,
     });
   });
 
@@ -54,7 +59,7 @@ describe("Streamable HTTP Transport (src/streamable-http.ts)", () => {
     });
 
     expect(res.status).toBe(400);
-    const json = await res.json();
+    const json = (await res.json()) as { error: { message: string } };
     expect(json.error.message).toContain("No valid session ID provided");
   });
 
@@ -69,7 +74,7 @@ describe("Streamable HTTP Transport (src/streamable-http.ts)", () => {
     });
 
     expect(res.status).toBe(404);
-    const json = await res.json();
+    const json = (await res.json()) as { error: { message: string } };
     expect(json.error.message).toContain("Session not found");
   });
 
@@ -85,7 +90,7 @@ describe("Streamable HTTP Transport (src/streamable-http.ts)", () => {
       headers: { "mcp-session-id": "unknown-session-id" },
     });
     expect(res.status).toBe(404);
-    const json = await res.json();
+    const json = (await res.json()) as { error: { message: string } };
     expect(json.error.message).toContain("Session not found");
   });
 
@@ -102,7 +107,7 @@ describe("Streamable HTTP Transport (src/streamable-http.ts)", () => {
       headers: { "mcp-session-id": "unknown-session-id" },
     });
     expect(res.status).toBe(404);
-    const json = await res.json();
+    const json = (await res.json()) as { error: { message: string } };
     expect(json.error.message).toContain("Session not found");
   });
 });

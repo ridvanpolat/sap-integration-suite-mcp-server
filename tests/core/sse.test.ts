@@ -1,20 +1,25 @@
 /**
  * tests/core/sse.test.ts
  *
- * Unit tests for the SSE transport entry point (src/sse.ts).
+ * Unit tests for the SSE transport application (src/transports/http/sse-app.ts).
  */
 
-import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import type { Server } from "node:http";
-import { createSseApp } from "../../src/sse.js";
+import { createSseApp } from "../../src/transports/http/sse-app.js";
+import { parseHttpConfig } from "../../src/config/http.js";
+import { createServer } from "../../src/app.js";
 
-describe("SSE Transport (src/sse.ts)", () => {
+describe("SSE Transport (src/transports/http/sse-app.ts)", () => {
   let server: Server;
   let port: number;
   let baseUrl: string;
 
   beforeAll(async () => {
-    const { app } = createSseApp();
+    const { app } = createSseApp({
+      http: parseHttpConfig({ MCP_ALLOW_UNAUTHENTICATED: "true" }, 0),
+      createSessionServer: () => createServer(),
+    });
     await new Promise<void>((resolve) => {
       server = app.listen(0, "127.0.0.1", () => {
         const addr = server.address();
@@ -38,10 +43,10 @@ describe("SSE Transport (src/sse.ts)", () => {
     expect(res.status).toBe(200);
 
     const json = await res.json();
+    // O2: the public health endpoint no longer reveals internal counts.
     expect(json).toEqual({
       status: "ok",
       transport: "sse",
-      activeSessions: 0,
     });
   });
 

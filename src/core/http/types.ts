@@ -1,0 +1,119 @@
+/**
+ * src/core/http/types.ts
+ *
+ * Public types of the SAP API client.
+ */
+
+import type { DomainAuthConfig } from "./auth.js";
+import type { CircuitState, RetryPolicy } from "./resilience.js";
+import type { FetchLike } from "./transport.js";
+import type { QueryParams } from "./url.js";
+import type { LogLevel } from "../logger.js";
+
+export type { LogLevel };
+/** `(level, message)` logging function of the client (wired to the structured logger by the runtime). */
+export type Logger = (level: LogLevel, message: string) => void;
+export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
+
+/** Optional hooks for metrics and tracing (wired by the runtime). */
+export interface ClientTelemetry {
+  onAttempt?(sample: {
+    method: string;
+    outcome: number | "timeout" | "network" | "cancelled" | "too_large";
+    durationMs: number;
+  }): void;
+  onRetry?(reason: "status" | "network" | "unauthorized" | "csrf"): void;
+  onCircuitStateChange?(state: CircuitState): void;
+  onTokenRefresh?(outcome: "success" | "failure"): void;
+  onCsrfRefresh?(outcome: "success" | "failure"): void;
+}
+
+export interface ApiClientOptions {
+  baseUrl: string;
+  /** Domain key used in spans and metrics. */
+  domain?: string;
+  auth?: DomainAuthConfig;
+  /** CSRF handshake for mutating requests (default true). */
+  csrfEnabled?: boolean;
+  /** Path for the CSRF handshake (default "/"). */
+  csrfFetchPath?: string;
+  /** Collection items returned before truncation (context window guard). */
+  maxResults?: number;
+  /** Deadline per attempt covering headers and body (default 30 000 ms). */
+  timeoutMs?: number;
+  logger?: Logger;
+  fetch?: FetchLike;
+  retry?: Partial<RetryPolicy>;
+  /** failureThreshold 0 disables the breaker. */
+  circuitBreaker?: { failureThreshold: number; resetMs: number };
+  /** maxConcurrent 0 disables the bulkhead. */
+  bulkhead?: { maxConcurrent: number; maxQueue: number };
+  /** Upper bound for any response body (default 16 MiB). */
+  maxResponseBytes?: number;
+  telemetry?: ClientTelemetry;
+}
+
+export interface RequestOptions {
+  method?: HttpMethod;
+  path: string;
+  query?: QueryParams;
+  headers?: Record<string, string>;
+  body?: unknown;
+  skipCsrf?: boolean;
+  skipUnwrap?: boolean;
+  /** "binary": successful bodies are returned as a base64 BinaryPayload. */
+  responseType?: "auto" | "binary";
+  /** Per-request body limit (tightens the client limit). */
+  maxResponseBytes?: number;
+  /** Cancels the request (MCP cancellation, client disconnect). */
+  signal?: AbortSignal;
+}
+
+export interface ApiResponse<T = unknown> {
+  status: number;
+  statusText: string;
+  headers: Record<string, string>;
+  data: T;
+  raw: unknown;
+  hasMore?: boolean;
+  totalCount?: number;
+  nextPageToken?: string;
+  url?: string;
+}
+
+export interface BinaryPayload {
+  base64: string;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string;
+}
+
+/** Public request API shared by the client and its request-scoped views. */
+export interface SapClient {
+  request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>>;
+  get<T = unknown>(path: string, query?: QueryParams, headers?: Record<string, string>): Promise<ApiResponse<T>>;
+  post<T = unknown>(
+    path: string,
+    body?: unknown,
+    query?: QueryParams,
+    headers?: Record<string, string>,
+  ): Promise<ApiResponse<T>>;
+  put<T = unknown>(
+    path: string,
+    body?: unknown,
+    query?: QueryParams,
+    headers?: Record<string, string>,
+  ): Promise<ApiResponse<T>>;
+  patch<T = unknown>(
+    path: string,
+    body?: unknown,
+    query?: QueryParams,
+    headers?: Record<string, string>,
+  ): Promise<ApiResponse<T>>;
+  delete<T = unknown>(path: string, query?: QueryParams, headers?: Record<string, string>): Promise<ApiResponse<T>>;
+}
+
+export interface RequestContext {
+  readonly signal?: AbortSignal;
+  readonly headers?: Readonly<Record<string, string>>;
+}

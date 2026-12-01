@@ -1,0 +1,133 @@
+[
+  {
+    "id": "cpi-troubleshoot-failed-messages",
+    "args": {
+      "messageGuid": "messageGuid-1"
+    },
+    "requests": [],
+    "text": "Please diagnose message execution issues on SAP Cloud Integration.\n\nTask: Investigate failed message GUID: \"messageGuid-1\". Use 'sap_cpi_get_message_processing_logs' with detail: 'error_info' and 'runs' to analyze the failure stack trace and identify the failing step."
+  },
+  {
+    "id": "cpi-audit-security-artifacts",
+    "args": {},
+    "requests": [],
+    "text": "Perform an audit of SAP Cloud Integration security materials. Use 'sap_cpi_manage_security_material' to list KeystoreEntries, check certificate expiration dates, and list deployed UserCredentials."
+  },
+  {
+    "id": "cpi-inspect-package",
+    "args": {
+      "packageId": "packageId-1"
+    },
+    "requests": [],
+    "text": "Please inspect the SAP Cloud Integration package \"packageId-1\".\n1. Use 'sap_cpi_manage_package' (action: 'get' and 'list_artifacts') to examine the package metadata and its contained integration flows.\n2. Cross-reference contained iFlows with 'sap_cpi_manage_runtime_artifact' to verify which artifacts are actively deployed and running on worker nodes."
+  },
+  {
+    "id": "apim-troubleshoot-proxy",
+    "args": {
+      "proxyName": "proxyName-1"
+    },
+    "requests": [],
+    "text": "Please diagnose issues with API Proxy \"proxyName-1\":\n1. Use 'sap_apim_manage_proxy' (action: 'get' and 'list_policies') to inspect configured policies and routing rules.\n2. Query 'sap_apim_get_analytics' (metric: 'error_rates', apiProxy: 'proxyName-1') to analyze HTTP error codes and failing policy steps."
+  },
+  {
+    "id": "apim-audit-api-products",
+    "args": {},
+    "requests": [],
+    "text": "Perform an audit of SAP API Management Products. Check which products are published, verify rate limits and quotas, and inspect associated API proxies using 'sap_apim_manage_product'."
+  },
+  {
+    "id": "apim-inspect-provider",
+    "args": {
+      "providerName": "providerName-1"
+    },
+    "requests": [],
+    "text": "Inspect the backend API Provider destination \"providerName-1\" using 'sap_apim_manage_provider'. Verify host, port, authentication type, and SSL settings."
+  },
+  {
+    "id": "em-troubleshoot-queue",
+    "args": {
+      "queueName": "queueName-1"
+    },
+    "requests": [],
+    "text": "Please diagnose message delivery and queue performance for Event Mesh queue \"queueName-1\":\n1. Use 'sap_em_manage_queue' (action: 'get') to check current 'messageCount', 'queueSizeInBytes', and 'unacknowledgedMessageCount'.\n2. Use 'sap_em_manage_queue_subscription' (action: 'list') to verify topic bindings.\n3. Check attached webhook subscriptions using 'sap_em_manage_webhook_subscription' (action: 'list', queueName: 'queueName-1') to identify handshake failures or paused states."
+  },
+  {
+    "id": "em-audit-webhook-subscriptions",
+    "args": {},
+    "requests": [],
+    "text": "Perform an audit of all SAP Event Mesh webhook subscriptions using 'sap_em_manage_webhook_subscription' (action: 'list') or resource 'sap://em/subscriptions'. Check for subscriptions with failed delivery statuses or unverified handshakes."
+  },
+  {
+    "id": "ia-assess-interface-request",
+    "args": {
+      "name": "name-1",
+      "sourceApplication": "sourceApplication-1",
+      "targetApplication": "targetApplication-1",
+      "style": "style-1"
+    },
+    "requests": [],
+    "text": "Please assess the integration requirement for interface \"name-1\":\n1. Source Application: sourceApplication-1\n2. Target Application: targetApplication-1\n3. Preferred Style: style-1\n\nSteps:\n1. Use 'sap_ia_query_entities' with entity 'ApplicationInstance' and 'DomainDetermination' to determine the architectural domain (e.g. Cloud2Cloud, OnPremise2Cloud).\n2. Use 'sap_ia_query_entities' with entity 'IntegrationPattern' to find matching patterns for domain and style.\n3. Use 'sap_ia_query_entities' with entity 'Technology' to review available integration technologies in the landscape.\n4. When ready, use 'sap_ia_manage_request' (action: 'create_interface_request') to formalize the decision."
+  },
+  {
+    "id": "ia-audit-technologies",
+    "args": {},
+    "requests": [],
+    "text": "Audit the integration technologies registered in SAP Integration Assessment:\n1. Read resource 'sap://ia/technologies' (or tool 'sap_ia_query_entities' entity 'Technology') to inspect registered technologies.\n2. Cross-reference with 'TechnologyInstance' to identify active deployment instances across cloud and on-premise.\n3. Review 'TechnologyKeyCharacteristic' entries to verify recommendation scoring and degree consistency."
+  },
+  {
+    "id": "ia-review-landscape-message-flows",
+    "args": {
+      "domain": "domain-1"
+    },
+    "requests": [],
+    "text": "Review the active landscape message flows in SAP Integration Assessment:\n1. Use 'sap_ia_query_entities' with entity 'MessageFlow' filtering by Domain eq 'domain-1' to list configured communications.\n2. Inspect related 'SourceApplicationInstance' and 'TargetApplicationInstance' entities.\n3. Review associated 'IntegrationFlow' groupings and verify alignment with ISA-M governance principles."
+  },
+  {
+    "id": "oc-inspect-connector",
+    "args": {
+      "elementKey": "elementKey-1"
+    },
+    "requests": [],
+    "text": "Please inspect the SAP Open Connectors element \"elementKey-1\":\n1. Use 'sap_oc_manage_connector' (action: 'get') to examine the connector's configuration and authentication requirements.\n2. Use 'sap_oc_manage_connector' (action: 'get_objects') to list the third-party business objects supported by this element.\n3. Review any required setup parameters needed to create an active instance."
+  },
+  {
+    "id": "oc-troubleshoot-instance",
+    "args": {
+      "instanceId": "instanceId-1"
+    },
+    "requests": [],
+    "protocolError": "MCP error -32602: MCP error -32602: Invalid arguments for prompt oc-troubleshoot-instance: Expected number, received string at instanceId"
+  },
+  {
+    "id": "oc-design-vdr",
+    "args": {
+      "vdrName": "vdrName-1"
+    },
+    "requests": [],
+    "text": "Design and configure the canonical Virtual Data Resource \"vdrName-1\":\n1. Check existing VDRs using 'sap_oc_manage_vdr' (action: 'list') or read resource 'sap://oc/vdrs'.\n2. Define the unified canonical fields schema.\n3. Inspect target connectors using 'sap_oc_manage_connector' (action: 'get_object_metadata') to identify vendor field names.\n4. Construct field transformations for each connector using 'sap_oc_manage_vdr' (action: 'create_transformation')."
+  },
+  {
+    "id": "eic-troubleshoot-component",
+    "args": {
+      "componentId": "componentId-1",
+      "podName": "podName-1"
+    },
+    "requests": [],
+    "text": "Investigate Edge Integration Cell component \"componentId-1\":\n1. Check overall component status with 'sap_eic_manage_component' (action: 'get', componentId: 'componentId-1').\n2. List pods and check readiness/restart count with action 'list_pods'.\n3. For failing pod podName-1, inspect events with action 'pod_events' and metrics with action 'pod_metrics'.\n4. If pods are in CrashLoopBackOff or degraded state, consider restarting with action 'restart'."
+  },
+  {
+    "id": "eic-troubleshoot-failed-messages",
+    "args": {
+      "messageGuid": "messageGuid-1",
+      "queueName": "queueName-1"
+    },
+    "requests": [],
+    "text": "Investigate failed message GUID \"messageGuid-1\" on Edge Integration Cell:\n1. Retrieve error information stack trace using 'sap_eic_get_message_processing_logs' (action: 'error_information', messageGuid: 'messageGuid-1', rawValue: true).\n2. Check adapter attributes and custom headers using actions 'adapter_attributes' and 'custom_header_properties'.\n3. Check persisted message store entries using action 'message_store_entries'.\n4. If stored in a messaging queue, inspect or retry the message using 'sap_eic_manage_messaging_queues'."
+  },
+  {
+    "id": "eic-audit-edge-node",
+    "args": {},
+    "requests": [],
+    "text": "Perform a complete Edge Integration Cell operational audit:\n1. Components & Pods: Read resource 'sap://eic/components' or tool 'sap_eic_manage_component' (action: 'list'). Verify all components report OverallStatus 'OK'.\n2. Messaging Broker & Queues: Read resource 'sap://eic/queues' and tool 'sap_eic_manage_messaging_queues' (action: 'broker_status', expand: 'QueueStates'). Verify broker capacity and check for queue backlogs.\n3. Background Maintenance Jobs: Read resource 'sap://eic/jobs' or tool 'sap_eic_manage_job' (action: 'list'). Check LastExecutionState is 'COMPLETED' and verify next run times.\n4. Data Stores: Read resource 'sap://eic/data-stores' and check for overdue messages using 'sap_eic_manage_data_stores' (action: 'list_data_stores', overdueOnly: true)."
+  }
+]

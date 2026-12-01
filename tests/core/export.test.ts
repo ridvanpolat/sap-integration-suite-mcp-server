@@ -24,12 +24,13 @@ import {
   validateNextLink,
 } from "../../src/core/export.js";
 import { createServer } from "../../src/app.js";
-import type { EnvConfig } from "../../src/config/env.js";
+import { parseEnvConfig, type EnvConfig } from "../../src/config/env.js";
 
 const CPI_BASE = "https://tenant-tmn.hci.eu10.hana.ondemand.com/api/v1";
 
 function testConfig(overrides: Partial<EnvConfig> = {}): EnvConfig {
   return {
+    ...parseEnvConfig({}),
     cpi: { url: CPI_BASE },
     apim: {},
     em: {},
@@ -45,8 +46,7 @@ function testConfig(overrides: Partial<EnvConfig> = {}): EnvConfig {
 
 type ToolResult = {
   content: Array<
-    | { type: "text"; text: string }
-    | { type: "resource"; resource: { uri: string; mimeType?: string; blob: string } }
+    { type: "text"; text: string } | { type: "resource"; resource: { uri: string; mimeType?: string; blob: string } }
   >;
   isError?: boolean;
 };
@@ -70,7 +70,9 @@ afterAll(() => mswServer.close());
 
 describe("validateExportPath", () => {
   it("accepts OData key predicates and $value segments", () => {
-    expect(validateExportPath("/api/v1/IntegrationDesigntimeArtifacts(Id='Flow_1',Version='active')/$value")).toBeNull();
+    expect(
+      validateExportPath("/api/v1/IntegrationDesigntimeArtifacts(Id='Flow_1',Version='active')/$value"),
+    ).toBeNull();
     expect(validateExportPath("/apiportal/api/1.0/Management.svc/APIProxies('Orders%20API')")).toBeNull();
   });
 
@@ -157,7 +159,11 @@ describe("sap_export_get tool", () => {
       }),
     );
 
-    const result = await call({ domain: "cloud-integration", path: "/api/v1/IntegrationPackages", query: { $top: 200 } });
+    const result = await call({
+      domain: "cloud-integration",
+      path: "/api/v1/IntegrationPackages",
+      query: { $top: 200 },
+    });
     expect(result.isError).toBeFalsy();
     const parsed = JSON.parse(textOf(result));
     expect(parsed.status).toBe(200);
@@ -173,7 +179,10 @@ describe("sap_export_get tool", () => {
       }),
     );
 
-    const result = await call({ domain: "cloud-integration", nextLink: `${CPI_BASE}/IntegrationPackages?$skiptoken=120` });
+    const result = await call({
+      domain: "cloud-integration",
+      nextLink: `${CPI_BASE}/IntegrationPackages?$skiptoken=120`,
+    });
     const parsed = JSON.parse(textOf(result));
     expect(parsed.data.d.results).toEqual([{ Id: "Pkg_120" }]);
     expect(parsed.nextLink).toBeNull();
@@ -182,10 +191,13 @@ describe("sap_export_get tool", () => {
   it("downloads binary bodies as base64 resource blobs with digest metadata", async () => {
     const bytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff, 0x10, 0x80]);
     mswServer.use(
-      http.get(exact(`${CPI_BASE}/IntegrationDesigntimeArtifacts(Id='Flow_1',Version='active')/$value`), ({ request }) => {
-        expect(request.headers.get("Accept")).toBe("*/*");
-        return HttpResponse.arrayBuffer(bytes.buffer, { headers: { "Content-Type": "application/zip" } });
-      }),
+      http.get(
+        exact(`${CPI_BASE}/IntegrationDesigntimeArtifacts(Id='Flow_1',Version='active')/$value`),
+        ({ request }) => {
+          expect(request.headers.get("Accept")).toBe("*/*");
+          return HttpResponse.arrayBuffer(bytes.buffer, { headers: { "Content-Type": "application/zip" } });
+        },
+      ),
     );
 
     const result = await call({
@@ -226,7 +238,10 @@ describe("sap_export_get tool", () => {
   });
 
   it("reports unconfigured domains and invalid requests with stable markers", async () => {
-    const notConfigured = await call({ domain: "api-management", path: "/apiportal/api/1.0/Management.svc/APIProxies" });
+    const notConfigured = await call({
+      domain: "api-management",
+      path: "/apiportal/api/1.0/Management.svc/APIProxies",
+    });
     expect(notConfigured.isError).toBe(true);
     expect(textOf(notConfigured)).toContain(EXPORT_ERROR_MARKERS.domainNotConfigured);
 

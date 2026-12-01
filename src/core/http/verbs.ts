@@ -1,0 +1,44 @@
+/**
+ * src/core/http/verbs.ts
+ *
+ * HTTP verb helpers shared by the SAP client and its request-scoped views.
+ */
+
+import type { ApiResponse, RequestContext, RequestOptions, SapClient } from "./types.js";
+import type { QueryParams } from "./url.js";
+
+export abstract class RequestVerbs implements SapClient {
+  abstract request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>>;
+  get<T = unknown>(path: string, query?: QueryParams, headers?: Record<string, string>) {
+    return this.request<T>({ method: "GET", path, query, headers });
+  }
+  post<T = unknown>(path: string, body?: unknown, query?: QueryParams, headers?: Record<string, string>) {
+    return this.request<T>({ method: "POST", path, body, query, headers });
+  }
+  put<T = unknown>(path: string, body?: unknown, query?: QueryParams, headers?: Record<string, string>) {
+    return this.request<T>({ method: "PUT", path, body, query, headers });
+  }
+  patch<T = unknown>(path: string, body?: unknown, query?: QueryParams, headers?: Record<string, string>) {
+    return this.request<T>({ method: "PATCH", path, body, query, headers });
+  }
+  delete<T = unknown>(path: string, query?: QueryParams, headers?: Record<string, string>) {
+    return this.request<T>({ method: "DELETE", path, query, headers });
+  }
+}
+
+/** Request-scoped view: same state as the base client, caller's signal and headers. */
+export class ScopedClient extends RequestVerbs {
+  constructor(
+    private readonly base: Pick<SapClient, "request">,
+    private readonly context: RequestContext,
+  ) {
+    super();
+  }
+  request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
+    return this.base.request<T>({
+      ...options,
+      signal: options.signal ?? this.context.signal,
+      headers: { ...this.context.headers, ...options.headers },
+    });
+  }
+}

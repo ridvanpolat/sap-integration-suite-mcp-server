@@ -19,9 +19,9 @@ import { setupServer } from "msw/node";
 import { http, HttpResponse } from "msw";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
-import CloudIntegrationDomain, {
-  setCloudIntegrationClient,
-} from "../../src/domains/CloudIntegration/index.js";
+import CloudIntegrationDomain from "../../src/domains/CloudIntegration/index.js";
+import { createDomainContext } from "../../src/core/domain.js";
+import { parseEnvConfig } from "../../src/config/env.js";
 import { createApiClient } from "../../src/core/apiClient.js";
 
 const BASE_URL = "https://tenant-tmn.hci.eu10.hana.ondemand.com";
@@ -50,20 +50,20 @@ describe("Cloud Integration Tools & Resources Execution", () => {
       baseUrl: BASE_URL,
       csrfEnabled: false, // Handled/mocked directly in test handlers
     });
-    setCloudIntegrationClient(testClient);
 
     mcpServer = new McpServer({
       name: "test-cpi-server",
       version: "1.0.0",
     });
 
-    CloudIntegrationDomain.registerTools(mcpServer, testClient);
-    CloudIntegrationDomain.registerResources(mcpServer);
+    const ctx = createDomainContext({ client: testClient, config: parseEnvConfig({}) });
+    CloudIntegrationDomain.registerTools(mcpServer, ctx);
+    CloudIntegrationDomain.registerResources(mcpServer, ctx);
     CloudIntegrationDomain.registerPrompts(mcpServer);
   });
 
   // Helper to call a registered tool through internal registered tools map
-  async function callTool(name: string, args: Record<string, unknown>) {
+  function callTool(name: string, args: Record<string, unknown>) {
     const registeredTools = (mcpServer as unknown as { _registeredTools: Record<string, { handler: Function }> })
       ._registeredTools;
     const tool = registeredTools[name];
@@ -225,18 +225,15 @@ describe("Cloud Integration Tools & Resources Execution", () => {
   describe("sap_cpi_manage_runtime_artifact", () => {
     it("retrieves runtime status and error information", async () => {
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}/api/v1/IntegrationRuntimeArtifacts\\('Flow_OrderProcessing'\\)$`),
-          () => {
-            return HttpResponse.json({
-              d: {
-                Id: "Flow_OrderProcessing",
-                Status: "ERROR",
-                Version: "1.0.0",
-              },
-            });
-          },
-        ),
+        http.get(new RegExp(`${BASE_URL}/api/v1/IntegrationRuntimeArtifacts\\('Flow_OrderProcessing'\\)$`), () => {
+          return HttpResponse.json({
+            d: {
+              Id: "Flow_OrderProcessing",
+              Status: "ERROR",
+              Version: "1.0.0",
+            },
+          });
+        }),
         http.get(
           new RegExp(`${BASE_URL}/api/v1/IntegrationRuntimeArtifacts\\('Flow_OrderProcessing'\\)/ErrorInformation`),
           () => {
@@ -301,17 +298,14 @@ describe("Cloud Integration Tools & Resources Execution", () => {
 
     it("retrieves error information for a specific message GUID", async () => {
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}/api/v1/MessageProcessingLogs\\('msg-guid-001'\\)/ErrorInformation`),
-          () => {
-            return HttpResponse.json({
-              d: {
-                LastErrorModelStepId: "Call_OData_Service",
-                ErrorMessage: "HTTP 500: Internal Server Error from backend system",
-              },
-            });
-          },
-        ),
+        http.get(new RegExp(`${BASE_URL}/api/v1/MessageProcessingLogs\\('msg-guid-001'\\)/ErrorInformation`), () => {
+          return HttpResponse.json({
+            d: {
+              LastErrorModelStepId: "Call_OData_Service",
+              ErrorMessage: "HTTP 500: Internal Server Error from backend system",
+            },
+          });
+        }),
       );
 
       const result = await callTool("sap_cpi_get_message_processing_logs", {
@@ -375,18 +369,15 @@ describe("Cloud Integration Tools & Resources Execution", () => {
             },
           });
         }),
-        http.get(
-          new RegExp(`${BASE_URL}/api/v1/KeystoreEntries\\('sap_backend_cert'\\)`),
-          () => {
-            return HttpResponse.json({
-              d: {
-                Alias: "sap_backend_cert",
-                ValidNotAfter: "2027-12-31T23:59:59Z",
-                SubjectDN: "CN=sap-backend.internal",
-              },
-            });
-          },
-        ),
+        http.get(new RegExp(`${BASE_URL}/api/v1/KeystoreEntries\\('sap_backend_cert'\\)`), () => {
+          return HttpResponse.json({
+            d: {
+              Alias: "sap_backend_cert",
+              ValidNotAfter: "2027-12-31T23:59:59Z",
+              SubjectDN: "CN=sap-backend.internal",
+            },
+          });
+        }),
       );
 
       const listRes = await callTool("sap_cpi_manage_security_material", {
@@ -456,7 +447,7 @@ describe("Cloud Integration Tools & Resources Execution", () => {
         }),
       );
 
-      const resourceResult = await registeredResources["sap://cpi/packages"].readCallback(
+      const resourceResult = await registeredResources["sap://cpi/packages"]!.readCallback(
         new URL("sap://cpi/packages"),
       );
 
@@ -464,15 +455,14 @@ describe("Cloud Integration Tools & Resources Execution", () => {
     });
 
     it("registers prompts for troubleshooting and inspection", () => {
-      const registeredPrompts = (
-        mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> }
-      )._registeredPrompts;
+      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> })
+        ._registeredPrompts;
 
       expect(registeredPrompts["cpi-troubleshoot-failed-messages"]).toBeDefined();
       expect(registeredPrompts["cpi-audit-security-artifacts"]).toBeDefined();
       expect(registeredPrompts["cpi-inspect-package"]).toBeDefined();
 
-      const promptResult = registeredPrompts["cpi-troubleshoot-failed-messages"].callback({
+      const promptResult = registeredPrompts["cpi-troubleshoot-failed-messages"]!.callback({
         messageGuid: "failed-msg-123",
       });
 

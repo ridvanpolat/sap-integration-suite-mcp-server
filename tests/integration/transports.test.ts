@@ -1,0 +1,223 @@
+/**
+ * tests/integration/transports.test.ts
+ *
+ * Transport integration tests with the entry points as child processes and
+ * the local stub SAP server (127.0.0.1):
+ *   - STDIO: initialize, tools/list and a tool call over stdin/stdout; stdout
+ *     carries only JSON-RPC frames; the process exits when stdin closes.
+ *   - Streamable HTTP: authenticated initialize and one tool call.
+ *   - Every transport writes only JSON lines to stderr.
+ */
+
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { spawnEntry } from "../support/spawn-entry.js";
+import { startStubSap, type StubSap } from "../support/stub-sap.js";
+import { startTestIssuer, type TestIssuer } from "../support/oidc-issuer.js";
+
+let stub: StubSap;
+
+beforeAll(async () => {
+  stub = await startStubSap();
+  stub.route("GET", "/api/v1/IntegrationPackages", {
+    kind: "json",
+    body: { d: { results: [{ Id: "PKG_FROM_STUB" }] } },
+  });
+});
+afterAll(async () => {
+  await stub.close();
+});
+
+function expectJsonLines(text: string): Array<Record<string, unknown>> {
+  const lines = text.split("\n").filter((l) => l.trim().length > 0);
+  expect(lines.length).toBeGreaterThan(0);
+  return lines.map((line) => {
+    expect(() => JSON.parse(line) as unknown, line).not.toThrow();
+    return JSON.parse(line) as Record<string, unknown>;
+  });
+}
+
+async function waitFor<T>(probe: () => T | undefined, timeoutMs = 10_000): Promise<T> {
+  const started = Date.now();
+  for (;;) {
+    const value = probe();
+    if (value !== undefined) return value;
+    if (Date.now() - started > timeoutMs) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+describe("STDIO transport (subprocess)", () => {
+  it("speaks JSON-RPC on stdout only, logs JSON on stderr and exits when stdin closes", async () => {
+    const proc = await spawnEntry("src/index.ts", { SAP_CPI_URL: stub.url, LOG_LEVEL: "info" });
+    try {
+      const send = (message: unknown) => proc.child.stdin?.write(`${JSON.stringify(message)}\n`);
+      const responses = () =>
+        proc
+          .stdout()
+          .split("\n")
+          .filter((l) => l.trim())
+          .map(
+            (l) =>
+              JSON.parse(l) as { id?: number; result?: Record<string, unknown>; method?: string; params?: unknown },
+          );
+      const response = (id: number) => waitFor(() => responses().find((m) => m.id === id));
+
+      send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "stdio-test", version: "1" } },
+      });
+      const init = await response(1);
+      // N9: serverInfo.version is the package version (main reported a hard-coded "1.0.0").
+      const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as {
+        version: string;
+      };
+      expect(init.result?.["serverInfo"]).toMatchObject({ name: "sap-integration-suite", version: pkg.version });
+      send({ jsonrpc: "2.0", method: "notifications/initialized" });
+
+      send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+      const list = await response(2);
+      expect((list.result?.["tools"] as unknown[]).length).toBe(9);
+
+      send({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "sap_cpi_query_entities", arguments: { entity: "IntegrationPackages" } },
+      });
+      const call = await response(3);
+      expect(JSON.stringify(call.result)).toContain("PKG_FROM_STUB");
+
+      // Every stdout line is a JSON-RPC 2.0 message: no stray output.
+      for (const line of proc
+        .stdout()
+        .split("\n")
+        .filter((l) => l.trim())) {
+        expect((JSON.parse(line) as { jsonrpc?: string }).jsonrpc).toBe("2.0");
+      }
+
+      // One log notification: the start-up event as an object (main sent a sentence).
+      expect(
+        responses()
+          .filter((m) => m.method === "notifications/message")
+          .map((m) => m.params),
+      ).toEqual([
+        {
+          level: "info",
+          logger: "sap-integration-suite",
+          data: { event: "server.connected", transport: "stdio", domains: ["cloud-integration"] },
+        },
+      ]);
+
+      proc.child.stdin?.end();
+      expect(await Promise.race([proc.exited, new Promise((r) => setTimeout(() => r("running"), 5_000))])).toBe(0);
+      const records = expectJsonLines(proc.stderr());
+      expect(records.some((r) => r["event"] === "tool.call" && r["toolName"] === "sap_cpi_query_entities")).toBe(true);
+    } finally {
+      await proc.stop();
+    }
+  });
+});
+
+describe("STDIO transport and .env loading (subprocess)", () => {
+  it("loads the .env file without writing dotenv diagnostics to stdout", async () => {
+    // dotenv prints debug output and its "injecting env" message with console.log, i.e. on
+    // stdout; DOTENV_CONFIG_DEBUG / DOTENV_CONFIG_QUIET must not be able to corrupt the stream.
+    const dir = mkdtempSync(path.join(tmpdir(), "sap-mcp-env-"));
+    const envFile = path.join(dir, "test.env");
+    writeFileSync(envFile, `SAP_CPI_URL=${stub.url}\n`);
+    const proc = await spawnEntry("src/index.ts", {
+      DOTENV_CONFIG_PATH: envFile,
+      DOTENV_CONFIG_DEBUG: "true",
+      DOTENV_CONFIG_QUIET: "false",
+    });
+    try {
+      proc.child.stdin?.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "env-test", version: "1" } },
+        })}\n`,
+      );
+      proc.child.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n`);
+      const lines = () =>
+        proc
+          .stdout()
+          .split("\n")
+          .filter((l) => l.trim());
+      await waitFor(() => (lines().some((l) => l.includes('"id":2')) ? true : undefined));
+      for (const line of lines()) expect(line.startsWith('{"'), line).toBe(true);
+      const list = lines()
+        .map((l) => JSON.parse(l) as { id?: number; result?: { tools?: unknown[] } })
+        .find((m) => m.id === 2);
+      // The Cloud Integration domain is configured only through the .env file.
+      expect(list?.result?.tools?.length).toBe(9);
+    } finally {
+      await proc.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Streamable HTTP transport (subprocess)", () => {
+  const audience = "https://mcp.example.test/mcp";
+  let issuer: TestIssuer;
+
+  beforeAll(async () => {
+    issuer = await startTestIssuer({ audience });
+  });
+  afterAll(async () => {
+    await issuer.close();
+  });
+
+  it("serves an authenticated initialize and a tool call against the stub", async () => {
+    const proc = await spawnEntry("src/streamable-http.ts", {
+      SAP_CPI_URL: stub.url,
+      MCP_AUTH_ISSUER: issuer.issuer,
+      MCP_AUTH_AUDIENCE: audience,
+    });
+    try {
+      expect(await proc.waitForStderr(/server\.listening/)).toBe(true);
+      const token = await issuer.sign({ scope: "sap.read" });
+      const client = new Client({ name: "http-smoke", version: "1" });
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(`${proc.baseUrl}/mcp`), {
+          requestInit: { headers: { Authorization: `Bearer ${token}` } },
+        }),
+      );
+      const result = await client.callTool({
+        name: "sap_cpi_query_entities",
+        arguments: { entity: "IntegrationPackages" },
+      });
+      expect(JSON.stringify(result.content)).toContain("PKG_FROM_STUB");
+      await client.close();
+    } finally {
+      await proc.stop();
+    }
+    expectJsonLines(proc.stderr());
+  });
+});
+
+describe.each(["src/sse.ts", "src/streamable-http.ts"] as const)("%s logging", (entry) => {
+  it("writes only JSON lines to stderr, including warnings and shutdown", async () => {
+    const proc = await spawnEntry(entry, { MCP_ALLOW_UNAUTHENTICATED: "true" });
+    try {
+      expect(await proc.waitForStderr(/server\.listening/)).toBe(true);
+    } finally {
+      await proc.stop();
+    }
+    const records = expectJsonLines(proc.stderr());
+    expect(
+      records.some((r) => r["level"] === "warn" && String(r["message"]).includes("MCP_ALLOW_UNAUTHENTICATED")),
+    ).toBe(true);
+    expect(records.some((r) => r["event"] === "server.shutdown")).toBe(true);
+    expect(proc.stdout()).toBe("");
+  });
+});
