@@ -51,8 +51,14 @@ type ToolResult = {
   isError?: boolean;
 };
 
-/** msw path patterns treat "(...)" as groups, so OData key paths are matched literally. */
-const exact = (url: string) => new RegExp(`^${url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+/** msw path patterns treat "(...)" as groups, so OData key paths are compared as URLs. */
+const exact = (url: string) => {
+  const expected = new URL(url);
+  return ({ request }: { request: Request }) => {
+    const { origin, pathname } = new URL(request.url);
+    return origin === expected.origin && pathname === expected.pathname;
+  };
+};
 
 function getHandler(server: McpServer, name: string) {
   const tools = (server as unknown as { _registeredTools: Record<string, { handler: Function }> })._registeredTools;

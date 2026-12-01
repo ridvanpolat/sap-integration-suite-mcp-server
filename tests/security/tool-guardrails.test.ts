@@ -7,6 +7,8 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest";
+import { classifyAccess } from "../../src/core/access.js";
+import { messagingTools } from "../../src/domains/EventMesh/tools/messaging.js";
 import { connectHarness, CHARACTERIZATION_ENV, type ConnectedHarness } from "../characterization/harness.js";
 
 let h: ConnectedHarness | undefined;
@@ -128,6 +130,40 @@ describe("S4: read-only profile (MCP_TOOL_PROFILE=read-only)", () => {
     });
     expect(result.isError).toBe(false);
     expect(h.recorder.calls.filter((c) => c.kind === "api")).toHaveLength(1);
+  });
+});
+
+describe("S4: consuming Event Mesh messages", () => {
+  const consumptionRequests = () => (h?.recorder.calls ?? []).filter((c) => c.kind === "api").map((c) => c.url);
+
+  it("does not remove a message unless the client asks for it", async () => {
+    h = await connectHarness(CHARACTERIZATION_ENV);
+    const result = await h.client.callTool({ name: "sap_em_consume_message", arguments: { queueName: "Q1" } });
+    expect(result.isError).toBe(false);
+    expect(JSON.stringify(result.content)).toContain("not_acknowledged");
+    expect(consumptionRequests()).toEqual([expect.stringMatching(/\/queues\/Q1\/messages\/consumption$/)]);
+  });
+
+  it("removes the message when autoAcknowledge is true", async () => {
+    h = await connectHarness(CHARACTERIZATION_ENV);
+    const args = { queueName: "Q1", autoAcknowledge: true };
+    const result = await h.client.callTool({ name: "sap_em_consume_message", arguments: args });
+    expect(result.isError).toBe(false);
+    expect(consumptionRequests()).toEqual([
+      expect.stringMatching(/\/queues\/Q1\/messages\/consumption$/),
+      expect.stringMatching(/\/queues\/Q1\/messages\/stub-message-1\/acknowledgement$/),
+    ]);
+  });
+
+  it.each([
+    [{ queueName: "Q1" }, "write"],
+    [{ queueName: "Q1", autoAcknowledge: false }, "write"],
+    [{ queueName: "Q1", autoAcknowledge: true }, "destructive"],
+    // Anything else fails safe.
+    [{ queueName: "Q1", autoAcknowledge: "false" }, "destructive"],
+  ] as const)("classifies %j as %s", (args, level) => {
+    const consume = messagingTools.find((t) => t.name === "sap_em_consume_message");
+    expect(consume && classifyAccess(consume.access, args)).toBe(level);
   });
 });
 

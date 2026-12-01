@@ -1,7 +1,7 @@
 /**
  * src/transports/http/serve.ts
  *
- * Shared bootstrap of the HTTP entry points: parse and validate the transport
+ * Bootstrap of the HTTP entry point: parse and validate the transport
  * configuration (fail closed), warn about risky settings at every start,
  * listen, and shut down gracefully on SIGINT/SIGTERM.
  */
@@ -15,16 +15,15 @@ import { installShutdown, runEntry } from "../lifecycle.js";
 import { readiness, startMetricsServer } from "../metrics-server.js";
 import { sleep } from "../../core/http/resilience.js";
 import { isLoopbackHostname } from "../../config/shared.js";
-import type { HttpAppOptions, TransportKind } from "./app-base.js";
-import { createSseApp } from "./sse-app.js";
+import { HTTP_TRANSPORT, type HttpAppOptions } from "./app-base.js";
 import { createStreamableHttpApp } from "./streamable-app.js";
 
-const DEFAULT_PORTS: Record<TransportKind, number> = { sse: 3000, "streamable-http": 3001 };
-const PATHS: Record<TransportKind, string> = { sse: "/sse", "streamable-http": "/mcp" };
-const LABELS: Record<TransportKind, string> = { sse: "SSE", "streamable-http": "Streamable HTTP" };
+const DEFAULT_PORT = 3001;
+const MCP_PATH = "/mcp";
+const LABEL = "Streamable HTTP";
 
 /** Start-up warnings for settings that reduce protection; logged at every start. */
-function startupWarnings(kind: TransportKind, http: HttpConfig): string[] {
+function startupWarnings(http: HttpConfig): string[] {
   const warnings: string[] = [];
   if (!http.auth) {
     warnings.push(
@@ -36,24 +35,18 @@ function startupWarnings(kind: TransportKind, http: HttpConfig): string[] {
       `Bound to ${http.host} without MCP_ALLOWED_HOSTS: the Host header is not validated (DNS rebinding protection relies on authentication).`,
     );
   }
-  if (kind === "sse") {
-    warnings.push("The HTTP+SSE transport is deprecated by the MCP specification; migrate clients to Streamable HTTP.");
-  }
   return warnings;
 }
 
-async function runHttpServer(
-  kind: TransportKind,
-  env: Record<string, string | undefined> = process.env,
-): Promise<Server> {
-  const http = parseHttpConfig(env, DEFAULT_PORTS[kind]);
+async function runHttpServer(env: Record<string, string | undefined> = process.env): Promise<Server> {
+  const http = parseHttpConfig(env, DEFAULT_PORT);
   assertAuthenticationConfigured(http);
 
   // One runtime per process: domain clients, token caches and breakers are shared by all sessions.
   const runtime = createRuntime(loadEnvConfig());
   const log = runtime.logger;
-  for (const warning of startupWarnings(kind, http))
-    log.warn("server.startup_warning", { transport: kind, message: warning });
+  for (const warning of startupWarnings(http))
+    log.warn("server.startup_warning", { transport: HTTP_TRANSPORT, message: warning });
 
   const options: HttpAppOptions = {
     http,
@@ -63,7 +56,7 @@ async function runHttpServer(
     createSessionServer: (session) =>
       createMcpServer({ runtime, enforceScopes: session.authenticated, scopes: session.scopes }),
   };
-  const created = kind === "sse" ? createSseApp(options) : createStreamableHttpApp(options);
+  const created = createStreamableHttpApp(options);
   // Warm-up: load and register every configured domain once before accepting traffic, so the
   // first session does not pay the module-loading cost and a broken domain is reported at start.
   await (await createMcpServer({ runtime })).close();
@@ -74,7 +67,7 @@ async function runHttpServer(
   });
   // Shutdown handling is in place before readiness is announced (no SIGTERM race).
   const ops: { metricsServer?: Server } = {};
-  installShutdown(LABELS[kind], http.shutdownGraceMs, async () => {
+  installShutdown(LABEL, http.shutdownGraceMs, async () => {
     // 1. Fail readiness and stop accepting connections; 2. let in-flight tool calls finish
     // within most of the grace period; 3. close the sessions, which aborts what is left.
     runtime.lifecycle.draining = true;
@@ -93,10 +86,10 @@ async function runHttpServer(
   const port = typeof address === "object" && address ? address.port : http.port;
   const shownHost = http.host.includes(":") ? `[${http.host}]` : http.host;
   log.info("server.listening", {
-    transport: kind,
+    transport: HTTP_TRANSPORT,
     host: http.host,
     port,
-    url: `http://${shownHost}:${port}${PATHS[kind]}`,
+    url: `http://${shownHost}:${port}${MCP_PATH}`,
     authentication: http.auth ? "bearer" : "disabled",
     domains: runtime.domains.map((d) => d.entry.key),
   });
@@ -104,6 +97,6 @@ async function runHttpServer(
 }
 
 /** Entry-point wrapper: any start-up failure is fatal and leaves stdout untouched. */
-export function runHttpEntry(kind: TransportKind): void {
-  runEntry(`SAP MCP Server (${LABELS[kind]})`, () => runHttpServer(kind));
+export function runHttpEntry(): void {
+  runEntry(`SAP MCP Server (${LABEL})`, () => runHttpServer());
 }

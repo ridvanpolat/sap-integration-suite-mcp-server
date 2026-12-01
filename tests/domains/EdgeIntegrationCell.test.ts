@@ -27,6 +27,7 @@ import { createApiClient } from "../../src/core/apiClient.js";
 import { registerActiveDomains } from "../../src/core/registry.js";
 import { createRuntime } from "../../src/runtime.js";
 import { DEFAULT_TOOL_POLICY } from "../../src/core/tools.js";
+import { requestTo } from "../support/request-to.js";
 
 const BASE_URL = "https://eic-runtime.edge.internal.corp:8443";
 
@@ -307,13 +308,13 @@ describe("Edge Integration Cell Tools Execution", () => {
   describe("sap_eic_get_message_processing_logs", () => {
     it("retrieves MPL details, error info, raw stack trace, and attachments", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageProcessingLogs\\('msg-err-456'\\)$`), () => {
+        http.get(requestTo(BASE_URL, `${EIC_PATHS.LOCAL_CORE}/MessageProcessingLogs\\('msg-err-456'\\)$`), () => {
           return HttpResponse.json({
             d: { MessageGuid: "msg-err-456", Status: "FAILED", IntegrationFlowName: "InvoiceFlow" },
           });
         }),
         http.get(
-          new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageProcessingLogs\\('msg-err-456'\\)/ErrorInformation$`),
+          requestTo(BASE_URL, `${EIC_PATHS.LOCAL_CORE}/MessageProcessingLogs\\('msg-err-456'\\)/ErrorInformation$`),
           () => {
             return HttpResponse.json({
               d: { LastErrorModelStepId: "Call_Payment_Service", Type: "HTTP_500" },
@@ -321,8 +322,9 @@ describe("Edge Integration Cell Tools Execution", () => {
           },
         ),
         http.get(
-          new RegExp(
-            `${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageProcessingLogs\\('msg-err-456'\\)/ErrorInformation/\\$value$`,
+          requestTo(
+            BASE_URL,
+            `${EIC_PATHS.LOCAL_CORE}/MessageProcessingLogs\\('msg-err-456'\\)/ErrorInformation/\\$value$`,
           ),
           () => {
             return new HttpResponse("java.lang.RuntimeException: Payment gateway connection timed out", {
@@ -331,7 +333,7 @@ describe("Edge Integration Cell Tools Execution", () => {
           },
         ),
         http.get(
-          new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageProcessingLogs\\('msg-err-456'\\)/Attachments$`),
+          requestTo(BASE_URL, `${EIC_PATHS.LOCAL_CORE}/MessageProcessingLogs\\('msg-err-456'\\)/Attachments$`),
           () => {
             return HttpResponse.json({
               d: { results: [{ Id: "att-1", Name: "trace.txt" }] },
@@ -377,13 +379,13 @@ describe("Edge Integration Cell Tools Execution", () => {
   describe("sap_eic_manage_message_store", () => {
     it("inspects message store entries, payloads ($value), and properties", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageStoreEntries\\('store-ent-1'\\)$`), () => {
+        http.get(requestTo(BASE_URL, `${EIC_PATHS.LOCAL_CORE}/MessageStoreEntries\\('store-ent-1'\\)$`), () => {
           return HttpResponse.json({
             d: { Id: "store-ent-1", MessageStoreId: "InboundOrderStore" },
           });
         }),
         http.get(
-          new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageStoreEntries\\('store-ent-1'\\)/\\$value$`),
+          requestTo(BASE_URL, `${EIC_PATHS.LOCAL_CORE}/MessageStoreEntries\\('store-ent-1'\\)/\\$value$`),
           () => {
             return new HttpResponse("<Order><Id>1001</Id></Order>", {
               headers: { "Content-Type": "application/xml" },
@@ -391,7 +393,7 @@ describe("Edge Integration Cell Tools Execution", () => {
           },
         ),
         http.get(
-          new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessageStoreEntries\\('store-ent-1'\\)/Properties$`),
+          requestTo(BASE_URL, `${EIC_PATHS.LOCAL_CORE}/MessageStoreEntries\\('store-ent-1'\\)/Properties$`),
           () => {
             return HttpResponse.json({
               d: { results: [{ Name: "CamelHttpUri", Value: "https://backend/orders" }] },
@@ -429,7 +431,7 @@ describe("Edge Integration Cell Tools Execution", () => {
   describe("sap_eic_manage_messaging_queues", () => {
     it("monitors JMS broker, queues, messages, payload, and executes move/retry", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/JmsBrokers\\('Broker1'\\)$`), () => {
+        http.get(requestTo(BASE_URL, `${EIC_PATHS.LOCAL_CORE}/JmsBrokers\\('Broker1'\\)$`), () => {
           return HttpResponse.json({
             d: { Key: "Broker1", Capacity: 50, MaxCapacity: 100, CapacityOk: true },
           });
@@ -440,8 +442,9 @@ describe("Edge Integration Cell Tools Execution", () => {
           });
         }),
         http.get(
-          new RegExp(
-            `${BASE_URL}${EIC_PATHS.LOCAL_CORE}/MessagingMessages\\(jmsMessageId='ID(%3A|:)msg-101',queueName='orders\\.in'\\)/\\$value$`,
+          requestTo(
+            BASE_URL,
+            `${EIC_PATHS.LOCAL_CORE}/MessagingMessages\\(jmsMessageId='ID(%3A|:)msg-101',queueName='orders\\.in'\\)/\\$value$`,
           ),
           () => {
             return new HttpResponse(JSON.stringify({ orderId: "ORD-999" }), {
@@ -506,8 +509,9 @@ describe("Edge Integration Cell Tools Execution", () => {
           });
         }),
         http.get(
-          new RegExp(
-            `${BASE_URL}${EIC_PATHS.LOCAL_CORE}/DataStoreEntries\\(Id='ent-99',DataStoreName='LocalOrderQueue',IntegrationFlow='OrderFlow',Type='default'\\)/\\$value$`,
+          requestTo(
+            BASE_URL,
+            `${EIC_PATHS.LOCAL_CORE}/DataStoreEntries\\(Id='ent-99',DataStoreName='LocalOrderQueue',IntegrationFlow='OrderFlow',Type='default'\\)/\\$value$`,
           ),
           () => {
             return new HttpResponse("PayloadData-12345", {
@@ -516,8 +520,9 @@ describe("Edge Integration Cell Tools Execution", () => {
           },
         ),
         http.get(
-          new RegExp(
-            `${BASE_URL}${EIC_PATHS.LOCAL_CORE}/Variables\\(VariableName='LastSyncTime',IntegrationFlow='OrderFlow'\\)/\\$value$`,
+          requestTo(
+            BASE_URL,
+            `${EIC_PATHS.LOCAL_CORE}/Variables\\(VariableName='LastSyncTime',IntegrationFlow='OrderFlow'\\)/\\$value$`,
           ),
           () => {
             return new HttpResponse("2026-10-11T00:00:00Z", {
@@ -561,7 +566,7 @@ describe("Edge Integration Cell Tools Execution", () => {
         http.get(`${BASE_URL}${EIC_PATHS.PARTNER_DIRECTORY}/Partners`, () => {
           return HttpResponse.json({ d: { results: [{ Pid: "PARTNER_A" }] } });
         }),
-        http.delete(new RegExp(`${BASE_URL}${EIC_PATHS.PARTNER_DIRECTORY}/Partners\\('PARTNER_A'\\)$`), () => {
+        http.delete(requestTo(BASE_URL, `${EIC_PATHS.PARTNER_DIRECTORY}/Partners\\('PARTNER_A'\\)$`), () => {
           return new HttpResponse(null, { status: 204 });
         }),
         http.post(`${BASE_URL}${EIC_PATHS.PARTNER_DIRECTORY}/AuthorizedUsers`, () => {

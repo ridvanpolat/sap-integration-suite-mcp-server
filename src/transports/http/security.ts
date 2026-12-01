@@ -1,7 +1,7 @@
 /**
  * src/transports/http/security.ts
  *
- * Network-exposure controls shared by the HTTP transports (docs/adr/0002):
+ * Network-exposure controls of the HTTP transport (docs/adr/0002):
  *   - Origin validation (MCP DNS-rebinding rule: a present, unlisted Origin
  *     receives 403) and CORS only for explicitly allowed origins;
  *   - Host header validation via the MCP SDK middleware;

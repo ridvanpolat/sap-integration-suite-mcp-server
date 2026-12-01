@@ -16,7 +16,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { authSubject } from "./auth.js";
-import { createBaseApp, type HttpAppOptions } from "./app-base.js";
+import { createBaseApp, HTTP_TRANSPORT, type HttpAppOptions } from "./app-base.js";
 import { clientKey, jsonRpcError } from "./security.js";
 import { InMemorySessionStore, type SessionRecord, type SessionStore } from "./session-store.js";
 
@@ -47,10 +47,10 @@ async function closeSession(record: SessionRecord<StreamableSession>): Promise<v
 
 export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttpApp {
   const { http } = options;
-  const { app, protect, jsonBody, sessionOptions, logger, draining } = createBaseApp("streamable-http", options);
+  const { app, protect, jsonBody, sessionOptions, logger, draining } = createBaseApp(options);
   const sessions: SessionStore<StreamableSession> = new InMemorySessionStore();
   const metrics = options.metrics;
-  const updateActive = () => metrics?.sessionsActive.set({ transport: "streamable-http" }, sessions.size());
+  const updateActive = () => metrics?.sessionsActive.set({ transport: HTTP_TRANSPORT }, sessions.size());
 
   /** Looks up a session; a session owned by another subject is reported as missing. */
   const findSession = (req: Request): SessionRecord<StreamableSession> | undefined => {
@@ -105,7 +105,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
               openRequests: 0,
             };
             sessions.set(created);
-            metrics?.sessionsCreated.inc({ transport: "streamable-http" });
+            metrics?.sessionsCreated.inc({ transport: HTTP_TRANSPORT });
             updateActive();
           },
         });
@@ -129,7 +129,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
       jsonRpcError(res, 400, -32000, "Bad Request: No valid session ID provided");
     } catch (err: unknown) {
       logger.error("http.error", {
-        transport: "streamable-http",
+        transport: HTTP_TRANSPORT,
         method: "POST",
         message: err instanceof Error ? err.message : String(err),
       });
@@ -159,7 +159,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
         }
       } catch (err: unknown) {
         logger.error("http.error", {
-          transport: "streamable-http",
+          transport: HTTP_TRANSPORT,
           method: terminate ? "DELETE" : "GET",
           message: err instanceof Error ? err.message : String(err),
         });
@@ -178,7 +178,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
         if (record.openRequests === 0 && record.lastActive < cutoff) {
           void closeSession(record);
           sessions.delete(record.id);
-          metrics?.sessionsEvicted.inc({ transport: "streamable-http", reason: "idle" });
+          metrics?.sessionsEvicted.inc({ transport: HTTP_TRANSPORT, reason: "idle" });
           updateActive();
         }
       }
@@ -191,7 +191,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
     for (const record of [...sessions.values()]) {
       await closeSession(record);
       sessions.delete(record.id);
-      metrics?.sessionsEvicted.inc({ transport: "streamable-http", reason: "shutdown" });
+      metrics?.sessionsEvicted.inc({ transport: HTTP_TRANSPORT, reason: "shutdown" });
     }
     updateActive();
   };

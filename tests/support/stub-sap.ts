@@ -154,7 +154,7 @@ export async function startStubSap(): Promise<StubSap> {
       if (typeof csrf === "string" && csrf.toLowerCase() === "fetch") {
         res.writeHead(200, {
           "x-csrf-token": "stub-csrf-token",
-          "set-cookie": "JSESSIONID=stub-session; Path=/; HttpOnly",
+          "set-cookie": "JSESSIONID=stub-session; Path=/; HttpOnly; Secure",
         });
         res.end();
         return;

@@ -1,7 +1,7 @@
 /**
  * src/transports/http/auth.ts
  *
- * Inbound authentication for the HTTP transports (docs/adr/0002):
+ * Inbound authentication for the HTTP transport (docs/adr/0002):
  *   - JwtAccessTokenVerifier: validates JWT access tokens (signature via the
  *     issuer's JWKS, iss, aud, exp/nbf, algorithm allowlist) and maps them to
  *     the SDK's AuthInfo, expanding hierarchical scopes;
