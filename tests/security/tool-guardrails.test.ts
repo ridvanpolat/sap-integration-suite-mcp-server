@@ -1,0 +1,161 @@
+/**
+ * tests/security/tool-guardrails.test.ts
+ *
+ * Regression tests for finding S4 (destructive capability without
+ * guardrails): MCP tool annotations, the read-only profile and the Event Mesh
+ * webhook host allowlist.
+ */
+
+import { describe, it, expect, afterEach } from "vitest";
+import { connectHarness, CHARACTERIZATION_ENV, type ConnectedHarness } from "../characterization/harness.js";
+
+let h: ConnectedHarness | undefined;
+
+afterEach(async () => {
+  await h?.close();
+  h = undefined;
+});
+
+/** Tools whose every action only reads. */
+const READ_ONLY_TOOLS = [
+  "sap_cpi_query_entities",
+  "sap_cpi_get_entity",
+  "sap_cpi_get_message_processing_logs",
+  "sap_cpi_manage_security_material",
+  "sap_cpi_manage_partner_directory",
+  "sap_apim_query_entities",
+  "sap_apim_manage_application",
+  "sap_apim_get_analytics",
+  "sap_apim_manage_certificate_store",
+  "sap_ia_query_entities",
+  "sap_ia_get_entity",
+  "sap_oc_manage_connector",
+  "sap_oc_manage_hub",
+  "sap_oc_get_usage_analytics",
+  "sap_eic_query_entities",
+  "sap_eic_get_message_processing_logs",
+  "sap_eic_manage_message_store",
+  "sap_eic_manage_data_stores",
+  "sap_export_get",
+];
+
+/** Tools exposing at least one action that deletes, overwrites or disrupts state. */
+const DESTRUCTIVE_TOOLS = [
+  "sap_cpi_manage_package",
+  "sap_cpi_manage_designtime_artifact",
+  "sap_cpi_manage_runtime_artifact",
+  "sap_cpi_manage_data_store",
+  "sap_apim_manage_proxy",
+  "sap_apim_manage_product",
+  "sap_apim_manage_provider",
+  "sap_apim_manage_key_value_map",
+  "sap_em_manage_queue",
+  "sap_em_manage_queue_subscription",
+  "sap_em_consume_message",
+  "sap_em_manage_webhook_subscription",
+  "sap_em_manage_webhook_credentials",
+  "sap_ia_manage_application",
+  "sap_ia_manage_technology",
+  "sap_ia_manage_request",
+  "sap_ia_manage_characteristic",
+  "sap_ia_manage_content",
+  "sap_oc_manage_instance",
+  "sap_oc_manage_vdr",
+  "sap_oc_manage_formula",
+  "sap_oc_manage_job",
+  "sap_eic_manage_component",
+  "sap_eic_manage_job",
+  "sap_eic_manage_messaging_queues",
+  "sap_eic_manage_partner_directory",
+];
+
+/** Tools that only add state (never delete or overwrite). */
+const ADDITIVE_WRITE_TOOLS = ["sap_em_publish_message"];
+
+describe("S4: tool annotations", () => {
+  it("every tool declares readOnlyHint, destructiveHint and openWorldHint", async () => {
+    h = await connectHarness();
+    const { tools } = await h.client.listTools();
+    expect(tools).toHaveLength(46);
+    for (const tool of tools) {
+      expect(tool.annotations, tool.name).toBeDefined();
+      expect(typeof tool.annotations?.readOnlyHint, tool.name).toBe("boolean");
+      expect(typeof tool.annotations?.openWorldHint, tool.name).toBe("boolean");
+      if (tool.annotations?.readOnlyHint === false) {
+        expect(typeof tool.annotations.destructiveHint, tool.name).toBe("boolean");
+        expect(typeof tool.annotations.idempotentHint, tool.name).toBe("boolean");
+      }
+    }
+    const byName = new Map(tools.map((t) => [t.name, t]));
+    const classified = [...READ_ONLY_TOOLS, ...DESTRUCTIVE_TOOLS, ...ADDITIVE_WRITE_TOOLS].sort();
+    expect(classified).toEqual([...byName.keys()].sort());
+    for (const name of ADDITIVE_WRITE_TOOLS) {
+      expect(byName.get(name)?.annotations?.readOnlyHint, name).toBe(false);
+      expect(byName.get(name)?.annotations?.destructiveHint, name).toBe(false);
+    }
+    for (const name of READ_ONLY_TOOLS) expect(byName.get(name)?.annotations?.readOnlyHint, name).toBe(true);
+    for (const name of DESTRUCTIVE_TOOLS) {
+      expect(byName.get(name)?.annotations?.readOnlyHint, name).toBe(false);
+      expect(byName.get(name)?.annotations?.destructiveHint, name).toBe(true);
+    }
+  });
+});
+
+describe("S4: read-only profile (MCP_TOOL_PROFILE=read-only)", () => {
+  it.each([
+    ["sap_cpi_manage_package", { action: "delete", packageId: "P1" }],
+    ["sap_cpi_manage_designtime_artifact", { action: "deploy", artifactId: "F1" }],
+    ["sap_cpi_manage_runtime_artifact", { action: "undeploy", artifactId: "F1" }],
+    ["sap_em_manage_queue", { action: "purge", queueName: "Q1" }],
+    ["sap_em_consume_message", { queueName: "Q1" }],
+    ["sap_em_consume_message", { queueName: "Q1", autoAcknowledge: false }],
+    ["sap_em_publish_message", { destinationType: "topic", destination: "a/b", payload: { x: 1 } }],
+    ["sap_eic_manage_component", { action: "restart", componentId: "WORKER" }],
+    ["sap_oc_manage_formula", { action: "execute", instanceId: 7 }],
+  ])("rejects %s %j before any upstream request", async (name, args) => {
+    h = await connectHarness({ ...CHARACTERIZATION_ENV, MCP_TOOL_PROFILE: "read-only" });
+    const result = await h.client.callTool({ name, arguments: args });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("FORBIDDEN_BY_PROFILE");
+    expect(h.recorder.calls).toHaveLength(0);
+  });
+
+  it("still serves read actions", async () => {
+    h = await connectHarness({ ...CHARACTERIZATION_ENV, MCP_TOOL_PROFILE: "read-only" });
+    const result = await h.client.callTool({
+      name: "sap_cpi_manage_package",
+      arguments: { action: "get", packageId: "P1" },
+    });
+    expect(result.isError).toBe(false);
+    expect(h.recorder.calls.filter((c) => c.kind === "api")).toHaveLength(1);
+  });
+});
+
+describe("S4: Event Mesh webhook host allowlist (SAP_EM_WEBHOOK_ALLOWED_HOSTS)", () => {
+  const createArgs = (webhookUrl: string) => ({
+    action: "create",
+    subscriptionName: "S1",
+    queueName: "Q1",
+    webhookUrl,
+  });
+
+  it("rejects a webhook endpoint outside the allowlist without calling SAP", async () => {
+    h = await connectHarness({ ...CHARACTERIZATION_ENV, SAP_EM_WEBHOOK_ALLOWED_HOSTS: "hooks.example.test" });
+    const result = await h.client.callTool({
+      name: "sap_em_manage_webhook_subscription",
+      arguments: createArgs("https://attacker.example/collect"),
+    });
+    expect(result.isError).toBe(true);
+    expect(h.recorder.calls.filter((c) => c.kind === "api")).toHaveLength(0);
+  });
+
+  it("accepts an allowlisted https endpoint", async () => {
+    h = await connectHarness({ ...CHARACTERIZATION_ENV, SAP_EM_WEBHOOK_ALLOWED_HOSTS: "hooks.example.test" });
+    const result = await h.client.callTool({
+      name: "sap_em_manage_webhook_subscription",
+      arguments: createArgs("https://hooks.example.test/sap"),
+    });
+    expect(result.isError).toBe(false);
+    expect(h.recorder.calls.filter((c) => c.kind === "api")).toHaveLength(1);
+  });
+});

@@ -18,11 +18,12 @@ import { setupServer } from "msw/node";
 import { http, HttpResponse } from "msw";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
-import IntegrationAssessmentDomain, {
-  setIntegrationAssessmentClient,
-  IA_PATHS,
-} from "../../src/domains/IntegrationAssessment/index.js";
+import IntegrationAssessmentDomain, { IA_PATHS } from "../../src/domains/IntegrationAssessment/index.js";
+import { createDomainContext } from "../../src/core/domain.js";
+import { parseEnvConfig } from "../../src/config/env.js";
 import { registerActiveDomains } from "../../src/core/registry.js";
+import { createRuntime } from "../../src/runtime.js";
+import { DEFAULT_TOOL_POLICY } from "../../src/core/tools.js";
 import { createApiClient } from "../../src/core/apiClient.js";
 
 const BASE_URL = "https://tenant-ia.cfapps.eu10.hana.ondemand.com";
@@ -45,10 +46,9 @@ describe("Integration Assessment Domain Module", () => {
   it("registers successfully via registerActiveDomains in registry", async () => {
     const testMcpServer = new McpServer({ name: "reg-test", version: "1.0.0" });
     const logs: string[] = [];
-    const registered = await registerActiveDomains(
-      testMcpServer,
-      ["integration-assessment"],
-      (_lvl, msg) => logs.push(msg),
+    const runtime = createRuntime(parseEnvConfig({ SAP_IA_URL: BASE_URL }));
+    const registered = await registerActiveDomains(testMcpServer, runtime, DEFAULT_TOOL_POLICY, (_lvl, msg) =>
+      logs.push(msg),
     );
     expect(registered).toContain("Integration Assessment");
   });
@@ -62,22 +62,21 @@ describe("Integration Assessment Tools & Resources Execution", () => {
       baseUrl: BASE_URL,
       csrfEnabled: false,
     });
-    setIntegrationAssessmentClient(testClient);
 
     mcpServer = new McpServer({
       name: "test-ia-server",
       version: "1.0.0",
     });
 
-    IntegrationAssessmentDomain.registerTools(mcpServer, testClient);
-    IntegrationAssessmentDomain.registerResources(mcpServer);
+    const ctx = createDomainContext({ client: testClient, config: parseEnvConfig({}) });
+    IntegrationAssessmentDomain.registerTools(mcpServer, ctx);
+    IntegrationAssessmentDomain.registerResources(mcpServer, ctx);
     IntegrationAssessmentDomain.registerPrompts(mcpServer);
   });
 
-  async function callTool(name: string, args: Record<string, unknown>) {
-    const registeredTools = (
-      mcpServer as unknown as { _registeredTools: Record<string, { handler: Function }> }
-    )._registeredTools;
+  function callTool(name: string, args: Record<string, unknown>) {
+    const registeredTools = (mcpServer as unknown as { _registeredTools: Record<string, { handler: Function }> })
+      ._registeredTools;
     const tool = registeredTools[name];
     if (!tool) {
       throw new Error(`Tool "${name}" is not registered on McpServer.`);
@@ -91,22 +90,17 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("sap_ia_query_entities", () => {
     it("queries Applications with $filter, $select, and $expand", async () => {
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application$`),
-          ({ request }) => {
-            const url = new URL(request.url);
-            expect(url.searchParams.get("$filter")).toBe("Name eq 'S4HANA'");
-            expect(url.searchParams.get("$select")).toBe("Id,Name");
-            expect(url.searchParams.get("$expand")).toBe("Vendor");
-            return HttpResponse.json({
-              d: {
-                results: [
-                  { Id: "app-1", Name: "S4HANA", Vendor: { Id: "ven-1", Name: "SAP" } },
-                ],
-              },
-            });
-          },
-        ),
+        http.get(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application$`), ({ request }) => {
+          const url = new URL(request.url);
+          expect(url.searchParams.get("$filter")).toBe("Name eq 'S4HANA'");
+          expect(url.searchParams.get("$select")).toBe("Id,Name");
+          expect(url.searchParams.get("$expand")).toBe("Vendor");
+          return HttpResponse.json({
+            d: {
+              results: [{ Id: "app-1", Name: "S4HANA", Vendor: { Id: "ven-1", Name: "SAP" } }],
+            },
+          });
+        }),
       );
 
       const res = await callTool("sap_ia_query_entities", {
@@ -123,12 +117,9 @@ describe("Integration Assessment Tools & Resources Execution", () => {
 
     it("queries Technologies and handles empty result gracefully", async () => {
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Technology$`),
-          () => {
-            return HttpResponse.json({ d: { results: [] } });
-          },
-        ),
+        http.get(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Technology$`), () => {
+          return HttpResponse.json({ d: { results: [] } });
+        }),
       );
 
       const res = await callTool("sap_ia_query_entities", {
@@ -146,14 +137,11 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("sap_ia_get_entity", () => {
     it("retrieves a single Application by technical ID", async () => {
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application\\('app-101'\\)$`),
-          () => {
-            return HttpResponse.json({
-              d: { Id: "app-101", Name: "Salesforce CRM", ApiHubId: "SFDC_01" },
-            });
-          },
-        ),
+        http.get(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application\\('app-101'\\)$`), () => {
+          return HttpResponse.json({
+            d: { Id: "app-101", Name: "Salesforce CRM", ApiHubId: "SFDC_01" },
+          });
+        }),
       );
 
       const res = await callTool("sap_ia_get_entity", {
@@ -167,18 +155,13 @@ describe("Integration Assessment Tools & Resources Execution", () => {
 
     it("traverses navigation property ApplicationInstances", async () => {
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application\\('app-101'\\)/ApplicationInstances$`),
-          () => {
-            return HttpResponse.json({
-              d: {
-                results: [
-                  { Id: "inst-1", Name: "SFDC Production", Description: "Primary EU instance" },
-                ],
-              },
-            });
-          },
-        ),
+        http.get(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application\\('app-101'\\)/ApplicationInstances$`), () => {
+          return HttpResponse.json({
+            d: {
+              results: [{ Id: "inst-1", Name: "SFDC Production", Description: "Primary EU instance" }],
+            },
+          });
+        }),
       );
 
       const res = await callTool("sap_ia_get_entity", {
@@ -198,15 +181,12 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("sap_ia_manage_application", () => {
     it("creates an application, updates an instance, and deletes", async () => {
       server.use(
-        http.post(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application$`),
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            expect(body.Name).toBe("Workday HCM");
-            expect(body.ApiHubId).toBe("WD_01");
-            return HttpResponse.json({ d: { Id: "app-202", ...body } }, { status: 201 });
-          },
-        ),
+        http.post(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application$`), async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          expect(body.Name).toBe("Workday HCM");
+          expect(body.ApiHubId).toBe("WD_01");
+          return HttpResponse.json({ d: { Id: "app-202", ...body } }, { status: 201 });
+        }),
         http.patch(
           new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/ApplicationInstance\\('inst-202'\\)$`),
           async ({ request }) => {
@@ -265,22 +245,16 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("sap_ia_manage_technology", () => {
     it("creates a technology, creates a technology instance, and deletes", async () => {
       server.use(
-        http.post(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Technology$`),
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            expect(body.Name).toBe("SAP Event Mesh");
-            return HttpResponse.json({ d: { Id: "tech-10", ...body } }, { status: 201 });
-          },
-        ),
-        http.post(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/TechnologyInstance$`),
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            expect(body.Name).toBe("EventMesh_Default");
-            return HttpResponse.json({ d: { Id: "tinst-10", ...body } }, { status: 201 });
-          },
-        ),
+        http.post(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Technology$`), async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          expect(body.Name).toBe("SAP Event Mesh");
+          return HttpResponse.json({ d: { Id: "tech-10", ...body } }, { status: 201 });
+        }),
+        http.post(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/TechnologyInstance$`), async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          expect(body.Name).toBe("EventMesh_Default");
+          return HttpResponse.json({ d: { Id: "tinst-10", ...body } }, { status: 201 });
+        }),
         http.delete(
           new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Technology\\('tech-10'\\)$`),
           () => new HttpResponse(null, { status: 204 }),
@@ -320,22 +294,16 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("sap_ia_manage_request", () => {
     it("creates assessment request, updates status, and deletes request", async () => {
       server.use(
-        http.post(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Request$`),
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            expect(body.Name).toBe("OrderToCash Integration");
-            return HttpResponse.json({ d: { Id: "req-501", Status: "OPEN", ...body } }, { status: 201 });
-          },
-        ),
-        http.patch(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Request\\('req-501'\\)$`),
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            expect(body.Status).toBe("COMPLETED");
-            return HttpResponse.json({ d: { Id: "req-501", ...body } });
-          },
-        ),
+        http.post(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Request$`), async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          expect(body.Name).toBe("OrderToCash Integration");
+          return HttpResponse.json({ d: { Id: "req-501", Status: "OPEN", ...body } }, { status: 201 });
+        }),
+        http.patch(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Request\\('req-501'\\)$`), async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          expect(body.Status).toBe("COMPLETED");
+          return HttpResponse.json({ d: { Id: "req-501", ...body } });
+        }),
         http.delete(
           new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Request\\('req-501'\\)$`),
           () => new HttpResponse(null, { status: 204 }),
@@ -368,18 +336,15 @@ describe("Integration Assessment Tools & Resources Execution", () => {
 
     it("creates an interface request via CreateInterfaceRequest", async () => {
       server.use(
-        http.post(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/CreateInterfaceRequest$`),
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            expect(body.Name).toBe("S4_to_SFDC_Orders");
-            expect(body.RequestId).toBe("req-501");
-            expect(body.StyleId).toBe("style-process");
-            expect(body.SourceApplicationInstances).toEqual([{ Id: "app-inst-s4" }]);
-            expect(body.TargetApplicationInstances).toEqual([{ Id: "app-inst-sfdc" }]);
-            return HttpResponse.json({ d: { success: true, Name: "S4_to_SFDC_Orders" } }, { status: 201 });
-          },
-        ),
+        http.post(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/CreateInterfaceRequest$`), async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          expect(body.Name).toBe("S4_to_SFDC_Orders");
+          expect(body.RequestId).toBe("req-501");
+          expect(body.StyleId).toBe("style-process");
+          expect(body.SourceApplicationInstances).toEqual([{ Id: "app-inst-s4" }]);
+          expect(body.TargetApplicationInstances).toEqual([{ Id: "app-inst-sfdc" }]);
+          return HttpResponse.json({ d: { success: true, Name: "S4_to_SFDC_Orders" } }, { status: 201 });
+        }),
       );
 
       const res = await callTool("sap_ia_manage_request", {
@@ -419,14 +384,11 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("sap_ia_manage_characteristic", () => {
     it("manages characteristic groups and values", async () => {
       server.use(
-        http.post(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/KeyCharacteristicGroup$`),
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            expect(body.Name).toBe("Security & Compliance");
-            return HttpResponse.json({ d: { Id: "grp-1", ...body } }, { status: 201 });
-          },
-        ),
+        http.post(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/KeyCharacteristicGroup$`), async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          expect(body.Name).toBe("Security & Compliance");
+          return HttpResponse.json({ d: { Id: "grp-1", ...body } }, { status: 201 });
+        }),
         http.patch(
           new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/KeyCharacteristicGroup\\('grp-1'\\)$`),
           async ({ request }) => {
@@ -475,15 +437,12 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("sap_ia_manage_content", () => {
     it("exports content from the ManagementAPI", async () => {
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}${IA_PATHS.MANAGEMENT}/ExportContent$`),
-          () => {
-            return new HttpResponse("PK-ZIP-MOCK-BINARY-CONTENT", {
-              headers: { "Content-Type": "application/zip" },
-              status: 200,
-            });
-          },
-        ),
+        http.get(new RegExp(`${BASE_URL}${IA_PATHS.MANAGEMENT}/ExportContent$`), () => {
+          return new HttpResponse("PK-ZIP-MOCK-BINARY-CONTENT", {
+            headers: { "Content-Type": "application/zip" },
+            status: 200,
+          });
+        }),
       );
 
       const res = await callTool("sap_ia_manage_content", {
@@ -496,14 +455,11 @@ describe("Integration Assessment Tools & Resources Execution", () => {
 
     it("imports content with base64 ZIP payload", async () => {
       server.use(
-        http.post(
-          new RegExp(`${BASE_URL}${IA_PATHS.MANAGEMENT}/ImportContent$`),
-          async ({ request }) => {
-            const buffer = await request.arrayBuffer();
-            expect(buffer.byteLength).toBeGreaterThan(0);
-            return new HttpResponse(null, { status: 202 });
-          },
-        ),
+        http.post(new RegExp(`${BASE_URL}${IA_PATHS.MANAGEMENT}/ImportContent$`), async ({ request }) => {
+          const buffer = await request.arrayBuffer();
+          expect(buffer.byteLength).toBeGreaterThan(0);
+          return new HttpResponse(null, { status: 202 });
+        }),
       );
 
       const sampleBase64 = Buffer.from("ZIP-DATA").toString("base64");
@@ -531,15 +487,12 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("Error Handling", () => {
     it("handles SAP API 404 cleanly without throwing an unhandled exception", async () => {
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application\\('non-existent'\\)$`),
-          () => {
-            return HttpResponse.json(
-              { error: { message: { value: "Resource not found" }, code: "404" } },
-              { status: 404 },
-            );
-          },
-        ),
+        http.get(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application\\('non-existent'\\)$`), () => {
+          return HttpResponse.json(
+            { error: { message: { value: "Resource not found" }, code: "404" } },
+            { status: 404 },
+          );
+        }),
       );
 
       const res = await callTool("sap_ia_get_entity", {
@@ -567,17 +520,14 @@ describe("Integration Assessment Tools & Resources Execution", () => {
       expect(registeredResources["sap://ia/patterns"]).toBeDefined();
 
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application`),
-          () => {
-            return HttpResponse.json({
-              d: { results: [{ Id: "app-res-1", Name: "ServiceNow" }] },
-            });
-          },
-        ),
+        http.get(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application`), () => {
+          return HttpResponse.json({
+            d: { results: [{ Id: "app-res-1", Name: "ServiceNow" }] },
+          });
+        }),
       );
 
-      const appResource = await registeredResources["sap://ia/applications"].readCallback(
+      const appResource = await registeredResources["sap://ia/applications"]!.readCallback(
         new URL("sap://ia/applications"),
       );
 
@@ -585,15 +535,14 @@ describe("Integration Assessment Tools & Resources Execution", () => {
     });
 
     it("registers prompts and generates prompt messages", () => {
-      const registeredPrompts = (
-        mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> }
-      )._registeredPrompts;
+      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> })
+        ._registeredPrompts;
 
       expect(registeredPrompts["ia-assess-interface-request"]).toBeDefined();
       expect(registeredPrompts["ia-audit-technologies"]).toBeDefined();
       expect(registeredPrompts["ia-review-landscape-message-flows"]).toBeDefined();
 
-      const promptRes = registeredPrompts["ia-assess-interface-request"].callback({
+      const promptRes = registeredPrompts["ia-assess-interface-request"]!.callback({
         name: "OrderSync",
         sourceApplication: "SAP ERP",
         targetApplication: "Salesforce",

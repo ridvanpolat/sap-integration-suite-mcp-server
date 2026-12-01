@@ -1,0 +1,296 @@
+[
+  {
+    "id": "sap://cpi/packages",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://cpi.example.test/api/v1/IntegrationPackages?$top=50&$select=Id,Name,Version,ShortText",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://cpi/runtime-artifacts",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://cpi.example.test/api/v1/IntegrationRuntimeArtifacts?$top=50&$select=Id,Name,Version,Status",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://cpi/failed-messages",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://cpi.example.test/api/v1/MessageProcessingLogs?$filter=Status%20eq%20%27FAILED%27&$top=20&$orderby=LogStart%20desc",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://apim/proxies",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://apim.example.test/apiportal/api/1.0/Management.svc/APIProxies?%24top=50&%24select=name%2Ctitle%2Clife_cycle%2Cservice_code",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://apim/products",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://apim.example.test/apiportal/api/1.0/Management.svc/APIProducts?%24top=50&%24select=name%2Ctitle%2CisPublished%2Cscope%2CquotaCount",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://apim/providers",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://apim.example.test/apiportal/api/1.0/Management.svc/APIProviders?%24top=50&%24select=name%2Ctitle%2Chost%2Cport%2CauthType%2CuseSSL",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://em/queues",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://em.example.test/sap-event-mesh/rest/api/v1/queues",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://em/subscriptions",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://em.example.test/sap-event-mesh/rest/api/v1/subscriptions",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://ia/applications",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://ia.example.test/intas/entities/v1/Application?$top=50&$expand=Vendor",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://ia/technologies",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://ia.example.test/intas/entities/v1/Technology?$top=50&$expand=TechnologyStyles,TechnologyDomains",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://ia/requests",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://ia.example.test/intas/entities/v1/Request?$top=20&$expand=RequestLineItems",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://ia/patterns",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://ia.example.test/intas/entities/v1/IntegrationPattern?$top=50&$expand=Domain,Style",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://oc/elements",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://oc.example.test/elements/api-v2/elements?pageSize=50",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://oc/instances",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://oc.example.test/elements/api-v2/instances?pageSize=50",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://oc/vdrs",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://oc.example.test/elements/api-v2/vdrs?pageSize=50",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://oc/hubs",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://oc.example.test/elements/api-v2/hubs",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://eic/components",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://eic.example.test/local/api/eic/v1/Components?$expand=Pods",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://eic/jobs",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://eic.example.test/local/api/eic/v1/Jobs?$expand=Schedule",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://eic/queues",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://eic.example.test/local/api/v1/MessagingQueues",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://eic/failed-messages",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://eic.example.test/local/api/v1/MessageProcessingLogs?$filter=Status%20eq%20%27FAILED%27&$top=20&$orderby=LogEnd%20desc",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  },
+  {
+    "id": "sap://eic/data-stores",
+    "requests": [
+      {
+        "method": "GET",
+        "url": "https://eic.example.test/local/api/v1/DataStores",
+        "headers": [
+          "accept",
+          "authorization"
+        ]
+      }
+    ],
+    "text": "[]"
+  }
+]

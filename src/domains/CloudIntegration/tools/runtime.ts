@@ -1,0 +1,144 @@
+/**
+ * src/domains/CloudIntegration/tools/runtime.ts
+ *
+ * sap_cpi_manage_runtime_artifact, sap_cpi_get_message_processing_logs.
+ */
+
+import { z } from "zod/v3";
+import { defineTool } from "../../../core/tools.js";
+import { odataAnd, odataEq, odataKey } from "../../../core/odata.js";
+
+export const runtimeTools = [
+  defineTool({
+    name: "sap_cpi_manage_runtime_artifact",
+    description:
+      "Monitor deployed runtime artifacts (iFlows) on worker nodes, view status, inspect runtime error details, or undeploy.",
+    access: {
+      field: "action",
+      actions: { list: "read", get_status: "read", get_error_info: "read", undeploy: "destructive" },
+    },
+    idempotent: true,
+    inputSchema: {
+      action: z
+        .enum(["list", "get_status", "get_error_info", "undeploy"])
+        .describe("Runtime artifact management action"),
+      artifactId: z
+        .string()
+        .optional()
+        .describe("Technical ID of the runtime artifact (required for get_status, get_error_info, undeploy)"),
+    },
+    handler: async (args, ctx) => {
+      const client = ctx.client;
+
+      if (args.action === "list") {
+        const res = await client.get("/api/v1/IntegrationRuntimeArtifacts");
+        return ctx.ok(res.data, res.hasMore);
+      }
+
+      if (!args.artifactId) {
+        return ctx.fail("INVALID_REQUEST", `artifactId is required for action: ${String(args.action)}`);
+      }
+
+      const artKey = odataKey(args.artifactId);
+
+      switch (args.action) {
+        case "get_status": {
+          const res = await client.get(`/api/v1/IntegrationRuntimeArtifacts${artKey}`);
+          return ctx.ok(res.data);
+        }
+        case "get_error_info": {
+          const res = await client.get(`/api/v1/IntegrationRuntimeArtifacts${artKey}/ErrorInformation`);
+          return ctx.ok(res.data);
+        }
+        case "undeploy": {
+          await client.delete(`/api/v1/IntegrationRuntimeArtifacts${artKey}`);
+          return ctx.ok({ success: true, undeployedArtifactId: args.artifactId });
+        }
+        default:
+          return ctx.fail("INVALID_REQUEST", `Unsupported action: ${String(args.action)}`);
+      }
+    },
+  }),
+  defineTool({
+    name: "sap_cpi_get_message_processing_logs",
+    description:
+      "Query and inspect Message Processing Logs (MPL) to monitor message runs, diagnose failed messages, view error details, trace steps, and inspect attachments.",
+    access: { level: "read" },
+    inputSchema: {
+      detail: z
+        .enum(["list", "summary", "error_info", "runs", "attachments", "custom_headers"])
+        .default("list")
+        .describe("Detail level to retrieve"),
+      messageGuid: z
+        .string()
+        .optional()
+        .describe("Message GUID (required for summary, error_info, runs, attachments, custom_headers)"),
+      status: z.enum(["FAILED", "COMPLETED", "PROCESSING", "ESCALATED"]).optional().describe("Filter logs by status"),
+      integrationFlowName: z.string().optional().describe("Filter logs by specific Integration Flow name"),
+      top: z
+        .number()
+        .int()
+        .min(1)
+        .max(50)
+        .optional()
+        .default(20)
+        .describe("Max number of logs to return (1-50, defaults to 20)"),
+      skip: z.number().int().min(0).optional().describe("Skip offset for pagination"),
+    },
+    handler: async (args, ctx) => {
+      const client = ctx.client;
+
+      if (args.detail === "list") {
+        const filter = odataAnd(
+          args.status && odataEq("Status", args.status),
+          args.integrationFlowName && odataEq("IntegrationFlowName", args.integrationFlowName),
+        );
+
+        const query: Record<string, string | number | undefined> = {
+          $top: args.top,
+          $orderby: "LogStart desc",
+        };
+        if (filter) {
+          query["$filter"] = filter;
+        }
+        if (args.skip !== undefined) {
+          query["$skip"] = args.skip;
+        }
+
+        const res = await client.get("/api/v1/MessageProcessingLogs", query);
+        return ctx.ok(res.data, res.hasMore);
+      }
+
+      if (!args.messageGuid) {
+        return ctx.fail("INVALID_REQUEST", `messageGuid is required when detail is: ${String(args.detail)}`);
+      }
+
+      const guidKey = odataKey(args.messageGuid);
+
+      switch (args.detail) {
+        case "summary": {
+          const res = await client.get(`/api/v1/MessageProcessingLogs${guidKey}`);
+          return ctx.ok(res.data);
+        }
+        case "error_info": {
+          const res = await client.get(`/api/v1/MessageProcessingLogs${guidKey}/ErrorInformation`);
+          return ctx.ok(res.data);
+        }
+        case "runs": {
+          const res = await client.get(`/api/v1/MessageProcessingLogs${guidKey}/Runs?$expand=RunSteps`);
+          return ctx.ok(res.data, res.hasMore);
+        }
+        case "attachments": {
+          const res = await client.get(`/api/v1/MessageProcessingLogs${guidKey}/Attachments`);
+          return ctx.ok(res.data, res.hasMore);
+        }
+        case "custom_headers": {
+          const res = await client.get(`/api/v1/MessageProcessingLogs${guidKey}/CustomHeaderProperties`);
+          return ctx.ok(res.data, res.hasMore);
+        }
+        default:
+          return ctx.fail("INVALID_REQUEST", `Unsupported detail option: ${String(args.detail)}`);
+      }
+    },
+  }),
+];

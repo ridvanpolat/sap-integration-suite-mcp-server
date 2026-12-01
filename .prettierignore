@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+src/generated/
+specs/
+package-lock.json
+# Immutable characterization goldens (byte-identical since Phase 0)
+tests/characterization/__golden__/
+# Prose is reviewed by hand
+*.md

@@ -1,0 +1,69 @@
+/**
+ * src/domains/OpenConnectors/tools/formulas.ts
+ *
+ * sap_oc_manage_formula.
+ */
+
+import { z } from "zod/v3";
+import { defineTool } from "../../../core/tools.js";
+import { executeFormulaAction } from "../shared.js";
+
+export const formulasTools = [
+  defineTool({
+    name: "sap_oc_manage_formula",
+    description:
+      "Manage workflow formulas and automated executions in SAP Open Connectors: list formulas, inspect templates, manage instances, trigger executions, and inspect execution logs.",
+    access: {
+      field: "action",
+      actions: {
+        list: "read",
+        get: "read",
+        list_instances: "read",
+        list_executions: "read",
+        get_execution: "read",
+        create: "write",
+        update: "write",
+        create_instance: "write",
+        set_active: "write",
+        execute: "write",
+        delete: "destructive",
+        delete_instance: "destructive",
+      },
+    },
+    openWorld: true,
+    inputSchema: {
+      action: z
+        .enum([
+          "list",
+          "get",
+          "create",
+          "update",
+          "delete",
+          "list_instances",
+          "create_instance",
+          "set_active",
+          "delete_instance",
+          "execute",
+          "list_executions",
+          "get_execution",
+        ])
+        .describe("Formula action to perform"),
+      formulaId: z.number().int().optional().describe("Numeric formula template ID"),
+      instanceId: z.number().int().optional().describe("Numeric formula instance ID"),
+      executionId: z.number().int().optional().describe("Numeric formula execution ID"),
+      name: z.string().optional().describe("Formula or instance name"),
+      description: z.string().optional().describe("Description"),
+      active: z.boolean().optional().describe("Active status"),
+      trigger: z.record(z.unknown()).optional().describe("Execution trigger payload"),
+      configuration: z.record(z.unknown()).optional().describe("Configuration variables map"),
+      steps: z.array(z.record(z.unknown())).optional().describe("Workflow steps list"),
+      triggers: z.array(z.record(z.unknown())).optional().describe("Workflow triggers list"),
+      where: z.string().optional().describe("CEQL filter"),
+      pageSize: z.number().int().min(1).max(50).optional().describe("Max records to return"),
+      nextPage: z.string().optional().describe("Pagination cursor token"),
+    },
+    handler: async (args, ctx) => {
+      return await executeFormulaAction(ctx, args);
+    },
+  }),
+];

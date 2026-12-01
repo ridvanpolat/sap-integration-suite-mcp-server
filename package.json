@@ -1,7 +1,7 @@
 {
   "name": "sap-integration-suite-mcp-server",
-  "version": "1.1.0",
-  "description": "A production-ready Model Context Protocol (MCP) server for the SAP Integration Suite, providing unified access to Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors, and Edge Integration Cell.",
+  "version": "2.0.0",
+  "description": "Model Context Protocol (MCP) server for the SAP Integration Suite: Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell, over STDIO, Streamable HTTP and (deprecated) SSE.",
   "author": "Ridvan Polat <rp@ridvanpolat.com>",
   "repository": {
     "type": "git",
@@ -13,11 +13,24 @@
   "homepage": "https://github.com/ridvanpolat/sap-integration-suite-mcp-server#readme",
   "type": "module",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "main": "dist/index.js",
+  "bin": {
+    "sap-integration-suite-mcp-server": "dist/index.js",
+    "sap-integration-suite-mcp-server-http": "dist/streamable-http.js",
+    "sap-integration-suite-mcp-server-sse": "dist/sse.js"
+  },
+  "files": [
+    "dist/**/*.js",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    ".env.example"
+  ],
   "scripts": {
-    "build": "tsc",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc",
     "start": "node dist/index.js",
     "start:stdio": "node dist/index.js",
     "start:sse": "node dist/sse.js",
@@ -31,28 +44,47 @@
     "run:streamable-http": "tsx watch src/streamable-http.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "tsc --noEmit",
+    "test:coverage": "vitest run --coverage",
+    "lint": "tsc --noEmit && eslint .",
+    "typecheck:test": "tsc -p tsconfig.test.json --noEmit",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "verify": "npm run lint && npm run typecheck:test && npm run format:check && npm run test:coverage && npm run build",
+    "docs:tools": "tsx scripts/generate-tool-reference.ts",
+    "perf": "node --expose-gc --import tsx scripts/perf/load-test.ts",
     "generate": "tsx scripts/generate-types-and-metadata.ts"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.12.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@opentelemetry/api": "~1.9.1",
     "cors": "^2.8.6",
     "dotenv": "^16.4.7",
     "express": "^5.3.0",
-    "yaml": "^2.7.1",
-    "zod": "^3.24.4"
+    "jose": "^6.2.17",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@opentelemetry/context-async-hooks": "~2.12.1",
+    "@opentelemetry/core": "~2.12.1",
+    "@opentelemetry/sdk-trace-base": "~2.12.1",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "^22.14.1",
     "@types/swagger2openapi": "^7.0.4",
+    "@vitest/coverage-v8": "5.0.3",
+    "eslint": "^10.14.0",
+    "eslint-config-prettier": "^10.1.8",
+    "fast-check": "^4.10.2",
     "msw": "^2.7.3",
     "openapi-typescript": "^7.6.1",
+    "prettier": "^3.9.10",
     "swagger2openapi": "^7.0.8",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
-    "vitest": "^5.0.3"
+    "typescript-eslint": "^8.72.2",
+    "vitest": "^5.0.3",
+    "yaml": "^2.9.1"
   },
   "license": "Apache-2.0"
 }

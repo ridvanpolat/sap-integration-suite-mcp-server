@@ -1,0 +1,136 @@
+# Changelog
+
+All notable changes to this project are documented in this file. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [2.0.0] - 2026-12-01
+
+Hardening release. Tool names, input schemas and success-result shapes are unchanged
+(verified against golden snapshots of `tools/list` and of the outbound request of every tool
+action). Behaviour that clients or operators can observe changed as listed under
+**Breaking** below; each entry has a migration step.
+
+### Breaking
+
+- **HTTP transports fail closed.** SSE and Streamable HTTP refuse to start unless inbound
+  authentication is configured (`MCP_AUTH_ISSUER`, `MCP_AUTH_AUDIENCE`) or
+  `MCP_ALLOW_UNAUTHENTICATED=true` is set. Unauthenticated requests receive `401` with a
+  `WWW-Authenticate: Bearer resource_metadata=…` challenge.
+  *Migrate*: configure your OIDC issuer and audience, and give clients tokens with the
+  `sap.read` / `sap.write` / `sap.destructive` scopes they need — or set the opt-out explicitly.
+- **Loopback bind by default.** `HOST` now defaults to `127.0.0.1` (was `0.0.0.0`). The container
+  image sets `HOST=0.0.0.0`. *Migrate*: set `HOST=0.0.0.0` when running outside the image on a
+  network interface.
+- **CORS off by default and foreign origins refused.** No `Access-Control-Allow-*` headers unless
+  `MCP_CORS_ORIGINS` lists origins; requests to MCP endpoints with any other `Origin` receive 403.
+  *Migrate*: list browser origins in `MCP_CORS_ORIGINS`.
+- **Host header validation.** On loopback binds only localhost names are accepted; set
+  `MCP_ALLOWED_HOSTS` for other hostnames. Probes (`/health`, `/livez`, `/readyz`) are exempt.
+- **HTTPS-only SAP and token URLs.** `http://` URLs are rejected at start-up except for loopback
+  hosts. *Migrate*: use `https://`.
+- **Secrets masked in tool output.** Credential-like fields (passwords, secrets, API keys, tokens,
+  `app_key`) and API Management Key-Value Map values are returned as `[REDACTED]`;
+  `sap_apim_manage_application` `get_api_key` returns key metadata with the key masked.
+  *Migrate*: set `MCP_REDACT_SECRETS=false` if your model deployment is approved for secrets.
+- **Error results carry a stable code prefix**, e.g. `[UPSTREAM_NOT_FOUND] SAP API Error [404 …]`.
+  Argument errors read `[INVALID_REQUEST] …` instead of `Unexpected error: …`; upstream errors show
+  `Path:` (query values masked) instead of the full `URL:`. *Migrate*: match on the code, not on
+  the full text.
+- **Logs are JSON lines on stderr** instead of `[MCP-INFO] text`, and the `data` of MCP log
+  notifications is an object (`{ "event": "server.connected", … }`) instead of a sentence.
+  *Migrate*: update log parsers and clients that show `data` as text.
+- **`/health` no longer reports `activeSessions`.** Use the metrics endpoint for session counts.
+- **Key predicates are validated.** Ids that contain `=` or are wrapped in parentheses must be
+  well-formed OData key predicates; malformed ones are rejected with `[INVALID_REQUEST]` instead of
+  being pasted into the URL. Navigation properties (`sap_ia_get_entity`) may contain letters, digits,
+  `_`, `$`, `-` and `/` only. Path segments `.` and `..` are rejected.
+- **Retries and limits.** GET/HEAD requests are retried up to 3 times on network errors, 429, 502,
+  503 and 504; responses above 16 MiB and malformed JSON success bodies now fail
+  (`[PAYLOAD_TOO_LARGE]`, `[UPSTREAM_INVALID_RESPONSE]`); result text above 1 MiB is truncated
+  with a note. *Migrate*: tune `SAP_RETRY_MAX_ATTEMPTS`, `SAP_MAX_RESPONSE_BYTES` and
+  `MCP_MAX_RESULT_BYTES`.
+- **Default limits.** New: 600 requests per minute and 20 sessions per client (HTTP), 8 concurrent
+  tool calls per session, 16 concurrent SAP requests per domain with a queue of 64, and a circuit
+  breaker that opens after 5 consecutive failures. *Migrate*: raise `MCP_RATE_LIMIT_PER_MINUTE`,
+  `MCP_MAX_SESSIONS_PER_CLIENT`, `MCP_MAX_CONCURRENT_TOOL_CALLS`, `SAP_MAX_CONCURRENCY`,
+  `SAP_MAX_QUEUE` or `SAP_CIRCUIT_FAILURE_THRESHOLD`; `0` disables all of them except the session
+  quota and the queue.
+- **Node.js 22 or later** (`engines`), as Node.js 20 reached end of life on 2026-04-30.
+- **Library surface.** `src/app.ts` no longer exports a `server` singleton created at import time;
+  call `createServer()`. The `setXClient` hooks of the domain modules were removed; domain modules
+  take a `DomainContext` (see `createDomainContext`). The package no longer ships source maps,
+  declaration files or `dist/generated`.
+
+### Added
+
+- OAuth 2.0 resource-server support for HTTP transports: JWT validation against the issuer's JWKS
+  (OIDC or RFC 8414 discovery, exact issuer match), audience binding, algorithm allowlist,
+  hierarchical scopes, RFC 9728 Protected Resource Metadata, subject-bound sessions, per-client
+  session quota and rate limit.
+- MCP tool annotations on every tool; `MCP_TOOL_PROFILE=read-only`; per-call scope enforcement;
+  `SAP_EM_WEBHOOK_ALLOWED_HOSTS` for Event Mesh webhook endpoints.
+- Upstream resilience: deadlines covering headers and body, MCP cancellation propagated to SAP,
+  retries with exponential backoff, full jitter and `Retry-After`, one token refresh on 401,
+  per-domain circuit breaker and bulkhead, per-session concurrency limit, byte limits.
+- Observability: structured logs, audit records for write and destructive calls,
+  `X-Correlation-ID` on SAP requests, OpenTelemetry spans (tool and upstream) with W3C trace
+  context, Prometheus metrics on `MCP_METRICS_PORT`, `/livez` and `/readyz` (`degraded` when a domain
+  circuit is open or a domain failed to load), graceful drain on SIGTERM.
+- `bin` entries (`sap-integration-suite-mcp-server`, `-http`, `-sse`), `files` allowlist.
+- Opt-in `sap_export_get` tool for automated pipelines (versioned 1.1.0 in the repository, not
+  published before).
+- CI (lint, type checks, formatting, coverage gates, build, audit, pack, secret scanning,
+  dependency review, CodeQL, container build with Trivy scan and CycloneDX SBOM); release
+  workflows depend on CI; actions pinned to commit SHAs; Dependabot; image provenance attestation.
+- Documentation: ADRs, operations runbook, generated tool reference, performance budgets,
+  dependency decision log, SECURITY.md, CONTRIBUTING.md.
+
+### Changed
+
+- Domain manifest (`src/core/domains.ts`) is the single list of domains; per-domain clients are
+  created once per process by `createRuntime()` and shared by all sessions.
+- Domain modules split into tool-group files; tools registered with `registerTool()`; resources
+  and prompts with `registerResource()` / `registerPrompt()`.
+- The SAP client is split into URL, transport, resilience, auth, CSRF, codec and response units.
+- Zod upgraded to 4.6.7 (the application uses the `zod/v3` API, so published schemas are
+  unchanged); MCP SDK declared as `^1.32.2`; `yaml` moved to devDependencies; `jose` and
+  `@opentelemetry/api` added as runtime dependencies.
+- `serverInfo.version` reports the package version (was hard-coded `1.0.0`).
+- The container image pins its base by digest, applies Alpine security updates while building,
+  installs production dependencies with `npm ci --omit=dev`, runs under `tini`, declares a health
+  check and supports a read-only root filesystem. Release images are built without a layer cache.
+
+### Deprecated
+
+- The HTTP+SSE transport (`src/sse.ts`); use Streamable HTTP. A warning is logged at start-up.
+
+### Fixed
+
+- Key predicates, path segments and OData `$filter` literals are validated, encoded and escaped.
+- Absolute URLs with credentials attached are only followed to the configured origin.
+- Base URLs that already end with the service path (`/apiportal/api/1.0`, `/elements/api-v2`) no
+  longer produce duplicated paths.
+- `createServer({ config })` now uses the passed configuration for the SAP clients (they read
+  `process.env` before).
+- The `oc-troubleshoot-instance` prompt accepts its `instanceId` argument (MCP prompt arguments are
+  strings; it failed for every client).
+- `.env` loading can no longer write to stdout: with `DOTENV_CONFIG_DEBUG=true` or
+  `DOTENV_CONFIG_QUIET=false`, dotenv printed diagnostics to stdout and corrupted the STDIO stream.
+  `DOTENV_CONFIG_PATH`, `DOTENV_CONFIG_ENCODING` and `DOTENV_CONFIG_OVERRIDE` still work; the
+  dotenv vault (`DOTENV_KEY`) is no longer read.
+- Request deadlines cover response bodies and the OAuth2 token call; the CSRF GET fallback no longer
+  reuses an aborted signal; a failed token or CSRF refresh is not cached; invalidation no longer
+  discards a concurrently refreshed token.
+- Production dependency advisories: cross-spawn (critical, Windows only, GHSA-ghv9-86vm-4v8m; the
+  server does not use it), body-parser (high), zod (high, GHSA-mrhx-c7xc-m3w5), fast-uri, ip-address,
+  qs, hono and @hono/node-server (moderate).
+
+### Security
+
+See [SECURITY.md](SECURITY.md) for the disclosure process and
+[docs/adr/0002](docs/adr/0002-inbound-authentication-http.md) for the HTTP security model.
+
+## [1.0.8] - 2026-10-12
+
+- GitHub Actions workflow publishing container images to GHCR.

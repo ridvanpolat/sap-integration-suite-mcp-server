@@ -1,0 +1,274 @@
+/**
+ * src/domains/EdgeIntegrationCell/tools/messages.ts
+ *
+ * sap_eic_get_message_processing_logs, sap_eic_manage_message_store, sap_eic_manage_messaging_queues.
+ */
+
+import { z } from "zod/v3";
+import { defineTool } from "../../../core/tools.js";
+import { odataKey } from "../../../core/odata.js";
+import { EIC_PATHS } from "../shared.js";
+
+export const messagesTools = [
+  defineTool({
+    name: "sap_eic_get_message_processing_logs",
+    description:
+      "Query, inspect, and troubleshoot local Edge Integration Cell Message Processing Logs (MPLs), error stacks, headers, and attachments.",
+    access: { level: "read" },
+    inputSchema: {
+      action: z
+        .enum([
+          "list",
+          "count",
+          "get",
+          "error_information",
+          "adapter_attributes",
+          "custom_header_properties",
+          "attachments",
+          "message_store_entries",
+        ])
+        .describe("Action on message processing logs"),
+      messageGuid: z.string().optional().describe("Message Processing Log GUID"),
+      filter: z.string().optional().describe("OData $filter expression (e.g. Status eq 'FAILED')"),
+      select: z.string().optional().describe("OData $select property names"),
+      orderBy: z.string().optional().describe("OData $orderby expression (e.g. LogEnd desc)"),
+      top: z.number().int().min(1).max(50).optional().describe("Max items to return"),
+      skip: z.number().int().min(0).optional().describe("Items to skip"),
+      expand: z.string().optional().describe("OData $expand navigation property"),
+      inlinecount: z.enum(["allpages", "none"]).optional().describe("Include total count in inlinecount"),
+      rawValue: z.boolean().optional().describe("Retrieve raw error text via $value endpoint"),
+    },
+    handler: async (args, ctx) => {
+      const client = ctx.client;
+      const q: Record<string, string | number | undefined> = {};
+      if (args.filter) q["$filter"] = args.filter;
+      if (args.select) q["$select"] = args.select;
+      if (args.orderBy) q["$orderby"] = args.orderBy;
+      if (args.top !== undefined) q["$top"] = args.top;
+      if (args.skip !== undefined) q["$skip"] = args.skip;
+      if (args.expand) q["$expand"] = args.expand;
+      if (args.inlinecount) q["$inlinecount"] = args.inlinecount;
+
+      const base = EIC_PATHS.LOCAL_CORE;
+      const mId = args.messageGuid ?? "";
+
+      switch (args.action) {
+        case "list": {
+          const res = await client.get(`${base}/MessageProcessingLogs`, q);
+          return ctx.ok(res.data, res.hasMore);
+        }
+        case "count":
+          return ctx.ok((await client.get(`${base}/MessageProcessingLogs/$count`, q)).data);
+        case "get":
+          if (!mId) return ctx.fail("INVALID_REQUEST", "messageGuid is required");
+          return ctx.ok((await client.get(`${base}/MessageProcessingLogs${odataKey(mId)}`, q)).data);
+        case "error_information": {
+          if (!mId) return ctx.fail("INVALID_REQUEST", "messageGuid is required");
+          const path = args.rawValue
+            ? `${base}/MessageProcessingLogs${odataKey(mId)}/ErrorInformation/$value`
+            : `${base}/MessageProcessingLogs${odataKey(mId)}/ErrorInformation`;
+          return ctx.ok((await client.get(path)).data);
+        }
+        case "adapter_attributes":
+          if (!mId) return ctx.fail("INVALID_REQUEST", "messageGuid is required");
+          return ctx.ok((await client.get(`${base}/MessageProcessingLogs${odataKey(mId)}/AdapterAttributes`, q)).data);
+        case "custom_header_properties":
+          if (!mId) return ctx.fail("INVALID_REQUEST", "messageGuid is required");
+          return ctx.ok(
+            (await client.get(`${base}/MessageProcessingLogs${odataKey(mId)}/CustomHeaderProperties`, q)).data,
+          );
+        case "attachments":
+          if (!mId) return ctx.fail("INVALID_REQUEST", "messageGuid is required");
+          return ctx.ok((await client.get(`${base}/MessageProcessingLogs${odataKey(mId)}/Attachments`)).data);
+        case "message_store_entries":
+          if (!mId) return ctx.fail("INVALID_REQUEST", "messageGuid is required");
+          return ctx.ok((await client.get(`${base}/MessageProcessingLogs${odataKey(mId)}/MessageStoreEntries`)).data);
+      }
+    },
+  }),
+  defineTool({
+    name: "sap_eic_manage_message_store",
+    description:
+      "Inspect persisted message store entries, payloads ($value), attachments, and properties in Edge Integration Cell.",
+    access: { level: "read" },
+    inputSchema: {
+      action: z
+        .enum([
+          "get_entry",
+          "get_entry_payload",
+          "list_entry_properties",
+          "get_entry_property",
+          "list_attachments",
+          "get_attachment",
+          "get_attachment_payload",
+          "list_attachment_properties",
+          "get_attachment_property",
+        ])
+        .describe("Action on message store"),
+      entryId: z.string().optional().describe("Message Store Entry ID"),
+      attachmentId: z.string().optional().describe("Message Store Attachment ID"),
+      propertyName: z.string().optional().describe("Property name for entry or attachment"),
+    },
+    handler: async (args, ctx) => {
+      const client = ctx.client;
+      const base = EIC_PATHS.LOCAL_CORE;
+      const eId = args.entryId ?? "";
+      const aId = args.attachmentId ?? "";
+      const prop = args.propertyName ?? "";
+
+      switch (args.action) {
+        case "get_entry":
+          if (!eId) return ctx.fail("INVALID_REQUEST", "entryId is required");
+          return ctx.ok((await client.get(`${base}/MessageStoreEntries${odataKey(eId)}`)).data);
+        case "get_entry_payload":
+          if (!eId) return ctx.fail("INVALID_REQUEST", "entryId is required");
+          return ctx.ok((await client.get(`${base}/MessageStoreEntries${odataKey(eId)}/$value`)).data);
+        case "list_entry_properties":
+          if (!eId) return ctx.fail("INVALID_REQUEST", "entryId is required");
+          return ctx.ok((await client.get(`${base}/MessageStoreEntries${odataKey(eId)}/Properties`)).data);
+        case "get_entry_property":
+          if (!eId || !prop) return ctx.fail("INVALID_REQUEST", "entryId and propertyName are required");
+          return ctx.ok(
+            (await client.get(`${base}/MessageStoreEntryProperties${odataKey({ MessageId: eId, Name: prop })}`)).data,
+          );
+        case "list_attachments":
+          if (!eId) return ctx.fail("INVALID_REQUEST", "entryId is required");
+          return ctx.ok((await client.get(`${base}/MessageStoreEntries${odataKey(eId)}/Attachments`)).data);
+        case "get_attachment":
+          if (!aId) return ctx.fail("INVALID_REQUEST", "attachmentId is required");
+          return ctx.ok((await client.get(`${base}/MessageStoreEntryAttachments${odataKey(aId)}`)).data);
+        case "get_attachment_payload":
+          if (!aId) return ctx.fail("INVALID_REQUEST", "attachmentId is required");
+          return ctx.ok((await client.get(`${base}/MessageStoreEntryAttachments${odataKey(aId)}/$value`)).data);
+        case "list_attachment_properties":
+          if (!aId) return ctx.fail("INVALID_REQUEST", "attachmentId is required");
+          return ctx.ok((await client.get(`${base}/MessageStoreEntryAttachments${odataKey(aId)}/Properties`)).data);
+        case "get_attachment_property":
+          if (!aId || !prop) return ctx.fail("INVALID_REQUEST", "attachmentId and propertyName are required");
+          return ctx.ok(
+            (
+              await client.get(
+                `${base}/MessageStoreEntryAttachmentProperties${odataKey({ AttachmentId: aId, Name: prop })}`,
+              )
+            ).data,
+          );
+      }
+    },
+  }),
+  defineTool({
+    name: "sap_eic_manage_messaging_queues",
+    description:
+      "Monitor JMS/Solace broker status, queues, messages, payloads, and execute message move or retry actions.",
+    access: {
+      field: "action",
+      actions: {
+        broker_status: "read",
+        list_queues: "read",
+        get_queue: "read",
+        list_messages: "read",
+        get_message: "read",
+        get_message_payload: "read",
+        move_messages: "write",
+        retry_messages: "write",
+        delete_queue: "destructive",
+        delete_message: "destructive",
+      },
+    },
+    inputSchema: {
+      action: z
+        .enum([
+          "broker_status",
+          "list_queues",
+          "get_queue",
+          "delete_queue",
+          "list_messages",
+          "get_message",
+          "delete_message",
+          "get_message_payload",
+          "move_messages",
+          "retry_messages",
+        ])
+        .describe("Action on broker, queue, or messages"),
+      queueName: z.string().optional().describe("Messaging queue name"),
+      jmsMessageId: z.string().optional().describe("JMS Message ID"),
+      forceDelete: z.boolean().optional().describe("Force queue deletion"),
+      sourceQueue: z.string().optional().describe("Source queue name"),
+      targetQueue: z.string().optional().describe("Target queue name"),
+      messageIds: z.array(z.string()).optional().describe("Array of JMS message IDs"),
+      correlationId: z.string().optional().describe("Correlation ID filter"),
+      sender: z.string().optional().describe("Sender filter"),
+      receiver: z.string().optional().describe("Receiver filter"),
+      mplId: z.string().optional().describe("MPL GUID filter"),
+      pageSize: z.number().int().min(1).max(50).optional().describe("Capped page size"),
+      expand: z.string().optional().describe("OData expand property"),
+    },
+    handler: async (args, ctx) => {
+      const client = ctx.client;
+      const base = EIC_PATHS.LOCAL_CORE;
+      const qName = args.queueName ?? "";
+      const jmsId = args.jmsMessageId ?? "";
+
+      switch (args.action) {
+        case "broker_status": {
+          const q: Record<string, string | undefined> = {};
+          if (args.expand) q["$expand"] = args.expand;
+          return ctx.ok((await client.get(`${base}/JmsBrokers('Broker1')`, q)).data);
+        }
+        case "list_queues":
+          return ctx.ok((await client.get(`${base}/MessagingQueues`)).data);
+        case "get_queue":
+          if (!qName) return ctx.fail("INVALID_REQUEST", "queueName is required");
+          return ctx.ok((await client.get(`${base}/MessagingQueues${odataKey(qName)}`)).data);
+        case "delete_queue": {
+          if (!qName) return ctx.fail("INVALID_REQUEST", "queueName is required");
+          const q: Record<string, string | undefined> = {};
+          if (args.forceDelete !== undefined) q["forceDelete"] = String(args.forceDelete);
+          await client.delete(`${base}/MessagingQueues${odataKey(qName)}`, q);
+          return ctx.ok({ success: true, deletedQueue: args.queueName });
+        }
+        case "list_messages": {
+          if (!qName) return ctx.fail("INVALID_REQUEST", "queueName is required");
+          const q: Record<string, string | number | undefined> = {};
+          if (args.jmsMessageId) q["jmsMessageId"] = args.jmsMessageId;
+          if (args.correlationId) q["correlationId"] = args.correlationId;
+          if (args.sender) q["sender"] = args.sender;
+          if (args.receiver) q["receiver"] = args.receiver;
+          if (args.mplId) q["mplId"] = args.mplId;
+          if (args.pageSize !== undefined) q["pageSize"] = args.pageSize;
+          const res = await client.get(`${base}/MessagingQueues${odataKey(qName)}/MessagingMessages`, q);
+          return ctx.ok(res.data, res.hasMore);
+        }
+        case "get_message":
+          if (!qName || !jmsId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
+          return ctx.ok(
+            (await client.get(`${base}/MessagingMessages${odataKey({ jmsMessageId: jmsId, queueName: qName })}`)).data,
+          );
+        case "delete_message":
+          if (!qName || !jmsId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
+          await client.delete(`${base}/MessagingMessages${odataKey({ jmsMessageId: jmsId, queueName: qName })}`);
+          return ctx.ok({ success: true, deletedMessageId: args.jmsMessageId });
+        case "get_message_payload":
+          if (!qName || !jmsId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
+          return ctx.ok(
+            (await client.get(`${base}/MessagingMessages${odataKey({ jmsMessageId: jmsId, queueName: qName })}/$value`))
+              .data,
+          );
+        case "move_messages": {
+          if (!args.sourceQueue || !args.targetQueue)
+            return ctx.fail("INVALID_REQUEST", "sourceQueue and targetQueue required");
+          const body: Record<string, unknown> = { sourceQueue: args.sourceQueue, targetQueue: args.targetQueue };
+          if (args.messageIds) body["jmsMessageIds"] = args.messageIds;
+          if (args.jmsMessageId) body["jmsMessageId"] = args.jmsMessageId;
+          return ctx.ok((await client.post(`${base}/MoveMessagingMessages`, body)).data);
+        }
+        case "retry_messages": {
+          if (!args.queueName) return ctx.fail("INVALID_REQUEST", "queueName is required");
+          const body: Record<string, unknown> = { queueName: args.queueName };
+          if (args.messageIds) body["jmsMessageIds"] = args.messageIds;
+          if (args.jmsMessageId) body["jmsMessageId"] = args.jmsMessageId;
+          return ctx.ok((await client.post(`${base}/RetryMessagingMessages`, body)).data);
+        }
+      }
+    },
+  }),
+];

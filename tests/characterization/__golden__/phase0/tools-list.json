@@ -1,0 +1,2715 @@
+[
+  {
+    "name": "sap_cpi_query_entities",
+    "description": "Query SAP Cloud Integration OData v2 collections with filtering, selecting, ordering, expanding, and pagination. Truncates results to protect context window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity": {
+          "type": "string",
+          "enum": [
+            "IntegrationPackages",
+            "IntegrationDesigntimeArtifacts",
+            "IntegrationRuntimeArtifacts",
+            "MessageProcessingLogs",
+            "DataStores",
+            "DataStoreEntries",
+            "Variables",
+            "KeystoreEntries",
+            "UserCredentials",
+            "CertificateUserMappings",
+            "Partners",
+            "AuthorizedUsers",
+            "AlternativePartners"
+          ],
+          "description": "The Cloud Integration entity collection to query"
+        },
+        "filter": {
+          "type": "string",
+          "description": "OData $filter expression (e.g. Status eq 'FAILED' or startswith(Id, 'CPI_'))"
+        },
+        "select": {
+          "type": "string",
+          "description": "OData $select comma-separated property names (e.g. Id,Name,Status)"
+        },
+        "orderBy": {
+          "type": "string",
+          "description": "OData $orderby expression (e.g. LogStart desc)"
+        },
+        "top": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Max number of entities to return (1-50, defaults to 20)"
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of entities to skip for pagination"
+        },
+        "expand": {
+          "type": "string",
+          "description": "OData $expand navigation property (e.g. IntegrationDesigntimeArtifacts)"
+        },
+        "inlinecount": {
+          "type": "string",
+          "enum": [
+            "allpages",
+            "none"
+          ],
+          "description": "Include total count in OData inlinecount"
+        },
+        "skiptoken": {
+          "type": "string",
+          "description": "OData $skiptoken pagination cursor"
+        }
+      },
+      "required": [
+        "entity"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_cpi_get_entity",
+    "description": "Retrieve a single specific SAP Cloud Integration entity by technical ID or key predicate.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity": {
+          "type": "string",
+          "enum": [
+            "IntegrationPackages",
+            "IntegrationDesigntimeArtifacts",
+            "IntegrationRuntimeArtifacts",
+            "MessageProcessingLogs",
+            "DataStores",
+            "DataStoreEntries",
+            "Variables",
+            "KeystoreEntries",
+            "UserCredentials",
+            "CertificateUserMappings",
+            "Partners",
+            "AuthorizedUsers",
+            "AlternativePartners"
+          ],
+          "description": "The Cloud Integration entity type"
+        },
+        "id": {
+          "type": "string",
+          "description": "Entity technical ID (e.g. 'MyPackage') or composite predicate (e.g. \"Id='Flow1',Version='active'\")"
+        },
+        "select": {
+          "type": "string",
+          "description": "OData $select comma-separated property names"
+        },
+        "expand": {
+          "type": "string",
+          "description": "OData $expand navigation properties"
+        }
+      },
+      "required": [
+        "entity",
+        "id"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_cpi_manage_package",
+    "description": "Inspect, create, update, or delete Integration Packages in SAP Cloud Integration.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "get",
+            "create",
+            "update",
+            "delete",
+            "list_artifacts"
+          ],
+          "description": "Action to perform on the integration package"
+        },
+        "packageId": {
+          "type": "string",
+          "description": "Technical ID of the integration package (e.g. 'CPI_Order_Processing')"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display Name (required for create)"
+        },
+        "description": {
+          "type": "string",
+          "description": "Package detailed description"
+        },
+        "shortText": {
+          "type": "string",
+          "description": "Short text summary"
+        },
+        "version": {
+          "type": "string",
+          "description": "Package version (defaults to '1.0.0')"
+        }
+      },
+      "required": [
+        "action",
+        "packageId"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_cpi_manage_designtime_artifact",
+    "description": "Inspect, deploy, or view configurations of designtime integration artifacts (iFlows, value mappings, script collections).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "deploy",
+            "configurations"
+          ],
+          "description": "Operation to perform on the designtime artifact"
+        },
+        "packageId": {
+          "type": "string",
+          "description": "Package ID containing the artifact (optional for global queries)"
+        },
+        "artifactId": {
+          "type": "string",
+          "description": "Technical ID of the artifact (required for get, deploy, configurations)"
+        },
+        "version": {
+          "type": "string",
+          "default": "active",
+          "description": "Artifact version (defaults to 'active')"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_cpi_manage_runtime_artifact",
+    "description": "Monitor deployed runtime artifacts (iFlows) on worker nodes, view status, inspect runtime error details, or undeploy.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get_status",
+            "get_error_info",
+            "undeploy"
+          ],
+          "description": "Runtime artifact management action"
+        },
+        "artifactId": {
+          "type": "string",
+          "description": "Technical ID of the runtime artifact (required for get_status, get_error_info, undeploy)"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_cpi_get_message_processing_logs",
+    "description": "Query and inspect Message Processing Logs (MPL) to monitor message runs, diagnose failed messages, view error details, trace steps, and inspect attachments.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "detail": {
+          "type": "string",
+          "enum": [
+            "list",
+            "summary",
+            "error_info",
+            "runs",
+            "attachments",
+            "custom_headers"
+          ],
+          "default": "list",
+          "description": "Detail level to retrieve"
+        },
+        "messageGuid": {
+          "type": "string",
+          "description": "Message GUID (required for summary, error_info, runs, attachments, custom_headers)"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "FAILED",
+            "COMPLETED",
+            "PROCESSING",
+            "ESCALATED"
+          ],
+          "description": "Filter logs by status"
+        },
+        "integrationFlowName": {
+          "type": "string",
+          "description": "Filter logs by specific Integration Flow name"
+        },
+        "top": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 20,
+          "description": "Max number of logs to return (1-50, defaults to 20)"
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Skip offset for pagination"
+        }
+      },
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_cpi_manage_data_store",
+    "description": "Inspect and manage Data Stores, Data Store Entries, and runtime Variables stored in Cloud Integration.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "storeType": {
+          "type": "string",
+          "enum": [
+            "data_store",
+            "variable"
+          ],
+          "description": "Type of storage component"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "list_stores",
+            "list_entries",
+            "get_entry",
+            "delete_entry"
+          ],
+          "description": "Operation to execute"
+        },
+        "dataStoreName": {
+          "type": "string",
+          "description": "Name of the Data Store (required for list_entries, get_entry, delete_entry when storeType is data_store)"
+        },
+        "integrationFlow": {
+          "type": "string",
+          "description": "Name of the associated Integration Flow (optional for variables or scoped entries)"
+        },
+        "entryId": {
+          "type": "string",
+          "description": "Entry ID (required for get_entry or delete_entry)"
+        }
+      },
+      "required": [
+        "storeType",
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_cpi_manage_security_material",
+    "description": "Query and inspect security material including Keystore Entries, Certificates, User Credentials, and Certificate-to-User Mappings.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": [
+            "keystore",
+            "user_credentials",
+            "certificate_mappings"
+          ],
+          "description": "Security material category"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get"
+          ],
+          "description": "Action to perform"
+        },
+        "alias": {
+          "type": "string",
+          "description": "Alias or Name of the Keystore entry, Credential, or Mapping (required for get)"
+        }
+      },
+      "required": [
+        "category",
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_cpi_manage_partner_directory",
+    "description": "Manage the B2B Partner Directory: inspect Partners, Authorized Users, Parameters, and Alternative Partner identifiers.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": [
+            "partners",
+            "parameters",
+            "authorized_users",
+            "alternative_partners"
+          ],
+          "description": "Partner directory component"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get"
+          ],
+          "description": "Action to perform"
+        },
+        "pid": {
+          "type": "string",
+          "description": "Partner ID (PID) — required for get or filtering"
+        },
+        "id": {
+          "type": "string",
+          "description": "Parameter ID, User Name, or Scheme"
+        }
+      },
+      "required": [
+        "category",
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_apim_query_entities",
+    "description": "Query SAP API Management OData collections (APIProxies, APIProducts, APIProviders, Applications, Developers, KeyMapEntries, CertificateStores) with filtering, selecting, ordering, and expanding.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity": {
+          "type": "string",
+          "enum": [
+            "APIProxies",
+            "APIProducts",
+            "APIProviders",
+            "Applications",
+            "Developers",
+            "KeyMapEntries",
+            "CertificateStores",
+            "VirtualHosts",
+            "Subscriptions",
+            "RatePlans"
+          ],
+          "description": "The API Management entity collection to query"
+        },
+        "filter": {
+          "type": "string",
+          "description": "OData $filter expression (e.g. life_cycle eq 'published' or status_code eq 'active')"
+        },
+        "select": {
+          "type": "string",
+          "description": "OData $select comma-separated property names (e.g. name,title,life_cycle)"
+        },
+        "orderBy": {
+          "type": "string",
+          "description": "OData $orderby expression (e.g. name asc or published_at desc)"
+        },
+        "top": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Max number of entities to return (1-50, defaults to 20)"
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of entities to skip for pagination"
+        },
+        "expand": {
+          "type": "string",
+          "description": "OData $expand navigation property (e.g. proxyEndPoints, apiProxies, keyMapEntryValues)"
+        }
+      },
+      "required": [
+        "entity"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_apim_manage_proxy",
+    "description": "Inspect, configure, list policies, or delete API Proxies in SAP API Management.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "get",
+            "list_endpoints",
+            "list_policies",
+            "create",
+            "delete"
+          ],
+          "description": "Action to perform on the API Proxy"
+        },
+        "name": {
+          "type": "string",
+          "description": "Technical name of the API Proxy (e.g. 'Customer_API_v1')"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title for creation"
+        },
+        "description": {
+          "type": "string",
+          "description": "Detailed description of the API proxy"
+        },
+        "apiProvider": {
+          "type": "string",
+          "description": "Associated backend API Provider name"
+        },
+        "basePath": {
+          "type": "string",
+          "description": "Virtual host entry base path (e.g. '/customer/v1')"
+        },
+        "targetUrl": {
+          "type": "string",
+          "description": "Target backend URL for the proxy"
+        }
+      },
+      "required": [
+        "action",
+        "name"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_apim_manage_product",
+    "description": "Inspect, bundle proxies, set rate limits and quotas, publish, or delete API Products in SAP API Management.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "get",
+            "list_proxies",
+            "create",
+            "delete",
+            "publish"
+          ],
+          "description": "Action to perform on the API Product"
+        },
+        "name": {
+          "type": "string",
+          "description": "Technical name of the API Product (e.g. 'Orders_Enterprise_Product')"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title for the API Product"
+        },
+        "description": {
+          "type": "string",
+          "description": "Product description"
+        },
+        "quotaCount": {
+          "type": "integer",
+          "description": "Allowed requests per quota interval (e.g. 1000)"
+        },
+        "quotaInterval": {
+          "type": "integer",
+          "default": 1,
+          "description": "Quota interval (e.g. 1)"
+        },
+        "quotaTimeUnit": {
+          "type": "string",
+          "enum": [
+            "minute",
+            "hour",
+            "day",
+            "month"
+          ],
+          "default": "month",
+          "description": "Quota time unit"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "public",
+            "internal",
+            "restricted"
+          ],
+          "default": "public",
+          "description": "Access scope"
+        }
+      },
+      "required": [
+        "action",
+        "name"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_apim_manage_provider",
+    "description": "Inspect, configure, update, or delete backend API Providers (connectivity destinations) in SAP API Management.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "get",
+            "create",
+            "update",
+            "delete"
+          ],
+          "description": "Action to perform on the API Provider"
+        },
+        "name": {
+          "type": "string",
+          "description": "Technical name of the API Provider (e.g. 'S4HANA_Cloud_Backend')"
+        },
+        "host": {
+          "type": "string",
+          "description": "Backend host address (e.g. 'my-s4hana.s4hana.ondemand.com')"
+        },
+        "port": {
+          "type": "integer",
+          "default": 443,
+          "description": "Backend port (defaults to 443)"
+        },
+        "pathPrefix": {
+          "type": "string",
+          "description": "Base URL path prefix (e.g. '/sap/opu/odata/sap')"
+        },
+        "authType": {
+          "type": "string",
+          "enum": [
+            "None",
+            "Basic",
+            "OAuth2",
+            "ClientCertificate"
+          ],
+          "default": "Basic",
+          "description": "Authentication type"
+        },
+        "useSSL": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to enforce SSL/TLS encryption"
+        },
+        "description": {
+          "type": "string",
+          "description": "Description of the API provider destination"
+        }
+      },
+      "required": [
+        "action",
+        "name"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_apim_manage_key_value_map",
+    "description": "Inspect, read values, or create entries in Key-Value Maps (KVM) for environment configurations and secrets in SAP API Management.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list_entries",
+            "get_entry",
+            "create_entry",
+            "delete_entry"
+          ],
+          "description": "Action to perform on Key-Value Map"
+        },
+        "mapName": {
+          "type": "string",
+          "description": "Name of the Key-Value Map (e.g. 'PaymentGateway_Config')"
+        },
+        "keyName": {
+          "type": "string",
+          "description": "Specific key name within the map (required for get_entry, create_entry, delete_entry)"
+        },
+        "value": {
+          "type": "string",
+          "description": "Value to store for the key (required for create_entry)"
+        }
+      },
+      "required": [
+        "action",
+        "mapName"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_apim_manage_application",
+    "description": "Inspect registered developer applications, retrieve API keys/credentials, and list subscribed products in SAP API Management.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "get",
+            "list_products",
+            "get_api_key"
+          ],
+          "description": "Action to perform on the Application"
+        },
+        "appName": {
+          "type": "string",
+          "description": "Technical Name or ID of the Application (e.g. 'Portal_Web_App')"
+        }
+      },
+      "required": [
+        "action",
+        "appName"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_apim_get_analytics",
+    "description": "Retrieve API traffic analytics, call volume metrics, error rates, and response latency from SAP API Management.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "metric": {
+          "type": "string",
+          "enum": [
+            "traffic_summary",
+            "error_rates",
+            "latency_analysis",
+            "proxy_performance"
+          ],
+          "description": "Type of analytics metric report to retrieve"
+        },
+        "apiProxy": {
+          "type": "string",
+          "description": "Filter analytics by specific API Proxy name"
+        },
+        "top": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 20,
+          "description": "Max number of analytic records to return"
+        }
+      },
+      "required": [
+        "metric"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_apim_manage_certificate_store",
+    "description": "Inspect Keystores, Truststores, and Certificates in SAP API Management.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list_stores",
+            "get_store",
+            "list_certificates"
+          ],
+          "description": "Action to perform on Certificate Stores"
+        },
+        "storeName": {
+          "type": "string",
+          "description": "Name of the Certificate Store (required for get_store and list_certificates)"
+        },
+        "storeType": {
+          "type": "string",
+          "enum": [
+            "KeyStore",
+            "TrustStore"
+          ],
+          "description": "Filter stores by type (KeyStore or TrustStore)"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_em_manage_queue",
+    "description": "Manage Event Mesh message queues: list all queues, inspect queue capacity & unacknowledged message counts, create, update, purge, or delete queues.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "create",
+            "update",
+            "purge",
+            "delete"
+          ],
+          "description": "Queue management action to execute"
+        },
+        "queueName": {
+          "type": "string",
+          "description": "Technical name of the queue (required for get, create, update, purge, delete)"
+        },
+        "maxQueueSizeInBytes": {
+          "type": "integer",
+          "description": "Maximum queue capacity in bytes (e.g. 104857600 for 100MB)"
+        },
+        "maxMessageSizeInBytes": {
+          "type": "integer",
+          "description": "Maximum message size in bytes (e.g. 1048576 for 1MB)"
+        },
+        "maxRedeliveryCount": {
+          "type": "integer",
+          "description": "Maximum redelivery attempts before dead-lettering"
+        },
+        "deadMsgQueue": {
+          "type": "string",
+          "description": "Optional dead-letter queue name for failed messages"
+        },
+        "respectTtl": {
+          "type": "boolean",
+          "description": "Whether the queue respects message time-to-live"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_em_manage_queue_subscription",
+    "description": "Manage topic subscriptions on a queue: bind a queue to topic patterns (supporting wildcards like 'sales/orders/*'), list existing subscriptions, or unsubscribe.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "subscribe",
+            "unsubscribe"
+          ],
+          "description": "Subscription operation to perform"
+        },
+        "queueName": {
+          "type": "string",
+          "description": "Name of the target queue"
+        },
+        "topicPattern": {
+          "type": "string",
+          "description": "Topic pattern to bind or unbind (e.g. 'sap/s4/ce/sales/orders/*' or 'notifications/alerts')"
+        }
+      },
+      "required": [
+        "action",
+        "queueName"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_em_publish_message",
+    "description": "Publish messages synchronously to an Event Mesh queue, topic, or CloudEvents endpoint.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "destinationType": {
+          "type": "string",
+          "enum": [
+            "queue",
+            "topic",
+            "cloudevent"
+          ],
+          "description": "Type of destination: queue, topic, or cloudevent"
+        },
+        "destination": {
+          "type": "string",
+          "description": "Queue name or topic path (e.g. 'orders/created' or 'sales.events')"
+        },
+        "payload": {
+          "description": "Message payload body (JSON object, string, or binary data)"
+        },
+        "contentType": {
+          "type": "string",
+          "default": "application/json",
+          "description": "Payload MIME type (defaults to 'application/json')"
+        },
+        "cloudEventOptions": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "description": "CloudEvents source URI (e.g. '/sap/s4/order')"
+            },
+            "type": {
+              "type": "string",
+              "description": "CloudEvents type (e.g. 'sap.s4.beh.order.Created.v1')"
+            },
+            "id": {
+              "type": "string",
+              "description": "CloudEvents unique event ID"
+            },
+            "subject": {
+              "type": "string",
+              "description": "CloudEvents subject filter"
+            }
+          },
+          "additionalProperties": false,
+          "description": "CloudEvents metadata attributes (used when destinationType is 'cloudevent')"
+        }
+      },
+      "required": [
+        "destinationType",
+        "destination"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_em_consume_message",
+    "description": "Consume messages from a specified Event Mesh queue, with optional automatic acknowledgement.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "queueName": {
+          "type": "string",
+          "description": "The name of the queue to consume messages from"
+        },
+        "autoAcknowledge": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically acknowledge the consumed message upon retrieval (defaults to true)"
+        }
+      },
+      "required": [
+        "queueName"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_em_manage_webhook_subscription",
+    "description": "Manage webhook push subscriptions: list subscriptions, get details, create push endpoints, trigger verification handshakes, update state (pause/resume), or delete.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "create",
+            "update_state",
+            "handshake",
+            "delete"
+          ],
+          "description": "Webhook subscription action to execute"
+        },
+        "subscriptionName": {
+          "type": "string",
+          "description": "Name of the webhook subscription (required for get, update_state, handshake, delete)"
+        },
+        "queueName": {
+          "type": "string",
+          "description": "Source queue name to pull messages from (for create or list filter)"
+        },
+        "webhookUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Destination HTTP/HTTPS webhook callback URL (required for create)"
+        },
+        "qos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1,
+          "description": "Quality of Service (0 = At-most-once, 1 = At-least-once)"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pause",
+            "resume"
+          ],
+          "description": "New state when action is update_state"
+        },
+        "exemptHandshake": {
+          "type": "boolean",
+          "default": false,
+          "description": "Exempt webhook endpoint from handshake validation"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_em_manage_webhook_credentials",
+    "description": "Inspect, review status, or delete webhook credentials stored in Event Mesh.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "get_status",
+            "delete"
+          ],
+          "description": "Credential management action to perform"
+        },
+        "credentialName": {
+          "type": "string",
+          "description": "Name of the credential reference (required for get, get_status, delete)"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_ia_query_entities",
+    "description": "Query SAP Integration Assessment OData collections (Applications, Technologies, IntegrationPatterns, Requests, MessageFlows, Characteristics) with filtering, selecting, ordering, expanding, and pagination.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity": {
+          "type": "string",
+          "enum": [
+            "Application",
+            "ApplicationInstance",
+            "Vendor",
+            "Technology",
+            "TechnologyDomain",
+            "TechnologyInstance",
+            "TechnologyKeyCharacteristic",
+            "TechnologyStyle",
+            "Domain",
+            "Style",
+            "IntegrationPattern",
+            "DeploymentModel",
+            "DomainDetermination",
+            "UseCasePattern",
+            "KeyCharacteristicRecommendationDegree",
+            "KeyCharacteristicGroup",
+            "KeyCharacteristic",
+            "KeyCharacteristicValue",
+            "MessageFlow",
+            "IntegrationFlow",
+            "IntegrationFlowMessageFlow",
+            "Request",
+            "RequestLineItem",
+            "RequestLineItemTechnologyInstanceDecision"
+          ],
+          "description": "The Integration Assessment entity collection to query"
+        },
+        "filter": {
+          "type": "string",
+          "description": "OData $filter expression (e.g. Status eq 'COMPLETED' or Name eq 'S4HANA')"
+        },
+        "select": {
+          "type": "string",
+          "description": "OData $select comma-separated property names (e.g. Id,Name,Status)"
+        },
+        "orderBy": {
+          "type": "string",
+          "description": "OData $orderby expression (e.g. ModifiedAt desc)"
+        },
+        "top": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Max number of entities to return (1-50, defaults to 20)"
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of entities to skip for pagination"
+        },
+        "expand": {
+          "type": "string",
+          "description": "OData $expand navigation property (e.g. Vendor, ApplicationInstances, RequestLineItems)"
+        },
+        "inlinecount": {
+          "type": "string",
+          "enum": [
+            "allpages",
+            "none"
+          ],
+          "description": "Include total count in OData inlinecount"
+        },
+        "skiptoken": {
+          "type": "string",
+          "description": "OData $skiptoken pagination cursor"
+        }
+      },
+      "required": [
+        "entity"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_ia_get_entity",
+    "description": "Retrieve a single specific SAP Integration Assessment entity by technical ID or key predicate, with optional navigation property traversal.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity": {
+          "type": "string",
+          "enum": [
+            "Application",
+            "ApplicationInstance",
+            "Vendor",
+            "Technology",
+            "TechnologyDomain",
+            "TechnologyInstance",
+            "TechnologyKeyCharacteristic",
+            "TechnologyStyle",
+            "Domain",
+            "Style",
+            "IntegrationPattern",
+            "DeploymentModel",
+            "DomainDetermination",
+            "UseCasePattern",
+            "KeyCharacteristicRecommendationDegree",
+            "KeyCharacteristicGroup",
+            "KeyCharacteristic",
+            "KeyCharacteristicValue",
+            "MessageFlow",
+            "IntegrationFlow",
+            "IntegrationFlowMessageFlow",
+            "Request",
+            "RequestLineItem",
+            "RequestLineItemTechnologyInstanceDecision"
+          ],
+          "description": "The entity collection type"
+        },
+        "id": {
+          "type": "string",
+          "description": "Technical ID or key predicate of the entity (e.g. '1001' or '(Id=...)')"
+        },
+        "navigationProperty": {
+          "type": "string",
+          "description": "Optional navigation property to traverse (e.g. 'ApplicationInstances', 'Vendor', 'RequestLineItems', 'TechnologyStyles')"
+        },
+        "select": {
+          "type": "string",
+          "description": "OData $select comma-separated property names"
+        },
+        "expand": {
+          "type": "string",
+          "description": "OData $expand navigation property names"
+        }
+      },
+      "required": [
+        "entity",
+        "id"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_ia_manage_application",
+    "description": "Manage landscape business applications, application instances, and software vendors in SAP Integration Assessment.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entityType": {
+          "type": "string",
+          "enum": [
+            "application",
+            "application_instance",
+            "vendor"
+          ],
+          "description": "Entity type to manage"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "create",
+            "update",
+            "delete"
+          ],
+          "description": "Operation to execute"
+        },
+        "id": {
+          "type": "string",
+          "description": "Technical ID of the entity (required for update and delete)"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the application, application instance, or vendor"
+        },
+        "description": {
+          "type": "string",
+          "description": "Description (for application instances)"
+        },
+        "apiHubId": {
+          "type": "string",
+          "description": "API Business Hub ID (for applications)"
+        },
+        "vendorId": {
+          "type": "string",
+          "description": "Associated Vendor ID reference (for applications)"
+        },
+        "applicationId": {
+          "type": "string",
+          "description": "Parent Application ID reference (for application instances)"
+        },
+        "deploymentModelId": {
+          "type": "string",
+          "description": "DeploymentModel ID reference (for application instances)"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "Custom JSON payload override for advanced properties"
+        }
+      },
+      "required": [
+        "entityType",
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_ia_manage_technology",
+    "description": "Manage integration technologies, technology instances, and architectural links (domains, styles, key characteristics) in SAP Integration Assessment.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entityType": {
+          "type": "string",
+          "enum": [
+            "technology",
+            "technology_instance",
+            "technology_domain",
+            "technology_style",
+            "technology_key_characteristic"
+          ],
+          "description": "Technology entity type to manage"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "create",
+            "update",
+            "delete"
+          ],
+          "description": "Operation to execute"
+        },
+        "id": {
+          "type": "string",
+          "description": "Technical ID of the entity (required for update and delete)"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the technology or technology instance"
+        },
+        "description": {
+          "type": "string",
+          "description": "Description (for technology key characteristics)"
+        },
+        "technologyId": {
+          "type": "string",
+          "description": "Parent Technology ID reference"
+        },
+        "vendorId": {
+          "type": "string",
+          "description": "Vendor ID reference (for technologies)"
+        },
+        "domainId": {
+          "type": "string",
+          "description": "Domain ID reference (for technology domains)"
+        },
+        "styleId": {
+          "type": "string",
+          "description": "Style ID reference (for technology styles)"
+        },
+        "deploymentModelId": {
+          "type": "string",
+          "description": "DeploymentModel ID reference (for technology instances)"
+        },
+        "keyCharacteristicValueId": {
+          "type": "string",
+          "description": "KeyCharacteristicValue ID reference (for technology key characteristics)"
+        },
+        "recommendationDegreeId": {
+          "type": "string",
+          "description": "RecommendationDegree ID reference (for technology key characteristics)"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "Custom JSON payload override for advanced properties"
+        }
+      },
+      "required": [
+        "entityType",
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_ia_manage_request",
+    "description": "Manage Integration Assessment requests, line items, and create structured interface requests.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "create",
+            "update",
+            "patch",
+            "delete",
+            "create_interface_request",
+            "delete_line_item"
+          ],
+          "description": "Assessment request action to perform"
+        },
+        "requestId": {
+          "type": "string",
+          "description": "Technical ID of the Request (required for update, patch, delete, create_interface_request)"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the request or interface request"
+        },
+        "status": {
+          "type": "string",
+          "description": "Status of the request (e.g. 'IN_PROGRESS', 'COMPLETED')"
+        },
+        "lineItemId": {
+          "type": "string",
+          "description": "Technical ID of the RequestLineItem (required for delete_line_item)"
+        },
+        "styleId": {
+          "type": "string",
+          "description": "Associated Style ID (for create_interface_request)"
+        },
+        "sourceApplicationInstanceIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Source ApplicationInstance IDs (for create_interface_request)"
+        },
+        "targetApplicationInstanceIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Target ApplicationInstance IDs (for create_interface_request)"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "Custom JSON payload override for advanced request properties"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_ia_manage_characteristic",
+    "description": "Manage ISA-M evaluation criteria including Key Characteristic Groups, Key Characteristics, and Characteristic Values.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entityType": {
+          "type": "string",
+          "enum": [
+            "group",
+            "characteristic",
+            "value"
+          ],
+          "description": "Evaluation criteria entity type to manage"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "create",
+            "update",
+            "delete"
+          ],
+          "description": "Operation to execute"
+        },
+        "id": {
+          "type": "string",
+          "description": "Technical ID of the item (required for update and delete)"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the characteristic group, characteristic, or value"
+        },
+        "description": {
+          "type": "string",
+          "description": "Description"
+        },
+        "isSingle": {
+          "type": "boolean",
+          "description": "Whether characteristic only allows a single value selection (for characteristics)"
+        },
+        "groupId": {
+          "type": "string",
+          "description": "Parent KeyCharacteristicGroup ID reference (for characteristics)"
+        },
+        "characteristicId": {
+          "type": "string",
+          "description": "Parent KeyCharacteristic ID reference (for characteristic values)"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "Custom JSON payload override for advanced properties"
+        }
+      },
+      "required": [
+        "entityType",
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_ia_manage_content",
+    "description": "Export complete system content (entities & configurations) or import content packages into the Integration Assessment system.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "export",
+            "import"
+          ],
+          "description": "Content management action: export complete content or import content package"
+        },
+        "contentZipBase64": {
+          "type": "string",
+          "description": "Base64-encoded ZIP file string (required for import)"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_oc_manage_connector",
+    "description": "Discover and inspect connectors (elements) in the SAP Open Connectors catalog: list connectors, inspect metadata, configuration parameters, authentication types, supported objects, or OpenAPI documentation.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "get_metadata",
+            "get_objects",
+            "get_object_metadata",
+            "get_docs"
+          ],
+          "description": "Action to execute"
+        },
+        "keyOrId": {
+          "type": "string",
+          "description": "Element key (e.g. 'salesforce', 'hubspot') or numeric ID (required for get, get_metadata, get_objects, get_object_metadata, get_docs)"
+        },
+        "objectName": {
+          "type": "string",
+          "description": "Object name (e.g. 'contacts', 'accounts') — required for get_object_metadata"
+        },
+        "hub": {
+          "type": "string",
+          "description": "Optional hub key to filter connectors by (e.g. 'crm', 'helpdesk', 'finance')"
+        },
+        "where": {
+          "type": "string",
+          "description": "CEQL search expression (e.g. \"name='Salesforce' or active=true\")"
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Max number of records to return (1-50, defaults to 20)"
+        },
+        "nextPage": {
+          "type": "string",
+          "description": "Pagination cursor token"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_oc_manage_instance",
+    "description": "Manage authenticated connector instances in SAP Open Connectors: list instances, get details, create new connections, update configurations, delete instances, enable/disable, and validate connection health.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "create",
+            "update",
+            "delete",
+            "get_config",
+            "enable",
+            "disable",
+            "validate"
+          ],
+          "description": "Instance action to perform"
+        },
+        "instanceId": {
+          "type": "integer",
+          "description": "Numeric instance ID (required for get, update, delete, get_config, enable, disable, validate)"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the instance (required for create)"
+        },
+        "elementKey": {
+          "type": "string",
+          "description": "Connector element key (e.g. 'salesforce', 'hubspot') — required for create"
+        },
+        "configuration": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "Configuration properties map for the connector instance (e.g. oauth.api.key, oauth.api.secret)"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tags associated with the instance"
+        },
+        "where": {
+          "type": "string",
+          "description": "CEQL search filter (e.g. \"name='SFDC Production' or valid=true\")"
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Max number of instances to return"
+        },
+        "nextPage": {
+          "type": "string",
+          "description": "Pagination cursor token"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_oc_manage_vdr",
+    "description": "Manage Common Resources (Virtual Data Resources - VDR) and field transformations in SAP Open Connectors: list canonical models, create/update VDRs, clone definitions, manage vendor transformations, and export VDR schemas.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "create",
+            "update",
+            "delete",
+            "clone",
+            "list_transformations",
+            "create_transformation",
+            "delete_transformation",
+            "export"
+          ],
+          "description": "VDR action to perform"
+        },
+        "vdrId": {
+          "type": "string",
+          "description": "VDR technical ID (required for get, update, delete, clone, list_transformations, create_transformation)"
+        },
+        "vdrName": {
+          "type": "string",
+          "description": "Canonical object name (e.g. 'my-contacts', 'my-orders') — required for create or export"
+        },
+        "transformationId": {
+          "type": "string",
+          "description": "Transformation ID (required for delete_transformation)"
+        },
+        "targetVdrName": {
+          "type": "string",
+          "description": "Target VDR name when cloning"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "description": "Field definitions list for VDR creation/update"
+        },
+        "transformationPayload": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "Transformation payload mapping vendor fields to VDR fields"
+        },
+        "where": {
+          "type": "string",
+          "description": "CEQL search filter"
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Max number of records to return"
+        },
+        "nextPage": {
+          "type": "string",
+          "description": "Pagination cursor token"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_oc_manage_formula",
+    "description": "Manage workflow formulas and automated executions in SAP Open Connectors: list formulas, inspect templates, manage instances, trigger executions, and inspect execution logs.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "create",
+            "update",
+            "delete",
+            "list_instances",
+            "create_instance",
+            "set_active",
+            "delete_instance",
+            "execute",
+            "list_executions",
+            "get_execution"
+          ],
+          "description": "Formula action to perform"
+        },
+        "formulaId": {
+          "type": "integer",
+          "description": "Numeric formula template ID"
+        },
+        "instanceId": {
+          "type": "integer",
+          "description": "Numeric formula instance ID"
+        },
+        "executionId": {
+          "type": "integer",
+          "description": "Numeric formula execution ID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Formula or instance name"
+        },
+        "description": {
+          "type": "string",
+          "description": "Description"
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Active status"
+        },
+        "trigger": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "Execution trigger payload"
+        },
+        "configuration": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "Configuration variables map"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "description": "Workflow steps list"
+        },
+        "triggers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "description": "Workflow triggers list"
+        },
+        "where": {
+          "type": "string",
+          "description": "CEQL filter"
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Max records to return"
+        },
+        "nextPage": {
+          "type": "string",
+          "description": "Pagination cursor token"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_oc_manage_hub",
+    "description": "Explore functional connector hubs in SAP Open Connectors: list hubs (e.g. CRM, Helpdesk, Finance, Documents) or retrieve connectors within a hub.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "list_elements"
+          ],
+          "description": "Hub action to perform"
+        },
+        "hubKey": {
+          "type": "string",
+          "description": "Hub key (e.g. 'crm', 'finance', 'helpdesk', 'documents') — required for get and list_elements"
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Max number of records to return"
+        },
+        "nextPage": {
+          "type": "string",
+          "description": "Pagination cursor token"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_oc_manage_job",
+    "description": "Manage scheduled background jobs, review execution history, or inspect connector instances where event polling was suspended.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "list_history",
+            "list_executions",
+            "enable",
+            "disable",
+            "delete",
+            "list_disabled_polling"
+          ],
+          "description": "Job action to perform"
+        },
+        "jobId": {
+          "type": "string",
+          "description": "Job ID (required for get, list_history, enable, disable, delete)"
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Max number of records to return"
+        },
+        "nextPage": {
+          "type": "string",
+          "description": "Pagination cursor token"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_oc_get_usage_analytics",
+    "description": "Query usage records, execution latency, error counts, and security audit logs in SAP Open Connectors.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": [
+            "usage",
+            "activity",
+            "statuses",
+            "times",
+            "audit_logs"
+          ],
+          "description": "Analytics category to retrieve"
+        },
+        "from": {
+          "type": "string",
+          "description": "Start date/time (ISO 8601 or YYYY-MM-DD)"
+        },
+        "to": {
+          "type": "string",
+          "description": "End date/time (ISO 8601 or YYYY-MM-DD)"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "SUCCESS",
+            "FAILED"
+          ],
+          "description": "Filter usage logs by status (SUCCESS or FAILED)"
+        },
+        "hub": {
+          "type": "string",
+          "description": "Filter usage logs by hub key (e.g. 'crm')"
+        },
+        "interval": {
+          "type": "string",
+          "enum": [
+            "minute",
+            "hour",
+            "day",
+            "week",
+            "month",
+            "year"
+          ],
+          "description": "Aggregation interval for activity, statuses, or times"
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Max number of records to return"
+        },
+        "nextPage": {
+          "type": "string",
+          "description": "Pagination cursor token"
+        }
+      },
+      "required": [
+        "category"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_eic_query_entities",
+    "description": "Query SAP Edge Integration Cell OData collections (Components, Jobs, MessageProcessingLogs, MessagingQueues, DataStores, Variables, PartnerDirectory) with filtering, selecting, ordering, and pagination.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity": {
+          "type": "string",
+          "enum": [
+            "Components",
+            "Jobs",
+            "MessageProcessingLogs",
+            "MessagingQueues",
+            "DataStores",
+            "DataStoreEntries",
+            "Variables",
+            "AlternativePartners",
+            "AuthorizedUsers",
+            "BinaryParameters",
+            "StringParameters",
+            "Partners"
+          ],
+          "description": "The Edge Integration Cell entity collection to query"
+        },
+        "filter": {
+          "type": "string",
+          "description": "OData $filter expression (e.g. Status eq 'FAILED' or OverallStatus eq 'ERROR')"
+        },
+        "select": {
+          "type": "string",
+          "description": "OData $select comma-separated property names (e.g. ID,Name,OverallStatus)"
+        },
+        "orderBy": {
+          "type": "string",
+          "description": "OData $orderby expression (e.g. LogEnd desc or Name asc)"
+        },
+        "top": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Max number of entities to return (1-50, defaults to 20)"
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of entities to skip for pagination"
+        },
+        "expand": {
+          "type": "string",
+          "description": "OData $expand navigation property (e.g. Pods, Schedule, RuntimeParameters)"
+        },
+        "inlinecount": {
+          "type": "string",
+          "enum": [
+            "allpages",
+            "none"
+          ],
+          "description": "Include total count in OData v2 inlinecount"
+        },
+        "count": {
+          "type": "boolean",
+          "description": "OData v4 $count parameter to include total record count"
+        }
+      },
+      "required": [
+        "entity"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_eic_manage_component",
+    "description": "Monitor, inspect, and manage Edge Integration Cell components, pods, events, metrics, runtime parameters, and restart operations.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "count",
+            "restart",
+            "list_pods",
+            "count_pods",
+            "get_pod",
+            "pod_events",
+            "count_pod_events",
+            "pod_metrics",
+            "count_pod_metrics",
+            "runtime_parameters",
+            "count_runtime_parameters"
+          ],
+          "description": "Action on component or pod"
+        },
+        "componentId": {
+          "type": "string",
+          "description": "Component ID (e.g. 'WORKER', 'SOLACE')"
+        },
+        "podName": {
+          "type": "string",
+          "description": "Kubernetes pod name"
+        },
+        "metricKey": {
+          "type": "string",
+          "description": "Metric key name"
+        },
+        "parameterName": {
+          "type": "string",
+          "description": "Runtime parameter name"
+        },
+        "filter": {
+          "type": "string",
+          "description": "OData $filter expression"
+        },
+        "select": {
+          "type": "string",
+          "description": "OData $select property names"
+        },
+        "expand": {
+          "type": "string",
+          "description": "OData $expand navigation property"
+        },
+        "orderBy": {
+          "type": "string",
+          "description": "OData $orderby expression"
+        },
+        "top": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Max items"
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Items to skip"
+        },
+        "count": {
+          "type": "boolean",
+          "description": "Include count flag"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_eic_manage_job",
+    "description": "Inspect, create, update, or delete background and diagnostic jobs and schedules on Edge Integration Cell.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "count",
+            "get",
+            "create",
+            "update",
+            "patch",
+            "delete",
+            "get_schedule",
+            "update_schedule",
+            "patch_schedule"
+          ],
+          "description": "Action on background job or schedule"
+        },
+        "jobId": {
+          "type": "string",
+          "description": "Job technical ID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display Name for job creation"
+        },
+        "actionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "CleanupDiagnostics",
+                "CleanupDataStoreEntries",
+                "EdgeUpdateExpiringRefreshTokens",
+                "CleanupMonitoringData",
+                "ConsolidateMPLAggregationData",
+                "CleanupTraceEntries",
+                "UpdateMplStatus",
+                "CALMDataTransferCommand"
+              ]
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Action identifier (e.g. 'CleanupDiagnostics', 'CleanupDataStoreEntries')"
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "description": "Job parameters array"
+        },
+        "schedule": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "Job schedule configuration object"
+        },
+        "filter": {
+          "type": "string",
+          "description": "OData $filter expression"
+        },
+        "select": {
+          "type": "string",
+          "description": "OData $select property names"
+        },
+        "expand": {
+          "type": "string",
+          "description": "OData $expand navigation property (e.g. 'Schedule')"
+        },
+        "orderBy": {
+          "type": "string",
+          "description": "OData $orderby expression"
+        },
+        "top": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Max items to return"
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Items to skip"
+        },
+        "count": {
+          "type": "boolean",
+          "description": "Include count flag"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_eic_get_message_processing_logs",
+    "description": "Query, inspect, and troubleshoot local Edge Integration Cell Message Processing Logs (MPLs), error stacks, headers, and attachments.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "count",
+            "get",
+            "error_information",
+            "adapter_attributes",
+            "custom_header_properties",
+            "attachments",
+            "message_store_entries"
+          ],
+          "description": "Action on message processing logs"
+        },
+        "messageGuid": {
+          "type": "string",
+          "description": "Message Processing Log GUID"
+        },
+        "filter": {
+          "type": "string",
+          "description": "OData $filter expression (e.g. Status eq 'FAILED')"
+        },
+        "select": {
+          "type": "string",
+          "description": "OData $select property names"
+        },
+        "orderBy": {
+          "type": "string",
+          "description": "OData $orderby expression (e.g. LogEnd desc)"
+        },
+        "top": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Max items to return"
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Items to skip"
+        },
+        "expand": {
+          "type": "string",
+          "description": "OData $expand navigation property"
+        },
+        "inlinecount": {
+          "type": "string",
+          "enum": [
+            "allpages",
+            "none"
+          ],
+          "description": "Include total count in inlinecount"
+        },
+        "rawValue": {
+          "type": "boolean",
+          "description": "Retrieve raw error text via $value endpoint"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_eic_manage_message_store",
+    "description": "Inspect persisted message store entries, payloads ($value), attachments, and properties in Edge Integration Cell.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "get_entry",
+            "get_entry_payload",
+            "list_entry_properties",
+            "get_entry_property",
+            "list_attachments",
+            "get_attachment",
+            "get_attachment_payload",
+            "list_attachment_properties",
+            "get_attachment_property"
+          ],
+          "description": "Action on message store"
+        },
+        "entryId": {
+          "type": "string",
+          "description": "Message Store Entry ID"
+        },
+        "attachmentId": {
+          "type": "string",
+          "description": "Message Store Attachment ID"
+        },
+        "propertyName": {
+          "type": "string",
+          "description": "Property name for entry or attachment"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_eic_manage_messaging_queues",
+    "description": "Monitor JMS/Solace broker status, queues, messages, payloads, and execute message move or retry actions.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "broker_status",
+            "list_queues",
+            "get_queue",
+            "delete_queue",
+            "list_messages",
+            "get_message",
+            "delete_message",
+            "get_message_payload",
+            "move_messages",
+            "retry_messages"
+          ],
+          "description": "Action on broker, queue, or messages"
+        },
+        "queueName": {
+          "type": "string",
+          "description": "Messaging queue name"
+        },
+        "jmsMessageId": {
+          "type": "string",
+          "description": "JMS Message ID"
+        },
+        "forceDelete": {
+          "type": "boolean",
+          "description": "Force queue deletion"
+        },
+        "sourceQueue": {
+          "type": "string",
+          "description": "Source queue name"
+        },
+        "targetQueue": {
+          "type": "string",
+          "description": "Target queue name"
+        },
+        "messageIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Array of JMS message IDs"
+        },
+        "correlationId": {
+          "type": "string",
+          "description": "Correlation ID filter"
+        },
+        "sender": {
+          "type": "string",
+          "description": "Sender filter"
+        },
+        "receiver": {
+          "type": "string",
+          "description": "Receiver filter"
+        },
+        "mplId": {
+          "type": "string",
+          "description": "MPL GUID filter"
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Capped page size"
+        },
+        "expand": {
+          "type": "string",
+          "description": "OData expand property"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_eic_manage_data_stores",
+    "description": "Inspect edge Data Stores, Data Store Entries, Variables, and download stored payloads ($value).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list_data_stores",
+            "get_data_store",
+            "list_entries",
+            "get_entry",
+            "get_entry_payload",
+            "list_variables",
+            "get_variable",
+            "get_variable_payload"
+          ],
+          "description": "Action on data stores or variables"
+        },
+        "dataStoreName": {
+          "type": "string",
+          "description": "Data store name"
+        },
+        "integrationFlow": {
+          "type": "string",
+          "description": "Integration Flow ID"
+        },
+        "type": {
+          "type": "string",
+          "default": "default",
+          "description": "Data store type (defaults to 'default')"
+        },
+        "entryId": {
+          "type": "string",
+          "description": "Data store entry ID"
+        },
+        "variableName": {
+          "type": "string",
+          "description": "Variable name"
+        },
+        "overdueOnly": {
+          "type": "boolean",
+          "description": "Filter for overdue messages/entries only"
+        },
+        "messageId": {
+          "type": "string",
+          "description": "Filter data store entries by message ID"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_eic_manage_partner_directory",
+    "description": "Manage B2B Partner Directory entities (Partners, Alternative Partners, Authorized Users, String & Binary Parameters) on Edge Integration Cell.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list_partners",
+            "delete_partner",
+            "list_alternative_partners",
+            "get_alternative_partner",
+            "create_alternative_partner",
+            "update_alternative_partner",
+            "delete_alternative_partner",
+            "list_authorized_users",
+            "get_authorized_user",
+            "create_authorized_user",
+            "update_authorized_user",
+            "delete_authorized_user",
+            "list_string_parameters",
+            "get_string_parameter",
+            "create_string_parameter",
+            "update_string_parameter",
+            "delete_string_parameter",
+            "list_binary_parameters",
+            "get_binary_parameter",
+            "create_binary_parameter",
+            "update_binary_parameter",
+            "delete_binary_parameter"
+          ],
+          "description": "Action on partner directory"
+        },
+        "pid": {
+          "type": "string",
+          "description": "Partner ID (Pid)"
+        },
+        "user": {
+          "type": "string",
+          "description": "Authorized user name"
+        },
+        "agency": {
+          "type": "string",
+          "description": "Agency for alternative partner"
+        },
+        "scheme": {
+          "type": "string",
+          "description": "Scheme for alternative partner"
+        },
+        "id": {
+          "type": "string",
+          "description": "Identification / Parameter ID"
+        },
+        "hexagency": {
+          "type": "string",
+          "description": "Hexagency key"
+        },
+        "hexscheme": {
+          "type": "string",
+          "description": "Hexscheme key"
+        },
+        "hexid": {
+          "type": "string",
+          "description": "Hexid key"
+        },
+        "value": {
+          "type": "string",
+          "description": "Parameter value"
+        },
+        "contentType": {
+          "type": "string",
+          "description": "Content type for binary parameter"
+        },
+        "filter": {
+          "type": "string",
+          "description": "OData $filter expression"
+        },
+        "select": {
+          "type": "string",
+          "description": "OData $select property names"
+        },
+        "orderBy": {
+          "type": "string",
+          "description": "OData $orderby expression"
+        },
+        "top": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Max items to return"
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Items to skip"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sap_export_get",
+    "description": "Read-only raw GET export for automated pipelines. Returns untruncated JSON bodies with an absolute 'nextLink' for pagination, or binary bodies (e.g. artifact ZIPs via $value) as base64 resource blobs. Paths are relative to the configured domain base URL.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string",
+          "enum": [
+            "cloud-integration",
+            "api-management",
+            "event-mesh",
+            "integration-assessment",
+            "open-connectors",
+            "edge-integration-cell"
+          ],
+          "description": "SAP Integration Suite domain whose configured base URL the request targets"
+        },
+        "path": {
+          "type": "string",
+          "description": "Path relative to the domain base URL, e.g. /api/v1/IntegrationDesigntimeArtifacts(Id='Flow_1',Version='active')/$value. Mutually exclusive with nextLink."
+        },
+        "nextLink": {
+          "type": "string",
+          "description": "Absolute pagination link from a previous result's 'nextLink'. Mutually exclusive with path and query."
+        },
+        "query": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Query parameters such as $filter, $top, $expand or $select"
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "json",
+            "binary"
+          ],
+          "default": "json",
+          "description": "json: full body as text ({status, data, nextLink}); binary: base64 resource blob plus metadata"
+        },
+        "maxBytes": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "description": "Optional response size limit in bytes (capped by SAP_EXPORT_MAX_BYTES)"
+        }
+      },
+      "required": [
+        "domain"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  }
+]

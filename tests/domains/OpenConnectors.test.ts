@@ -18,11 +18,12 @@ import { setupServer } from "msw/node";
 import { http, HttpResponse } from "msw";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
-import OpenConnectorsDomain, {
-  setOpenConnectorsClient,
-  OC_PATHS,
-} from "../../src/domains/OpenConnectors/index.js";
+import OpenConnectorsDomain, { OC_PATHS } from "../../src/domains/OpenConnectors/index.js";
+import { createDomainContext } from "../../src/core/domain.js";
+import { parseEnvConfig } from "../../src/config/env.js";
 import { registerActiveDomains } from "../../src/core/registry.js";
+import { createRuntime } from "../../src/runtime.js";
+import { DEFAULT_TOOL_POLICY } from "../../src/core/tools.js";
 import { createApiClient } from "../../src/core/apiClient.js";
 
 const BASE_URL = "https://api.openconnectors.eu10.hana.ondemand.com";
@@ -45,10 +46,9 @@ describe("Open Connectors Domain Module", () => {
   it("registers successfully via registerActiveDomains in registry", async () => {
     const testMcpServer = new McpServer({ name: "reg-test", version: "1.0.0" });
     const logs: string[] = [];
-    const registered = await registerActiveDomains(
-      testMcpServer,
-      ["open-connectors"],
-      (_lvl, msg) => logs.push(msg),
+    const runtime = createRuntime(parseEnvConfig({ SAP_OC_URL: BASE_URL }));
+    const registered = await registerActiveDomains(testMcpServer, runtime, DEFAULT_TOOL_POLICY, (_lvl, msg) =>
+      logs.push(msg),
     );
     expect(registered).toContain("Open Connectors");
   });
@@ -62,22 +62,21 @@ describe("Open Connectors Tools & Resources Execution", () => {
       baseUrl: BASE_URL,
       csrfEnabled: false,
     });
-    setOpenConnectorsClient(testClient);
 
     mcpServer = new McpServer({
       name: "test-oc-server",
       version: "1.0.0",
     });
 
-    OpenConnectorsDomain.registerTools(mcpServer, testClient);
-    OpenConnectorsDomain.registerResources(mcpServer);
+    const ctx = createDomainContext({ client: testClient, config: parseEnvConfig({}) });
+    OpenConnectorsDomain.registerTools(mcpServer, ctx);
+    OpenConnectorsDomain.registerResources(mcpServer, ctx);
     OpenConnectorsDomain.registerPrompts(mcpServer);
   });
 
-  async function callTool(name: string, args: Record<string, unknown>) {
-    const registeredTools = (
-      mcpServer as unknown as { _registeredTools: Record<string, { handler: Function }> }
-    )._registeredTools;
+  function callTool(name: string, args: Record<string, unknown>) {
+    const registeredTools = (mcpServer as unknown as { _registeredTools: Record<string, { handler: Function }> })
+      ._registeredTools;
     const tool = registeredTools[name];
     if (!tool) {
       throw new Error(`Tool "${name}" is not registered on McpServer.`);
@@ -91,17 +90,14 @@ describe("Open Connectors Tools & Resources Execution", () => {
   describe("sap_oc_manage_connector", () => {
     it("lists connectors and filters by hub", async () => {
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/hubs/crm/elements$`),
-          ({ request }) => {
-            const url = new URL(request.url);
-            expect(url.searchParams.get("where")).toBe("active=true");
-            return HttpResponse.json([
-              { key: "salesforce", name: "Salesforce CRM", hub: "crm" },
-              { key: "hubspot", name: "HubSpot", hub: "crm" },
-            ]);
-          },
-        ),
+        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/hubs/crm/elements$`), ({ request }) => {
+          const url = new URL(request.url);
+          expect(url.searchParams.get("where")).toBe("active=true");
+          return HttpResponse.json([
+            { key: "salesforce", name: "Salesforce CRM", hub: "crm" },
+            { key: "hubspot", name: "HubSpot", hub: "crm" },
+          ]);
+        }),
       );
 
       const res = await callTool("sap_oc_manage_connector", {
@@ -117,13 +113,11 @@ describe("Open Connectors Tools & Resources Execution", () => {
 
     it("retrieves connector details and metadata", async () => {
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/elements/salesforce$`),
-          () => HttpResponse.json({ key: "salesforce", name: "Salesforce CRM", active: true }),
+        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/elements/salesforce$`), () =>
+          HttpResponse.json({ key: "salesforce", name: "Salesforce CRM", active: true }),
         ),
-        http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/elements/salesforce/metadata$`),
-          () => HttpResponse.json({ authentication: { type: "oauth2" }, beta: false }),
+        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/elements/salesforce/metadata$`), () =>
+          HttpResponse.json({ authentication: { type: "oauth2" }, beta: false }),
         ),
       );
 
@@ -149,18 +143,14 @@ describe("Open Connectors Tools & Resources Execution", () => {
   describe("sap_oc_manage_instance", () => {
     it("lists instances and creates a new instance", async () => {
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances$`),
-          () => HttpResponse.json([{ id: 101, name: "SFDC Production", valid: true }]),
+        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances$`), () =>
+          HttpResponse.json([{ id: 101, name: "SFDC Production", valid: true }]),
         ),
-        http.post(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances$`),
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            expect(body.name).toBe("HubSpot Prod");
-            return HttpResponse.json({ id: 102, ...body }, { status: 201 });
-          },
-        ),
+        http.post(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances$`), async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          expect(body.name).toBe("HubSpot Prod");
+          return HttpResponse.json({ id: 102, ...body }, { status: 201 });
+        }),
       );
 
       const listRes = await callTool("sap_oc_manage_instance", {
@@ -181,17 +171,15 @@ describe("Open Connectors Tools & Resources Execution", () => {
 
     it("manages instance lifecycle: update, enable, validate, and delete", async () => {
       server.use(
-        http.patch(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances/101$`),
-          () => HttpResponse.json({ id: 101, tags: ["production"] }),
+        http.patch(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances/101$`), () =>
+          HttpResponse.json({ id: 101, tags: ["production"] }),
         ),
         http.put(
           new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances/101/enabled$`),
           () => new HttpResponse(null, { status: 200 }),
         ),
-        http.post(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances/validate$`),
-          () => HttpResponse.json({ status: "success" }),
+        http.post(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances/validate$`), () =>
+          HttpResponse.json({ status: "success" }),
         ),
         http.delete(
           new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances/101$`),
@@ -232,25 +220,19 @@ describe("Open Connectors Tools & Resources Execution", () => {
   describe("sap_oc_manage_vdr", () => {
     it("creates, retrieves, clones, and exports a VDR", async () => {
       server.use(
-        http.post(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/vdrs$`),
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            expect(body.objectName).toBe("my-contacts");
-            return HttpResponse.json({ id: "vdr-1", ...body }, { status: 201 });
-          },
+        http.post(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/vdrs$`), async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          expect(body.objectName).toBe("my-contacts");
+          return HttpResponse.json({ id: "vdr-1", ...body }, { status: 201 });
+        }),
+        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/vdrs/vdr-1$`), () =>
+          HttpResponse.json({ id: "vdr-1", objectName: "my-contacts" }),
         ),
-        http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/vdrs/vdr-1$`),
-          () => HttpResponse.json({ id: "vdr-1", objectName: "my-contacts" }),
+        http.post(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/vdrs/vdr-1/clone$`), () =>
+          HttpResponse.json({ id: "vdr-2", objectName: "my-contacts-clone" }),
         ),
-        http.post(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/vdrs/vdr-1/clone$`),
-          () => HttpResponse.json({ id: "vdr-2", objectName: "my-contacts-clone" }),
-        ),
-        http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/vdrs/my-contacts/export$`),
-          () => HttpResponse.json({ vdrName: "my-contacts", fields: [] }),
+        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/vdrs/my-contacts/export$`), () =>
+          HttpResponse.json({ vdrName: "my-contacts", fields: [] }),
         ),
       );
 
@@ -290,25 +272,19 @@ describe("Open Connectors Tools & Resources Execution", () => {
   describe("sap_oc_manage_formula", () => {
     it("creates formula, executes instance, and retrieves execution", async () => {
       server.use(
-        http.post(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/formulas$`),
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            expect(body.name).toBe("SyncOrdersFormula");
-            return HttpResponse.json({ id: 50, ...body }, { status: 201 });
-          },
+        http.post(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/formulas$`), async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          expect(body.name).toBe("SyncOrdersFormula");
+          return HttpResponse.json({ id: 50, ...body }, { status: 201 });
+        }),
+        http.post(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/formulas/50/instances$`), () =>
+          HttpResponse.json({ id: 501, name: "SyncOrders_Instance" }, { status: 201 }),
         ),
-        http.post(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/formulas/50/instances$`),
-          () => HttpResponse.json({ id: 501, name: "SyncOrders_Instance" }, { status: 201 }),
+        http.post(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/formulas/instances/501/executions$`), () =>
+          HttpResponse.json({ id: 9001, status: "queued" }),
         ),
-        http.post(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/formulas/instances/501/executions$`),
-          () => HttpResponse.json({ id: 9001, status: "queued" }),
-        ),
-        http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/formulas/instances/executions/9001$`),
-          () => HttpResponse.json({ id: 9001, status: "success", stepExecutions: [] }),
+        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/formulas/instances/executions/9001$`), () =>
+          HttpResponse.json({ id: 9001, status: "success", stepExecutions: [] }),
         ),
       );
 
@@ -350,13 +326,14 @@ describe("Open Connectors Tools & Resources Execution", () => {
   describe("sap_oc_manage_hub", () => {
     it("lists hubs and retrieves elements inside a hub", async () => {
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/hubs$`),
-          () => HttpResponse.json([{ key: "crm", name: "CRM" }, { key: "finance", name: "Finance" }]),
+        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/hubs$`), () =>
+          HttpResponse.json([
+            { key: "crm", name: "CRM" },
+            { key: "finance", name: "Finance" },
+          ]),
         ),
-        http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/hubs/finance/elements$`),
-          () => HttpResponse.json([{ key: "quickbooks", name: "QuickBooks Online" }]),
+        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/hubs/finance/elements$`), () =>
+          HttpResponse.json([{ key: "quickbooks", name: "QuickBooks Online" }]),
         ),
       );
 
@@ -381,17 +358,15 @@ describe("Open Connectors Tools & Resources Execution", () => {
   describe("sap_oc_manage_job", () => {
     it("lists jobs, manages status, and lists disabled polling instances", async () => {
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/jobs$`),
-          () => HttpResponse.json([{ id: "job-1", name: "HourlySync" }]),
+        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/jobs$`), () =>
+          HttpResponse.json([{ id: "job-1", name: "HourlySync" }]),
         ),
         http.put(
           new RegExp(`${BASE_URL}${OC_PATHS.BASE}/jobs/job-1/enable$`),
           () => new HttpResponse(null, { status: 200 }),
         ),
-        http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances/event-polling-disabled$`),
-          () => HttpResponse.json([{ id: 88, pollingErrorDetails: { errorCount: 5 } }]),
+        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances/event-polling-disabled$`), () =>
+          HttpResponse.json([{ id: 88, pollingErrorDetails: { errorCount: 5 } }]),
         ),
       );
 
@@ -421,17 +396,14 @@ describe("Open Connectors Tools & Resources Execution", () => {
   describe("sap_oc_get_usage_analytics", () => {
     it("queries usage logs, activity analytics, and audit logs", async () => {
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/usage(\\?.*)?$`),
-          () => HttpResponse.json([{ id: "u-1", requestStatus: "SUCCESS", elementKey: "salesforce" }]),
+        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/usage(\\?.*)?$`), () =>
+          HttpResponse.json([{ id: "u-1", requestStatus: "SUCCESS", elementKey: "salesforce" }]),
         ),
-        http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/usage/analytics/activity(\\?.*)?$`),
-          () => HttpResponse.json([{ count: 120, timestamp: "2026-10-10" }]),
+        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/usage/analytics/activity(\\?.*)?$`), () =>
+          HttpResponse.json([{ count: 120, timestamp: "2026-10-10" }]),
         ),
-        http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/audit-logs(\\?.*)?$`),
-          () => HttpResponse.json([{ id: "audit-1", method: "POST", resource_uri: "/elements" }]),
+        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/audit-logs(\\?.*)?$`), () =>
+          HttpResponse.json([{ id: "audit-1", method: "POST", resource_uri: "/elements" }]),
         ),
       );
 
@@ -494,13 +466,12 @@ describe("Open Connectors Tools & Resources Execution", () => {
       expect(registeredResources["sap://oc/hubs"]).toBeDefined();
 
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/elements`),
-          () => HttpResponse.json([{ key: "jira", name: "Jira Cloud" }]),
+        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/elements`), () =>
+          HttpResponse.json([{ key: "jira", name: "Jira Cloud" }]),
         ),
       );
 
-      const elementsResource = await registeredResources["sap://oc/elements"].readCallback(
+      const elementsResource = await registeredResources["sap://oc/elements"]!.readCallback(
         new URL("sap://oc/elements"),
       );
 
@@ -508,15 +479,14 @@ describe("Open Connectors Tools & Resources Execution", () => {
     });
 
     it("registers prompts and generates prompt messages", () => {
-      const registeredPrompts = (
-        mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> }
-      )._registeredPrompts;
+      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> })
+        ._registeredPrompts;
 
       expect(registeredPrompts["oc-inspect-connector"]).toBeDefined();
       expect(registeredPrompts["oc-troubleshoot-instance"]).toBeDefined();
       expect(registeredPrompts["oc-design-vdr"]).toBeDefined();
 
-      const promptRes = registeredPrompts["oc-inspect-connector"].callback({
+      const promptRes = registeredPrompts["oc-inspect-connector"]!.callback({
         elementKey: "hubspot",
       });
 

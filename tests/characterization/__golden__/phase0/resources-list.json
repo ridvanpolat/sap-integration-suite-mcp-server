@@ -1,0 +1,86 @@
+[
+  {
+    "name": "cpi-packages",
+    "uri": "sap://cpi/packages"
+  },
+  {
+    "name": "cpi-runtime-artifacts",
+    "uri": "sap://cpi/runtime-artifacts"
+  },
+  {
+    "name": "cpi-failed-messages",
+    "uri": "sap://cpi/failed-messages"
+  },
+  {
+    "name": "apim-proxies",
+    "uri": "sap://apim/proxies"
+  },
+  {
+    "name": "apim-products",
+    "uri": "sap://apim/products"
+  },
+  {
+    "name": "apim-providers",
+    "uri": "sap://apim/providers"
+  },
+  {
+    "name": "em-queues",
+    "uri": "sap://em/queues"
+  },
+  {
+    "name": "em-subscriptions",
+    "uri": "sap://em/subscriptions"
+  },
+  {
+    "name": "ia-applications",
+    "uri": "sap://ia/applications"
+  },
+  {
+    "name": "ia-technologies",
+    "uri": "sap://ia/technologies"
+  },
+  {
+    "name": "ia-requests",
+    "uri": "sap://ia/requests"
+  },
+  {
+    "name": "ia-patterns",
+    "uri": "sap://ia/patterns"
+  },
+  {
+    "name": "oc-elements",
+    "uri": "sap://oc/elements"
+  },
+  {
+    "name": "oc-instances",
+    "uri": "sap://oc/instances"
+  },
+  {
+    "name": "oc-vdrs",
+    "uri": "sap://oc/vdrs"
+  },
+  {
+    "name": "oc-hubs",
+    "uri": "sap://oc/hubs"
+  },
+  {
+    "name": "eic-components",
+    "uri": "sap://eic/components"
+  },
+  {
+    "name": "eic-jobs",
+    "uri": "sap://eic/jobs"
+  },
+  {
+    "name": "eic-queues",
+    "uri": "sap://eic/queues"
+  },
+  {
+    "name": "eic-failed-messages",
+    "uri": "sap://eic/failed-messages"
+  },
+  {
+    "name": "eic-data-stores",
+    "uri": "sap://eic/data-stores"
+  }
+]

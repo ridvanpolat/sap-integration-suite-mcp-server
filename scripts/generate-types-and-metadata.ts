@@ -25,6 +25,13 @@ import openapiTS, { astToString } from "openapi-typescript";
 import swagger2openapi from "swagger2openapi";
 import YAML from "yaml";
 
+/** Text value of a parsed spec field (objects never stringify to "[object Object]"). */
+function asText(value: unknown, fallback: string): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return fallback;
+}
+
 // ---------------------------------------------------------------------------
 // Paths
 // ---------------------------------------------------------------------------
@@ -157,9 +164,7 @@ function collectEnums(obj: unknown, prefix: string, result: EnumMeta[]): void {
   const rec = obj as Record<string, unknown>;
 
   if (Array.isArray(rec["enum"])) {
-    const values = (rec["enum"] as unknown[])
-      .map((v) => String(v))
-      .filter((v) => v.length > 0);
+    const values = (rec["enum"] as unknown[]).map((v) => String(v)).filter((v) => v.length > 0);
     if (values.length > 0) {
       result.push({ location: prefix, values });
     }
@@ -189,13 +194,10 @@ function deduplicateEnums(enums: EnumMeta[]): EnumMeta[] {
 /**
  * Resolve `$ref` parameters in Swagger 2.0 specs.
  */
-function resolveParam(
-  param: Record<string, unknown>,
-  spec: Record<string, unknown>,
-): Record<string, unknown> {
+function resolveParam(param: Record<string, unknown>, spec: Record<string, unknown>): Record<string, unknown> {
   if (typeof param["$ref"] === "string") {
     // e.g. "#/parameters/top" → spec.parameters.top
-    const refPath = (param["$ref"] as string).replace(/^#\//, "").split("/");
+    const refPath = param["$ref"].replace(/^#\//, "").split("/");
     let resolved: unknown = spec;
     for (const seg of refPath) {
       if (resolved && typeof resolved === "object") {
@@ -210,12 +212,9 @@ function resolveParam(
 /**
  * Resolve a $ref in OpenAPI 3.x components/parameters.
  */
-function resolveOas3Param(
-  param: Record<string, unknown>,
-  spec: Record<string, unknown>,
-): Record<string, unknown> {
+function resolveOas3Param(param: Record<string, unknown>, spec: Record<string, unknown>): Record<string, unknown> {
   if (typeof param["$ref"] === "string") {
-    const refPath = (param["$ref"] as string).replace(/^#\//, "").split("/");
+    const refPath = param["$ref"].replace(/^#\//, "").split("/");
     let resolved: unknown = spec;
     for (const seg of refPath) {
       if (resolved && typeof resolved === "object") {
@@ -234,9 +233,7 @@ function resolveOas3Param(
 function extractMetadata(specName: string, raw: Record<string, unknown>): SpecMetadata {
   const info = (raw["info"] ?? {}) as Record<string, unknown>;
   const isSwagger2 = typeof raw["swagger"] === "string";
-  const format = isSwagger2
-    ? "swagger-2.0"
-    : `openapi-${String(raw["openapi"] ?? "3.0")}`;
+  const format = isSwagger2 ? "swagger-2.0" : `openapi-${asText(raw["openapi"], "3.0")}`;
 
   const sapApiType = raw["x-sap-api-type"] as string | undefined;
 
@@ -277,24 +274,17 @@ function extractMetadata(specName: string, raw: Record<string, unknown>): SpecMe
       const syntheticId = operationId ?? synthesizeOperationId(method, pathStr);
 
       // Merge path-level + operation-level params
-      const rawParams = [
-        ...pathLevelParams,
-        ...((op["parameters"] as Array<Record<string, unknown>>) ?? []),
-      ];
+      const rawParams = [...pathLevelParams, ...((op["parameters"] as Array<Record<string, unknown>>) ?? [])];
 
       const parameters: ParameterMeta[] = rawParams.map((p) => {
-        const resolved = isSwagger2
-          ? resolveParam(p, raw)
-          : resolveOas3Param(p, raw);
+        const resolved = isSwagger2 ? resolveParam(p, raw) : resolveOas3Param(p, raw);
         const schema = (resolved["schema"] ?? {}) as Record<string, unknown>;
-        const paramEnum =
-          (resolved["enum"] as string[]) ?? (schema["enum"] as string[]) ?? undefined;
-        const paramType =
-          (resolved["type"] as string) ?? (schema["type"] as string) ?? undefined;
+        const paramEnum = (resolved["enum"] as string[]) ?? (schema["enum"] as string[]) ?? undefined;
+        const paramType = (resolved["type"] as string) ?? (schema["type"] as string) ?? undefined;
 
         return {
-          name: String(resolved["name"] ?? ""),
-          in: String(resolved["in"] ?? "query"),
+          name: asText(resolved["name"], ""),
+          in: asText(resolved["in"], "query"),
           required: Boolean(resolved["required"]),
           type: paramType,
           enum: paramEnum,
@@ -303,7 +293,7 @@ function extractMetadata(specName: string, raw: Record<string, unknown>): SpecMe
       });
 
       // Request body detection
-      let hasRequestBody = false;
+      let hasRequestBody: boolean;
       let consumes = [...globalConsumes];
       let produces = [...globalProduces];
 
@@ -356,21 +346,18 @@ function extractMetadata(specName: string, raw: Record<string, unknown>): SpecMe
   const entities: EntityMeta[] = [];
   const definitionsSource = isSwagger2
     ? ((raw["definitions"] ?? {}) as Record<string, Record<string, unknown>>)
-    : ((
-        ((raw["components"] ?? {}) as Record<string, unknown>)["schemas"] ?? {}
-      ) as Record<string, Record<string, unknown>>);
+    : ((((raw["components"] ?? {}) as Record<string, unknown>)["schemas"] ?? {}) as Record<
+        string,
+        Record<string, unknown>
+      >);
 
   for (const [refKey, schema] of Object.entries(definitionsSource)) {
     // Skip internal OData error types
     if (refKey.startsWith("odata.error")) continue;
 
-    const shortName = refKey.includes(".")
-      ? refKey.split(".").pop() ?? refKey
-      : refKey;
+    const shortName = refKey.includes(".") ? (refKey.split(".").pop() ?? refKey) : refKey;
 
-    const properties = schema["properties"]
-      ? Object.keys(schema["properties"] as Record<string, unknown>)
-      : [];
+    const properties = schema["properties"] ? Object.keys(schema["properties"]) : [];
 
     entities.push({
       name: shortName,
@@ -387,8 +374,8 @@ function extractMetadata(specName: string, raw: Record<string, unknown>): SpecMe
 
   return {
     specName,
-    title: String(info["title"] ?? specName),
-    version: String(info["version"] ?? "1.0.0"),
+    title: asText(info["title"], specName),
+    version: asText(info["version"], "1.0.0"),
     format,
     sapApiType,
     basePath,
@@ -404,7 +391,7 @@ function extractMetadata(specName: string, raw: Record<string, unknown>): SpecMe
 // ---------------------------------------------------------------------------
 
 function escapeString(s: unknown): string {
-  const str = String(s ?? "");
+  const str = s === undefined || s === null ? "" : typeof s === "string" ? s : JSON.stringify(s);
   return str.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
 }
 
@@ -497,9 +484,7 @@ function generateMetadataCode(domainName: string, specs: SpecMetadata[]): string
       lines.push(`    hasRequestBody: ${op.hasRequestBody},`);
 
       // Parameters (only include non-empty)
-      const significantParams = op.parameters.filter(
-        (p) => p.in !== "header" || p.name === "X-CSRF-Token",
-      );
+      const significantParams = op.parameters.filter((p) => p.in !== "header" || p.name === "X-CSRF-Token");
       if (significantParams.length > 0) {
         lines.push("    parameters: [");
         for (const p of significantParams) {
@@ -509,9 +494,7 @@ function generateMetadataCode(domainName: string, specs: SpecMetadata[]): string
           lines.push(`        required: ${p.required},`);
           if (p.type) lines.push(`        type: "${escapeString(p.type)}",`);
           if (p.enum) {
-            lines.push(
-              `        enum: [${p.enum.map((v) => `"${escapeString(v)}"`).join(", ")}],`,
-            );
+            lines.push(`        enum: [${p.enum.map((v) => `"${escapeString(v)}"`).join(", ")}],`);
           }
           lines.push("      },");
         }
@@ -548,9 +531,7 @@ function generateMetadataCode(domainName: string, specs: SpecMetadata[]): string
   }
 
   // Synthetic IDs (always present)
-  const synthIds = [
-    ...new Set(specs.flatMap((s) => s.operations.map((o) => o.syntheticId))),
-  ];
+  const synthIds = [...new Set(specs.flatMap((s) => s.operations.map((o) => o.syntheticId)))];
   lines.push("/** All synthetic operation IDs (method_path). */");
   lines.push("export const SYNTHETIC_OPERATION_IDS = [");
   for (const id of synthIds) {
@@ -562,9 +543,7 @@ function generateMetadataCode(domainName: string, specs: SpecMetadata[]): string
   lines.push("");
 
   // --- Enums ---
-  const allEnums = specs.flatMap((s) =>
-    s.enums.map((e) => ({ ...e, specName: s.specName })),
-  );
+  const allEnums = specs.flatMap((s) => s.enums.map((e) => ({ ...e, specName: s.specName })));
   if (allEnums.length > 0) {
     lines.push("/** All enum value sets found in this domain's specs. */");
     lines.push("export const ENUMS = [");
@@ -572,9 +551,7 @@ function generateMetadataCode(domainName: string, specs: SpecMetadata[]): string
       lines.push("  {");
       lines.push(`    location: "${escapeString(e.location)}",`);
       lines.push(`    specName: "${escapeString(e.specName)}",`);
-      lines.push(
-        `    values: [${e.values.map((v) => `"${escapeString(v)}"`).join(", ")}],`,
-      );
+      lines.push(`    values: [${e.values.map((v) => `"${escapeString(v)}"`).join(", ")}],`);
       lines.push("  },");
     }
     lines.push("] as const;");
@@ -594,9 +571,7 @@ function generateMetadataCode(domainName: string, specs: SpecMetadata[]): string
 }
 
 function sanitizeIdentifier(s: string): string {
-  return s
-    .replace(/[^a-zA-Z0-9_$]/g, "_")
-    .replace(/^(\d)/, "_$1");
+  return s.replace(/[^a-zA-Z0-9_$]/g, "_").replace(/^(\d)/, "_$1");
 }
 
 function deduplicateOperationIds(doc: Record<string, unknown>): Record<string, unknown> {
@@ -609,7 +584,7 @@ function deduplicateOperationIds(doc: Record<string, unknown>): Record<string, u
     for (const method of HTTP_METHODS) {
       const op = pathItem[method] as Record<string, unknown> | undefined;
       if (op && typeof op === "object" && typeof op["operationId"] === "string") {
-        const id = op["operationId"] as string;
+        const id = op["operationId"];
         const count = seen.get(id) ?? 0;
         if (count > 0) {
           op["operationId"] = `${id}_${count + 1}`;
@@ -646,9 +621,7 @@ async function main(): Promise<void> {
     // Read all YAML files in this domain's spec directory
     let files: string[];
     try {
-      files = (await readdir(specDir)).filter(
-        (f) => extname(f) === ".yaml" || extname(f) === ".yml",
-      );
+      files = (await readdir(specDir)).filter((f) => extname(f) === ".yaml" || extname(f) === ".yml");
     } catch {
       process.stderr.write(`   ⚠  No specs directory for ${domainDir} — skipping.\n`);
       continue;
@@ -672,22 +645,24 @@ async function main(): Promise<void> {
       // 1. Generate TypeScript types via openapi-typescript
       process.stderr.write(`   📝 ${specName} → types...`);
       try {
-        let openapiDoc: any;
-        const isSwagger2 =
-          typeof parsed.swagger === "string" && parsed.swagger.startsWith("2");
+        let openapiDoc: Record<string, unknown>;
+        const isSwagger2 = typeof parsed.swagger === "string" && parsed.swagger.startsWith("2");
 
         if (isSwagger2) {
-          const converted = await swagger2openapi.convertObj(parsed as any, {
-            patch: true,
-            warnOnly: true,
-          });
-          openapiDoc = converted.openapi;
+          const converted = await swagger2openapi.convertObj(
+            parsed as unknown as Parameters<typeof swagger2openapi.convertObj>[0],
+            {
+              patch: true,
+              warnOnly: true,
+            },
+          );
+          openapiDoc = converted.openapi as unknown as Record<string, unknown>;
         } else {
           openapiDoc = parsed;
         }
 
         const docForTypes = deduplicateOperationIds(openapiDoc);
-        const ast = await openapiTS(docForTypes as any, {
+        const ast = await openapiTS(docForTypes as unknown as Parameters<typeof openapiTS>[0], {
           exportType: true,
           immutable: true,
         });
@@ -709,9 +684,7 @@ async function main(): Promise<void> {
       totalEntities += metadata.entities.length;
       totalSpecs++;
 
-      process.stderr.write(
-        ` ✅ (${metadata.operations.length} ops, ${metadata.entities.length} entities)\n`,
-      );
+      process.stderr.write(` ✅ (${metadata.operations.length} ops, ${metadata.entities.length} entities)\n`);
     }
 
     // 3. Write consolidated metadata.ts for this domain
@@ -723,9 +696,7 @@ async function main(): Promise<void> {
 
   const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
   process.stderr.write(`\n✅ Done in ${elapsed}s\n`);
-  process.stderr.write(
-    `   ${totalSpecs} spec(s), ${totalOps} operation(s), ${totalEntities} entit(ies)\n`,
-  );
+  process.stderr.write(`   ${totalSpecs} spec(s), ${totalOps} operation(s), ${totalEntities} entit(ies)\n`);
 }
 
 main().catch((err) => {
