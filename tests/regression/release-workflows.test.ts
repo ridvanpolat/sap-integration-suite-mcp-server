@@ -1,0 +1,111 @@
+/**
+ * tests/regression/release-workflows.test.ts
+ *
+ * What a release may do. The npm package is published through npm trusted publishing (the identity
+ * of publish.yml, no token); the image is the one the CI gate builds and scans. Both workflows run
+ * only when a release is published, so nothing else exercises them.
+ */
+
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import { describe, it, expect } from "vitest";
+import { parse } from "yaml";
+
+interface Step {
+  name?: string;
+  uses?: string;
+  run?: string;
+  with?: Record<string, unknown>;
+  env?: Record<string, unknown>;
+}
+interface Job {
+  uses?: string;
+  needs?: string;
+  if?: string;
+  permissions?: Record<string, string>;
+  steps?: Step[];
+}
+interface Workflow {
+  on: Record<string, { types?: string[] } | null>;
+  permissions: Record<string, string>;
+  jobs: Record<string, Job>;
+}
+
+const DIR = fileURLToPath(new URL("../../.github/workflows", import.meta.url));
+const load = (file: string) => {
+  const text = readFileSync(path.join(DIR, file), "utf8");
+  return { text, workflow: parse(text) as Workflow };
+};
+
+describe.each([
+  ["publish.yml", "publish", { contents: "read", "id-token": "write" }],
+  [
+    "publish-ghcr.yml",
+    "build-and-push-image",
+    { contents: "read", packages: "write", attestations: "write", "id-token": "write" },
+  ],
+] as const)("%s", (file, jobName, permissions) => {
+  const { text, workflow } = load(file);
+  const job = workflow.jobs[jobName];
+  const steps = job?.steps ?? [];
+
+  it("runs only when a release is published, after the CI gate, with the permissions it needs", () => {
+    expect(workflow.on).toEqual({ release: { types: ["published"] } });
+    expect(workflow.permissions).toEqual({ contents: "read" });
+    expect(workflow.jobs["ci"]?.uses).toBe("./.github/workflows/ci.yml");
+    expect(job?.needs).toBe("ci");
+    expect(job?.permissions).toEqual(permissions);
+  });
+
+  it("stops when the release tag is not the package version", () => {
+    const check = steps.findIndex((s) => s.run?.includes("GITHUB_REF_NAME") && s.run.includes("package.json"));
+    const publish = steps.findIndex((s) => s.run?.includes("npm publish") || s.with?.["push"] === true);
+    expect(check).toBeGreaterThanOrEqual(0);
+    expect(publish).toBeGreaterThan(check);
+  });
+
+  it("uses no long-lived secret, no dependency cache and only pinned actions", () => {
+    const secrets = [...text.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]);
+    expect(secrets.filter((s) => s !== "GITHUB_TOKEN")).toEqual([]);
+    for (const step of steps) {
+      expect(Object.keys(step.with ?? {}).filter((k) => k.startsWith("cache"))).toEqual([]);
+      if (step.uses) expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
+    }
+  });
+});
+
+describe("publish.yml", () => {
+  const steps = load("publish.yml").workflow.jobs["publish"]?.steps ?? [];
+
+  it("lets npm authenticate with trusted publishing", () => {
+    // A registry URL makes setup-node write an .npmrc that expects a token.
+    for (const step of steps) {
+      expect(step.with ?? {}).not.toHaveProperty("registry-url");
+      expect(step.env ?? {}).not.toHaveProperty("NODE_AUTH_TOKEN");
+    }
+    expect(steps.at(-1)?.run).toBe("npm publish --provenance --access public");
+    expect(steps.map((s) => s.run)).toContain("npm ci");
+  });
+});
+
+describe("publish-ghcr.yml", () => {
+  it("publishes the platform the CI gate verifies, with SBOM, provenance and attestation", () => {
+    const steps = load("publish-ghcr.yml").workflow.jobs["build-and-push-image"]?.steps ?? [];
+    const build = steps.find((s) => s.with?.["push"] === true);
+    expect(build?.with).toMatchObject({ platforms: "linux/amd64", sbom: true, provenance: "mode=max" });
+    expect(steps.at(-1)?.uses).toMatch(/^actions\/attest-build-provenance@/);
+  });
+});
+
+describe("ci.yml as the release gate", () => {
+  it("is callable, and skips only what cannot run on a release", () => {
+    const { workflow } = load("ci.yml");
+    expect(workflow.on).toHaveProperty("workflow_call");
+    const conditional = Object.entries(workflow.jobs).filter(([, job]) => job.if !== undefined);
+    expect(Object.fromEntries(conditional.map(([name, job]) => [name, job.if]))).toEqual({
+      "secret-scan": "github.event_name != 'release'",
+      "dependency-review": "github.event_name == 'pull_request'",
+    });
+  });
+});
