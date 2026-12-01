@@ -8,7 +8,10 @@
  */
 
 import { describe, it, expect, afterEach, vi } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { LoggingMessageNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { SpanStatusCode, context, propagation, trace } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
@@ -19,6 +22,7 @@ import {
   CHARACTERIZATION_ENV,
   type ConnectedHarness,
 } from "../characterization/harness.js";
+import { createServer, createSessionLogger } from "../../src/app.js";
 import { createRuntime } from "../../src/runtime.js";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { readiness, startMetricsServer } from "../../src/transports/metrics-server.js";
@@ -145,6 +149,51 @@ describe("structured logs", () => {
       cookie: "[REDACTED]",
     });
     expect(String(record["message"])).toBe("Authorization: Bearer [REDACTED]");
+  });
+});
+
+describe("MCP log notifications", () => {
+  it("carry masked, structured lifecycle events and warnings, and nothing else", async () => {
+    const server = await createServer({ config: parseEnvConfig({}) });
+    const client = new Client({ name: "log-test", version: "1.0.0" });
+    const received: unknown[] = [];
+    client.setNotificationHandler(LoggingMessageNotificationSchema, (n) => {
+      received.push(n.params);
+    });
+    const written: string[] = [];
+    const logger = createSessionLogger(
+      server,
+      createLogger({ level: "debug", sink: (line) => void written.push(line) }),
+    );
+
+    logger.warn("server.startup_warning", { message: "before the client is connected" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    logger.info("server.connected", { transport: "stdio", domains: ["cloud-integration"] });
+    logger.warn("sap.circuit", { domain: "cloud-integration", clientSecret: "secret-marker" });
+    logger.error("http.error", { message: "Authorization: Bearer token-marker-123" });
+    logger.info("tool.call", { toolName: "sap_cpi_query_entities" });
+    logger.debug("sap.request", { method: "GET" });
+    await client.ping();
+    await client.close();
+    await server.close();
+
+    const source = { logger: "sap-integration-suite" };
+    expect(received).toEqual([
+      {
+        ...source,
+        level: "info",
+        data: { event: "server.connected", transport: "stdio", domains: ["cloud-integration"] },
+      },
+      {
+        ...source,
+        level: "warning",
+        data: { event: "sap.circuit", domain: "cloud-integration", clientSecret: "[REDACTED]" },
+      },
+      { ...source, level: "error", data: { event: "http.error", message: "Authorization: Bearer [REDACTED]" } },
+    ]);
+    // Every record, forwarded or not, is written to the log.
+    expect(written).toHaveLength(6);
   });
 });
 

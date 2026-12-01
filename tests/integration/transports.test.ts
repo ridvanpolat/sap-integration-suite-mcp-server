@@ -61,7 +61,10 @@ describe("STDIO transport (subprocess)", () => {
           .stdout()
           .split("\n")
           .filter((l) => l.trim())
-          .map((l) => JSON.parse(l) as { id?: number; result?: Record<string, unknown> });
+          .map(
+            (l) =>
+              JSON.parse(l) as { id?: number; result?: Record<string, unknown>; method?: string; params?: unknown },
+          );
       const response = (id: number) => waitFor(() => responses().find((m) => m.id === id));
 
       send({
@@ -98,6 +101,19 @@ describe("STDIO transport (subprocess)", () => {
         .filter((l) => l.trim())) {
         expect((JSON.parse(line) as { jsonrpc?: string }).jsonrpc).toBe("2.0");
       }
+
+      // One log notification: the start-up event as an object (main sent a sentence).
+      expect(
+        responses()
+          .filter((m) => m.method === "notifications/message")
+          .map((m) => m.params),
+      ).toEqual([
+        {
+          level: "info",
+          logger: "sap-integration-suite",
+          data: { event: "server.connected", transport: "stdio", domains: ["cloud-integration"] },
+        },
+      ]);
 
       proc.child.stdin?.end();
       expect(await Promise.race([proc.exited, new Promise((r) => setTimeout(() => r("running"), 5_000))])).toBe(0);

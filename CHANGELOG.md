@@ -37,7 +37,9 @@ action). Behaviour that clients or operators can observe changed as listed under
   Argument errors read `[INVALID_REQUEST] …` instead of `Unexpected error: …`; upstream errors show
   `Path:` (query values masked) instead of the full `URL:`. *Migrate*: match on the code, not on
   the full text.
-- **Logs are JSON lines on stderr** instead of `[MCP-INFO] text`. *Migrate*: update log parsers.
+- **Logs are JSON lines on stderr** instead of `[MCP-INFO] text`, and the `data` of MCP log
+  notifications is an object (`{ "event": "server.connected", … }`) instead of a sentence.
+  *Migrate*: update log parsers and clients that show `data` as text.
 - **`/health` no longer reports `activeSessions`.** Use the metrics endpoint for session counts.
 - **Key predicates are validated.** Ids that contain `=` or are wrapped in parentheses must be
   well-formed OData key predicates; malformed ones are rejected with `[INVALID_REQUEST]` instead of
