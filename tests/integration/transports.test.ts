@@ -205,9 +205,9 @@ describe("Streamable HTTP transport (subprocess)", () => {
   });
 });
 
-describe.each(["src/sse.ts", "src/streamable-http.ts"] as const)("%s logging", (entry) => {
+describe("Streamable HTTP logging (subprocess)", () => {
   it("writes only JSON lines to stderr, including warnings and shutdown", async () => {
-    const proc = await spawnEntry(entry, { MCP_ALLOW_UNAUTHENTICATED: "true" });
+    const proc = await spawnEntry("src/streamable-http.ts", { MCP_ALLOW_UNAUTHENTICATED: "true" });
     try {
       expect(await proc.waitForStderr(/server\.listening/)).toBe(true);
     } finally {

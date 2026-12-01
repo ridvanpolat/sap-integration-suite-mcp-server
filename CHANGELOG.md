@@ -13,7 +13,10 @@ as listed under **Breaking**; each entry has a migration step.
 
 ### Breaking
 
-- **HTTP transports fail closed.** SSE and Streamable HTTP refuse to start unless inbound
+- **The HTTP+SSE transport is removed** (`dist/sse.js`, `npm run start:sse` and the `/sse` and
+  `/messages` endpoints). *Migrate*: start Streamable HTTP (`dist/streamable-http.js`, default port
+  3001) and point clients at `/mcp`.
+- **The HTTP transport fails closed.** Streamable HTTP refuses to start unless inbound
   authentication is configured (`MCP_AUTH_ISSUER`, `MCP_AUTH_AUDIENCE`) or
   `MCP_ALLOW_UNAUTHENTICATED=true` is set. Unauthenticated requests receive `401` with a
   `WWW-Authenticate: Bearer resource_metadata=…` challenge.
@@ -67,7 +70,7 @@ as listed under **Breaking**; each entry has a migration step.
 
 ### Added
 
-- OAuth 2.0 resource-server support for HTTP transports: JWT validation against the issuer's JWKS
+- OAuth 2.0 resource-server support for the HTTP transport: JWT validation against the issuer's JWKS
   (OIDC or RFC 8414 discovery, exact issuer match), audience binding, algorithm allowlist,
   hierarchical scopes, RFC 9728 Protected Resource Metadata, subject-bound sessions, per-client
   session quota and rate limit.
@@ -80,7 +83,7 @@ as listed under **Breaking**; each entry has a migration step.
   `X-Correlation-ID` on SAP requests, OpenTelemetry spans (tool and upstream) with W3C trace
   context, Prometheus metrics on `MCP_METRICS_PORT`, `/livez` and `/readyz` (`degraded` when a domain
   circuit is open or a domain failed to load), graceful drain on SIGTERM.
-- `bin` entries (`sap-integration-suite-mcp-server`, `-http`, `-sse`), `files` allowlist.
+- `bin` entries (`sap-integration-suite-mcp-server` and `-http`), `files` allowlist.
 - Opt-in `sap_export_get` tool for automated pipelines (versioned 1.1.0 in the repository, not
   published before).
 - CI (lint, type checks, formatting, coverage gates, build, audit, pack, secret scanning,
@@ -103,10 +106,6 @@ as listed under **Breaking**; each entry has a migration step.
 - The container image pins its base by digest, applies Alpine security updates while building,
   installs production dependencies with `npm ci --omit=dev`, runs under `tini`, declares a health
   check and supports a read-only root filesystem. Release images are built without a layer cache.
-
-### Deprecated
-
-- The HTTP+SSE transport (`src/sse.ts`); use Streamable HTTP. A warning is logged at start-up.
 
 ### Fixed
 

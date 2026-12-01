@@ -1,9 +1,9 @@
 /**
  * tests/support/spawn-entry.ts
  *
- * Launches a server entry point (src/index.ts, src/sse.ts,
- * src/streamable-http.ts) as a child process through tsx, so the transports
- * are tested exactly as an operator runs them.
+ * Launches a server entry point (src/index.ts, src/streamable-http.ts) as a
+ * child process through tsx, so the transports are tested exactly as an
+ * operator runs them.
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
@@ -42,7 +42,7 @@ export interface SpawnedEntry {
 }
 
 export async function spawnEntry(
-  entry: "src/index.ts" | "src/sse.ts" | "src/streamable-http.ts",
+  entry: "src/index.ts" | "src/streamable-http.ts",
   env: Record<string, string>,
   options: { port?: number } = {},
 ): Promise<SpawnedEntry> {

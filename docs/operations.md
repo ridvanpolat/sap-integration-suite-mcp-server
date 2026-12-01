@@ -9,11 +9,10 @@ the [ADRs](adr/README.md); every variable with its default is in [`.env.example`
 |---|---|---|---|
 | STDIO | `node dist/index.js` (`sap-integration-suite-mcp-server`) | — | stdin/stdout; stdout carries MCP frames only |
 | Streamable HTTP | `node dist/streamable-http.js` (`…-http`) | `127.0.0.1:3001` | `POST/GET/DELETE /mcp`, probes |
-| HTTP+SSE (deprecated) | `node dist/sse.js` (`…-sse`) | `127.0.0.1:3000` | `GET /sse` (alias `/mcp`), `POST /messages` (alias `/message`), probes |
 | Operations listener (optional) | started by any transport when `MCP_METRICS_PORT` is set | `127.0.0.1:<MCP_METRICS_PORT>` | `GET /metrics`, `/status`, `/livez` |
 
 `PORT` (alias `MCP_PORT`) and `HOST` choose the HTTP bind. The container image sets `HOST=0.0.0.0`
-and `PORT=3000` and starts Streamable HTTP; override the command for the other transports.
+and `PORT=3000` and starts Streamable HTTP; override the command for STDIO.
 
 The server speaks plain HTTP. Terminate TLS at a gateway or ingress in front of it; the HTTPS-only
 rule applies to the SAP and token URLs the server calls.
@@ -29,7 +28,7 @@ rule applies to the SAP and token URLs the server calls.
   diagnostics are always off because they would be written to stdout. In containers and
   orchestrators pass variables from the secret store instead; never bake secrets into images.
 
-### Production checklist (HTTP transports)
+### Production checklist (HTTP)
 
 1. Inbound authentication: `MCP_AUTH_ISSUER` and `MCP_AUTH_AUDIENCE` (the server refuses to start
    without them unless `MCP_ALLOW_UNAUTHENTICATED=true`). Set `MCP_PUBLIC_URL` when the audience
@@ -109,7 +108,7 @@ session id, or `local` for STDIO.
 |---|---|---|
 | `server.listening` | info | `transport`, `host`, `port`, `url`, `authentication`, `domains` |
 | `server.connected` | info | STDIO session connected; `domains` |
-| `server.startup_warning` | warn | authentication disabled, Host not validated on a public bind, SSE deprecated |
+| `server.startup_warning` | warn | authentication disabled, Host not validated on a public bind |
 | `server.metrics.listening` | info | operations listener `host`, `port` |
 | `server.lifecycle` | info/warn/error | domain registration (`Registered domain: …`, `Failed to register domain …`), tool profile |
 | `server.log` | any | messages of the legacy `createLogger(server)` function exported for library users |
@@ -169,8 +168,8 @@ instance: about 90 MiB RSS idle plus 0.3 MiB per open session; tool-pipeline ove
 
 - **One SAP identity per process.** Run a separate deployment per SAP tenant or per identity.
 - **Sessions live in process memory.** With more than one replica, route on `Mcp-Session-Id`
-  (session affinity) for Streamable HTTP, and keep SSE connections sticky. A request that reaches
-  another replica receives 404 "Session not found" and the client must initialize again.
+  (session affinity). A request that reaches another replica receives 404 "Session not found" and
+  the client must initialize again.
   Stateless operation is proposed in [ADR 0004](adr/0004-scale-out-and-session-model.md) and needs
   an owner decision.
 - Limits: `MCP_MAX_SESSIONS` (1000) per process, `MCP_MAX_SESSIONS_PER_CLIENT` (20),
@@ -179,7 +178,7 @@ instance: about 90 MiB RSS idle plus 0.3 MiB per open session; tool-pipeline ove
 
 ## 8. Shutdown
 
-On SIGTERM or SIGINT the HTTP transports:
+On SIGTERM or SIGINT the HTTP server:
 
 1. report `draining` on `/readyz` (503) and refuse new sessions with 503 and `Retry-After: 5`;
 2. stop accepting connections and wait for in-flight tool calls for up to 80 % of

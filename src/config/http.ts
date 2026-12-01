@@ -1,9 +1,9 @@
 /**
  * src/config/http.ts
  *
- * Configuration of the HTTP transports (SSE, Streamable HTTP): network
- * exposure, inbound authentication and session limits. Parsed without side
- * effects; the entry points refuse to start on invalid or insecure settings.
+ * Configuration of the Streamable HTTP transport: network exposure, inbound
+ * authentication and session limits. Parsed without side effects; the entry
+ * point refuses to start on invalid or insecure settings.
  */
 
 import { z } from "zod/v3";
@@ -175,7 +175,7 @@ export function parseHttpConfig(env: Record<string, string | undefined>, default
   });
 }
 
-/** Fail-closed rule: HTTP transports need authentication unless explicitly opted out. */
+/** Fail-closed rule: the HTTP transport needs authentication unless explicitly opted out. */
 export function assertAuthenticationConfigured(config: HttpConfig): void {
   if (!config.auth && !config.allowUnauthenticated) {
     throw new Error(

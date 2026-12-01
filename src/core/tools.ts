@@ -45,7 +45,7 @@ export type ToolProfile = "full" | "read-only";
 /** Per-server policy applied to every tool call. */
 export interface ToolPolicy {
   readonly profile: ToolProfile;
-  /** True on authenticated HTTP transports: the caller's token scopes are checked per call. */
+  /** True on authenticated HTTP sessions: the caller's token scopes are checked per call. */
   readonly enforceScopes: boolean;
   readonly scopes: ScopeNames;
   /** Mask credential-like fields in model-facing output (ADR 0008). */

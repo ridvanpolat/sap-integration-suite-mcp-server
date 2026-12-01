@@ -1,7 +1,7 @@
 /**
  * src/transports/http/app-base.ts
  *
- * Express application shared by the SSE and Streamable HTTP transports.
+ * Express application of the Streamable HTTP transport, without its MCP routes.
  * Middleware order: CORS (allowlist only) → probes (/health, /livez, /readyz)
  * → Host validation → Origin guard → RFC 9728 metadata → bearer
  * authentication → rate limit → JSON body parser (per route). Creating an app
@@ -19,7 +19,8 @@ import type { Readiness } from "../metrics-server.js";
 import { createBearerAuth, protectedResourceMetadata, protectedResourceMetadataPaths } from "./auth.js";
 import { corsForAllowedOrigins, countRejections, createRateLimiter, hostValidation, originGuard } from "./security.js";
 
-export type TransportKind = "sse" | "streamable-http";
+/** Transport name in probes, logs and metrics. */
+export const HTTP_TRANSPORT = "streamable-http";
 
 export interface SessionServerOptions {
   /** True when the session was opened with a validated bearer token. */
@@ -50,7 +51,7 @@ export interface BaseApp {
   readonly sessionOptions: SessionServerOptions;
 }
 
-export function createBaseApp(transport: TransportKind, options: HttpAppOptions): BaseApp {
+export function createBaseApp(options: HttpAppOptions): BaseApp {
   const { http } = options;
   assertAuthenticationConfigured(http);
 
@@ -69,7 +70,7 @@ export function createBaseApp(transport: TransportKind, options: HttpAppOptions)
   // Public probes come first: they reveal no internal counts, domain names or configuration, and
   // must answer orchestrator probes that use the pod or container IP as Host.
   app.get("/health", (_req, res) => {
-    res.status(200).json({ status: "ok", transport });
+    res.status(200).json({ status: "ok", transport: HTTP_TRANSPORT });
   });
   app.get("/livez", (_req, res) => {
     res.status(200).json({ status: "ok" });
