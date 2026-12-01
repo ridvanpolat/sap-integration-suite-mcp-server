@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-01
 
 Hardening release. Tool names, input schemas and success-result shapes are unchanged
 (verified against golden snapshots of `tools/list` and of the outbound request of every tool
