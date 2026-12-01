@@ -23,6 +23,7 @@ import CloudIntegrationDomain from "../../src/domains/CloudIntegration/index.js"
 import { createDomainContext } from "../../src/core/domain.js";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { createApiClient } from "../../src/core/apiClient.js";
+import { requestTo } from "../support/request-to.js";
 
 const BASE_URL = "https://tenant-tmn.hci.eu10.hana.ondemand.com";
 
@@ -127,7 +128,7 @@ describe("Cloud Integration Tools & Resources Execution", () => {
   describe("sap_cpi_get_entity", () => {
     it("fetches single entity by string ID", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}/api/v1/IntegrationPackages\\('MyPackage'\\)`), () => {
+        http.get(requestTo(BASE_URL, `/api/v1/IntegrationPackages\\('MyPackage'\\)`), () => {
           return HttpResponse.json({
             d: {
               Id: "MyPackage",
@@ -175,7 +176,7 @@ describe("Cloud Integration Tools & Resources Execution", () => {
 
     it("deletes an Integration Package via DELETE", async () => {
       server.use(
-        http.delete(new RegExp(`${BASE_URL}/api/v1/IntegrationPackages\\('Old_Package'\\)`), () => {
+        http.delete(requestTo(BASE_URL, `/api/v1/IntegrationPackages\\('Old_Package'\\)`), () => {
           return new HttpResponse(null, { status: 204 });
         }),
       );
@@ -225,7 +226,7 @@ describe("Cloud Integration Tools & Resources Execution", () => {
   describe("sap_cpi_manage_runtime_artifact", () => {
     it("retrieves runtime status and error information", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}/api/v1/IntegrationRuntimeArtifacts\\('Flow_OrderProcessing'\\)$`), () => {
+        http.get(requestTo(BASE_URL, `/api/v1/IntegrationRuntimeArtifacts\\('Flow_OrderProcessing'\\)$`), () => {
           return HttpResponse.json({
             d: {
               Id: "Flow_OrderProcessing",
@@ -235,7 +236,7 @@ describe("Cloud Integration Tools & Resources Execution", () => {
           });
         }),
         http.get(
-          new RegExp(`${BASE_URL}/api/v1/IntegrationRuntimeArtifacts\\('Flow_OrderProcessing'\\)/ErrorInformation`),
+          requestTo(BASE_URL, `/api/v1/IntegrationRuntimeArtifacts\\('Flow_OrderProcessing'\\)/ErrorInformation`),
           () => {
             return HttpResponse.json({
               d: {
@@ -298,7 +299,7 @@ describe("Cloud Integration Tools & Resources Execution", () => {
 
     it("retrieves error information for a specific message GUID", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}/api/v1/MessageProcessingLogs\\('msg-guid-001'\\)/ErrorInformation`), () => {
+        http.get(requestTo(BASE_URL, `/api/v1/MessageProcessingLogs\\('msg-guid-001'\\)/ErrorInformation`), () => {
           return HttpResponse.json({
             d: {
               LastErrorModelStepId: "Call_OData_Service",
@@ -333,7 +334,7 @@ describe("Cloud Integration Tools & Resources Execution", () => {
           });
         }),
         http.delete(
-          new RegExp(`${BASE_URL}/api/v1/DataStoreEntries\\(DataStoreName='OrderStore',Id='entry-999'\\)`),
+          requestTo(BASE_URL, `/api/v1/DataStoreEntries\\(DataStoreName='OrderStore',Id='entry-999'\\)`),
           () => new HttpResponse(null, { status: 204 }),
         ),
       );
@@ -369,7 +370,7 @@ describe("Cloud Integration Tools & Resources Execution", () => {
             },
           });
         }),
-        http.get(new RegExp(`${BASE_URL}/api/v1/KeystoreEntries\\('sap_backend_cert'\\)`), () => {
+        http.get(requestTo(BASE_URL, `/api/v1/KeystoreEntries\\('sap_backend_cert'\\)`), () => {
           return HttpResponse.json({
             d: {
               Alias: "sap_backend_cert",

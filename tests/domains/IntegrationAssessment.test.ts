@@ -25,6 +25,7 @@ import { registerActiveDomains } from "../../src/core/registry.js";
 import { createRuntime } from "../../src/runtime.js";
 import { DEFAULT_TOOL_POLICY } from "../../src/core/tools.js";
 import { createApiClient } from "../../src/core/apiClient.js";
+import { requestTo } from "../support/request-to.js";
 
 const BASE_URL = "https://tenant-ia.cfapps.eu10.hana.ondemand.com";
 
@@ -90,7 +91,7 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("sap_ia_query_entities", () => {
     it("queries Applications with $filter, $select, and $expand", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application$`), ({ request }) => {
+        http.get(requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/Application$`), ({ request }) => {
           const url = new URL(request.url);
           expect(url.searchParams.get("$filter")).toBe("Name eq 'S4HANA'");
           expect(url.searchParams.get("$select")).toBe("Id,Name");
@@ -117,7 +118,7 @@ describe("Integration Assessment Tools & Resources Execution", () => {
 
     it("queries Technologies and handles empty result gracefully", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Technology$`), () => {
+        http.get(requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/Technology$`), () => {
           return HttpResponse.json({ d: { results: [] } });
         }),
       );
@@ -137,7 +138,7 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("sap_ia_get_entity", () => {
     it("retrieves a single Application by technical ID", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application\\('app-101'\\)$`), () => {
+        http.get(requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/Application\\('app-101'\\)$`), () => {
           return HttpResponse.json({
             d: { Id: "app-101", Name: "Salesforce CRM", ApiHubId: "SFDC_01" },
           });
@@ -155,7 +156,7 @@ describe("Integration Assessment Tools & Resources Execution", () => {
 
     it("traverses navigation property ApplicationInstances", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application\\('app-101'\\)/ApplicationInstances$`), () => {
+        http.get(requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/Application\\('app-101'\\)/ApplicationInstances$`), () => {
           return HttpResponse.json({
             d: {
               results: [{ Id: "inst-1", Name: "SFDC Production", Description: "Primary EU instance" }],
@@ -181,14 +182,14 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("sap_ia_manage_application", () => {
     it("creates an application, updates an instance, and deletes", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/Application$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.Name).toBe("Workday HCM");
           expect(body.ApiHubId).toBe("WD_01");
           return HttpResponse.json({ d: { Id: "app-202", ...body } }, { status: 201 });
         }),
         http.patch(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/ApplicationInstance\\('inst-202'\\)$`),
+          requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/ApplicationInstance\\('inst-202'\\)$`),
           async ({ request }) => {
             const body = (await request.json()) as Record<string, unknown>;
             expect(body.Description).toBe("Updated EU instance description");
@@ -196,7 +197,7 @@ describe("Integration Assessment Tools & Resources Execution", () => {
           },
         ),
         http.delete(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application\\('app-202'\\)$`),
+          requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/Application\\('app-202'\\)$`),
           () => new HttpResponse(null, { status: 204 }),
         ),
       );
@@ -245,18 +246,18 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("sap_ia_manage_technology", () => {
     it("creates a technology, creates a technology instance, and deletes", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Technology$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/Technology$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.Name).toBe("SAP Event Mesh");
           return HttpResponse.json({ d: { Id: "tech-10", ...body } }, { status: 201 });
         }),
-        http.post(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/TechnologyInstance$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/TechnologyInstance$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.Name).toBe("EventMesh_Default");
           return HttpResponse.json({ d: { Id: "tinst-10", ...body } }, { status: 201 });
         }),
         http.delete(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Technology\\('tech-10'\\)$`),
+          requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/Technology\\('tech-10'\\)$`),
           () => new HttpResponse(null, { status: 204 }),
         ),
       );
@@ -294,18 +295,18 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("sap_ia_manage_request", () => {
     it("creates assessment request, updates status, and deletes request", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Request$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/Request$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.Name).toBe("OrderToCash Integration");
           return HttpResponse.json({ d: { Id: "req-501", Status: "OPEN", ...body } }, { status: 201 });
         }),
-        http.patch(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Request\\('req-501'\\)$`), async ({ request }) => {
+        http.patch(requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/Request\\('req-501'\\)$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.Status).toBe("COMPLETED");
           return HttpResponse.json({ d: { Id: "req-501", ...body } });
         }),
         http.delete(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Request\\('req-501'\\)$`),
+          requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/Request\\('req-501'\\)$`),
           () => new HttpResponse(null, { status: 204 }),
         ),
       );
@@ -336,7 +337,7 @@ describe("Integration Assessment Tools & Resources Execution", () => {
 
     it("creates an interface request via CreateInterfaceRequest", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/CreateInterfaceRequest$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/CreateInterfaceRequest$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.Name).toBe("S4_to_SFDC_Orders");
           expect(body.RequestId).toBe("req-501");
@@ -363,7 +364,7 @@ describe("Integration Assessment Tools & Resources Execution", () => {
     it("deletes a request line item", async () => {
       server.use(
         http.delete(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/RequestLineItem\\('line-99'\\)$`),
+          requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/RequestLineItem\\('line-99'\\)$`),
           () => new HttpResponse(null, { status: 204 }),
         ),
       );
@@ -384,13 +385,13 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("sap_ia_manage_characteristic", () => {
     it("manages characteristic groups and values", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/KeyCharacteristicGroup$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/KeyCharacteristicGroup$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.Name).toBe("Security & Compliance");
           return HttpResponse.json({ d: { Id: "grp-1", ...body } }, { status: 201 });
         }),
         http.patch(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/KeyCharacteristicGroup\\('grp-1'\\)$`),
+          requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/KeyCharacteristicGroup\\('grp-1'\\)$`),
           async ({ request }) => {
             const body = (await request.json()) as Record<string, unknown>;
             expect(body.Description).toBe("Updated Description");
@@ -398,7 +399,7 @@ describe("Integration Assessment Tools & Resources Execution", () => {
           },
         ),
         http.delete(
-          new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/KeyCharacteristicGroup\\('grp-1'\\)$`),
+          requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/KeyCharacteristicGroup\\('grp-1'\\)$`),
           () => new HttpResponse(null, { status: 204 }),
         ),
       );
@@ -437,7 +438,7 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("sap_ia_manage_content", () => {
     it("exports content from the ManagementAPI", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${IA_PATHS.MANAGEMENT}/ExportContent$`), () => {
+        http.get(requestTo(BASE_URL, `${IA_PATHS.MANAGEMENT}/ExportContent$`), () => {
           return new HttpResponse("PK-ZIP-MOCK-BINARY-CONTENT", {
             headers: { "Content-Type": "application/zip" },
             status: 200,
@@ -455,7 +456,7 @@ describe("Integration Assessment Tools & Resources Execution", () => {
 
     it("imports content with base64 ZIP payload", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${IA_PATHS.MANAGEMENT}/ImportContent$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${IA_PATHS.MANAGEMENT}/ImportContent$`), async ({ request }) => {
           const buffer = await request.arrayBuffer();
           expect(buffer.byteLength).toBeGreaterThan(0);
           return new HttpResponse(null, { status: 202 });
@@ -487,7 +488,7 @@ describe("Integration Assessment Tools & Resources Execution", () => {
   describe("Error Handling", () => {
     it("handles SAP API 404 cleanly without throwing an unhandled exception", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application\\('non-existent'\\)$`), () => {
+        http.get(requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/Application\\('non-existent'\\)$`), () => {
           return HttpResponse.json(
             { error: { message: { value: "Resource not found" }, code: "404" } },
             { status: 404 },
@@ -520,7 +521,7 @@ describe("Integration Assessment Tools & Resources Execution", () => {
       expect(registeredResources["sap://ia/patterns"]).toBeDefined();
 
       server.use(
-        http.get(new RegExp(`${BASE_URL}${IA_PATHS.ENTITIES}/Application`), () => {
+        http.get(requestTo(BASE_URL, `${IA_PATHS.ENTITIES}/Application`), () => {
           return HttpResponse.json({
             d: { results: [{ Id: "app-res-1", Name: "ServiceNow" }] },
           });

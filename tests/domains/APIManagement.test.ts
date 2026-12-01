@@ -23,6 +23,7 @@ import APIManagementDomain, { APIM_PATHS } from "../../src/domains/APIManagement
 import { createDomainContext } from "../../src/core/domain.js";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { createApiClient } from "../../src/core/apiClient.js";
+import { requestTo } from "../support/request-to.js";
 
 const BASE_URL = "https://tenant-apim.eu10.hana.ondemand.com";
 
@@ -78,7 +79,7 @@ describe("API Management Tools & Resources Execution", () => {
   describe("sap_apim_query_entities", () => {
     it("queries APIProxies with $filter and $select", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/APIProxies`), ({ request }) => {
+        http.get(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProxies`), ({ request }) => {
           const url = new URL(request.url);
           expect(url.searchParams.get("$filter")).toBe("life_cycle eq 'published'");
           expect(url.searchParams.get("$select")).toBe("name,title");
@@ -107,7 +108,7 @@ describe("API Management Tools & Resources Execution", () => {
     it("catches errors and returns clean MCP error result", async () => {
       server.use(
         http.get(
-          new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/APIProxies`),
+          requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProxies`),
           () => new HttpResponse("Unauthorized", { status: 401, statusText: "Unauthorized" }),
         ),
       );
@@ -127,7 +128,7 @@ describe("API Management Tools & Resources Execution", () => {
   describe("sap_apim_manage_proxy", () => {
     it("inspects proxy details, endpoints, and policies", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/APIProxies\\('Order_API_v1'\\)$`), () => {
+        http.get(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProxies\\('Order_API_v1'\\)$`), () => {
           return HttpResponse.json({
             d: {
               name: "Order_API_v1",
@@ -136,7 +137,7 @@ describe("API Management Tools & Resources Execution", () => {
             },
           });
         }),
-        http.get(new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/APIProxies\\('Order_API_v1'\\)/policies`), () => {
+        http.get(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProxies\\('Order_API_v1'\\)/policies`), () => {
           return HttpResponse.json({
             d: {
               results: [
@@ -166,13 +167,13 @@ describe("API Management Tools & Resources Execution", () => {
 
     it("creates and deletes an API proxy", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/APIProxies$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProxies$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.name).toBe("New_Proxy");
           return HttpResponse.json({ d: body }, { status: 201 });
         }),
         http.delete(
-          new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/APIProxies\\('New_Proxy'\\)$`),
+          requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProxies\\('New_Proxy'\\)$`),
           () => new HttpResponse(null, { status: 204 }),
         ),
       );
@@ -201,12 +202,12 @@ describe("API Management Tools & Resources Execution", () => {
   describe("sap_apim_manage_product", () => {
     it("creates, publishes, and inspects an API product", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/APIProducts$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProducts$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.name).toBe("Enterprise_Orders");
           return HttpResponse.json({ d: body }, { status: 201 });
         }),
-        http.put(new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/APIProducts\\('Enterprise_Orders'\\)$`), () => {
+        http.put(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProducts\\('Enterprise_Orders'\\)$`), () => {
           return HttpResponse.json({
             d: { name: "Enterprise_Orders", isPublished: true, life_cycle: "published" },
           });
@@ -239,13 +240,13 @@ describe("API Management Tools & Resources Execution", () => {
   describe("sap_apim_manage_provider", () => {
     it("creates and inspects an API provider backend destination", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/APIProviders$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProviders$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.name).toBe("S4HANA_Backend");
           expect(body.host).toBe("s4hana.internal");
           return HttpResponse.json({ d: body }, { status: 201 });
         }),
-        http.get(new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/APIProviders\\('S4HANA_Backend'\\)$`), () => {
+        http.get(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProviders\\('S4HANA_Backend'\\)$`), () => {
           return HttpResponse.json({
             d: {
               name: "S4HANA_Backend",
@@ -283,18 +284,15 @@ describe("API Management Tools & Resources Execution", () => {
     const sentBodies: Array<Record<string, unknown>> = [];
     it("lists entries and creates key-value pairs", async () => {
       server.use(
-        http.get(
-          new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/KeyMapEntries\\('GatewayConfig'\\)/keyMapEntryValues`),
-          () => {
-            return HttpResponse.json({
-              d: {
-                results: [{ name: "TargetHost", value: "api.gateway.com" }],
-              },
-            });
-          },
-        ),
+        http.get(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/KeyMapEntries\\('GatewayConfig'\\)/keyMapEntryValues`), () => {
+          return HttpResponse.json({
+            d: {
+              results: [{ name: "TargetHost", value: "api.gateway.com" }],
+            },
+          });
+        }),
         http.post(
-          new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/KeyMapEntries\\('GatewayConfig'\\)/keyMapEntryValues`),
+          requestTo(BASE_URL, `${APIM_PATHS.MGMT}/KeyMapEntries\\('GatewayConfig'\\)/keyMapEntryValues`),
           async ({ request }) => {
             const body = (await request.json()) as Record<string, unknown>;
             sentBodies.push(body);
@@ -332,7 +330,7 @@ describe("API Management Tools & Resources Execution", () => {
   describe("sap_apim_manage_application", () => {
     it("retrieves application credentials and API keys", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/Applications\\('MobileApp_v1'\\)`), () => {
+        http.get(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/Applications\\('MobileApp_v1'\\)`), () => {
           return HttpResponse.json({
             d: {
               id: "MobileApp_v1",
@@ -364,7 +362,7 @@ describe("API Management Tools & Resources Execution", () => {
   describe("sap_apim_get_analytics", () => {
     it("queries traffic summary and error rates", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${APIM_PATHS.ANALYTICS}/Results`), ({ request }) => {
+        http.get(requestTo(BASE_URL, `${APIM_PATHS.ANALYTICS}/Results`), ({ request }) => {
           const url = new URL(request.url);
           expect(url.searchParams.get("$select")).toContain("CallCount");
           return HttpResponse.json({
@@ -397,23 +395,20 @@ describe("API Management Tools & Resources Execution", () => {
   describe("sap_apim_manage_certificate_store", () => {
     it("lists certificate stores and certificates", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/CertificateStores(\\?.*)?$`), () => {
+        http.get(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/CertificateStores(\\?.*)?$`), () => {
           return HttpResponse.json({
             d: {
               results: [{ name: "SAP_TrustStore", storeType: "TrustStore" }],
             },
           });
         }),
-        http.get(
-          new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/CertificateStores\\('SAP_TrustStore'\\)/certificates`),
-          () => {
-            return HttpResponse.json({
-              d: {
-                results: [{ name: "RootCA", validNotAfter: "2030-01-01" }],
-              },
-            });
-          },
-        ),
+        http.get(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/CertificateStores\\('SAP_TrustStore'\\)/certificates`), () => {
+          return HttpResponse.json({
+            d: {
+              results: [{ name: "RootCA", validNotAfter: "2030-01-01" }],
+            },
+          });
+        }),
       );
 
       const listStoresRes = await callTool("sap_apim_manage_certificate_store", {
@@ -446,7 +441,7 @@ describe("API Management Tools & Resources Execution", () => {
       expect(registeredResources["sap://apim/providers"]).toBeDefined();
 
       server.use(
-        http.get(new RegExp(`${BASE_URL}${APIM_PATHS.MGMT}/APIProxies`), () => {
+        http.get(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProxies`), () => {
           return HttpResponse.json({
             d: { results: [{ name: "Inventory_v1", title: "Inventory API" }] },
           });
