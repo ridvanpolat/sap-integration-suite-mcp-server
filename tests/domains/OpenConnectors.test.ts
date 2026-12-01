@@ -25,6 +25,7 @@ import { registerActiveDomains } from "../../src/core/registry.js";
 import { createRuntime } from "../../src/runtime.js";
 import { DEFAULT_TOOL_POLICY } from "../../src/core/tools.js";
 import { createApiClient } from "../../src/core/apiClient.js";
+import { requestTo } from "../support/request-to.js";
 
 const BASE_URL = "https://api.openconnectors.eu10.hana.ondemand.com";
 
@@ -90,7 +91,7 @@ describe("Open Connectors Tools & Resources Execution", () => {
   describe("sap_oc_manage_connector", () => {
     it("lists connectors and filters by hub", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/hubs/crm/elements$`), ({ request }) => {
+        http.get(requestTo(BASE_URL, `${OC_PATHS.BASE}/hubs/crm/elements$`), ({ request }) => {
           const url = new URL(request.url);
           expect(url.searchParams.get("where")).toBe("active=true");
           return HttpResponse.json([
@@ -113,10 +114,10 @@ describe("Open Connectors Tools & Resources Execution", () => {
 
     it("retrieves connector details and metadata", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/elements/salesforce$`), () =>
+        http.get(requestTo(BASE_URL, `${OC_PATHS.BASE}/elements/salesforce$`), () =>
           HttpResponse.json({ key: "salesforce", name: "Salesforce CRM", active: true }),
         ),
-        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/elements/salesforce/metadata$`), () =>
+        http.get(requestTo(BASE_URL, `${OC_PATHS.BASE}/elements/salesforce/metadata$`), () =>
           HttpResponse.json({ authentication: { type: "oauth2" }, beta: false }),
         ),
       );
@@ -143,10 +144,10 @@ describe("Open Connectors Tools & Resources Execution", () => {
   describe("sap_oc_manage_instance", () => {
     it("lists instances and creates a new instance", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances$`), () =>
+        http.get(requestTo(BASE_URL, `${OC_PATHS.BASE}/instances$`), () =>
           HttpResponse.json([{ id: 101, name: "SFDC Production", valid: true }]),
         ),
-        http.post(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${OC_PATHS.BASE}/instances$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.name).toBe("HubSpot Prod");
           return HttpResponse.json({ id: 102, ...body }, { status: 201 });
@@ -171,18 +172,18 @@ describe("Open Connectors Tools & Resources Execution", () => {
 
     it("manages instance lifecycle: update, enable, validate, and delete", async () => {
       server.use(
-        http.patch(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances/101$`), () =>
+        http.patch(requestTo(BASE_URL, `${OC_PATHS.BASE}/instances/101$`), () =>
           HttpResponse.json({ id: 101, tags: ["production"] }),
         ),
         http.put(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances/101/enabled$`),
+          requestTo(BASE_URL, `${OC_PATHS.BASE}/instances/101/enabled$`),
           () => new HttpResponse(null, { status: 200 }),
         ),
-        http.post(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances/validate$`), () =>
+        http.post(requestTo(BASE_URL, `${OC_PATHS.BASE}/instances/validate$`), () =>
           HttpResponse.json({ status: "success" }),
         ),
         http.delete(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances/101$`),
+          requestTo(BASE_URL, `${OC_PATHS.BASE}/instances/101$`),
           () => new HttpResponse(null, { status: 204 }),
         ),
       );
@@ -220,18 +221,18 @@ describe("Open Connectors Tools & Resources Execution", () => {
   describe("sap_oc_manage_vdr", () => {
     it("creates, retrieves, clones, and exports a VDR", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/vdrs$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${OC_PATHS.BASE}/vdrs$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.objectName).toBe("my-contacts");
           return HttpResponse.json({ id: "vdr-1", ...body }, { status: 201 });
         }),
-        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/vdrs/vdr-1$`), () =>
+        http.get(requestTo(BASE_URL, `${OC_PATHS.BASE}/vdrs/vdr-1$`), () =>
           HttpResponse.json({ id: "vdr-1", objectName: "my-contacts" }),
         ),
-        http.post(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/vdrs/vdr-1/clone$`), () =>
+        http.post(requestTo(BASE_URL, `${OC_PATHS.BASE}/vdrs/vdr-1/clone$`), () =>
           HttpResponse.json({ id: "vdr-2", objectName: "my-contacts-clone" }),
         ),
-        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/vdrs/my-contacts/export$`), () =>
+        http.get(requestTo(BASE_URL, `${OC_PATHS.BASE}/vdrs/my-contacts/export$`), () =>
           HttpResponse.json({ vdrName: "my-contacts", fields: [] }),
         ),
       );
@@ -272,18 +273,18 @@ describe("Open Connectors Tools & Resources Execution", () => {
   describe("sap_oc_manage_formula", () => {
     it("creates formula, executes instance, and retrieves execution", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/formulas$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${OC_PATHS.BASE}/formulas$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.name).toBe("SyncOrdersFormula");
           return HttpResponse.json({ id: 50, ...body }, { status: 201 });
         }),
-        http.post(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/formulas/50/instances$`), () =>
+        http.post(requestTo(BASE_URL, `${OC_PATHS.BASE}/formulas/50/instances$`), () =>
           HttpResponse.json({ id: 501, name: "SyncOrders_Instance" }, { status: 201 }),
         ),
-        http.post(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/formulas/instances/501/executions$`), () =>
+        http.post(requestTo(BASE_URL, `${OC_PATHS.BASE}/formulas/instances/501/executions$`), () =>
           HttpResponse.json({ id: 9001, status: "queued" }),
         ),
-        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/formulas/instances/executions/9001$`), () =>
+        http.get(requestTo(BASE_URL, `${OC_PATHS.BASE}/formulas/instances/executions/9001$`), () =>
           HttpResponse.json({ id: 9001, status: "success", stepExecutions: [] }),
         ),
       );
@@ -326,13 +327,13 @@ describe("Open Connectors Tools & Resources Execution", () => {
   describe("sap_oc_manage_hub", () => {
     it("lists hubs and retrieves elements inside a hub", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/hubs$`), () =>
+        http.get(requestTo(BASE_URL, `${OC_PATHS.BASE}/hubs$`), () =>
           HttpResponse.json([
             { key: "crm", name: "CRM" },
             { key: "finance", name: "Finance" },
           ]),
         ),
-        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/hubs/finance/elements$`), () =>
+        http.get(requestTo(BASE_URL, `${OC_PATHS.BASE}/hubs/finance/elements$`), () =>
           HttpResponse.json([{ key: "quickbooks", name: "QuickBooks Online" }]),
         ),
       );
@@ -358,14 +359,14 @@ describe("Open Connectors Tools & Resources Execution", () => {
   describe("sap_oc_manage_job", () => {
     it("lists jobs, manages status, and lists disabled polling instances", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/jobs$`), () =>
+        http.get(requestTo(BASE_URL, `${OC_PATHS.BASE}/jobs$`), () =>
           HttpResponse.json([{ id: "job-1", name: "HourlySync" }]),
         ),
         http.put(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/jobs/job-1/enable$`),
+          requestTo(BASE_URL, `${OC_PATHS.BASE}/jobs/job-1/enable$`),
           () => new HttpResponse(null, { status: 200 }),
         ),
-        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/instances/event-polling-disabled$`), () =>
+        http.get(requestTo(BASE_URL, `${OC_PATHS.BASE}/instances/event-polling-disabled$`), () =>
           HttpResponse.json([{ id: 88, pollingErrorDetails: { errorCount: 5 } }]),
         ),
       );
@@ -396,13 +397,13 @@ describe("Open Connectors Tools & Resources Execution", () => {
   describe("sap_oc_get_usage_analytics", () => {
     it("queries usage logs, activity analytics, and audit logs", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/usage(\\?.*)?$`), () =>
+        http.get(requestTo(BASE_URL, `${OC_PATHS.BASE}/usage(\\?.*)?$`), () =>
           HttpResponse.json([{ id: "u-1", requestStatus: "SUCCESS", elementKey: "salesforce" }]),
         ),
-        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/usage/analytics/activity(\\?.*)?$`), () =>
+        http.get(requestTo(BASE_URL, `${OC_PATHS.BASE}/usage/analytics/activity(\\?.*)?$`), () =>
           HttpResponse.json([{ count: 120, timestamp: "2026-10-10" }]),
         ),
-        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/audit-logs(\\?.*)?$`), () =>
+        http.get(requestTo(BASE_URL, `${OC_PATHS.BASE}/audit-logs(\\?.*)?$`), () =>
           HttpResponse.json([{ id: "audit-1", method: "POST", resource_uri: "/elements" }]),
         ),
       );
@@ -436,7 +437,7 @@ describe("Open Connectors Tools & Resources Execution", () => {
     it("handles 404 cleanly without throwing an unhandled exception", async () => {
       server.use(
         http.get(
-          new RegExp(`${BASE_URL}${OC_PATHS.BASE}/elements/non-existent$`),
+          requestTo(BASE_URL, `${OC_PATHS.BASE}/elements/non-existent$`),
           () => new HttpResponse(JSON.stringify({ message: "Element not found" }), { status: 404 }),
         ),
       );
@@ -466,7 +467,7 @@ describe("Open Connectors Tools & Resources Execution", () => {
       expect(registeredResources["sap://oc/hubs"]).toBeDefined();
 
       server.use(
-        http.get(new RegExp(`${BASE_URL}${OC_PATHS.BASE}/elements`), () =>
+        http.get(requestTo(BASE_URL, `${OC_PATHS.BASE}/elements`), () =>
           HttpResponse.json([{ key: "jira", name: "Jira Cloud" }]),
         ),
       );

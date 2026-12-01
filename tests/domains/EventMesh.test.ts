@@ -21,6 +21,7 @@ import EventMeshDomain, { EM_PATHS } from "../../src/domains/EventMesh/index.js"
 import { createDomainContext } from "../../src/core/domain.js";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { createApiClient } from "../../src/core/apiClient.js";
+import { requestTo } from "../support/request-to.js";
 
 const BASE_URL = "https://tenant-eventmesh.eu10.hana.ondemand.com";
 
@@ -76,7 +77,7 @@ describe("Event Mesh Tools & Resources Execution", () => {
   describe("sap_em_manage_queue", () => {
     it("lists all queues and inspects queue metrics", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${EM_PATHS.MGMT}/queues$`), () => {
+        http.get(requestTo(BASE_URL, `${EM_PATHS.MGMT}/queues$`), () => {
           return HttpResponse.json([
             {
               name: "orders/processing",
@@ -86,7 +87,7 @@ describe("Event Mesh Tools & Resources Execution", () => {
             },
           ]);
         }),
-        http.get(new RegExp(`${BASE_URL}${EM_PATHS.MGMT}/queues/orders%2Fprocessing$`), () => {
+        http.get(requestTo(BASE_URL, `${EM_PATHS.MGMT}/queues/orders%2Fprocessing$`), () => {
           return HttpResponse.json({
             name: "orders/processing",
             messageCount: 42,
@@ -112,17 +113,17 @@ describe("Event Mesh Tools & Resources Execution", () => {
 
     it("creates, purges, and deletes a queue", async () => {
       server.use(
-        http.put(new RegExp(`${BASE_URL}${EM_PATHS.MGMT}/queues/new-queue$`), async ({ request }) => {
+        http.put(requestTo(BASE_URL, `${EM_PATHS.MGMT}/queues/new-queue$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.maxQueueSizeInBytes).toBe(52428800);
           return HttpResponse.json({ name: "new-queue" }, { status: 201 });
         }),
         http.delete(
-          new RegExp(`${BASE_URL}${EM_PATHS.MGMT}/queues/new-queue/purge$`),
+          requestTo(BASE_URL, `${EM_PATHS.MGMT}/queues/new-queue/purge$`),
           () => new HttpResponse(null, { status: 204 }),
         ),
         http.delete(
-          new RegExp(`${BASE_URL}${EM_PATHS.MGMT}/queues/new-queue$`),
+          requestTo(BASE_URL, `${EM_PATHS.MGMT}/queues/new-queue$`),
           () => new HttpResponse(null, { status: 204 }),
         ),
       );
@@ -157,15 +158,15 @@ describe("Event Mesh Tools & Resources Execution", () => {
   describe("sap_em_manage_queue_subscription", () => {
     it("subscribes and unsubscribes a queue to a topic pattern", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${EM_PATHS.MGMT}/queues/orders%2Fqueue/subscriptions$`), () => {
+        http.get(requestTo(BASE_URL, `${EM_PATHS.MGMT}/queues/orders%2Fqueue/subscriptions$`), () => {
           return HttpResponse.json([{ topicPattern: "sales/orders/*", queueName: "orders/queue" }]);
         }),
         http.put(
-          new RegExp(`${BASE_URL}${EM_PATHS.MGMT}/queues/orders%2Fqueue/subscriptions/sales%2Forders%2F%2A$`),
+          requestTo(BASE_URL, `${EM_PATHS.MGMT}/queues/orders%2Fqueue/subscriptions/sales%2Forders%2F%2A$`),
           () => new HttpResponse(null, { status: 204 }),
         ),
         http.delete(
-          new RegExp(`${BASE_URL}${EM_PATHS.MGMT}/queues/orders%2Fqueue/subscriptions/sales%2Forders%2F%2A$`),
+          requestTo(BASE_URL, `${EM_PATHS.MGMT}/queues/orders%2Fqueue/subscriptions/sales%2Forders%2F%2A$`),
           () => new HttpResponse(null, { status: 204 }),
         ),
       );
@@ -201,7 +202,7 @@ describe("Event Mesh Tools & Resources Execution", () => {
   describe("sap_em_publish_message", () => {
     it("publishes to a queue destination", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${EM_PATHS.MESSAGING}/queues/inbox/messages$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${EM_PATHS.MESSAGING}/queues/inbox/messages$`), async ({ request }) => {
           // SAP requires x-qos; 0 is the only value it accepts for publishing.
           expect(request.headers.get("x-qos")).toBe("0");
           const body = await request.json();
@@ -222,15 +223,12 @@ describe("Event Mesh Tools & Resources Execution", () => {
 
     it("publishes to a topic destination", async () => {
       server.use(
-        http.post(
-          new RegExp(`${BASE_URL}${EM_PATHS.MESSAGING}/topics/sales%2Forders/messages$`),
-          async ({ request }) => {
-            expect(request.headers.get("x-qos")).toBe("0");
-            const body = await request.json();
-            expect(body).toEqual({ event: "OrderCreated" });
-            return new HttpResponse(null, { status: 204 });
-          },
-        ),
+        http.post(requestTo(BASE_URL, `${EM_PATHS.MESSAGING}/topics/sales%2Forders/messages$`), async ({ request }) => {
+          expect(request.headers.get("x-qos")).toBe("0");
+          const body = await request.json();
+          expect(body).toEqual({ event: "OrderCreated" });
+          return new HttpResponse(null, { status: 204 });
+        }),
       );
 
       const res = await callTool("sap_em_publish_message", {
@@ -245,7 +243,7 @@ describe("Event Mesh Tools & Resources Execution", () => {
 
     it("publishes a structured CloudEvent", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${EM_PATHS.EVENTS}/events$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${EM_PATHS.EVENTS}/events$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.specversion).toBe("1.0");
           expect(body.type).toBe("sap.s4.order.Created.v1");
@@ -280,14 +278,11 @@ describe("Event Mesh Tools & Resources Execution", () => {
         let qos: string | null = null;
         let acknowledgements = 0;
         server.use(
-          http.post(
-            new RegExp(`${BASE_URL}${EM_PATHS.MESSAGING}/queues/inbox/messages/consumption$`),
-            ({ request }) => {
-              qos = request.headers.get("x-qos");
-              return HttpResponse.json({ orderId: "123" }, { headers: { "x-message-id": "msg-1" } });
-            },
-          ),
-          http.post(new RegExp(`${BASE_URL}${EM_PATHS.MESSAGING}/queues/inbox/messages/msg-1/acknowledgement$`), () => {
+          http.post(requestTo(BASE_URL, `${EM_PATHS.MESSAGING}/queues/inbox/messages/consumption$`), ({ request }) => {
+            qos = request.headers.get("x-qos");
+            return HttpResponse.json({ orderId: "123" }, { headers: { "x-message-id": "msg-1" } });
+          }),
+          http.post(requestTo(BASE_URL, `${EM_PATHS.MESSAGING}/queues/inbox/messages/msg-1/acknowledgement$`), () => {
             acknowledgements++;
             return new HttpResponse(null, { status: 202 });
           }),
@@ -309,7 +304,7 @@ describe("Event Mesh Tools & Resources Execution", () => {
 
     it("consumes message from queue and auto-acknowledges", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${EM_PATHS.MESSAGING}/queues/inbox/messages/consumption$`), ({ request }) => {
+        http.post(requestTo(BASE_URL, `${EM_PATHS.MESSAGING}/queues/inbox/messages/consumption$`), ({ request }) => {
           // The message ID needed for the acknowledgement is only returned with x-qos 1.
           expect(request.headers.get("x-qos")).toBe("1");
           const headers = new Headers();
@@ -317,7 +312,7 @@ describe("Event Mesh Tools & Resources Execution", () => {
           return HttpResponse.json({ orderId: "123", status: "PENDING" }, { status: 200, headers });
         }),
         http.post(
-          new RegExp(`${BASE_URL}${EM_PATHS.MESSAGING}/queues/inbox/messages/msg_uuid_12345/acknowledgement$`),
+          requestTo(BASE_URL, `${EM_PATHS.MESSAGING}/queues/inbox/messages/msg_uuid_12345/acknowledgement$`),
           () => new HttpResponse(null, { status: 200 }),
         ),
       );
@@ -340,21 +335,21 @@ describe("Event Mesh Tools & Resources Execution", () => {
   describe("sap_em_manage_webhook_subscription", () => {
     it("creates, triggers handshake, pauses, and deletes webhook subscription", async () => {
       server.use(
-        http.post(new RegExp(`${BASE_URL}${EM_PATHS.MGMT}/subscriptions$`), async ({ request }) => {
+        http.post(requestTo(BASE_URL, `${EM_PATHS.MGMT}/subscriptions$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.name).toBe("order-webhook");
           return HttpResponse.json(body, { status: 201 });
         }),
-        http.post(new RegExp(`${BASE_URL}${EM_PATHS.MGMT}/subscriptions/order-webhook/handshake$`), () =>
+        http.post(requestTo(BASE_URL, `${EM_PATHS.MGMT}/subscriptions/order-webhook/handshake$`), () =>
           HttpResponse.json({ handshakeStatus: "VERIFIED" }, { status: 200 }),
         ),
-        http.put(new RegExp(`${BASE_URL}${EM_PATHS.MGMT}/subscriptions/order-webhook/state$`), async ({ request }) => {
+        http.put(requestTo(BASE_URL, `${EM_PATHS.MGMT}/subscriptions/order-webhook/state$`), async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
           expect(body.action).toBe("pause");
           return HttpResponse.json({ status: "PAUSED" }, { status: 200 });
         }),
         http.delete(
-          new RegExp(`${BASE_URL}${EM_PATHS.MGMT}/subscriptions/order-webhook$`),
+          requestTo(BASE_URL, `${EM_PATHS.MGMT}/subscriptions/order-webhook$`),
           () => new HttpResponse(null, { status: 204 }),
         ),
       );
@@ -398,12 +393,12 @@ describe("Event Mesh Tools & Resources Execution", () => {
   describe("sap_em_manage_webhook_credentials", () => {
     it("lists and inspects webhook credentials status", async () => {
       server.use(
-        http.get(new RegExp(`${BASE_URL}${EM_PATHS.MGMT}/webhook-credentials$`), () => {
+        http.get(requestTo(BASE_URL, `${EM_PATHS.MGMT}/webhook-credentials$`), () => {
           return HttpResponse.json({
             results: [{ name: "oauth_client_cred" }],
           });
         }),
-        http.get(new RegExp(`${BASE_URL}${EM_PATHS.MGMT}/webhook-credentials/oauth_client_cred/status$`), () => {
+        http.get(requestTo(BASE_URL, `${EM_PATHS.MGMT}/webhook-credentials/oauth_client_cred/status$`), () => {
           return HttpResponse.json({
             subscriptions: [{ name: "sub1", status: "HEALTHY" }],
           });
@@ -438,7 +433,7 @@ describe("Event Mesh Tools & Resources Execution", () => {
       expect(registeredResources["sap://em/subscriptions"]).toBeDefined();
 
       server.use(
-        http.get(new RegExp(`${BASE_URL}${EM_PATHS.MGMT}/queues$`), () =>
+        http.get(requestTo(BASE_URL, `${EM_PATHS.MGMT}/queues$`), () =>
           HttpResponse.json([{ name: "queue1", messageCount: 5 }]),
         ),
       );
