@@ -1,4 +1,5 @@
-# Publishes the npm package with provenance after the CI gate passes.
+# Publishes the npm package with provenance after the CI gate passes. Authentication is npm trusted
+# publishing: npm accepts the identity of this workflow file, so there is no token to store.
 name: Publish to npm
 
 on:
@@ -26,12 +27,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
+      - name: Check that the release tag is the package version
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
       - name: Install (lockfile only)
         run: npm ci
       - name: Build
         run: npm run build
       - name: Publish package with provenance
         run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

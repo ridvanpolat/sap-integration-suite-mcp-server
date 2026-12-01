@@ -8,7 +8,8 @@ date on npm as of 2026-12-01. Advisories come from `npm audit`.
 ## Policy
 
 - Installs use the lockfile (`npm ci`); Dependabot proposes weekly updates (minor and patch
-  grouped, majors one by one). CI blocks high advisories in production dependencies
+  grouped, majors one by one, no majors of the Node.js typings, the base image and OpenTelemetry).
+  CI blocks high advisories in production dependencies
   (`npm audit --omit=dev --audit-level=high`) and runs dependency review on pull requests.
 - Ranges: caret by default. `@opentelemetry/api` uses a tilde range on purpose: the server's API
   minor version is the minimum an operator's preloaded SDK must provide (operations runbook §6),
