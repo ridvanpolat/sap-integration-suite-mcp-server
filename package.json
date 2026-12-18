@@ -68,7 +68,7 @@
     "@types/express": "^5.0.6",
     "@types/node": "^24.19.4",
     "@types/swagger2openapi": "^7.0.4",
-    "@vitest/coverage-v8": "5.0.3",
+    "@vitest/coverage-v8": "5.1.2",
     "eslint": "^10.14.0",
     "eslint-config-prettier": "^10.1.8",
     "fast-check": "^4.10.2",
