@@ -148,8 +148,8 @@ trace.setGlobalTracerProvider(
 );
 ```
 
-Install these packages next to the preload (for example in `/app/otel` of a derived image) and
-start with `NODE_OPTIONS="--import /app/otel/preload.mjs"`. Rules:
+Install these packages next to the preload (for example in `/app/otel` of a derived image, see
+section 9) and start with `NODE_OPTIONS="--import /app/otel/preload.mjs"`. Rules:
 
 - The preload's `@opentelemetry/api` must be 1.x with a minor version at least that of the
   server's (1.9); otherwise the server's API ignores the registered provider and tracing stays off.
@@ -192,13 +192,29 @@ Set the orchestrator's termination grace period above `MCP_SHUTDOWN_GRACE_MS`.
 
 ## 9. Container hardening
 
-The image (published for `linux/amd64`) runs as the `node` user under `tini`, contains production
-dependencies only, pins its base image by digest and applies Alpine security updates while building.
-Recommended runtime settings:
+The image (published for `linux/amd64`) runs as the `node` user under `tini`, pins its base image by
+digest and applies Alpine security updates while building. It contains Node.js, the compiled server
+and its production dependencies. npm, npx, Corepack and Yarn are not in the image (since 2.0.1): the
+server never runs them, and the copies bundled with the base image bring their own advisories.
+Recommended runtime settings, which the CI container job starts the image with:
 
 ```bash
 docker run --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
   --memory 512m -p 3000:3000 --env-file .env ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:<version>
+```
+
+A derived image that needs npm, for example to install the tracing preload of section 6, installs
+in a build stage and copies the result (an example; this repository's CI does not build it):
+
+```dockerfile
+FROM node:24-alpine AS otel
+WORKDIR /app/otel
+COPY otel/ ./
+RUN npm ci --omit=dev
+
+FROM ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:<version>
+COPY --from=otel /app/otel /app/otel
+CMD ["node", "--import", "/app/otel/preload.mjs", "dist/streamable-http.js"]
 ```
 
 Images published by the current release workflow carry a build provenance attestation (images up to
