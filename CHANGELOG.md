@@ -13,6 +13,11 @@ All notable changes to this project are documented in this file. The format foll
   message in the queue by default; there was no way to remove that message afterwards. The tool is
   destructive (scope `sap.destructive`, rejected by the read-only profile). Not verified against a
   real SAP tenant; the request follows SAP's published messaging API.
+- **Stateless HTTP** (`MCP_STATELESS=true`, [ADR 0004](docs/adr/0004-scale-out-and-session-model.md)):
+  every request is served without a session, so several replicas can serve one client without
+  session affinity. `GET` and `DELETE /mcp` then answer 405, log notifications reach the client
+  only on the stream of their request, and a client cancels a call by closing its request. The
+  default stays stateful.
 
 ### Changed
 

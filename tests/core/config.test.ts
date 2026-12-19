@@ -88,12 +88,19 @@ describe("HTTP transport configuration", () => {
       corsOrigins: [],
       allowedHosts: [],
       trustProxy: false,
+      stateless: false,
     });
     expect(h.auth).toBeUndefined();
     expect(() => assertAuthenticationConfigured(h)).toThrow(/MCP_ALLOW_UNAUTHENTICATED/);
     expect(() =>
       assertAuthenticationConfigured(parseHttpConfig({ MCP_ALLOW_UNAUTHENTICATED: "true" }, 0)),
     ).not.toThrow();
+  });
+
+  it("serves without sessions only with MCP_STATELESS=true", () => {
+    expect(parseHttpConfig({ MCP_STATELESS: "true" }, 0).stateless).toBe(true);
+    expect(parseHttpConfig({ MCP_STATELESS: "false" }, 0).stateless).toBe(false);
+    expect(() => parseHttpConfig({ MCP_STATELESS: "yes please" }, 0)).toThrow(/stateless/i);
   });
 
   it("builds the auth configuration with defaults and custom scopes", () => {

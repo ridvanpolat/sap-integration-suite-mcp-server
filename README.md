@@ -117,6 +117,7 @@ The server supports two transport modes, allowing flexible deployment across loc
 - **The current MCP HTTP transport** (protocol 2025-11-25 as implemented by the SDK).
 - **Endpoints**: `POST /mcp` (initialize and requests), `GET /mcp` (notification stream), `DELETE /mcp` (end session), `GET /livez`, `GET /readyz`, `GET /health`, and — with authentication — `GET /.well-known/oauth-protected-resource[/mcp]` (RFC 9728).
 - **Port and bind**: `PORT` or `MCP_PORT` (default `3001`), `HOST` (default `127.0.0.1`; the container image sets `0.0.0.0`).
+- **Several replicas**: with `MCP_STATELESS=true` every request is served without a session, so any replica can answer any request and no session affinity is needed; `GET` and `DELETE /mcp` then answer 405 ([ADR 0004](docs/adr/0004-scale-out-and-session-model.md)).
 
 The older HTTP+SSE transport was removed in 2.0.0 (see [ADR 0010](docs/adr/0010-generated-code-and-sse.md)); clients connect to `/mcp` instead of `/sse`.
 
@@ -215,6 +216,7 @@ cp .env.example .env
 | `MCP_ALLOW_UNAUTHENTICATED` | Explicit opt-out from inbound authentication (Default: `false`) | `false` |
 | `HOST` / `PORT` | Bind address (Default: `127.0.0.1`) and port (Default: `3001`; the container image uses `3000`) | `0.0.0.0`, `3000` |
 | `MCP_CORS_ORIGINS` / `MCP_ALLOWED_HOSTS` | Browser origins allowed by CORS; accepted `Host` names | `https://console.example.com` |
+| `MCP_STATELESS` | Serve every request without a session, so any replica can answer it (Default: `false`) | `true` |
 
 Resilience, limit and observability settings (`SAP_TIMEOUT_MS`, `SAP_RETRY_*`, `SAP_CIRCUIT_*`, `SAP_MAX_CONCURRENCY`, `MCP_MAX_RESULT_BYTES`, `MCP_METRICS_PORT`, session limits and more) are listed with their defaults in [`.env.example`](.env.example) and the [operations runbook](docs/operations.md).
 

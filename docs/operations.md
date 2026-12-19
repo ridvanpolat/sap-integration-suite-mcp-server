@@ -168,12 +168,18 @@ instance: about 90 MiB RSS idle plus 0.3 MiB per open session; tool-pipeline ove
 `SAP_MAX_QUEUE` (64) waiting; `MCP_MAX_CONCURRENT_TOOL_CALLS` (8) per session.
 
 - **One SAP identity per process.** Run a separate deployment per SAP tenant or per identity.
-- **Sessions live in process memory.** With more than one replica, route on `Mcp-Session-Id`
-  (session affinity). A request that reaches another replica receives 404 "Session not found" and
-  the client must initialize again.
-  Stateless operation is proposed in [ADR 0004](adr/0004-scale-out-and-session-model.md) and needs
-  an owner decision.
-- Limits: `MCP_MAX_SESSIONS` (1000) per process, `MCP_MAX_SESSIONS_PER_CLIENT` (20),
+- **Sessions live in process memory** by default. With more than one replica, either route on
+  `Mcp-Session-Id` (session affinity; a request that reaches another replica receives 404 "Session
+  not found" and the client must initialize again), or set `MCP_STATELESS=true`
+  ([ADR 0004](adr/0004-scale-out-and-session-model.md)). Stateless, every request is served by a
+  server of its own without a session id, so any replica answers any request. Then `GET` and
+  `DELETE /mcp` answer 405, the session limits and `mcp_sessions_*` metrics do not apply,
+  `MCP_MAX_CONCURRENT_TOOL_CALLS` limits each request instead of each session, log notifications
+  reach the client only on the stream of the request they belong to, and `logging/setLevel` lasts
+  for one request. A client cancels a call by closing its request, which aborts the SAP request;
+  a `notifications/cancelled` arrives at another server and has no effect. Each request pays the
+  server construction cost (performance.md).
+- Limits (stateful): `MCP_MAX_SESSIONS` (1000) per process, `MCP_MAX_SESSIONS_PER_CLIENT` (20),
   `MCP_SESSION_IDLE_MS` (30 min), `MCP_RATE_LIMIT_PER_MINUTE` (600 per client),
   `MCP_MAX_BODY_BYTES` (10 MiB). For a 256 MiB memory limit set `MCP_MAX_SESSIONS` to about 400.
 
