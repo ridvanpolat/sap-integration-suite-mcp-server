@@ -8,6 +8,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
+import { devNull } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -54,7 +55,7 @@ export async function spawnEntry(
     if (key === "NODE_ENV" || key.startsWith("VITEST")) continue;
     childEnv[key] = value;
   }
-  Object.assign(childEnv, { PORT: String(port), NODE_ENV: "production", DOTENV_CONFIG_PATH: "/dev/null" }, env);
+  Object.assign(childEnv, { PORT: String(port), NODE_ENV: "production", DOTENV_CONFIG_PATH: devNull }, env);
 
   const child = spawn(process.execPath, ["--import", "tsx", entry], {
     cwd: REPO_ROOT,

@@ -1,2 +1,4 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# Auto detect text files and check them out with LF on every platform, as Prettier writes them
+# and as the tests that read the Dockerfile, workflows and documents expect (also on Windows,
+# where Git would otherwise convert them to CRLF).
+* text=auto eol=lf

@@ -24,7 +24,9 @@ const ALLOWED = [
 
 describe("npm package contents (N4)", () => {
   it("publishes only allowlisted files", () => {
-    const result = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
+    // Through a shell, because npm is a batch file on Windows; the command is a constant.
+    const result = spawnSync("npm pack --dry-run --json --ignore-scripts", {
+      shell: true,
       cwd: REPO_ROOT,
       encoding: "utf8",
       env: { ...process.env, NPM_CONFIG_UPDATE_NOTIFIER: "false", NPM_CONFIG_FUND: "false" },

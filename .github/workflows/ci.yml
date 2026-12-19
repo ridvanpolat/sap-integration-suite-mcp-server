@@ -55,6 +55,32 @@ jobs:
           path: coverage/
           retention-days: 14
 
+  # The test suite on the desktop platforms where the server runs through npx (STDIO).
+  portability:
+    name: Tests on ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows
+          - os: macos-latest
+            label: macOS
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install (lockfile only)
+        run: npm ci
+      - name: Tests
+        run: npm test
+
   secret-scan:
     name: Secret scanning
     # gitleaks-action exits with an error on `release` events, which would block the publish
