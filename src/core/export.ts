@@ -16,9 +16,9 @@
  * clients keep the curated semantic tool surface by default.
  */
 
-import { z } from "zod/v3";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import type { McpServer } from "@modelcontextprotocol/server";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { DEFAULT_EXPORT_MAX_BYTES, domainConfig, type EnvConfig } from "../config/env.js";
 import { DOMAIN_KEYS, manifestEntry, type DomainKey } from "./domains.js";
 import {
@@ -47,9 +47,55 @@ export const EXPORT_ERROR_MARKERS = {
   domainNotConfigured: "[DOMAIN_NOT_CONFIGURED]",
   invalidRequest: "[INVALID_REQUEST]",
   payloadTooLarge: "[PAYLOAD_TOO_LARGE]",
+  payloadAccessDisabled: "[PAYLOAD_ACCESS_DISABLED]",
 } as const;
 
 const MAX_PATH_LENGTH = 2048;
+
+/**
+ * Entity sets (and navigation properties) whose `$value` is a business payload: message bodies,
+ * attachments, traced messages, B2B documents and acknowledgements, stored entries, and log files
+ * (trace logs contain message payloads). Reading them needs payload access.
+ */
+const PAYLOAD_ENTITY_SETS = new Set(
+  [
+    "MessageStoreEntries",
+    "MessageStoreEntryAttachments",
+    "MessageProcessingLogAttachments",
+    "Attachments",
+    "TraceMessages",
+    "BusinessDocumentPayloads",
+    "FunctionalAcknowledgements",
+    "TechnicalAcknowledgements",
+    "DataStoreEntries",
+    "Variables",
+    "MessagingMessages",
+    "LogFiles",
+    "LogFileArchives",
+  ].map((name) => name.toLowerCase()),
+);
+
+/** True when a path (or the path of a pagination link) addresses the `$value` of a payload entity. */
+export function isPayloadPath(pathOrUrl: string): boolean {
+  let pathname = pathOrUrl;
+  try {
+    if (/^https?:\/\//i.test(pathOrUrl)) pathname = new URL(pathOrUrl).pathname;
+  } catch {
+    return false;
+  }
+  const segments = pathname.split("/").filter(Boolean);
+  if (segments.length < 2 || decodeSegment(segments[segments.length - 1]).toLowerCase() !== "$value") return false;
+  const entity = decodeSegment(segments[segments.length - 2]).split("(")[0] ?? "";
+  return PAYLOAD_ENTITY_SETS.has(entity.toLowerCase());
+}
+
+function decodeSegment(segment: string | undefined): string {
+  try {
+    return decodeURIComponent(segment ?? "");
+  } catch {
+    return segment ?? "";
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Validation helpers (exported for unit testing)
@@ -259,7 +305,7 @@ export function registerExportTool(
         "Paths are relative to the configured domain base URL.",
       access: { level: "read" },
       inputSchema: exportShape,
-      handler: async (args): Promise<CallToolResult> => {
+      handler: async (args, ctx): Promise<CallToolResult> => {
         const M = EXPORT_ERROR_MARKERS;
         try {
           if (!activeDomains.includes(args.domain)) {
@@ -297,8 +343,15 @@ export function registerExportTool(
             query = args.query;
           }
 
+          if (!policy.payloadAccess && isPayloadPath(target)) {
+            return errorResult(
+              `${M.payloadAccessDisabled} This path returns a message or stored payload; payload access is off on this server (MCP_ALLOW_PAYLOAD_ACCESS=true turns it on).`,
+            );
+          }
+
           const limit = Math.min(args.maxBytes ?? ceiling, ceiling);
-          const client = getClient(args.domain);
+          // Request-scoped view: cancellation, correlation and trace headers, caller in the request log.
+          const client = getClient(args.domain).withContext(ctx.request);
 
           if (args.format === "binary") {
             const res = await client.request<BinaryPayload>({

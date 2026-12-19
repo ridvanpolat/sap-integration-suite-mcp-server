@@ -4,7 +4,7 @@
  * sap_eic_manage_data_stores.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
 import { EIC_PATHS } from "../shared.js";
@@ -13,7 +13,10 @@ export const storesTools = [
   defineTool({
     name: "sap_eic_manage_data_stores",
     description: "Inspect edge Data Stores, Data Store Entries, Variables, and download stored payloads ($value).",
-    access: { level: "read" },
+    access: {
+      level: "read",
+      payload: { field: "action", values: ["get_entry_payload", "get_variable_payload"] },
+    },
     inputSchema: {
       action: z
         .enum([

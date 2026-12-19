@@ -7,7 +7,7 @@
  * and nothing is cached at module scope.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { DOMAIN_MANIFEST, type DomainEntry, type DomainKey } from "../core/domains.js";
 import { envBoolean, envInt, envList, formatIssues, secureUrl } from "./shared.js";
 
@@ -79,19 +79,31 @@ const ResilienceEnvSchema = z.object({
   maxConcurrency: envInt(16, { min: 0 }),
   maxQueue: envInt(64, { min: 0 }),
   maxResponseBytes: envInt(16 * 1024 * 1024, { min: 1024 }),
+  /** Requests per minute to each SAP domain (0 disables the limit) and the burst allowed before it applies. */
+  rateLimitPerMinute: envInt(600, { min: 0 }),
+  rateLimitBurst: envInt(50, { min: 1 }),
 });
 
 const GlobalSchema = z.object({
   maxResults: envInt(50),
   logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
-  exportTool: ExportToolEnvSchema.default({}),
+  exportTool: ExportToolEnvSchema.prefault({}),
   /** "full" (default) or "read-only" (rejects write and destructive calls). */
   toolProfile: z.enum(["full", "read-only"]).default("full"),
   /** Mask credential-like fields in model-facing output (MCP_REDACT_SECRETS=false opts out). */
   redactSecrets: envBoolean(true),
+  /** Allow tool calls that return message bodies, attachments and stored payloads (off by default). */
+  payloadAccess: envBoolean(false),
+  /** "permitted" (default): a caller is offered only the tools and actions it may use; "all": every tool. */
+  toolVisibility: z.enum(["permitted", "all"]).default("permitted"),
+  /**
+   * Clients of the MCP revisions before 2026-07-28 (the `initialize` handshake): "serve" (default)
+   * or "reject", which answers them with the unsupported-protocol-version error.
+   */
+  legacyProtocol: z.enum(["serve", "reject"]).default("serve"),
   /** Optional host allowlist for Event Mesh webhook endpoints. */
   emWebhookAllowedHosts: envList(),
-  resilience: ResilienceEnvSchema.default({}),
+  resilience: ResilienceEnvSchema.prefault({}),
   /** Byte cap for model-facing tool result text. */
   maxResultBytes: envInt(1024 * 1024, { min: 1024 }),
   /** Concurrent tool calls per MCP session (0 disables the limit). */
@@ -105,7 +117,7 @@ const GlobalSchema = z.object({
       ),
       host: z.string().min(1).default("127.0.0.1"),
     })
-    .default({}),
+    .prefault({}),
 });
 
 const EnvSchema = GlobalSchema.extend(domainShape);
@@ -141,6 +153,9 @@ function mapEnv(e: Record<string, string | undefined>): Record<string, unknown> 
     exportTool: { enabled: e["MCP_ENABLE_EXPORT_TOOL"], maxBytes: e["SAP_EXPORT_MAX_BYTES"] },
     toolProfile: e["MCP_TOOL_PROFILE"] || undefined,
     redactSecrets: e["MCP_REDACT_SECRETS"],
+    payloadAccess: e["MCP_ALLOW_PAYLOAD_ACCESS"],
+    toolVisibility: e["MCP_TOOL_VISIBILITY"] || undefined,
+    legacyProtocol: e["MCP_LEGACY_PROTOCOL"] || undefined,
     emWebhookAllowedHosts: e["SAP_EM_WEBHOOK_ALLOWED_HOSTS"],
     resilience: {
       timeoutMs: e["SAP_TIMEOUT_MS"],
@@ -153,6 +168,8 @@ function mapEnv(e: Record<string, string | undefined>): Record<string, unknown> 
       maxConcurrency: e["SAP_MAX_CONCURRENCY"],
       maxQueue: e["SAP_MAX_QUEUE"],
       maxResponseBytes: e["SAP_MAX_RESPONSE_BYTES"],
+      rateLimitPerMinute: e["SAP_RATE_LIMIT_PER_MINUTE"],
+      rateLimitBurst: e["SAP_RATE_LIMIT_BURST"],
     },
     maxResultBytes: e["MCP_MAX_RESULT_BYTES"],
     maxConcurrentToolCalls: e["MCP_MAX_CONCURRENT_TOOL_CALLS"],

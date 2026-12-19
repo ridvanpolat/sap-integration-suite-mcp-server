@@ -1,26 +1,32 @@
 /**
  * src/transports/http/streamable-app.ts
  *
- * Streamable HTTP transport (MCP 2025-11-25, implemented by the SDK):
+ * Streamable HTTP transport, implemented by the SDK. One endpoint serves two protocol eras
+ * (docs/adr/0012):
+ *
+ * MCP 2026-07-28: POST /mcp only. Every request is self-contained and is served by its own
+ * server instance (./modern.ts); there are no sessions.
+ *
+ * MCP 2025-11-25 and earlier, for clients that open with `initialize`:
  *   - POST   /mcp  initialize (creates a session) and JSON-RPC requests
  *   - GET    /mcp  server-to-client SSE stream of a session
  *   - DELETE /mcp  terminates a session
- *   - GET    /health
  * Sessions are bound to the authenticated subject and subject to a global cap,
  * a per-client quota and an idle timeout.
  *
- * Stateless mode (MCP_STATELESS=true, docs/adr/0004): every POST is served by
- * its own server and transport without a session id, so any replica can answer
- * any request; GET and DELETE answer 405.
+ * Stateless mode (MCP_STATELESS=true, docs/adr/0004): requests of the earlier revisions are
+ * served like those of 2026-07-28, each by its own server and transport without a session id, so
+ * any replica can answer any request; GET and DELETE answer 405. The same holds when the
+ * earlier revisions are refused (MCP_LEGACY_PROTOCOL=reject).
  */
 
 import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { isInitializeRequest, type McpServer } from "@modelcontextprotocol/server";
+import { NodeStreamableHTTPServerTransport as StreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { authSubject } from "./auth.js";
 import { createBaseApp, HTTP_TRANSPORT, type HttpAppOptions } from "./app-base.js";
+import { createModernLeg } from "./modern.js";
 import { clientKey, jsonRpcError } from "./security.js";
 import { InMemorySessionStore, type SessionRecord, type SessionStore } from "./session-store.js";
 
@@ -53,7 +59,9 @@ const closeSession = (record: SessionRecord<StreamableSession>): Promise<void> =
 
 export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttpApp {
   const { http } = options;
-  const { app, protect, jsonBody, sessionOptions, logger, draining } = createBaseApp(options);
+  const base = createBaseApp(options);
+  const { app, protect, jsonBody, sessionOptions, logger, draining } = base;
+  const modern = createModernLeg(options, base);
   const sessions: SessionStore<StreamableSession> = new InMemorySessionStore();
   const metrics = options.metrics;
   const updateActive = () => metrics?.sessionsActive.set({ transport: HTTP_TRANSPORT }, sessions.size());
@@ -70,17 +78,25 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
 
   const notFound = (res: Response) => jsonRpcError(res, 404, -32001, "Session not found");
 
-  if (http.stateless) {
+  if (http.stateless || options.legacyProtocol === "reject") {
     // Servers of the requests in progress; closed when their response ends, or at shutdown.
     const open = new Set<StreamableSession>();
 
     app.post("/mcp", ...protect, jsonBody, async (req: Request, res: Response): Promise<void> => {
-      if (draining()) {
-        jsonRpcError(res, 503, -32000, "Server is shutting down", { "Retry-After": "5" });
-        return;
-      }
       try {
-        const server = await options.createSessionServer({ ...sessionOptions, sessionId: randomUUID() });
+        if (await modern.claims(req)) {
+          await modern.handle(req, res);
+          return;
+        }
+        if (draining()) {
+          jsonRpcError(res, 503, -32000, "Server is shutting down", { "Retry-After": "5" });
+          return;
+        }
+        const server = await options.createSessionServer({
+          ...sessionOptions,
+          sessionId: randomUUID(),
+          grantedScopes: req.auth?.scopes,
+        });
         const value: StreamableSession = {
           server,
           transport: new StreamableHTTPServerTransport({ sessionIdGenerator: undefined }),
@@ -112,7 +128,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
     const close = async (): Promise<void> => {
       const values = [...open];
       open.clear();
-      await Promise.all(values.map(closeServer));
+      await Promise.all([...values.map(closeServer), modern.close()]);
     };
     return { app, sessions, close };
   }
@@ -120,6 +136,10 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
   app.post("/mcp", ...protect, jsonBody, async (req: Request, res: Response): Promise<void> => {
     const sessionId = req.headers["mcp-session-id"];
     try {
+      if (await modern.claims(req)) {
+        await modern.handle(req, res);
+        return;
+      }
       const existing = findSession(req);
       if (existing) {
         trackResponse(existing, res);
@@ -144,7 +164,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
           return;
         }
 
-        const server = await options.createSessionServer(sessionOptions);
+        const server = await options.createSessionServer({ ...sessionOptions, grantedScopes: req.auth?.scopes });
         let created: SessionRecord<StreamableSession> | undefined;
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => randomUUID(),
@@ -241,6 +261,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
 
   const close = async (): Promise<void> => {
     clearInterval(cleanupTimer);
+    await modern.close();
     for (const record of [...sessions.values()]) {
       await closeSession(record);
       sessions.delete(record.id);

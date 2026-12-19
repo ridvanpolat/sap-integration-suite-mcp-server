@@ -8,14 +8,16 @@
  *   3. Streamable HTTP throughput and latency with concurrent clients
  *
  * Run: node --expose-gc --import tsx scripts/perf/load-test.ts [--seconds 10] [--clients 16]
+ *      [--protocol 2026-07-28]  (HTTP part: clients of MCP 2026-07-28, one server per request,
+ *      instead of clients of the earlier revisions with a session each)
  * Output: one JSON document on stdout.
  */
 
 import { createServer as createHttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createServer } from "../../src/app.js";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { parseHttpConfig } from "../../src/config/http.js";
@@ -27,6 +29,7 @@ for (let i = 2; i < process.argv.length; i += 2)
   args.set(process.argv[i]?.replace(/^--/, "") ?? "", process.argv[i + 1] ?? "");
 const SECONDS = Number(args.get("seconds") ?? 10);
 const CLIENTS = Number(args.get("clients") ?? 16);
+const MODERN = args.get("protocol") === "2026-07-28";
 
 const gc = (globalThis as { gc?: () => void }).gc;
 
@@ -66,7 +69,13 @@ async function startStub(): Promise<{ url: string; close: () => Promise<void> }>
 
 async function main(): Promise<void> {
   const stub = await startStub();
-  const env: Record<string, string> = { LOG_LEVEL: "error", SAP_MAX_CONCURRENCY: "64", SAP_MAX_QUEUE: "1024" };
+  // The request rate limit is off: this script measures the server, not the limit.
+  const env: Record<string, string> = {
+    LOG_LEVEL: "error",
+    SAP_MAX_CONCURRENCY: "64",
+    SAP_MAX_QUEUE: "1024",
+    SAP_RATE_LIMIT_PER_MINUTE: "0",
+  };
   for (const prefix of ["SAP_CPI", "SAP_APIM", "SAP_EM", "SAP_IA", "SAP_EIC"]) {
     env[`${prefix}_URL`] = stub.url;
     env[`${prefix}_TOKEN_URL`] = `${stub.url}/oauth/token`;
@@ -141,7 +150,10 @@ async function main(): Promise<void> {
 
   const clients: Client[] = [];
   for (let i = 0; i < CLIENTS; i++) {
-    const c = new Client({ name: `load-${i}`, version: "1" });
+    const c = new Client(
+      { name: `load-${i}`, version: "1" },
+      { versionNegotiation: { mode: MODERN ? { pin: "2026-07-28" } : "legacy" } },
+    );
     await c.connect(new StreamableHTTPClientTransport(mcpUrl));
     clients.push(c);
   }
@@ -169,6 +181,7 @@ async function main(): Promise<void> {
     }),
   );
   const cpu = process.cpuUsage(cpuStart);
+  const protocol = clients[0]?.getNegotiatedProtocolVersion();
   for (const c of clients) await c.close();
   await app.close();
   await new Promise<void>((resolve) => listener.close(() => resolve()));
@@ -192,6 +205,7 @@ async function main(): Promise<void> {
       overheadMeanMs: +(pipelineSummary.mean - directSummary.mean).toFixed(3),
     },
     streamableHttp: {
+      protocol,
       clients: CLIENTS,
       seconds: SECONDS,
       calls: latencies.length,

@@ -60,12 +60,19 @@ const CIRCUIT_VALUE = { closed: 0, half_open: 1, open: 2 } as const;
 
 function clientTelemetry(key: DomainKey, instruments: ServerMetrics, logger: Logger): ClientTelemetry {
   return {
-    onAttempt: ({ method, outcome, durationMs }) => {
+    onAttempt: ({ method, outcome, durationMs, path, attempt, log }) => {
       const status = typeof outcome === "number" ? `${Math.floor(outcome / 100)}xx` : outcome;
       instruments.upstreamRequests.inc({ domain: key, method, status });
       instruments.upstreamDuration.observe({ domain: key, method }, durationMs / 1000);
+      // One record per SAP request, with the caller and the correlation and trace ids of its tool call.
+      const failed = typeof outcome === "number" ? outcome >= 500 : outcome !== "cancelled";
+      logger[failed ? "warn" : "info"]("sap.request", { ...log, method, path, status: outcome, attempt, durationMs });
     },
     onRetry: (reason) => instruments.upstreamRetries.inc({ domain: key, reason }),
+    onRateLimit: (event) => {
+      instruments.rateLimit.inc({ domain: key, event });
+      if (event === "paused") logger.warn("sap.rate_limit", { state: "paused" });
+    },
     onCircuitStateChange: (state) => {
       instruments.circuitState.set({ domain: key }, CIRCUIT_VALUE[state]);
       logger.warn("sap.circuit", { domain: key, state });

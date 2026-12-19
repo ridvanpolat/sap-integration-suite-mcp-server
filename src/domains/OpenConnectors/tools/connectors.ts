@@ -4,7 +4,7 @@
  * sap_oc_manage_connector, sap_oc_manage_instance.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
 import { resolveOcPath } from "../shared.js";
@@ -127,7 +127,7 @@ export const connectorsTools = [
         .optional()
         .describe("Connector element key (e.g. 'salesforce', 'hubspot') — required for create"),
       configuration: z
-        .record(z.unknown())
+        .record(z.string(), z.unknown())
         .optional()
         .describe("Configuration properties map for the connector instance (e.g. oauth.api.key, oauth.api.secret)"),
       tags: z.array(z.string()).optional().describe("Tags associated with the instance"),

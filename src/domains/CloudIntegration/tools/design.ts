@@ -4,7 +4,7 @@
  * sap_cpi_manage_package, sap_cpi_manage_designtime_artifact.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey, odataString } from "../../../core/odata.js";
 

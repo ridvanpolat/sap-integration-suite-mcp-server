@@ -4,7 +4,7 @@
  * sap_oc_manage_vdr.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
 import { resolveOcPath } from "../shared.js";
@@ -56,9 +56,12 @@ export const vdrsTools = [
         .describe("Canonical object name (e.g. 'my-contacts', 'my-orders') — required for create or export"),
       transformationId: z.string().optional().describe("Transformation ID (required for delete_transformation)"),
       targetVdrName: z.string().optional().describe("Target VDR name when cloning"),
-      fields: z.array(z.record(z.unknown())).optional().describe("Field definitions list for VDR creation/update"),
+      fields: z
+        .array(z.record(z.string(), z.unknown()))
+        .optional()
+        .describe("Field definitions list for VDR creation/update"),
       transformationPayload: z
-        .record(z.unknown())
+        .record(z.string(), z.unknown())
         .optional()
         .describe("Transformation payload mapping vendor fields to VDR fields"),
       where: z.string().optional().describe("CEQL search filter"),

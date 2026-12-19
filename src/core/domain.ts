@@ -7,13 +7,14 @@
  * module-level client or configuration state.
  */
 
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { GetPromptResult } from "@modelcontextprotocol/sdk/types.js";
-import type { z, ZodType, ZodTypeDef } from "zod/v3";
+import type { GetPromptResult, McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
 import type { EnvConfig } from "../config/env.js";
 import { manifestEntry, type DomainKey } from "./domains.js";
 import type { SapApiClient, SapClient } from "./apiClient.js";
 import { redactSensitive } from "./redaction.js";
+import { withResourceSpan } from "./tracing.js";
+import { requestOf, resourceRequestContext } from "./caller.js";
 import {
   DEFAULT_TOOL_POLICY,
   registerTool,
@@ -40,10 +41,8 @@ export interface ResourceDefinition {
   load(client: SapClient): Promise<unknown>;
 }
 
-type PromptArgs = Record<
-  string,
-  ZodType<string, ZodTypeDef, string> | z.ZodOptional<ZodType<string, ZodTypeDef, string>>
->;
+type PromptArgument = z.ZodType<string, string>;
+type PromptArgs = Record<string, PromptArgument | z.ZodOptional<PromptArgument>>;
 
 export interface PromptDefinition<S extends PromptArgs = PromptArgs> {
   readonly name: string;
@@ -92,29 +91,33 @@ export function defineDomain(definition: {
     registerResources(server, ctx) {
       const policy = ctx.policy ?? DEFAULT_TOOL_POLICY;
       for (const resource of definition.resources) {
-        server.registerResource(resource.name, resource.uri, {}, async (uri, extra) => {
-          try {
-            const data = await resource.load(ctx.client.withContext({ signal: extra?.signal }));
-            const text = JSON.stringify(redactSensitive(data, { enabled: policy.redactSecrets }), null, 2);
-            return { contents: [{ uri: uri.href, mimeType: "application/json", text }] };
-          } catch (err) {
-            const message = err instanceof Error ? err.message : String(err);
-            return {
-              contents: [
-                { uri: uri.href, mimeType: "text/plain", text: `Error loading ${resource.label}: ${message}` },
-              ],
-            };
-          }
+        server.registerResource(resource.name, resource.uri, {}, (uri, handlerContext) => {
+          const caller = requestOf(handlerContext);
+          return withResourceSpan(resource.uri, { "sap.domain": definition.domainKey }, caller?._meta, async (span) => {
+            try {
+              const request = resourceRequestContext(span, caller, policy.sessionId, resource.uri);
+              const data = await resource.load(ctx.client.withContext(request));
+              const text = JSON.stringify(redactSensitive(data, { enabled: policy.redactSecrets }), null, 2);
+              return { contents: [{ uri: uri.href, mimeType: "application/json", text }] };
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              return {
+                contents: [
+                  { uri: uri.href, mimeType: "text/plain", text: `Error loading ${resource.label}: ${message}` },
+                ],
+              };
+            }
+          });
         });
       }
     },
     registerPrompts(server) {
       for (const prompt of definition.prompts) {
-        server.registerPrompt(
-          prompt.name,
-          { description: prompt.description, argsSchema: prompt.argsSchema },
-          (args: unknown) => prompt.render(args as never),
-        );
+        const config = { description: prompt.description };
+        const render = (args: unknown) => prompt.render(args as never);
+        if (prompt.argsSchema) {
+          server.registerPrompt(prompt.name, { ...config, argsSchema: z.object(prompt.argsSchema) }, render);
+        } else server.registerPrompt(prompt.name, config, render);
       }
     },
   };

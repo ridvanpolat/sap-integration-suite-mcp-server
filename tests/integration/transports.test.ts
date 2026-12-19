@@ -13,8 +13,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { spawnEntry } from "../support/spawn-entry.js";
 import { startStubSap, type StubSap } from "../support/stub-sap.js";
 import { startTestIssuer, type TestIssuer } from "../support/oidc-issuer.js";
@@ -83,7 +83,7 @@ describe("STDIO transport (subprocess)", () => {
 
       send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
       const list = await response(2);
-      expect((list.result?.["tools"] as unknown[]).length).toBe(9);
+      expect((list.result?.["tools"] as unknown[]).length).toBe(14);
 
       send({
         jsonrpc: "2.0",
@@ -125,6 +125,87 @@ describe("STDIO transport (subprocess)", () => {
   });
 });
 
+describe("STDIO transport, MCP 2026-07-28 (subprocess)", () => {
+  /** The per-request envelope of the revision: what `initialize` used to negotiate once. */
+  const meta = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientInfo": { name: "stdio-modern-test", version: "1" },
+    "io.modelcontextprotocol/clientCapabilities": {},
+  };
+  type Frame = {
+    jsonrpc?: string;
+    id?: number;
+    method?: string;
+    result?: Record<string, unknown>;
+    error?: { code: number; message: string; data?: unknown };
+  };
+  const frames = (stdout: string) =>
+    stdout
+      .split("\n")
+      .filter((l) => l.trim())
+      .map((l) => JSON.parse(l) as Frame);
+
+  it("serves a client that opens without initialize, and writes nothing else to stdout", async () => {
+    const proc = await spawnEntry("src/index.ts", { SAP_CPI_URL: stub.url, LOG_LEVEL: "debug" });
+    try {
+      const send = (message: unknown) => proc.child.stdin?.write(`${JSON.stringify(message)}\n`);
+      const response = (id: number) => waitFor(() => frames(proc.stdout()).find((m) => m.id === id));
+
+      send({ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: meta } });
+      const discover = await response(1);
+      expect(discover.result?.["supportedVersions"]).toEqual(["2026-07-28"]);
+
+      send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: meta } });
+      expect(((await response(2)).result?.["tools"] as unknown[]).length).toBe(14);
+
+      send({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "sap_cpi_query_entities", arguments: { entity: "IntegrationPackages" }, _meta: meta },
+      });
+      expect(JSON.stringify((await response(3)).result)).toContain("PKG_FROM_STUB");
+
+      // stdout carries the three responses and nothing else: no log notification, no SDK diagnostics.
+      const all = frames(proc.stdout());
+      expect(all.map((m) => m.jsonrpc)).toEqual(["2.0", "2.0", "2.0"]);
+      expect(all.map((m) => m.id).sort()).toEqual([1, 2, 3]);
+
+      proc.child.stdin?.end();
+      expect(await Promise.race([proc.exited, new Promise((r) => setTimeout(() => r("running"), 5_000))])).toBe(0);
+      const records = expectJsonLines(proc.stderr());
+      expect(records.filter((r) => r["event"] === "server.started")).toHaveLength(1);
+      expect(records.filter((r) => r["event"] === "server.connected")).toHaveLength(1);
+      expect(records.some((r) => r["event"] === "tool.call" && r["toolName"] === "sap_cpi_query_entities")).toBe(true);
+    } finally {
+      await proc.stop();
+    }
+  });
+
+  it("refuses a client of an earlier revision with MCP_LEGACY_PROTOCOL=reject", async () => {
+    const proc = await spawnEntry("src/index.ts", { SAP_CPI_URL: stub.url, MCP_LEGACY_PROTOCOL: "reject" });
+    try {
+      const send = (message: unknown) => proc.child.stdin?.write(`${JSON.stringify(message)}\n`);
+      const response = (id: number) => waitFor(() => frames(proc.stdout()).find((m) => m.id === id));
+      send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "old", version: "1" } },
+      });
+      const refused = await response(1);
+      expect(refused.result).toBeUndefined();
+      expect(JSON.stringify(refused.error?.data)).toContain("2026-07-28");
+
+      // The connection stays open for a client of the served revision.
+      send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: meta } });
+      expect(((await response(2)).result?.["tools"] as unknown[]).length).toBe(14);
+    } finally {
+      await proc.stop();
+    }
+  });
+});
+
 describe("STDIO transport and .env loading (subprocess)", () => {
   it("loads the .env file without writing to stdout", async () => {
     // Up to 2.0.1, dotenv printed debug output and its "injecting env" message with console.log,
@@ -158,7 +239,7 @@ describe("STDIO transport and .env loading (subprocess)", () => {
         .map((l) => JSON.parse(l) as { id?: number; result?: { tools?: unknown[] } })
         .find((m) => m.id === 2);
       // The Cloud Integration domain is configured only through the .env file.
-      expect(list?.result?.tools?.length).toBe(9);
+      expect(list?.result?.tools?.length).toBe(14);
     } finally {
       await proc.stop();
       rmSync(dir, { recursive: true, force: true });

@@ -15,10 +15,11 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { setupServer } from "msw/node";
 import { http, HttpResponse } from "msw";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 
 import EventMeshDomain, { EM_PATHS } from "../../src/domains/EventMesh/index.js";
 import { createDomainContext } from "../../src/core/domain.js";
+import { DEFAULT_TOOL_POLICY } from "../../src/core/tools.js";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { createApiClient } from "../../src/core/apiClient.js";
 import { requestTo } from "../support/request-to.js";
@@ -55,7 +56,12 @@ describe("Event Mesh Tools & Resources Execution", () => {
       version: "1.0.0",
     });
 
-    const ctx = createDomainContext({ client: testClient, config: parseEnvConfig({}) });
+    // Consuming returns the message body, which needs payload access (off by default).
+    const ctx = createDomainContext({
+      client: testClient,
+      config: parseEnvConfig({}),
+      policy: { ...DEFAULT_TOOL_POLICY, payloadAccess: true },
+    });
     EventMeshDomain.registerTools(mcpServer, ctx);
     EventMeshDomain.registerResources(mcpServer, ctx);
     EventMeshDomain.registerPrompts(mcpServer);
@@ -508,14 +514,14 @@ describe("Event Mesh Tools & Resources Execution", () => {
       expect(resourceResult.contents[0].text).toContain("queue1");
     });
 
-    it("registers troubleshooting prompts", () => {
-      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> })
+    it("registers troubleshooting prompts", async () => {
+      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { handler: Function }> })
         ._registeredPrompts;
 
       expect(registeredPrompts["em-troubleshoot-queue"]).toBeDefined();
       expect(registeredPrompts["em-audit-webhook-subscriptions"]).toBeDefined();
 
-      const promptResult = registeredPrompts["em-troubleshoot-queue"]!.callback({
+      const promptResult = await registeredPrompts["em-troubleshoot-queue"]!.handler({
         queueName: "sales/queue",
       });
 

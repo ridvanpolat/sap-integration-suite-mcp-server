@@ -118,3 +118,18 @@ export function createLogger(options: LoggerOptions): Logger {
 export function legacyLogFunction(logger: Logger, event: string): (level: LogLevel, message: string) => void {
   return (level, message) => logger[level](event, { message });
 }
+
+/**
+ * Sink for the MCP SDK's own diagnostics. The SDK writes them to `console` by default, and
+ * `console.debug` goes to stdout, which carries only MCP frames on the STDIO transport.
+ */
+export function sdkDiagnostics(logger: Logger): { debug(...args: unknown[]): void; warn(...args: unknown[]): void } {
+  const text = (args: unknown[]): string =>
+    args
+      .map((arg) => (arg instanceof Error ? arg.message : typeof arg === "string" ? arg : JSON.stringify(arg)))
+      .join(" ");
+  return {
+    debug: (...args) => logger.debug("sdk.diagnostic", { message: text(args) }),
+    warn: (...args) => logger.warn("sdk.diagnostic", { message: text(args) }),
+  };
+}

@@ -4,7 +4,7 @@
  * sap_em_publish_message, sap_em_consume_message, sap_em_acknowledge_message.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
 import { EM_PATHS, resolveEmPath } from "../shared.js";
@@ -27,7 +27,7 @@ export const messagingTools = [
         .enum(["queue", "topic", "cloudevent"])
         .describe("Type of destination: queue, topic, or cloudevent"),
       destination: z.string().describe("Queue name or topic path (e.g. 'orders/created' or 'sales.events')"),
-      payload: z.unknown().describe("Message payload body (JSON object, string, or binary data)"),
+      payload: z.unknown().optional().describe("Message payload body (JSON object, string, or binary data)"),
       contentType: z
         .string()
         .optional()
@@ -116,6 +116,8 @@ export const messagingTools = [
       // Acknowledging removes the message from the queue.
       classify: (args) => ((args["autoAcknowledge"] ?? false) === false ? "write" : "destructive"),
       levels: ["write", "destructive"],
+      // The result carries the message body.
+      payload: true,
     },
     inputSchema: {
       queueName: z.string().describe("The name of the queue to consume messages from"),

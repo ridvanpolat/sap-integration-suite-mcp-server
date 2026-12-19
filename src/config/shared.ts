@@ -4,7 +4,7 @@
  * Reusable Zod building blocks for environment parsing.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 
 const LOOPBACK_HOSTNAMES = new Set(["localhost", "[::1]", "::1"]);
 

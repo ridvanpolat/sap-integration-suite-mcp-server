@@ -4,7 +4,7 @@
  * sap_eic_query_entities.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { EIC_PATHS, EicQueryableEntities } from "../shared.js";
 

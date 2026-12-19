@@ -21,8 +21,16 @@ export interface ClientTelemetry {
     method: string;
     outcome: number | "timeout" | "network" | "cancelled" | "too_large";
     durationMs: number;
+    /** Path with masked query values. */
+    path: string;
+    /** 1 for the first attempt of a request. */
+    attempt: number;
+    /** Identifiers of the tool call that issued the request (caller, correlation and trace ids). */
+    log?: Readonly<Record<string, unknown>>;
   }): void;
   onRetry?(reason: "status" | "network" | "unauthorized" | "csrf"): void;
+  /** The request rate limit delayed or refused a request, or SAP's Retry-After paused the domain. */
+  onRateLimit?(event: "delayed" | "rejected" | "paused"): void;
   onCircuitStateChange?(state: CircuitState): void;
   onTokenRefresh?(outcome: "success" | "failure"): void;
   onCsrfRefresh?(outcome: "success" | "failure"): void;
@@ -50,6 +58,8 @@ export interface ApiClientOptions {
   bulkhead?: { maxConcurrent: number; maxQueue: number };
   /** Upper bound for any response body (default 16 MiB). */
   maxResponseBytes?: number;
+  /** Requests per minute to this SAP service with a burst allowance; perMinute 0 disables the limit. */
+  rateLimit?: { perMinute: number; burst: number };
   telemetry?: ClientTelemetry;
 }
 
@@ -67,6 +77,8 @@ export interface RequestOptions {
   maxResponseBytes?: number;
   /** Cancels the request (MCP cancellation, client disconnect). */
   signal?: AbortSignal;
+  /** Identifiers for the request log; never sent to SAP. */
+  log?: Readonly<Record<string, unknown>>;
 }
 
 export interface ApiResponse<T = unknown> {
@@ -116,4 +128,6 @@ export interface SapClient {
 export interface RequestContext {
   readonly signal?: AbortSignal;
   readonly headers?: Readonly<Record<string, string>>;
+  /** Identifiers of the tool call for the request log; never sent to SAP. */
+  readonly log?: Readonly<Record<string, unknown>>;
 }

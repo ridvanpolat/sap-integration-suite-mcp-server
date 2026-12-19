@@ -4,11 +4,11 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-blue.svg?style=flat-square)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D24-green.svg?style=flat-square)](https://nodejs.org/)
 [![Docker](https://img.shields.io/badge/Docker-Node%2024--alpine-blue.svg?style=flat-square)](Dockerfile)
-[![MCP SDK](https://img.shields.io/badge/MCP%20SDK-1.32-orange.svg?style=flat-square)](https://modelcontextprotocol.io/)
+[![MCP](https://img.shields.io/badge/MCP-2026--07--28-orange.svg?style=flat-square)](https://modelcontextprotocol.io/)
 [![CI](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache--2.0-yellow.svg?style=flat-square)](LICENSE)
 
-A **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. It gives AI clients (Claude Desktop, Cursor, VS Code, Zed, or any MCP client) 46 tools, 21 resources and 17 prompts across six SAP services — Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell — over **STDIO** and **Streamable HTTP**. It is built on the official `@modelcontextprotocol/sdk`.
+A **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. It gives AI clients (Claude Desktop, Cursor, VS Code, Zed, or any MCP client) 51 tools, 21 resources and 17 prompts across six SAP services — Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell — over **STDIO** and **Streamable HTTP**. It is built on the official MCP TypeScript SDK 2 (`@modelcontextprotocol/server`).
 
 What the server does to make that safe to run is described in [Security & Compliance](#security--compliance) and the [architecture decision records](docs/adr/README.md); how to operate it is in the [operations runbook](docs/operations.md).
 
@@ -110,20 +110,22 @@ The server supports two transport modes, allowing flexible deployment across loc
 
 ### 1. Standard Input/Output (`STDIO`) — `src/index.ts`
 - **For local AI clients** that start the server as a child process (Claude Desktop, Cursor, VS Code, Zed).
-- **Protocol**: JSON-RPC 2.0 frames over `stdin`/`stdout`. stdout carries nothing else; logs are JSON lines on stderr.
+- **Protocol**: JSON-RPC 2.0 frames over `stdin`/`stdout`, for clients of MCP 2026-07-28 and of the earlier revisions; the client's first message decides. stdout carries nothing else; logs are JSON lines on stderr.
 - **Credentials**: SAP credentials come from the environment, as the MCP authorization specification recommends for STDIO. The process exits when the client closes stdin.
 
 ### 2. Streamable HTTP — `src/streamable-http.ts`
-- **The current MCP HTTP transport** (protocol 2025-11-25 as implemented by the SDK).
-- **Endpoints**: `POST /mcp` (initialize and requests), `GET /mcp` (notification stream), `DELETE /mcp` (end session), `GET /livez`, `GET /readyz`, `GET /health`, and — with authentication — `GET /.well-known/oauth-protected-resource[/mcp]` (RFC 9728).
+- **The current MCP HTTP transport**, for two generations of clients on one endpoint ([ADR 0012](docs/adr/0012-major-dependency-upgrades.md)):
+  - **MCP 2026-07-28**: every `POST /mcp` is self-contained. There is no `initialize` and no session; the `Mcp-Method` and `Mcp-Name` headers name the method and the tool, and the server refuses a request whose headers and body disagree. Any replica can answer any request.
+  - **MCP 2025-11-25 and earlier**: clients that open with `initialize` get a session, as before. `MCP_LEGACY_PROTOCOL=reject` turns these revisions off.
+- **Endpoints**: `POST /mcp` (requests; `initialize` for the earlier revisions), `GET /mcp` (notification stream of a session), `DELETE /mcp` (end session), `GET /livez`, `GET /readyz`, `GET /health`, and — with authentication — `GET /.well-known/oauth-protected-resource[/mcp]` (RFC 9728).
 - **Port and bind**: `PORT` or `MCP_PORT` (default `3001`), `HOST` (default `127.0.0.1`; the container image sets `0.0.0.0`).
-- **Several replicas**: with `MCP_STATELESS=true` every request is served without a session, so any replica can answer any request and no session affinity is needed; `GET` and `DELETE /mcp` then answer 405 ([ADR 0004](docs/adr/0004-scale-out-and-session-model.md)).
+- **Several replicas**: requests of MCP 2026-07-28 need no session affinity. For clients of the earlier revisions set `MCP_STATELESS=true`: every request is then served without a session, and `GET` and `DELETE /mcp` answer 405 ([ADR 0004](docs/adr/0004-scale-out-and-session-model.md)).
 
 The older HTTP+SSE transport was removed in 2.0.0 (see [ADR 0010](docs/adr/0010-generated-code-and-sse.md)); clients connect to `/mcp` instead of `/sse`.
 
 ### The HTTP transport refuses to start without authentication
 
-The HTTP transport validates OAuth 2.0 bearer tokens (JWT, signature checked against the issuer's JWKS, plus issuer, audience and expiry) and enforce scopes per tool call. Configure `MCP_AUTH_ISSUER` and `MCP_AUTH_AUDIENCE`, or set `MCP_ALLOW_UNAUTHENTICATED=true` to run without authentication (a warning is logged at every start). CORS is off unless `MCP_CORS_ORIGINS` lists origins, a request with any other `Origin` receives 403, and the `Host` header is validated (`MCP_ALLOWED_HOSTS`). Sessions are bound to the token subject, limited per client and evicted when idle. See [ADR 0002](docs/adr/0002-inbound-authentication-http.md).
+The HTTP transport validates OAuth 2.0 bearer tokens (JWT, signature checked against the issuer's JWKS, plus issuer, audience and expiry) and enforces scopes per tool call. A token issued for another API is refused, and `MCP_AUTH_ALLOWED_CLIENTS` restricts which client applications may call at all. Configure `MCP_AUTH_ISSUER` and `MCP_AUTH_AUDIENCE`, or set `MCP_ALLOW_UNAUTHENTICATED=true` to run without authentication (a warning is logged at every start). CORS is off unless `MCP_CORS_ORIGINS` lists origins, a request with any other `Origin` receives 403, and the `Host` header is validated (`MCP_ALLOWED_HOSTS`). Sessions are bound to the token subject, limited per client and evicted when idle. See [ADR 0002](docs/adr/0002-inbound-authentication-http.md). For Microsoft Entra ID, Azure API Management and the MCP Gateway of SAP Integration Suite, see [Identity providers and gateways](docs/gateways.md).
 
 ---
 
@@ -143,13 +145,15 @@ The server unifies access across six major SAP Integration Suite components:
 ## Resilience & Security Core
 
 - **Tool guardrails**: every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). `MCP_TOOL_PROFILE=read-only` rejects every write or destructive call before any SAP request. On authenticated HTTP transports each call needs the scope for its level (`sap.read` ⊂ `sap.write` ⊂ `sap.destructive`, names configurable).
+- **Reads separated from writes**: a caller is offered only the tools and actions it may use. With a read token or the read-only profile, `delete`, `deploy`, `purge` and the other changing actions are not in the tool list at all, and tools that only change things are not listed. Every call is still checked. `MCP_TOOL_VISIBILITY=all` lists everything. See [ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md).
+- **Payloads off by default**: calls that return message bodies, attachments or stored entries are refused with `[PAYLOAD_ACCESS_DISABLED]` unless `MCP_ALLOW_PAYLOAD_ACCESS=true`. Metadata, headers and error texts stay available.
 - **Safe URLs**: key predicates and `$filter` literals are built with escaping (`O'Brien` → `'O''Brien'`), caller-supplied predicates are parsed and re-serialized, path segments are encoded and `.`/`..` rejected, absolute URLs are only followed to the configured origin, and SAP and token URLs must use HTTPS (loopback hosts excepted for development).
 - **OAuth2 and CSRF**: tokens and CSRF tokens are cached per domain, refreshed single-flight, invalidated only when they fail, and never cached after a failed refresh. A 401 triggers one token refresh; a 403 on a mutation triggers one CSRF refresh.
-- **Upstream resilience**: one deadline per attempt covers headers and body (`SAP_TIMEOUT_MS`); MCP cancellation aborts the SAP request; GET/HEAD are retried with exponential backoff, full jitter and `Retry-After`; a circuit breaker and a concurrency bulkhead protect each domain; bodies are capped while streaming (`SAP_MAX_RESPONSE_BYTES`). See [ADR 0005](docs/adr/0005-upstream-resilience.md).
+- **Upstream resilience**: one deadline per attempt covers headers and body (`SAP_TIMEOUT_MS`); MCP cancellation aborts the SAP request; GET/HEAD are retried with exponential backoff, full jitter and `Retry-After`; a circuit breaker and a concurrency bulkhead protect each domain; requests to each SAP service are limited to `SAP_RATE_LIMIT_PER_MINUTE` (default 600), and a 429 from SAP pauses all requests to that service until its `Retry-After` has passed; bodies are capped while streaming (`SAP_MAX_RESPONSE_BYTES`). See [ADR 0005](docs/adr/0005-upstream-resilience.md).
 - **Context window protection**: collections are truncated to `SAP_MAX_RESULTS` (default 50) with a pagination note, and result text is capped at `MCP_MAX_RESULT_BYTES` (default 1 MiB).
 - **Output redaction**: credential-like fields (passwords, secrets, API keys, tokens) and Key-Value Map values are masked as `[REDACTED]` in tool results; error results keep SAP's message but not query values or raw HTML. `MCP_REDACT_SECRETS=false` opts out. See [ADR 0008](docs/adr/0008-output-redaction.md).
 - **Stable error codes**: every error result starts with a code such as `[UPSTREAM_NOT_FOUND]` or `[FORBIDDEN_BY_PROFILE]` ([ADR 0007](docs/adr/0007-error-model.md)).
-- **Observability**: structured JSON logs on stderr with redaction, audit records for every write and destructive call, optional Prometheus metrics (`MCP_METRICS_PORT`) and OpenTelemetry tracing ([ADR 0006](docs/adr/0006-observability.md)).
+- **Observability**: structured JSON logs on stderr with redaction, audit records for every write, destructive and refused call, one log record per SAP request that names the caller and the tool call, optional Prometheus metrics (`MCP_METRICS_PORT`) and OpenTelemetry tracing. Every SAP request carries `X-Correlation-ID` and a W3C `traceparent`, so a call can be followed from the client to SAP ([ADR 0006](docs/adr/0006-observability.md)).
 
 
 ---
@@ -210,13 +214,19 @@ cp .env.example .env
 | `SAP_EXPORT_MAX_BYTES` | Maximum response size returned by `sap_export_get`, in bytes (Default: `15728640` = 15 MB) | `15728640` |
 | `MCP_TOOL_PROFILE` | `full` (default) or `read-only` (rejects write and destructive calls) | `read-only` |
 | `MCP_REDACT_SECRETS` | Mask credential-like fields in tool output (Default: `true`) | `true` |
+| `MCP_ALLOW_PAYLOAD_ACCESS` | Allow calls that return message bodies, attachments and stored entries (Default: `false`) | `false` |
+| `MCP_TOOL_VISIBILITY` | `permitted` (default) lists only the tools and actions the caller may use; `all` lists everything | `permitted` |
+| `SAP_RATE_LIMIT_PER_MINUTE` / `SAP_RATE_LIMIT_BURST` | Requests per minute to each SAP service (Default: `600`, `0` disables) and the burst before the rate applies (Default: `50`) | `300`, `20` |
 | `SAP_EM_WEBHOOK_ALLOWED_HOSTS` | Optional allowlist for Event Mesh webhook endpoints (`*.example.com` allowed); HTTPS only when set | `hooks.example.com` |
 | **HTTP transport** | | |
 | `MCP_AUTH_ISSUER` / `MCP_AUTH_AUDIENCE` | OIDC issuer and accepted token audience(s); required unless `MCP_ALLOW_UNAUTHENTICATED=true` | `https://idp.example.com`, `https://mcp.example.com/mcp` |
+| `MCP_AUTH_SCOPE_CLAIMS` / `MCP_AUTH_SCOPE_PREFIX` | Token claims that carry scopes (Default: `scope,scp`); prefix of the scope names as clients request them | `scp,roles`, `api://<application id>/` |
+| `MCP_AUTH_SUBJECT_CLAIM` / `MCP_AUTH_ALLOWED_CLIENTS` | Claim that names the caller in logs (Default: `sub`); client applications whose tokens are accepted (Default: every client of the issuer) | `oid`, `<client application id>` |
 | `MCP_ALLOW_UNAUTHENTICATED` | Explicit opt-out from inbound authentication (Default: `false`) | `false` |
 | `HOST` / `PORT` | Bind address (Default: `127.0.0.1`) and port (Default: `3001`; the container image uses `3000`) | `0.0.0.0`, `3000` |
 | `MCP_CORS_ORIGINS` / `MCP_ALLOWED_HOSTS` | Browser origins allowed by CORS; accepted `Host` names | `https://console.example.com` |
-| `MCP_STATELESS` | Serve every request without a session, so any replica can answer it (Default: `false`) | `true` |
+| `MCP_STATELESS` | Serve clients of the MCP revisions before 2026-07-28 without a session too, so any replica can answer them (Default: `false`) | `true` |
+| `MCP_LEGACY_PROTOCOL` | `serve` (Default) or `reject` clients of the MCP revisions before 2026-07-28, on HTTP and STDIO | `reject` |
 
 Resilience, limit and observability settings (`SAP_TIMEOUT_MS`, `SAP_RETRY_*`, `SAP_CIRCUIT_*`, `SAP_MAX_CONCURRENCY`, `MCP_MAX_RESULT_BYTES`, `MCP_METRICS_PORT`, session limits and more) are listed with their defaults in [`.env.example`](.env.example) and the [operations runbook](docs/operations.md).
 
@@ -245,6 +255,8 @@ Guarantees:
   - Query parameters go through `query`.
 - **Size caps.** JSON and binary bodies are streamed and rejected once they exceed the limit (`[PAYLOAD_TOO_LARGE]`), before anything is buffered.
 - **Redaction.** JSON output follows the same redaction policy as the other tools; binary archives are returned unchanged.
+- **Payloads need the switch.** `$value` of message store entries, attachments, traced messages, B2B documents, data store entries, variables, JMS messages and log files is refused with `[PAYLOAD_ACCESS_DISABLED]` unless `MCP_ALLOW_PAYLOAD_ACCESS=true`. Design-time archives are not affected.
+- **Traceable.** Requests carry the correlation and trace ids of the tool call and are logged with the caller.
 - **Stable error codes.** `[DOMAIN_NOT_CONFIGURED]`, `[INVALID_REQUEST]`, `[PAYLOAD_TOO_LARGE]` and the other codes of the [error model](docs/adr/0007-error-model.md) prefix error texts so pipelines can branch on them.
 
 > Clients that share a server with interactive LLM agents should hide `sap_export_get` from the agent's tool list, because raw pages and base64 archives are not suitable for chat context.
@@ -264,9 +276,17 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 - `sap_cpi_manage_designtime_artifact`: Manage iFlows, value mappings, and script collections (get details, list configurations, deploy artifact).
 - `sap_cpi_manage_runtime_artifact`: Query worker node deployment status, inspect runtime errors, or undeploy artifacts.
 - `sap_cpi_get_message_processing_logs`: Query MPLs with filtering by status (`COMPLETED`, `FAILED`, `PROCESSING`), time range, or fetch error information, run steps, and attachments.
-- `sap_cpi_manage_data_store`: Query data stores, inspect entries, read message payloads, and manage variables.
+- `sap_cpi_manage_data_store`: Query data stores, inspect and delete entries, and manage variables.
 - `sap_cpi_manage_security_material`: Inspect keystore entries, view certificate expiration dates, and list deployed credentials.
 - `sap_cpi_manage_partner_directory`: CRUD operations for B2B Partners, Authorized Users, and Alternative Partners.
+
+Diagnostic tools answer an operations question in one call with a short, structured result. They only read, and they never return message bodies:
+
+- `sap_cpi_find_messages_by_business_key`: Find messages by application message ID, correlation ID, message GUID, or the value of a custom header property such as an order number.
+- `sap_cpi_summarize_failures`: Failed messages of a time window, grouped by integration flow, with counts, failure rate, first and last failure and the latest error text.
+- `sap_cpi_get_process_health`: Deployment status, message counts by status, failure rate, latest failure and a verdict (`healthy`, `degraded`, `failing`, `not_deployed`) for one integration flow.
+- `sap_cpi_check_expiring_security_material`: Keystore entries and certificate-to-user mappings that have expired or expire within a number of days.
+- `sap_cpi_get_inbound_access_log`: The HTTP access log of the runtime node: inbound calls with client, user, path and status, for example every call that was refused.
 
 #### Resources
 - `sap://cpi/packages`: Summary catalog of all Integration Packages.
@@ -310,7 +330,7 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 - `sap_em_manage_queue`: List queues, inspect queue capacity/unacknowledged message counts, create, update, purge, or delete queues.
 - `sap_em_manage_queue_subscription`: Manage topic subscriptions for queues (subscribe, unsubscribe, list).
 - `sap_em_publish_message`: Publish synchronous messages or CloudEvents to topics or queues.
-- `sap_em_consume_message`: Consume a message from a queue; it stays in the queue unless `autoAcknowledge` is true.
+- `sap_em_consume_message`: Consume a message from a queue; it stays in the queue unless `autoAcknowledge` is true. Returns the message body, so it needs `MCP_ALLOW_PAYLOAD_ACCESS=true`.
 - `sap_em_acknowledge_message`: Acknowledge a consumed message by the `messageId` that `sap_em_consume_message` returned, which removes it from the queue.
 - `sap_em_manage_webhook_subscription`: Manage webhook push subscriptions, check handshake status, pause, or resume.
 
@@ -383,6 +403,8 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 - `sap_eic_manage_message_store`: Inspect persisted message store entries, payloads (`$value`), and attachments.
 - `sap_eic_manage_messaging_queues`: Monitor JMS/Solace broker status, queues, messages, payloads, and execute message move or retry actions.
 - `sap_eic_manage_data_stores`: Inspect edge data stores, entries, variables, and download stored payloads.
+
+The payload actions of these three tools (`get_entry_payload`, `get_attachment_payload`, `get_message_payload`, `get_variable_payload`) need `MCP_ALLOW_PAYLOAD_ACCESS=true`.
 - `sap_eic_manage_partner_directory`: Manage B2B Partner Directory entities and string/binary parameters.
 
 #### Resources
@@ -735,8 +757,10 @@ You can also run the containerized server directly through any MCP client suppor
 
 ## Security & Compliance
 
-- **Identity model**: each SAP domain uses one technical identity per process (OAuth2 client credentials or Open Connectors secrets). Every authenticated MCP user acts in SAP with that identity; per-user identity toward SAP is not implemented ([ADR 0011](docs/adr/0011-per-user-identity-toward-sap.md)). Grant the SAP service keys only the roles you need, and use `MCP_TOOL_PROFILE=read-only` for monitoring deployments.
-- **Inbound authentication**: the HTTP transport requires OAuth 2.0 bearer tokens or the explicit `MCP_ALLOW_UNAUTHENTICATED=true` opt-out; STDIO relies on the local process boundary.
+- **Who is responsible**: this is community software that you deploy and operate yourself; it is not an SAP product. The split between this project and the operator, and where the server stands on SAP's requirements for third-party MCP servers, is in [section 11 of the operations runbook](docs/operations.md#11-responsibilities).
+- **Identity model**: each SAP domain uses one technical identity per process (OAuth2 client credentials or Open Connectors secrets). Every authenticated MCP user acts in SAP with that identity; per-user identity toward SAP is not implemented ([ADR 0011](docs/adr/0011-per-user-identity-toward-sap.md)). The caller is named in this server's logs and audit records, with the correlation and trace ids sent to SAP. Grant the SAP service keys only the roles you need, and use `MCP_TOOL_PROFILE=read-only` for monitoring deployments.
+- **Inbound authentication**: the HTTP transport requires OAuth 2.0 bearer tokens issued for this server, or the explicit `MCP_ALLOW_UNAUTHENTICATED=true` opt-out; STDIO relies on the local process boundary. Keep it on behind a gateway and inside a private network ([gateways](docs/gateways.md)).
+- **Least exposure to the model**: a caller is offered only the tools and actions its token allows, and message bodies and stored entries are returned only with `MCP_ALLOW_PAYLOAD_ACCESS=true` ([ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md)).
 - **No credential storage**: tokens and CSRF state live in process memory only.
 - **Log hygiene**: logs never contain authorization headers, cookies, CSRF tokens, client secrets or request payloads at info level; a test scans all log output for these patterns.
 - **Transport security**: SAP service and token URLs must use HTTPS; plain HTTP is rejected by configuration validation except for loopback hosts (local development).
@@ -748,6 +772,7 @@ You can also run the containerized server directly through any MCP client suppor
 ## Further Documentation
 
 - [Operations runbook](docs/operations.md): ports, environment variables, probes, metrics, logs, tracing, scaling and shutdown
+- [Identity providers and gateways](docs/gateways.md): Microsoft Entra ID, Azure API Management, the MCP Gateway of SAP Integration Suite
 - [Tool reference](docs/tools.md): every tool with access level, annotations and parameters (generated)
 - [Architecture decision records](docs/adr/README.md)
 - [Performance budgets and capacity model](docs/performance.md)

@@ -39,12 +39,21 @@ builds), minus `yaml` (−1.3 MiB).
 
 | Package | Licence | Own size | Purpose and decision |
 |---|---|---|---|
-| `@modelcontextprotocol/sdk` | MIT | 6.2 MiB | MCP protocol, transports, bearer-auth middleware, Host validation. Floor raised from ^1.12.1 to the version the code is tested with. v2 deferred (ADR 0012). |
-| `zod` | MIT | 8.2 MiB | Tool input and configuration schemas. Upgraded from 3.25 to fix GHSA-mrhx-c7xc-m3w5 (high); the code imports `zod/v3`, so published schemas are unchanged (ADR 0012). |
+| `@modelcontextprotocol/server` | Apache-2.0 | 8.6 MiB | MCP protocol for MCP 2026-07-28 and the earlier revisions, the per-request HTTP handler, the STDIO entry and bearer-token checks. Replaces `@modelcontextprotocol/sdk` 1.x, which does not implement 2026-07-28 (ADR 0012). |
+| `@modelcontextprotocol/node` | Apache-2.0 | 0.2 MiB | Node.js binding of the SDK's HTTP transport: the session transport for clients of the earlier revisions and the adapter between Express requests and the SDK's web-standard handler. Part of the SDK, split out by its authors; writing the adapter by hand was rejected. |
+| `@modelcontextprotocol/express` | Apache-2.0 | 0.1 MiB | The SDK's Express middleware for bearer authentication (401 and 403 challenges of RFC 6750 and RFC 9728) and Host header validation. Part of the SDK, split out by its authors; both were in `@modelcontextprotocol/sdk` 1.x. |
+| `zod` | MIT | 8.2 MiB | Tool input and configuration schemas. Upgraded from 3.25 to fix GHSA-mrhx-c7xc-m3w5 (high). Since the move to the MCP SDK 2 the code uses the Zod 4 API (the SDK no longer accepts `zod/v3` schemas); `src/core/schema.ts` keeps the published input schemas unchanged (ADR 0012). |
 | `express` | MIT | 0.1 MiB | HTTP transport. body-parser advisory fixed through the lockfile. |
 | `cors` | MIT | 36 KiB | CORS headers for allowlisted origins only. |
 | `jose` | MIT | 0.5 MiB | JWT signature, issuer, audience and expiry validation with remote JWKS for inbound bearer tokens (ADR 0002). Zero dependencies, maintained, already in the tree via the SDK; loaded lazily so STDIO start-up does not pay for it. Hand-written JWT validation was rejected. |
 | `@opentelemetry/api` | Apache-2.0 | 2.8 MiB | Tracing API only; a no-op unless an operator preloads an SDK (ADR 0006). The SDK itself is not a runtime dependency. |
+
+The move to the MCP SDK 2 took the production closure from 96 packages and 31.3 MiB to 79 packages
+and 30.5 MiB (measured on 2026-12-19): `@modelcontextprotocol/sdk` and 19 packages only it needed
+(among them `ajv`, `zod-to-json-schema`, `express-rate-limit`, `cross-spawn`, `eventsource`) left,
+the three SDK packages above and their shared `@modelcontextprotocol/core` came in. The SDK's
+licence changed from MIT to Apache-2.0 with version 2; the closure is now MIT 69, Apache-2.0 5,
+ISC 4, BSD-3-Clause 1.
 
 Removed from runtime: `yaml` (2.0.0; used only by the generator script, now a development
 dependency) and `dotenv` (2.1.0; `src/config/env-file.ts` reads `.env` with Node.js's built-in
@@ -70,6 +79,7 @@ dependency) and `dotenv` (2.1.0; `src/config/env-file.ts` reads `.env` with Node
 | `tsx` | MIT | 0.5 MiB | Runs TypeScript entry points in development and in subprocess tests. |
 | `vitest` | MIT | 2.9 MiB | Test runner. |
 | `@vitest/coverage-v8` | MIT | 68 KiB | Coverage gate; missing on `main`, so coverage could not run. Exact pin, moves together with Vitest. |
+| `@modelcontextprotocol/client` | Apache-2.0 | 8.1 MiB | MCP client of the SDK, used by the tests, the tool reference generator and the load test to talk to the server in memory and over HTTP, in both protocol eras. It was part of `@modelcontextprotocol/sdk` 1.x. |
 | `msw` | MIT | 7.7 MiB | HTTP mocking in domain tests. Major 3 via Dependabot when convenient. |
 | `fast-check` | MIT | 1.5 MiB | Property tests for OData encoding and URL joining (S2 family). |
 | `eslint` | MIT | 3.8 MiB | Linting, including the rules that forbid `console` in `src/` and raw OData interpolation. |

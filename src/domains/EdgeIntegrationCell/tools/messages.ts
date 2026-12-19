@@ -4,7 +4,7 @@
  * sap_eic_get_message_processing_logs, sap_eic_manage_message_store, sap_eic_manage_messaging_queues.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
 import { EIC_PATHS } from "../shared.js";
@@ -90,7 +90,10 @@ export const messagesTools = [
     name: "sap_eic_manage_message_store",
     description:
       "Inspect persisted message store entries, payloads ($value), attachments, and properties in Edge Integration Cell.",
-    access: { level: "read" },
+    access: {
+      level: "read",
+      payload: { field: "action", values: ["get_entry_payload", "get_attachment_payload"] },
+    },
     inputSchema: {
       action: z
         .enum([
@@ -173,6 +176,7 @@ export const messagesTools = [
         delete_queue: "destructive",
         delete_message: "destructive",
       },
+      payload: { field: "action", values: ["get_message_payload"] },
     },
     inputSchema: {
       action: z

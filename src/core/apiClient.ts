@@ -134,6 +134,7 @@ export function createDomainApiClient(
       : undefined,
     circuitBreaker: r ? { failureThreshold: r.circuitFailureThreshold, resetMs: r.circuitResetMs } : undefined,
     bulkhead: r ? { maxConcurrent: r.maxConcurrency, maxQueue: r.maxQueue } : undefined,
+    rateLimit: r ? { perMinute: r.rateLimitPerMinute, burst: r.rateLimitBurst } : undefined,
     maxResponseBytes: r?.maxResponseBytes,
     logger,
     ...overrides,

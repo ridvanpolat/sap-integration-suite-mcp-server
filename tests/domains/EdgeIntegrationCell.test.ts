@@ -18,7 +18,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { setupServer } from "msw/node";
 import { http, HttpResponse } from "msw";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 
 import EdgeIntegrationCellDomain, { EIC_PATHS } from "../../src/domains/EdgeIntegrationCell/index.js";
 import { createDomainContext } from "../../src/core/domain.js";
@@ -73,7 +73,12 @@ describe("Edge Integration Cell Tools Execution", () => {
       version: "1.0.0",
     });
 
-    const ctx = createDomainContext({ client: testClient, config: parseEnvConfig({}) });
+    // The payload actions ($value) need payload access (off by default).
+    const ctx = createDomainContext({
+      client: testClient,
+      config: parseEnvConfig({}),
+      policy: { ...DEFAULT_TOOL_POLICY, payloadAccess: true },
+    });
     EdgeIntegrationCellDomain.registerTools(mcpServer, ctx);
     EdgeIntegrationCellDomain.registerResources(mcpServer, ctx);
     EdgeIntegrationCellDomain.registerPrompts(mcpServer);
@@ -668,21 +673,21 @@ describe("Edge Integration Cell Tools Execution", () => {
       expect(compResource.contents[0].text).toContain("WORKER");
     });
 
-    it("registers prompts and generates prompt messages", () => {
-      const regPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> })
+    it("registers prompts and generates prompt messages", async () => {
+      const regPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { handler: Function }> })
         ._registeredPrompts;
 
       expect(regPrompts["eic-troubleshoot-component"]).toBeDefined();
       expect(regPrompts["eic-troubleshoot-failed-messages"]).toBeDefined();
       expect(regPrompts["eic-audit-edge-node"]).toBeDefined();
 
-      const p1 = regPrompts["eic-troubleshoot-component"]!.callback({ componentId: "WORKER" });
+      const p1 = await regPrompts["eic-troubleshoot-component"]!.handler({ componentId: "WORKER" });
       expect(p1.messages[0].content.text).toContain('component "WORKER"');
 
-      const p2 = regPrompts["eic-troubleshoot-failed-messages"]!.callback({ messageGuid: "msg-777" });
+      const p2 = await regPrompts["eic-troubleshoot-failed-messages"]!.handler({ messageGuid: "msg-777" });
       expect(p2.messages[0].content.text).toContain("msg-777");
 
-      const p3 = regPrompts["eic-audit-edge-node"]!.callback({});
+      const p3 = await regPrompts["eic-audit-edge-node"]!.handler({});
       expect(p3.messages[0].content.text).toContain("Edge Integration Cell operational audit");
     });
   });

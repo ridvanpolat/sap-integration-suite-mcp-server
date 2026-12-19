@@ -68,11 +68,65 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
       "2.1.0: sap_em_acknowledge_message acknowledges, and so removes, a message consumed earlier by its ID, which the consume default of 2.0.0 left no way to do. Additive tool.",
     assertedBy: "tests/domains/EventMesh.test.ts, tests/security/tool-guardrails.test.ts",
   },
+  {
+    id: "trace-header",
+    phase: 7,
+    justification:
+      "Every SAP request carries a W3C traceparent, also without a tracing SDK, so a call can be followed from the client through the server's logs to SAP. Additive header.",
+    assertedBy: "tests/observability/request-log.test.ts",
+  },
+  {
+    id: "payload-access-default",
+    phase: 7,
+    justification:
+      "Owner decision (ADR 0013): calls that return message bodies, attachments and stored payloads are off unless MCP_ALLOW_PAYLOAD_ACCESS=true. The characterization environment turns it on, so the Phase 0 records still compare; the default is asserted separately.",
+    assertedBy: "tests/security/payload-access.test.ts",
+  },
+  {
+    id: "tool-visibility",
+    phase: 7,
+    justification:
+      "Owner decision (ADR 0013): a caller is offered only the tools and actions it may use. The characterization environment has the full profile and no scopes, so its tool list is unchanged; restricted lists are asserted separately.",
+    assertedBy: "tests/security/tool-visibility.test.ts",
+  },
+  {
+    id: "diagnostic-tools",
+    phase: 7,
+    justification:
+      "Five read-only diagnostic tools for Cloud Integration return short, structured results instead of raw OData. Additive tools.",
+    assertedBy: "tests/domains/CloudIntegrationDiagnostics.test.ts",
+  },
+  {
+    id: "json-schema-dialect",
+    phase: 8,
+    justification:
+      "MCP SDK 2 (ADR 0012): input schemas name JSON Schema 2020-12 in `$schema`, the dialect MCP specifies, instead of draft-07. Every keyword and value of the schemas is unchanged.",
+    assertedBy: "tests/characterization/catalogue.test.ts, tests/core/schema.test.ts",
+  },
+  {
+    id: "tool-execution-field",
+    phase: 8,
+    justification:
+      'MCP SDK 2 (ADR 0012): tools/list entries no longer carry `execution: { taskSupport: "forbidden" }`, which SDK 1 added to every tool. Its absence means the same: no tool supports task-augmented calls.',
+    assertedBy: "tests/characterization/catalogue.test.ts",
+  },
+  {
+    id: "unknown-tool-protocol-error",
+    phase: 8,
+    justification:
+      "MCP SDK 2 (ADR 0012): a call to a tool the server does not offer is answered with the JSON-RPC error -32602, as the MCP specification asks, instead of an error result. No Phase 0 record calls such a tool.",
+    assertedBy: "tests/security/tool-visibility.test.ts, tests/security/tool-guardrails.test.ts",
+  },
 ];
 
 /** Tools added after Phase 0: left out of the golden comparison and asserted by their own tests. */
 export const ADDED_TOOLS: Readonly<Record<string, string>> = {
   sap_em_acknowledge_message: "event-mesh-acknowledge-tool",
+  sap_cpi_find_messages_by_business_key: "diagnostic-tools",
+  sap_cpi_summarize_failures: "diagnostic-tools",
+  sap_cpi_get_process_health: "diagnostic-tools",
+  sap_cpi_check_expiring_security_material: "diagnostic-tools",
+  sap_cpi_get_inbound_access_log: "diagnostic-tools",
 };
 
 /** Record ids (tool cases, resource URIs, prompt names) whose Phase 0 record is intentionally different. */
@@ -81,13 +135,26 @@ export const EXPECTED_RECORD_CHANGES: Readonly<Record<string, string>> = {
   "sap_em_consume_message[]#required": "event-mesh-consume-default",
 };
 
+/** The `$schema` value of every published input schema ("json-schema-dialect"). */
+export const PUBLISHED_DIALECT = "https://json-schema.org/draft/2020-12/schema";
+
+/** An input schema without its dialect declaration ("json-schema-dialect"). */
+export function withoutDialect(schema: unknown): Record<string, unknown> {
+  const rest = { ...(schema as Record<string, unknown>) };
+  delete rest["$schema"];
+  return rest;
+}
+
 /**
- * tools/list entry without the fields added after Phase 0 ("tool-annotations") and without the
+ * tools/list entry without the fields added or dropped after Phase 0 ("tool-annotations",
+ * "tool-execution-field"), without the dialect declaration ("json-schema-dialect") and without the
  * parameter changed by "event-mesh-consume-default".
  */
 export function normalizeTool(tool: Record<string, unknown>): Record<string, unknown> {
   const rest = structuredClone(tool);
   delete rest["annotations"];
+  delete rest["execution"];
+  rest["inputSchema"] = withoutDialect(rest["inputSchema"]);
   if (rest["name"] === "sap_em_consume_message") {
     const schema = rest["inputSchema"] as { properties: Record<string, unknown> };
     delete schema.properties["autoAcknowledge"];
@@ -95,9 +162,9 @@ export function normalizeTool(tool: Record<string, unknown>): Record<string, unk
   return rest;
 }
 
-/** Outbound header names without the "correlation-header" and "event-mesh-qos-header" additions. */
+/** Outbound header names without the "correlation-header", "event-mesh-qos-header" and "trace-header" additions. */
 function normalizeHeaderNames(names: string[]): string[] {
-  return names.filter((n) => n !== "x-correlation-id" && n !== "x-qos");
+  return names.filter((n) => n !== "x-correlation-id" && n !== "x-qos" && n !== "traceparent");
 }
 
 /** Result text with the "error-code-prefix" difference removed; applied to golden and current text alike. */

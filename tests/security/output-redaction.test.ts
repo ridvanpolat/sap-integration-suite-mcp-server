@@ -29,7 +29,7 @@ async function callWith(
   h = await connectHarness(env);
   h.recorder.respondWith(({ url }) => respond(url));
   const result = await h.client.callTool({ name, arguments: args });
-  return { text: textOf(result as { content?: unknown }), isError: result.isError === true };
+  return { text: textOf(result), isError: result.isError === true };
 }
 
 describe("S6: secrets are masked in tool output by default", () => {

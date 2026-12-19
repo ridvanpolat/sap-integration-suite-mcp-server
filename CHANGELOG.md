@@ -4,6 +4,119 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+MCP 2026-07-28, and safer for agents: clients of the new protocol revision connect without a
+session, a caller is offered only the tools and actions it may use, message bodies are off by
+default, five diagnostic tools answer operations questions in one call, every SAP request is logged
+with its caller, and requests to SAP are rate-limited. Defaults change; read the *Migrate* notes
+under Changed.
+
+### Added
+
+- **MCP 2026-07-28** on HTTP and STDIO, next to the earlier revisions
+  ([ADR 0012](docs/adr/0012-major-dependency-upgrades.md)). A client of 2026-07-28 sends
+  self-contained requests: no `initialize`, no session, the `Mcp-Method` and `Mcp-Name` headers name
+  the method and the tool. Each HTTP request is served by a server built for its caller, so any
+  replica answers it; a request whose headers and body disagree is refused with 400 (JSON-RPC
+  error -32020) before any tool code runs. Authentication, scopes, the tool list per caller, audit,
+  correlation and trace ids, cancellation and both rate limits apply per request. Clients that open
+  with `initialize` are served as before. Tested with the MCP SDK's own client; not run against a
+  third-party client or gateway that speaks 2026-07-28.
+- **`MCP_LEGACY_PROTOCOL=reject`** serves MCP 2026-07-28 only, on HTTP and STDIO: a client of an
+  earlier revision gets the unsupported-protocol-version error, and no session is created. The
+  default `serve` keeps those clients working.
+- **Five diagnostic tools for Cloud Integration.** They only read and return short, structured
+  results instead of raw OData:
+  `sap_cpi_find_messages_by_business_key` (by application message ID, correlation ID, message GUID
+  or a custom header property), `sap_cpi_summarize_failures` (failures of a time window grouped by
+  integration flow, with the latest error text), `sap_cpi_get_process_health` (deployment status,
+  message counts, failure rate and a verdict for one integration flow),
+  `sap_cpi_check_expiring_security_material` (certificates, key pairs and certificate-to-user
+  mappings that expire soon) and `sap_cpi_get_inbound_access_log` (inbound calls from the HTTP
+  access log, for example every refused call). Error texts and log lines are shortened and their
+  query strings masked; trace logs are never read. Not verified against a real SAP tenant; the
+  requests follow SAP's published API definitions
+  ([ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md)).
+- **Token options for Microsoft Entra ID and similar issuers** (HTTP transport):
+  `MCP_AUTH_SCOPE_CLAIMS` (claims that carry scopes, default `scope,scp`; add `roles` for app
+  roles), `MCP_AUTH_SCOPE_PREFIX` (for scope names requested as `api://<application id>/sap.read`),
+  `MCP_AUTH_SUBJECT_CLAIM` (the claim that names the caller, for example `oid`) and
+  `MCP_AUTH_ALLOWED_CLIENTS` (the client applications whose tokens are accepted, compared with
+  `client_id`, `azp` or `appid`). The defaults keep the behaviour of 2.1.0. Tested with tokens in
+  Entra's claim layout from a local test issuer, not against an Entra tenant.
+- **One log record per SAP request** (`sap.request`): method, path with masked query, status,
+  attempt and duration, together with the tool, the caller (`subject`, `clientId`) and the
+  `correlationId` and `traceId` of its tool call. `tool.call` and `audit` records carry the same
+  caller and ids, so one id links a client's call, this server's records and SAP's logs. Resource
+  reads are logged the same way and now send `X-Correlation-ID` too.
+- **A W3C `traceparent` on every SAP request, also without a tracing SDK**: the caller's, when the
+  request carries one, otherwise a new one per tool call.
+- **Request rate limit per SAP service**: `SAP_RATE_LIMIT_PER_MINUTE` (default 600, `0` turns it
+  off) with `SAP_RATE_LIMIT_BURST` (default 50). A request waits for its slot; when the wait would
+  be longer than `SAP_TIMEOUT_MS` it is refused with `[RATE_LIMITED]` without calling SAP. When SAP
+  answers 429, every request to that service is held back until its `Retry-After` has passed, not
+  only the one that received it. Metric `sap_rate_limit_events_total`, log event `sap.rate_limit`.
+- **Audit records for calls to tools and actions that are not offered to the caller**
+  (`offered: false`), and for payload calls refused by the export tool.
+- **Guides**: [identity providers and gateways](docs/gateways.md) (Microsoft Entra ID, Azure API
+  Management, the MCP Gateway of SAP Integration Suite) and a
+  [responsibilities section](docs/operations.md#11-responsibilities) in the operations runbook: what
+  this project maintains, what the operator owns, and where the server stands on SAP's requirements
+  for third-party MCP servers.
+
+### Changed
+
+- **Calls that return message bodies, attachments or stored entries are off by default.** Affected:
+  `sap_em_consume_message`; the actions `get_entry_payload` and `get_attachment_payload` of
+  `sap_eic_manage_message_store`, `get_entry_payload` and `get_variable_payload` of
+  `sap_eic_manage_data_stores` and `get_message_payload` of `sap_eic_manage_messaging_queues`; and
+  `$value` paths of messages, attachments, stored entries and log files in `sap_export_get`. They
+  answer `[PAYLOAD_ACCESS_DISABLED]` before any request to SAP. Metadata, headers and error texts
+  are not affected.
+  *Migrate*: set `MCP_ALLOW_PAYLOAD_ACCESS=true` where that data may enter the model's context.
+- **A caller is offered only the tools and actions it may use.** With `MCP_TOOL_PROFILE=read-only`,
+  or with a token that has less than the destructive scope, the actions a caller may not use are
+  left out of the `action` values in `tools/list`, tools with nothing left are not listed, and the
+  annotations describe what is left. A call to something that is not listed is answered by the
+  protocol layer ("tool not found" or "invalid arguments") instead of `[FORBIDDEN_BY_PROFILE]` or
+  `[INSUFFICIENT_SCOPE]`, and is audited. A caller with every right sees the same tools as in 2.1.0.
+  On HTTP the list follows the token that opens the session; a client that later gets a token with
+  more scopes has to open a new session to see more (in stateless mode the next request is enough).
+  *Migrate*: nothing for callers with full rights. To list every tool and action for every caller
+  again and keep the former error codes, set `MCP_TOOL_VISIBILITY=all`; each call is checked in
+  both modes. A gateway that caches `tools/list` must not share the list between callers.
+- **Requests to each SAP service are limited to 600 a minute by default**, after a burst of 50.
+  *Migrate*: batch jobs that need more set `SAP_RATE_LIMIT_PER_MINUTE` to the limit of their tenant,
+  or to `0` to turn the limit off.
+- The audit record of a refused call names its `clientId`, `correlationId` and `traceId`. A payload
+  call refused by the export tool counts as `denied`, not as `error`, in logs and metrics.
+- **MCP SDK 2 and the Zod 4 API** replace `@modelcontextprotocol/sdk` 1.32 and `zod/v3`. Tool names,
+  parameters, descriptions and response envelopes are unchanged, and the published input schemas
+  equal those of 2.1.0 keyword for keyword, with two exceptions: `inputSchema.$schema` names JSON
+  Schema 2020-12 (the dialect MCP specifies) instead of draft-07, and tools no longer carry
+  `execution: { taskSupport: "forbidden" }`, which meant what its absence means.
+  *Migrate*: nothing, unless a client compares the `$schema` value.
+- **A call to a tool that is not offered to the caller** is answered with the JSON-RPC error
+  -32602 ("Tool … not found"), as the MCP specification asks, instead of a result with
+  `isError: true`. It is still audited, and no request reaches SAP.
+  *Migrate*: a client that expected an error result for such a call handles the protocol error.
+- **STDIO**: the `server.connected` record is written when the client's first message arrives, not
+  at process start (`server.started` marks the start), and only clients of the earlier revisions
+  receive it as a log notification: MCP logging is deprecated in 2026-07-28.
+- A server built for a single request (MCP 2026-07-28, `MCP_STATELESS=true`) writes its
+  registration lines (`server.lifecycle`) at debug level, so that they are not repeated with every
+  request. Diagnostics of the MCP SDK go to the structured log on stderr (`sdk.diagnostic`) instead
+  of the console.
+- Dependencies: `@modelcontextprotocol/server`, `/node` and `/express` replace
+  `@modelcontextprotocol/sdk`; the production closure shrinks from 96 to 79 packages. The SDK is
+  licensed Apache-2.0 from version 2 (MIT before), like this project.
+
+### Fixed
+
+- README: `sap_cpi_manage_data_store` was described as reading message payloads. It returns entry
+  metadata only.
+
 ## [2.1.0] - 2026-12-19
 
 Several replicas without session affinity, acknowledgement of Event Mesh messages, a Kubernetes

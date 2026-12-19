@@ -4,7 +4,7 @@
  * sap_cpi_manage_runtime_artifact, sap_cpi_get_message_processing_logs.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataAnd, odataEq, odataKey } from "../../../core/odata.js";
 

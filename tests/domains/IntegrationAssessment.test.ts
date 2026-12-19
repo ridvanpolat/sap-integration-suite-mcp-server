@@ -16,7 +16,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { setupServer } from "msw/node";
 import { http, HttpResponse } from "msw";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 
 import IntegrationAssessmentDomain, { IA_PATHS } from "../../src/domains/IntegrationAssessment/index.js";
 import { createDomainContext } from "../../src/core/domain.js";
@@ -535,15 +535,15 @@ describe("Integration Assessment Tools & Resources Execution", () => {
       expect(appResource.contents[0].text).toContain("ServiceNow");
     });
 
-    it("registers prompts and generates prompt messages", () => {
-      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> })
+    it("registers prompts and generates prompt messages", async () => {
+      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { handler: Function }> })
         ._registeredPrompts;
 
       expect(registeredPrompts["ia-assess-interface-request"]).toBeDefined();
       expect(registeredPrompts["ia-audit-technologies"]).toBeDefined();
       expect(registeredPrompts["ia-review-landscape-message-flows"]).toBeDefined();
 
-      const promptRes = registeredPrompts["ia-assess-interface-request"]!.callback({
+      const promptRes = await registeredPrompts["ia-assess-interface-request"]!.handler({
         name: "OrderSync",
         sourceApplication: "SAP ERP",
         targetApplication: "Salesforce",

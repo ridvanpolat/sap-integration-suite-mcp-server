@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, vi } from "vitest";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { createServer, createLogger } from "../../src/app.js";
 import { parseEnvConfig, type EnvConfig } from "../../src/config/env.js";
 

@@ -18,4 +18,5 @@ fixes are described in the [CHANGELOG](../../CHANGELOG.md).
 | [0009](0009-node-lts-policy.md) | Node.js LTS policy | Accepted after spike: Node.js 24 everywhere since 2.0.0 |
 | [0010](0010-generated-code-and-sse.md) | Generated types and the SSE transport | SSE removed in 2.0.0; generated types: proposed |
 | [0011](0011-per-user-identity-toward-sap.md) | Per-user or per-tenant identity toward SAP | Proposed |
-| [0012](0012-major-dependency-upgrades.md) | Zod 4 and MCP SDK v2 upgrades | Zod 4.6.7 via `zod/v3` accepted; v4 API and SDK v2 deferred |
+| [0012](0012-major-dependency-upgrades.md) | Zod 4, MCP SDK 2 and MCP 2026-07-28 | Accepted: Zod 4 API, SDK 2, both protocol eras on one endpoint |
+| [0013](0013-tool-visibility-and-payload-access.md) | Tool visibility, payload access and diagnostic tools | Accepted |
