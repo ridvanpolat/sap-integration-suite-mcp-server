@@ -97,6 +97,8 @@ describe("publish.yml registry listing", () => {
   const job = workflow.jobs["mcp-registry"];
   const steps = job?.steps ?? [];
   const index = (match: (step: Step) => boolean) => steps.findIndex(match);
+  /** Hosts of the https URLs a step's script requests. */
+  const hosts = (run = "") => [...run.matchAll(/https:\/\/[^\s"'$]+/g)].map((m) => new URL(m[0]).host);
 
   it("runs after the npm package is published, with the identity token only", () => {
     expect(job?.needs).toBe("publish");
@@ -105,7 +107,7 @@ describe("publish.yml registry listing", () => {
 
   it("checks server.json against the release before it waits for npm and publishes", () => {
     const check = index((s) => s.run?.includes("server.json") === true && s.run.includes("GITHUB_REF_NAME"));
-    const wait = index((s) => s.run?.includes("registry.npmjs.org") === true);
+    const wait = index((s) => hosts(s.run).some((host) => host === "registry.npmjs.org"));
     const publish = index((s) => s.run === "./mcp-publisher publish");
     expect(check).toBeGreaterThanOrEqual(0);
     expect(wait).toBeGreaterThan(check);
