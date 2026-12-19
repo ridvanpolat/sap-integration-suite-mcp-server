@@ -1,7 +1,7 @@
 # SAP Integration Suite MCP Server
 
 [![npm version](https://img.shields.io/npm/v/sap-integration-suite-mcp-server.svg?style=flat-square&color=brightgreen)](https://www.npmjs.com/package/sap-integration-suite-mcp-server)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-blue.svg?style=flat-square)](https://www.typescriptlang.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-blue.svg?style=flat-square)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D24-green.svg?style=flat-square)](https://nodejs.org/)
 [![Docker](https://img.shields.io/badge/Docker-Node%2024--alpine-blue.svg?style=flat-square)](Dockerfile)
 [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-1.32-orange.svg?style=flat-square)](https://modelcontextprotocol.io/)
@@ -509,7 +509,7 @@ This rewrites `src/generated/`. The generated types are not imported by the serv
 
 The multi-stage `Dockerfile`:
 - uses `node:24-alpine` pinned by digest (Dependabot updates it) and applies Alpine security updates while building;
-- installs production dependencies with `npm ci --omit=dev` and copies only the compiled `dist/`;
+- installs production dependencies in a build stage and ships only Node.js, the compiled `dist/` and those dependencies: npm, npx, Corepack and Yarn are not in the image;
 - runs as the unprivileged `node` user under `tini`, works with a read-only root filesystem (`--read-only --tmpfs /tmp`), and declares a `HEALTHCHECK` against `/livez`;
 - defaults to Streamable HTTP on port 3000 with `HOST=0.0.0.0`; it still requires authentication or the explicit opt-out.
 

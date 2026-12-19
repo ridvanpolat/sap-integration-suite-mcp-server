@@ -4,6 +4,44 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.1] - 2026-12-19
+
+Security release for the container image. The server code is the same as in 2.0.0.
+
+### Security
+
+- **The container image no longer contains npm, npx, Corepack or Yarn.** The npm copy bundled with
+  the Node.js base image includes `tar` 7.5.22, which has 22 high-severity advisories, and no npm
+  release with a fixed `tar` exists yet. The server never runs npm, but image scanners report the
+  2.0.0 image. The files are now in no layer of the image.
+  *Migrate*: a derived image that runs `npm` or `npx` inside this image must install in a build
+  stage and copy the result; see section 9 of the [operations runbook](docs/operations.md).
+- **Node.js 24.24.0 in the image** (2.0.0 has 24.23.0). It contains the fixes of the Node.js
+  security release of 2026-12-07, four of them rated high. If you run the npm package, update your
+  own Node.js 24 to 24.24.0 or later.
+
+### Added
+
+- The server is listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as
+  `io.github.ridvanpolat/sap-integration-suite-mcp-server` (`server.json`, `mcpName` in
+  `package.json`). The npm release workflow publishes the entry after the package, with the
+  workflow's GitHub identity and a pinned, checksum- and signature-verified publisher.
+- A weekly scan of the published image (`latest`) reports fixable high and critical findings to
+  code scanning and fails the run, so advisories published after a release are noticed.
+
+### Changed
+
+- The image is assembled from a prepared root filesystem in an empty image (62.2 MB instead of
+  70.5 MB).
+- CI inspects the built image (no npm, Corepack or Yarn; unprivileged user) and starts it with a
+  read-only root filesystem, all capabilities dropped and `no-new-privileges` before scanning it.
+- CI verifies the registry signatures and provenance attestations of all installed packages
+  (`npm audit signatures`).
+- Dependabot proposes new npm and GitHub Actions releases only once they are 7 days old; security
+  updates are not delayed.
+- `docs/dependencies.md` no longer repeats installed and latest versions, which were out of date
+  after every dependency update; a test keeps its entries in step with `package.json`.
+
 ## [2.0.0] - 2026-12-01
 
 Hardening release. Tool names, parameters and success-result shapes are unchanged, except for one

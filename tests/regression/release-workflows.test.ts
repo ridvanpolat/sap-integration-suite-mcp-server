@@ -24,6 +24,7 @@ interface Job {
   needs?: string;
   if?: string;
   permissions?: Record<string, string>;
+  env?: Record<string, string>;
   steps?: Step[];
 }
 interface Workflow {
@@ -88,6 +89,44 @@ describe("publish.yml", () => {
     // The job can obtain the publishing identity, so no dependency may run install scripts in it.
     const installs = steps.map((s) => s.run ?? "").filter((run) => /\bnpm (ci|install|i)\b/.test(run));
     expect(installs).toEqual(["npm ci --ignore-scripts"]);
+  });
+});
+
+describe("publish.yml registry listing", () => {
+  const { workflow } = load("publish.yml");
+  const job = workflow.jobs["mcp-registry"];
+  const steps = job?.steps ?? [];
+  const index = (match: (step: Step) => boolean) => steps.findIndex(match);
+  /** Hosts of the https URLs a step's script requests. */
+  const hosts = (run = "") => [...run.matchAll(/https:\/\/[^\s"'$]+/g)].map((m) => new URL(m[0]).host);
+
+  it("runs after the npm package is published, with the identity token only", () => {
+    expect(job?.needs).toBe("publish");
+    expect(job?.permissions).toEqual({ contents: "read", "id-token": "write" });
+  });
+
+  it("checks server.json against the release before it waits for npm and publishes", () => {
+    const check = index((s) => s.run?.includes("server.json") === true && s.run.includes("GITHUB_REF_NAME"));
+    const wait = index((s) => hosts(s.run).some((host) => host === "registry.npmjs.org"));
+    const publish = index((s) => s.run === "./mcp-publisher publish");
+    expect(check).toBeGreaterThanOrEqual(0);
+    expect(wait).toBeGreaterThan(check);
+    expect(publish).toBeGreaterThan(wait);
+  });
+
+  it("runs a pinned publisher only after its checksum and signature are verified", () => {
+    expect(job?.env?.["MCP_PUBLISHER_VERSION"]).toMatch(/^v\d+\.\d+\.\d+$/);
+    expect(job?.env?.["MCP_PUBLISHER_SHA256"]).toMatch(/^[0-9a-f]{64}$/);
+    const download = steps.find((s) => s.run?.includes("mcp-publisher_linux_amd64.tar.gz"))?.run ?? "";
+    expect(download).toContain("sha256sum -c -");
+    expect(download).toContain("cosign verify-blob");
+    expect(download).toContain(
+      '--certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}"',
+    );
+    expect(download.indexOf("sha256sum")).toBeLessThan(download.indexOf("tar xzf"));
+    expect(download.indexOf("cosign verify-blob")).toBeLessThan(download.indexOf("tar xzf"));
+    expect(download).not.toContain("releases/latest");
+    for (const step of steps) if (step.uses) expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
   });
 });
 

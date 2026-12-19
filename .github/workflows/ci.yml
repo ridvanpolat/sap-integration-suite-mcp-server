@@ -31,6 +31,9 @@ jobs:
           cache: npm
       - name: Install (lockfile only)
         run: npm ci
+      # Registry signatures and provenance attestations of every installed package.
+      - name: Verify package signatures
+        run: npm audit signatures
       - name: Lint (tsc + ESLint)
         run: npm run lint
       - name: Type-check tests and scripts
@@ -105,9 +108,30 @@ jobs:
       - name: Image size and layers
         run: |
           docker image inspect sap-integration-suite-mcp-server:ci --format 'size={{.Size}} layers={{len .RootFS.Layers}}' | tee -a "$GITHUB_STEP_SUMMARY"
+      # npm, npx, Corepack and Yarn of the base image must not be in the image; searched as root so
+      # that no directory is skipped. The default user must be the unprivileged one.
+      - name: Image contents (no npm, Corepack or Yarn; unprivileged user)
+        run: |
+          set -o pipefail
+          docker run --rm --user 0 --entrypoint /bin/sh sap-integration-suite-mcp-server:ci -ec '
+            for tool in npm npx corepack yarn yarnpkg; do
+              if command -v "$tool" >/dev/null; then echo "unexpected command: $tool"; exit 1; fi
+            done
+            found=$(find / -xdev \( -name npm-cli.js -o -name npx-cli.js -o -name corepack.js -o -name yarn.js \))
+            if [ -n "$found" ]; then echo "unexpected files: $found"; exit 1; fi
+            [ "$(stat -c %U:%G /home/node)" = node:node ]
+            [ "$(stat -c %a /tmp)" = 1777 ]
+          '
+          docker run --rm --entrypoint /bin/sh sap-integration-suite-mcp-server:ci -ec '
+            [ "$(id -u):$(id -g)" = 1000:1000 ]
+            [ ! -w /app ]
+            node --version
+          ' | tee -a "$GITHUB_STEP_SUMMARY"
+      # Started with the hardening options of the operations runbook (section 9).
       - name: Container health check
         run: |
-          docker run -d --name smoke -e MCP_ALLOW_UNAUTHENTICATED=true sap-integration-suite-mcp-server:ci
+          docker run -d --name smoke --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+            -e MCP_ALLOW_UNAUTHENTICATED=true sap-integration-suite-mcp-server:ci
           for i in $(seq 1 30); do
             status=$(docker inspect --format '{{.State.Health.Status}}' smoke)
             [ "$status" = "healthy" ] && break

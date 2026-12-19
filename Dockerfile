@@ -3,18 +3,22 @@
 # SAP Integration Suite MCP Server — container image
 #
 # - Base image pinned by digest (node:24-alpine, multi-arch index); Dependabot
-#   updates the digest in both FROM lines. Alpine security updates are applied
+#   updates the digest in every FROM line. Alpine security updates are applied
 #   while building, because a pinned base can lag behind them.
-# - Production dependencies installed with `npm ci --omit=dev` in the final stage.
+# - The runtime image contains Node.js, the compiled server and its production
+#   dependencies. npm, npx, Corepack and Yarn are removed: the server never runs
+#   them, and the copies bundled with the base image carry their own advisories.
+#   The final stage is copied from a prepared root filesystem into an empty
+#   image, so the removed files are in no layer.
 # - Runs as the unprivileged `node` user under tini; compatible with a read-only
 #   root filesystem (`--read-only --tmpfs /tmp`).
 # - Binds 0.0.0.0 inside the container; the HTTP transport still refuses to start
 #   without inbound authentication unless MCP_ALLOW_UNAUTHENTICATED=true.
 # ==============================================================================
 # ------------------------------------------------------------------------------
-# 1. Build stage
+# 1. Build stage: compile TypeScript
 # ------------------------------------------------------------------------------
-FROM node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS build
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
@@ -23,9 +27,30 @@ COPY src ./src
 RUN npm run build
 
 # ------------------------------------------------------------------------------
-# 2. Runtime stage
+# 2. Dependency stage: production dependencies only
 # ------------------------------------------------------------------------------
-FROM node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS runtime
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+# ------------------------------------------------------------------------------
+# 3. Root filesystem: patched base without package managers, plus the application
+# ------------------------------------------------------------------------------
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS rootfs
+RUN apk upgrade --no-cache && apk add --no-cache tini \
+ && rm -rf /usr/local/lib/node_modules \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+           /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v*
+WORKDIR /app
+COPY --from=deps /app/package.json /app/package-lock.json ./
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+
+# ------------------------------------------------------------------------------
+# 4. Runtime image: an empty image that receives the prepared root filesystem
+# ------------------------------------------------------------------------------
+FROM scratch AS runtime
 ARG VERSION=dev
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="sap-integration-suite-mcp-server" \
@@ -35,18 +60,15 @@ LABEL org.opencontainers.image.title="sap-integration-suite-mcp-server" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 
-RUN apk upgrade --no-cache && apk add --no-cache tini
+COPY --from=rootfs / /
 
-ENV NODE_ENV=production \
+# An image built from scratch inherits no environment, so PATH is set here.
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    NODE_ENV=production \
     HOST=0.0.0.0 \
-    PORT=3000 \
-    NPM_CONFIG_UPDATE_NOTIFIER=false
+    PORT=3000
 
 WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
-COPY --from=build /app/dist ./dist
-
 USER node
 EXPOSE 3000
 
