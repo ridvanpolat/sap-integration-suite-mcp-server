@@ -18,6 +18,7 @@ All notable changes to this project are documented in this file. The format foll
   session affinity. `GET` and `DELETE /mcp` then answer 405, log notifications reach the client
   only on the stream of their request, and a client cancels a call by closing its request. The
   default stays stateful.
+- **The test suite also runs on Windows and macOS** in CI.
 
 ### Changed
 
