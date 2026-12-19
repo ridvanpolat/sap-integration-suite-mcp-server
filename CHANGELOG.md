@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.0.0] - 2026-12-19
 
 MCP 2026-07-28, and safer for agents: clients of the new protocol revision connect without a
 session, a caller is offered only the tools and actions it may use, message bodies are off by
