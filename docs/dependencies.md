@@ -43,11 +43,13 @@ builds), minus `yaml` (−1.3 MiB).
 | `zod` | MIT | 8.2 MiB | Tool input and configuration schemas. Upgraded from 3.25 to fix GHSA-mrhx-c7xc-m3w5 (high); the code imports `zod/v3`, so published schemas are unchanged (ADR 0012). |
 | `express` | MIT | 0.1 MiB | HTTP transport. body-parser advisory fixed through the lockfile. |
 | `cors` | MIT | 36 KiB | CORS headers for allowlisted origins only. |
-| `dotenv` | BSD-2-Clause | 0.1 MiB | `.env` loading for the entry points, called through `src/config/env-file.ts`, which keeps dotenv's stdout diagnostics off (they corrupted STDIO, see CHANGELOG). 18.0.10 still exports `configDotenv` with these options; upgrade through Dependabot with the regression tests in place. Node's `process.loadEnvFile()` is an alternative that removes the dependency, but its parser differs in edge cases; not worth the behaviour risk now. |
 | `jose` | MIT | 0.5 MiB | JWT signature, issuer, audience and expiry validation with remote JWKS for inbound bearer tokens (ADR 0002). Zero dependencies, maintained, already in the tree via the SDK; loaded lazily so STDIO start-up does not pay for it. Hand-written JWT validation was rejected. |
 | `@opentelemetry/api` | Apache-2.0 | 2.8 MiB | Tracing API only; a no-op unless an operator preloads an SDK (ADR 0006). The SDK itself is not a runtime dependency. |
 
-Removed from runtime: `yaml` (used only by the generator script, now a development dependency).
+Removed from runtime: `yaml` (2.0.0; used only by the generator script, now a development
+dependency) and `dotenv` (2.1.0; `src/config/env-file.ts` reads `.env` with Node.js's built-in
+`util.parseEnv`, which read dotenv's syntax the same way on Node.js 22, 24 and 26 except
+`KEY: value` lines and `\"` in double-quoted values, see CHANGELOG).
 
 ### Considered and not added
 

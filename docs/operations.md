@@ -23,10 +23,11 @@ rule applies to the SAP and token URLs the server calls.
   `SAP_IA_URL`, `SAP_OC_URL`, `SAP_EIC_URL`); the export tool only with `MCP_ENABLE_EXPORT_TOOL=true`.
 - The configuration is validated once at start-up. Invalid values stop the process with exit code 1
   and a `server.fatal` log line listing each problem (`Environment validation failed: • …`).
-- `.env` is read from the working directory by the entry points (`DOTENV_CONFIG_PATH` selects
-  another file; variables already set win unless `DOTENV_CONFIG_OVERRIDE=true`). dotenv's own
-  diagnostics are always off because they would be written to stdout. In containers and
-  orchestrators pass variables from the secret store instead; never bake secrets into images.
+- `.env` is read from the working directory by the entry points with Node.js's built-in parser
+  (`DOTENV_CONFIG_PATH` selects another file, `DOTENV_CONFIG_ENCODING` its encoding; variables
+  already set win unless `DOTENV_CONFIG_OVERRIDE=true`). Nothing is written to stdout. In
+  containers and orchestrators pass variables from the secret store instead; never bake secrets
+  into images.
 
 ### Production checklist (HTTP)
 

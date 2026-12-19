@@ -126,9 +126,9 @@ describe("STDIO transport (subprocess)", () => {
 });
 
 describe("STDIO transport and .env loading (subprocess)", () => {
-  it("loads the .env file without writing dotenv diagnostics to stdout", async () => {
-    // dotenv prints debug output and its "injecting env" message with console.log, i.e. on
-    // stdout; DOTENV_CONFIG_DEBUG / DOTENV_CONFIG_QUIET must not be able to corrupt the stream.
+  it("loads the .env file without writing to stdout", async () => {
+    // Up to 2.0.1, dotenv printed debug output and its "injecting env" message with console.log,
+    // i.e. on stdout; DOTENV_CONFIG_DEBUG / DOTENV_CONFIG_QUIET must never corrupt the stream.
     const dir = mkdtempSync(path.join(tmpdir(), "sap-mcp-env-"));
     const envFile = path.join(dir, "test.env");
     writeFileSync(envFile, `SAP_CPI_URL=${stub.url}\n`);

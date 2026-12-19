@@ -14,6 +14,16 @@ All notable changes to this project are documented in this file. The format foll
   destructive (scope `sap.destructive`, rejected by the read-only profile). Not verified against a
   real SAP tenant; the request follows SAP's published messaging API.
 
+### Changed
+
+- **`.env` files are read with Node.js's built-in parser** (`util.parseEnv`) instead of dotenv,
+  which is no longer a dependency. `DOTENV_CONFIG_PATH`, `DOTENV_CONFIG_ENCODING` and
+  `DOTENV_CONFIG_OVERRIDE` work as before, and variables already set still win. The parser reads
+  dotenv's syntax the same way (quotes, multi-line values, comments, `export`, CRLF, a byte order
+  mark) on Node.js 22, 24 and 26, with two exceptions: `KEY: value` lines are ignored, and in a
+  double-quoted value `\"` does not escape the quote.
+  *Migrate*: write `KEY=value`, and put values that contain `"` in single quotes.
+
 ## [2.0.1] - 2026-12-19
 
 Security release for the container image. The server code is the same as in 2.0.0.
