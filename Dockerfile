@@ -48,7 +48,7 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 
 # ------------------------------------------------------------------------------
-# 4. Runtime image: one layer, copied from the prepared root filesystem
+# 4. Runtime image: an empty image that receives the prepared root filesystem
 # ------------------------------------------------------------------------------
 FROM scratch AS runtime
 ARG VERSION=dev

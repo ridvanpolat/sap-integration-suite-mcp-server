@@ -31,7 +31,8 @@ Security release for the container image. The server code is the same as in 2.0.
 
 ### Changed
 
-- The image is assembled from a prepared root filesystem into a single layer.
+- The image is assembled from a prepared root filesystem in an empty image (62.2 MB instead of
+  70.5 MB).
 - CI inspects the built image (no npm, Corepack or Yarn; unprivileged user) and starts it with a
   read-only root filesystem, all capabilities dropped and `no-new-privileges` before scanning it.
 - CI verifies the registry signatures and provenance attestations of all installed packages
