@@ -19,6 +19,9 @@ All notable changes to this project are documented in this file. The format foll
   only on the stream of their request, and a client cancels a call by closing its request. The
   default stays stateful.
 - **The test suite also runs on Windows and macOS** in CI.
+- **Kubernetes example** ([`deploy/kubernetes`](deploy/kubernetes/README.md)): two stateless
+  replicas in a namespace that enforces the restricted Pod Security Standard, with probes, a
+  preStop pause, a PodDisruptionBudget and a NetworkPolicy. CI deploys it to a kind cluster.
 
 ### Changed
 

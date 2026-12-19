@@ -203,7 +203,8 @@ The image (published for `linux/amd64`) runs as the `node` user under `tini`, pi
 digest and applies Alpine security updates while building. It contains Node.js, the compiled server
 and its production dependencies. npm, npx, Corepack and Yarn are not in the image (since 2.0.1): the
 server never runs them, and the copies bundled with the base image bring their own advisories.
-Recommended runtime settings, which the CI container job starts the image with:
+Recommended runtime settings, which the CI container job starts the image with (for Kubernetes, see
+the example in [deploy/kubernetes](../deploy/kubernetes/README.md)):
 
 ```bash
 docker run --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \

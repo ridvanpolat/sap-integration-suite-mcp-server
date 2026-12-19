@@ -558,6 +558,10 @@ curl http://localhost:3001/readyz
 # {"status":"ready"}
 ```
 
+### 4. Kubernetes
+
+[`deploy/kubernetes`](deploy/kubernetes/README.md) is an example with two stateless replicas in a namespace that enforces the restricted Pod Security Standard: read-only root filesystem, probes, graceful shutdown, a PodDisruptionBudget and a NetworkPolicy. CI deploys it to a kind cluster.
+
 
 ---
 
