@@ -4,7 +4,11 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.1.0] - 2026-12-19
+
+Several replicas without session affinity, acknowledgement of Event Mesh messages, a Kubernetes
+example, and `.env` files read by Node.js itself. Check the *Migrate* note under Changed if your
+`.env` file uses `KEY: value` lines or `\"` in double quotes.
 
 ### Added
 
@@ -22,6 +26,7 @@ All notable changes to this project are documented in this file. The format foll
 - **Kubernetes example** ([`deploy/kubernetes`](deploy/kubernetes/README.md)): two stateless
   replicas in a namespace that enforces the restricted Pod Security Standard, with probes, a
   preStop pause, a PodDisruptionBudget and a NetworkPolicy. CI deploys it to a kind cluster.
+- **Release steps** for maintainers in CONTRIBUTING.md, and the MCP Registry entry in the README.
 
 ### Changed
 

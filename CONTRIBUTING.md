@@ -67,3 +67,33 @@ report first.
 
 Architecture decisions go to `docs/adr/`. Regenerate the tool reference with
 `npm run docs:tools` when tool schemas or descriptions change.
+
+## Releases
+
+For maintainers. Rulesets protect `main` (pull request with green required checks, no force
+push, no deletion) and the `v*` tags (no update, no deletion), so the version bump goes through a
+pull request like any other change, and a published tag is final: fix a bad release with a new
+patch version. npm never accepts the same version twice.
+
+1. On a branch `release/<version>`, set the version with
+   `npm version <version> --no-git-tag-version` (package.json and package-lock.json), in both
+   `version` fields of `server.json`, and in the image tag of `deploy/kubernetes/deployment.yaml`.
+   Tests fail while any of them differs from `package.json`.
+2. Move the `[Unreleased]` entries of `CHANGELOG.md` under `## [<version>] - <date>`, with a
+   migration note for every change that clients or operators can observe.
+3. Open a pull request and merge it once every check is green.
+4. Publish a GitHub release on the merge commit, with the tag `v<version>` and notes for users:
+   `gh release create v<version> --target <merge commit> --title v<version> --notes-file <notes>`.
+5. The release starts two workflows. Each first runs the CI gate and stops unless the tag is
+   `v` plus the package version:
+   - `publish.yml` publishes to npm with trusted publishing and provenance (no token), then
+     publishes `server.json` to the MCP Registry with GitHub OIDC, after the package is visible.
+   - `publish-ghcr.yml` pushes the image as `<version>`, `<major>.<minor>`, `<major>` and
+     `latest`, with SBOM and provenance, and attests its build provenance.
+6. Check the result:
+
+   ```bash
+   npm view sap-integration-suite-mcp-server@<version> dist.attestations
+   gh attestation verify oci://ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:<version> --owner ridvanpolat
+   curl -s "https://registry.modelcontextprotocol.io/v0/servers?search=io.github.ridvanpolat/sap-integration-suite-mcp-server"
+   ```

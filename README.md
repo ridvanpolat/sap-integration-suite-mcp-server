@@ -417,6 +417,8 @@ cd sap-integration-suite-mcp-server
 npm install
 ```
 
+Without a clone, run the published package with `npx -y sap-integration-suite-mcp-server` or the [container image](#docker--containerization). The server is listed in the [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.ridvanpolat/sap-integration-suite-mcp-server) as `io.github.ridvanpolat/sap-integration-suite-mcp-server`.
+
 ### Available Scripts
 
 The project includes purpose-built scripts for development, testing, and production across all transports:
