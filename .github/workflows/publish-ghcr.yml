@@ -35,6 +35,15 @@ jobs:
       - name: Check that the release tag is the package version
         run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
 
+      # Emulates arm64 for the one stage that runs on the target platform (the root filesystem); the
+      # other stages run natively (Dockerfile). The emulator image runs privileged, so it is pinned
+      # by digest and pulled from the registry rather than the Actions cache. Updated by hand.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: arm64
+          cache-image: false
+
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to the container registry
@@ -55,8 +64,8 @@ jobs:
             type=semver,pattern={{major}}
             type=raw,value=latest
 
-      # Built without a layer cache, so every release picks up current OS updates. Only the platform
-      # that the CI gate builds, scans and health-checks is published.
+      # Built without a layer cache, so every release picks up current OS updates. Only the platforms
+      # that the CI gate builds, scans and health-checks (each on its own architecture) are published.
       - name: Build and push image
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -64,7 +73,7 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |

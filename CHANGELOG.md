@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Container image for `linux/arm64`** in addition to `linux/amd64`. CI builds, starts and scans
+  each platform on a runner of that architecture, and the weekly scan covers both.
+
 ## [2.1.0] - 2026-12-19
 
 Several replicas without session affinity, acknowledgement of Event Mesh messages, a Kubernetes

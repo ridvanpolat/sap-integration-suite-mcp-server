@@ -111,10 +111,24 @@ jobs:
           fail-on-severity: high
           deny-licenses: GPL-3.0-only, AGPL-3.0-only
 
+  # One job per published platform, each on a runner of that architecture. The amd64 job keeps the
+  # name that the branch ruleset requires.
   container:
-    name: Container build, scan and SBOM
+    name: Container build, scan and SBOM${{ matrix.suffix }}
     needs: verify
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            suffix: ""
+            artifact: sbom
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            suffix: " (arm64)"
+            artifact: sbom-arm64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -127,13 +141,17 @@ jobs:
           context: .
           load: true
           push: false
+          platforms: ${{ matrix.platform }}
           tags: sap-integration-suite-mcp-server:ci
           build-args: |
             VERSION=ci
             REVISION=${{ github.sha }}
-      - name: Image size and layers
+      - name: Image size, layers and platform
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
-          docker image inspect sap-integration-suite-mcp-server:ci --format 'size={{.Size}} layers={{len .RootFS.Layers}}' | tee -a "$GITHUB_STEP_SUMMARY"
+          docker image inspect sap-integration-suite-mcp-server:ci --format 'size={{.Size}} layers={{len .RootFS.Layers}} platform={{.Os}}/{{.Architecture}}' | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$(docker image inspect sap-integration-suite-mcp-server:ci --format '{{.Os}}/{{.Architecture}}')" = "$PLATFORM"
       # npm, npx, Corepack and Yarn of the base image must not be in the image; searched as root so
       # that no directory is skipped. The default user must be the unprivileged one.
       - name: Image contents (no npm, Corepack or Yarn; unprivileged user)
@@ -183,7 +201,7 @@ jobs:
           output: sbom.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sbom
+          name: ${{ matrix.artifact }}
           path: sbom.cdx.json
           retention-days: 30
 

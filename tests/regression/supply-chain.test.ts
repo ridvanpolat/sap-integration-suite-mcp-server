@@ -20,12 +20,20 @@ interface Step {
   uses?: string;
   run?: string;
   if?: string;
+  env?: Record<string, string>;
   with?: Record<string, unknown>;
 }
 interface Workflow {
   on: Record<string, unknown>;
   permissions: Record<string, string>;
-  jobs: Record<string, { permissions?: Record<string, string>; steps: Step[] }>;
+  jobs: Record<
+    string,
+    {
+      permissions?: Record<string, string>;
+      strategy?: { matrix?: { include?: Array<Record<string, string>> } };
+      steps: Step[];
+    }
+  >;
 }
 const workflow = (file: string) => parse(read(`.github/workflows/${file}`)) as Workflow;
 
@@ -77,6 +85,17 @@ describe("image-scan.yml", () => {
     expect(upload?.with?.["sarif_file"]).toBe(trivy?.with?.["output"]);
     // The findings are uploaded when the scan step fails because of them.
     expect(upload?.if).toContain("!cancelled()");
+  });
+
+  it("scans every published platform, each reported in its own category", () => {
+    expect(scan.jobs["scan"]?.strategy?.matrix?.include).toEqual([
+      { platform: "linux/amd64", category: "published-image" },
+      { platform: "linux/arm64", category: "published-image-arm64" },
+    ]);
+    const trivy = steps.find((step) => step.uses?.startsWith("aquasecurity/trivy-action@"));
+    expect(trivy?.env).toEqual({ TRIVY_PLATFORM: "${{ matrix.platform }}" });
+    const upload = steps.find((step) => step.uses?.startsWith("github/codeql-action/upload-sarif@"));
+    expect(upload?.with?.["category"]).toBe("${{ matrix.category }}");
   });
 
   it("uses only pinned actions", () => {

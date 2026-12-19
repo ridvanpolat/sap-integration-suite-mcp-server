@@ -25,6 +25,7 @@ interface Job {
   if?: string;
   permissions?: Record<string, string>;
   env?: Record<string, string>;
+  strategy?: { matrix?: { include?: Array<Record<string, string>> } };
   steps?: Step[];
 }
 interface Workflow {
@@ -70,7 +71,9 @@ describe.each([
     const secrets = [...text.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]);
     expect(secrets.filter((s) => s !== "GITHUB_TOKEN")).toEqual([]);
     for (const step of steps) {
-      expect(Object.keys(step.with ?? {}).filter((k) => k.startsWith("cache"))).toEqual([]);
+      // A cache input may only switch a cache off.
+      const caches = Object.entries(step.with ?? {}).filter(([k, v]) => k.startsWith("cache") && v !== false);
+      expect(caches).toEqual([]);
       if (step.uses) expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
     }
   });
@@ -131,11 +134,24 @@ describe("publish.yml registry listing", () => {
 });
 
 describe("publish-ghcr.yml", () => {
-  it("publishes the platform the CI gate verifies, with SBOM, provenance and attestation", () => {
-    const steps = load("publish-ghcr.yml").workflow.jobs["build-and-push-image"]?.steps ?? [];
+  const steps = load("publish-ghcr.yml").workflow.jobs["build-and-push-image"]?.steps ?? [];
+
+  it("publishes the platforms the CI gate verifies, with SBOM, provenance and attestation", () => {
     const build = steps.find((s) => s.with?.["push"] === true);
-    expect(build?.with).toMatchObject({ platforms: "linux/amd64", sbom: true, provenance: "mode=max" });
+    expect(build?.with).toMatchObject({ platforms: "linux/amd64,linux/arm64", sbom: true, provenance: "mode=max" });
+    const ci = load("ci.yml").workflow.jobs["container"]?.strategy?.matrix?.include ?? [];
+    expect(ci.map((entry) => entry["platform"]).join(",")).toBe(build?.with?.["platforms"]);
     expect(steps.at(-1)?.uses).toMatch(/^actions\/attest-build-provenance@/);
+  });
+
+  it("emulates only arm64, with an emulator image pinned by digest and not restored from a cache", () => {
+    const qemu = steps.findIndex((s) => s.uses?.startsWith("docker/setup-qemu-action@"));
+    const build = steps.findIndex((s) => s.with?.["push"] === true);
+    expect(qemu).toBeGreaterThanOrEqual(0);
+    expect(qemu).toBeLessThan(build);
+    expect(steps[qemu]?.with).toMatchObject({ platforms: "arm64", "cache-image": false });
+    expect(steps[qemu]?.with?.["image"]).toMatch(/^docker\.io\/tonistiigi\/binfmt:[\w.-]+@sha256:[0-9a-f]{64}$/);
+    for (const step of steps) if (step.uses) expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
   });
 });
 

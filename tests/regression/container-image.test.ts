@@ -5,6 +5,10 @@
  * image have their own advisories (2.0.0 failed its image scan on npm's `tar`), and the server never
  * runs them. They are removed from a prepared root filesystem, which is then copied into an empty
  * image, so no layer contains them. The CI container job checks the built image itself.
+ *
+ * The image is published for linux/amd64 and linux/arm64. The stages that run npm produce only
+ * JavaScript and run once, on the platform of the build machine; that is safe only while no
+ * production dependency has native code or install scripts.
  */
 
 import { readFileSync } from "node:fs";
@@ -19,6 +23,8 @@ const read = (file: string) => readFileSync(path.join(REPO_ROOT, file), "utf8");
 interface Stage {
   image: string;
   name: string;
+  /** The `--platform` of the FROM line; undefined for the target platform. */
+  platform: string | undefined;
   body: string;
 }
 
@@ -29,10 +35,12 @@ function stages(dockerfile: string): Stage[] {
     .slice(1)
     .map((part) => {
       const [head = "", ...rest] = part.split("\n");
-      const match = /^(\S+)(?:\s+AS\s+(\S+))?/i.exec(head);
-      return { image: match?.[1] ?? "", name: match?.[2] ?? "", body: rest.join("\n") };
+      const match = /^(?:--platform=(\S+)\s+)?(\S+)(?:\s+AS\s+(\S+))?/i.exec(head);
+      return { platform: match?.[1], image: match?.[2] ?? "", name: match?.[3] ?? "", body: rest.join("\n") };
     });
 }
+
+const PUBLISHED_PLATFORMS = ["linux/amd64", "linux/arm64"];
 
 const PACKAGE_MANAGERS = [
   "/usr/local/lib/node_modules",
@@ -69,6 +77,30 @@ describe("container image", () => {
     expect(rootfs?.body).toMatch(/^COPY --from=build \/app\/dist \.\/dist$/m);
   });
 
+  it("runs the npm stages on the build platform and the root filesystem stage on the target", () => {
+    expect(all.map((stage) => [stage.name, stage.platform])).toEqual([
+      ["build", "$BUILDPLATFORM"],
+      ["deps", "$BUILDPLATFORM"],
+      ["rootfs", undefined],
+      ["runtime", undefined],
+    ]);
+  });
+
+  it("can copy the production dependencies across platforms: no native code or install scripts", () => {
+    const lock = JSON.parse(read("package-lock.json")) as {
+      packages: Record<
+        string,
+        { dev?: boolean; os?: unknown; cpu?: unknown; libc?: unknown; hasInstallScript?: boolean }
+      >;
+    };
+    const production = Object.entries(lock.packages).filter(([key, entry]) => key !== "" && !entry.dev);
+    expect(production.length).toBeGreaterThan(0);
+    const platformBound = production
+      .filter(([, entry]) => entry.os || entry.cpu || entry.libc || entry.hasInstallScript)
+      .map(([key]) => key);
+    expect(platformBound).toEqual([]);
+  });
+
   it("keeps the runtime settings an empty image does not inherit", () => {
     expect(runtime?.body).toMatch(/^ENV PATH=\/usr\/local\/sbin:\/usr\/local\/bin:/m);
     expect(runtime?.body).toMatch(/^USER node$/m);
@@ -84,8 +116,31 @@ describe("ci.yml container job", () => {
     run?: string;
     with?: Record<string, unknown>;
   }
-  const workflow = parse(read(".github/workflows/ci.yml")) as { jobs: Record<string, { steps: Step[] }> };
-  const steps = workflow.jobs["container"]?.steps ?? [];
+  interface Job {
+    name?: string;
+    "runs-on"?: string;
+    strategy?: { matrix?: { include?: Array<Record<string, string>> } };
+    steps: Step[];
+  }
+  const workflow = parse(read(".github/workflows/ci.yml")) as { jobs: Record<string, Job> };
+  const job = workflow.jobs["container"];
+  const steps = job?.steps ?? [];
+
+  it("builds and checks every published platform on a runner of that architecture", () => {
+    const matrix = job?.strategy?.matrix?.include ?? [];
+    expect(matrix.map((entry) => entry["platform"])).toEqual(PUBLISHED_PLATFORMS);
+    for (const entry of matrix) {
+      expect(entry["runner"]?.endsWith("-arm"), entry["runner"]).toBe(entry["platform"] === "linux/arm64");
+    }
+    expect(job?.["runs-on"]).toBe("${{ matrix.runner }}");
+    const build = steps.find((step) => step.uses?.startsWith("docker/build-push-action@"));
+    expect(build?.with?.["platforms"]).toBe("${{ matrix.platform }}");
+    // The amd64 job keeps the check name that the branch ruleset requires.
+    expect(job?.name).toBe("Container build, scan and SBOM${{ matrix.suffix }}");
+    expect(matrix.find((entry) => entry["platform"] === "linux/amd64")?.["suffix"]).toBe("");
+    // Artefact names are unique within a run.
+    expect(new Set(matrix.map((entry) => entry["artifact"])).size).toBe(matrix.length);
+  });
 
   it("checks the built image for package managers and then fails on fixable high or critical findings", () => {
     const contents = steps.findIndex((step) =>

@@ -10,6 +10,11 @@
 #   them, and the copies bundled with the base image carry their own advisories.
 #   The final stage is copied from a prepared root filesystem into an empty
 #   image, so the removed files are in no layer.
+# - Published for linux/amd64 and linux/arm64. The build and dependency stages
+#   run on the platform of the build machine: their output is JavaScript, and no
+#   production dependency has native code or install scripts (checked by
+#   tests/regression/container-image.test.ts). Only the root filesystem stage
+#   runs for the target platform.
 # - Runs as the unprivileged `node` user under tini; compatible with a read-only
 #   root filesystem (`--read-only --tmpfs /tmp`).
 # - Binds 0.0.0.0 inside the container; the HTTP transport still refuses to start
@@ -18,7 +23,7 @@
 # ------------------------------------------------------------------------------
 # 1. Build stage: compile TypeScript
 # ------------------------------------------------------------------------------
-FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
+FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
@@ -29,7 +34,7 @@ RUN npm run build
 # ------------------------------------------------------------------------------
 # 2. Dependency stage: production dependencies only
 # ------------------------------------------------------------------------------
-FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS deps
+FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund

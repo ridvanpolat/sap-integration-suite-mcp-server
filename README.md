@@ -520,7 +520,7 @@ The multi-stage `Dockerfile`:
 
 ### 1. Pull the Docker Image from GHCR
 
-The server is distributed as a pre-built container image via the GitHub Container Registry.
+The server is distributed as a pre-built container image via the GitHub Container Registry, for `linux/amd64` and `linux/arm64`.
 
 ```bash
 docker pull ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:latest

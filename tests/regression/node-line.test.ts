@@ -42,7 +42,7 @@ describe("supported Node.js line (N12)", () => {
   it("is the one the container image is built on, pinned by digest", () => {
     // Every stage starts from the same Node.js image, except the final one, which is assembled from
     // those stages in an empty image (tests/regression/container-image.test.ts).
-    const images = [...read("Dockerfile").matchAll(/^FROM\s+(\S+)/gm)].map((m) => m[1]);
+    const images = [...read("Dockerfile").matchAll(/^FROM\s+(?:--platform=\S+\s+)?(\S+)/gm)].map((m) => m[1]);
     expect(images.at(-1)).toBe("scratch");
     const based = images.slice(0, -1);
     expect(based.length).toBe(3);

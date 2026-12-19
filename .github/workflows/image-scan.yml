@@ -1,6 +1,7 @@
 # Scans the published container image every week, so that advisories published after a release are
-# reported without a push. Findings go to code scanning (Security tab, category "published-image");
-# the run fails when a fixable high or critical finding exists, which notifies the maintainer.
+# reported without a push. Each published platform is scanned; findings go to code scanning
+# (Security tab, categories "published-image" for amd64 and "published-image-arm64"). The run fails
+# when a fixable high or critical finding exists, which notifies the maintainer.
 name: Published image scan
 
 on:
@@ -13,7 +14,15 @@ permissions:
 
 jobs:
   scan:
-    name: Scan the published image
+    name: Scan the published image (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            category: published-image
+          - platform: linux/arm64
+            category: published-image-arm64
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -25,6 +34,8 @@ jobs:
           persist-credentials: false
       - name: Vulnerability scan (fails on fixable HIGH/CRITICAL)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: ${{ matrix.platform }}
         with:
           scan-type: image
           image-ref: ghcr.io/${{ github.repository }}:latest
@@ -39,4 +50,4 @@ jobs:
         uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: trivy-image.sarif
-          category: published-image
+          category: ${{ matrix.category }}
