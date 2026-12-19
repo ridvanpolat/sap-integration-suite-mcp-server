@@ -8,7 +8,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { ServerError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { OAuthError } from "@modelcontextprotocol/server";
 import { JwtAccessTokenVerifier, protectedResourceMetadataUrl } from "../../src/transports/http/auth.js";
 import { createStreamableHttpApp } from "../../src/transports/http/streamable-app.js";
 import { parseHttpConfig, type AuthConfig } from "../../src/config/http.js";
@@ -26,6 +26,10 @@ function authConfig(issuer: string, overrides: Partial<AuthConfig> = {}): AuthCo
     clockToleranceSeconds: 5,
     resourceUrl: AUDIENCE,
     scopes: DEFAULT_SCOPES,
+    scopeClaims: ["scope", "scp"],
+    scopePrefix: "",
+    subjectClaim: "sub",
+    allowedClients: [],
     ...overrides,
   };
 }
@@ -60,7 +64,8 @@ describe("JwtAccessTokenVerifier", () => {
   it("refuses metadata whose issuer differs from the configured issuer (mix-up protection)", async () => {
     const verifier = new JwtAccessTokenVerifier(authConfig(`${issuer.issuer}/`));
     const error = await verifier.verifyAccessToken(await issuer.sign()).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(ServerError);
+    expect(error).toBeInstanceOf(OAuthError);
+    expect(error).toMatchObject({ code: "server_error" });
     expect((error as Error).message).toBe("The authorization server's signing keys are unavailable");
   });
 

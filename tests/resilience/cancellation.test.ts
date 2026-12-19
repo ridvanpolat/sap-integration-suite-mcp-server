@@ -29,7 +29,6 @@ describe("R4: MCP cancellation reaches SAP", () => {
     const controller = new AbortController();
     const call = h.client.callTool(
       { name: "sap_cpi_query_entities", arguments: { entity: "IntegrationPackages" } },
-      undefined,
       { signal: controller.signal },
     );
     await expect.poll(() => stub.requests.length, { timeout: 5_000 }).toBeGreaterThan(0);

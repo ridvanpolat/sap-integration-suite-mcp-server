@@ -1,0 +1,238 @@
+/**
+ * src/domains/CloudIntegration/tools/diagnostics-tenant.ts
+ *
+ * Diagnostic tools about the tenant: sap_cpi_check_expiring_security_material and
+ * sap_cpi_get_inbound_access_log. Both only read.
+ *
+ * Key material is never returned. Only HTTP access logs are read (trace logs hold message
+ * payloads); their lines are shortened and query strings in them masked.
+ */
+
+import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
+import { z } from "zod";
+import { defineTool } from "../../../core/tools.js";
+import { SapApiError, type BinaryPayload } from "../../../core/apiClient.js";
+import { odataEq, odataKey } from "../../../core/odata.js";
+import { truncateText } from "../../../core/redaction.js";
+import { DAY_MS, compact, epochMs, fetchPage, isMissing, iso, shorten } from "./diagnostics-support.js";
+
+const LOG_LINE_CHARS = 500;
+const MAX_LOG_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_LOG_TEXT_BYTES = 32 * 1024 * 1024;
+
+const gunzipAsync = promisify(gunzip);
+
+// ---------------------------------------------------------------------------
+// Access log parsing
+// ---------------------------------------------------------------------------
+
+export interface AccessLogEntry {
+  time?: string;
+  client?: string;
+  user?: string;
+  method?: string;
+  path?: string;
+  status?: number;
+  bytes?: number;
+  raw?: string;
+}
+
+const ACCESS_LINE = /^(\S+) (\S+) (\S+) \[([^\]]+)\] "([A-Z]+) (\S+)(?: [^"]*)?" (\d{3}) (\S+)/;
+
+/** Parses one line in common log format; a line in another format is returned shortened as `raw`. */
+export function parseAccessLogLine(line: string): AccessLogEntry {
+  const match = ACCESS_LINE.exec(line);
+  if (!match) return { raw: shorten(line, LOG_LINE_CHARS) };
+  const [, client, , user, time, method, target, status, bytes] = match;
+  return compact({
+    time,
+    client,
+    user: user === "-" ? undefined : user,
+    method,
+    path: shorten(target ?? "", 300),
+    status: Number(status),
+    bytes: bytes && /^\d+$/.test(bytes) ? Number(bytes) : undefined,
+  });
+}
+
+async function logFileText(payload: BinaryPayload): Promise<string> {
+  const bytes = Buffer.from(payload.base64, "base64");
+  const gzip = bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+  // The output limit bounds what a small compressed file can expand to.
+  const text = gzip ? await gunzipAsync(bytes, { maxOutputLength: MAX_LOG_TEXT_BYTES }) : bytes;
+  return text.toString("utf8");
+}
+
+export const tenantDiagnosticsTools = [
+  defineTool({
+    name: "sap_cpi_check_expiring_security_material",
+    description:
+      "List keystore entries (certificates, key pairs) and certificate-to-user mappings that have expired or expire within a number of days, soonest first. Returns names, owners and dates only; no key material.",
+    access: { level: "read" },
+    inputSchema: {
+      withinDays: z
+        .number()
+        .int()
+        .min(1)
+        .max(730)
+        .optional()
+        .default(30)
+        .describe("Report entries that expire within this many days (1-730, defaults to 30)"),
+    },
+    handler: async (args, ctx) => {
+      const now = Date.now();
+      const horizon = now + args.withinDays * DAY_MS;
+      const findings: Array<Record<string, unknown> & { daysLeft: number }> = [];
+      const assess = (validUntil: number | undefined, describe: () => Record<string, unknown>) => {
+        if (validUntil === undefined || validUntil > horizon) return;
+        const daysLeft = Math.floor((validUntil - now) / DAY_MS);
+        findings.push({
+          ...compact(describe()),
+          validUntil: iso(validUntil),
+          daysLeft,
+          state: validUntil <= now ? "expired" : "expiring",
+        });
+      };
+
+      const keystore = await fetchPage<Record<string, unknown>>(ctx.client, "/api/v1/KeystoreEntries", {});
+      for (const entry of keystore.items) {
+        assess(epochMs(entry["ValidNotAfter"]), () => ({
+          kind: "keystore_entry",
+          alias: entry["Alias"],
+          type: entry["Type"],
+          owner: entry["Owner"],
+          keyType: entry["KeyType"],
+          subject: typeof entry["SubjectDN"] === "string" ? truncateText(entry["SubjectDN"], 200) : undefined,
+        }));
+      }
+
+      // Certificate-to-user mappings do not exist on every tenant; their absence is reported, not an error.
+      let mappings: number | undefined;
+      try {
+        const page = await fetchPage<Record<string, unknown>>(ctx.client, "/api/v1/CertificateUserMappings", {});
+        mappings = page.items.length;
+        for (const mapping of page.items) {
+          assess(epochMs(mapping["ValidUntil"]), () => ({
+            kind: "certificate_user_mapping",
+            id: mapping["Id"],
+            user: mapping["User"],
+          }));
+        }
+      } catch (err) {
+        if (!(isMissing(err) || (err instanceof SapApiError && err.status === 403))) throw err;
+      }
+
+      findings.sort((a, b) => a.daysLeft - b.daysLeft);
+      return ctx.ok({
+        checkedAt: new Date(now).toISOString(),
+        withinDays: args.withinDays,
+        summary: {
+          keystoreEntries: keystore.items.length,
+          certificateUserMappings: mappings ?? "not available on this tenant",
+          expired: findings.filter((f) => f["state"] === "expired").length,
+          expiring: findings.filter((f) => f["state"] === "expiring").length,
+        },
+        findings,
+      });
+    },
+  }),
+
+  defineTool({
+    name: "sap_cpi_get_inbound_access_log",
+    description:
+      "Read the HTTP access log of the runtime node, which records inbound calls including authentication and authorization failures. Without fileName it lists the available log files, newest first; with fileName it returns the last matching lines as short entries (time, client, user, method, path, status). Only HTTP access logs are read, never trace logs.",
+    access: { level: "read" },
+    inputSchema: {
+      fileName: z
+        .string()
+        .min(1)
+        .max(255)
+        .optional()
+        .describe("Name of a log file from the list (e.g. http_access_04766fd_2026-12-19.log); omit to list the files"),
+      application: z
+        .string()
+        .min(1)
+        .max(255)
+        .optional()
+        .describe("Application of the log file, as shown in the list (required with fileName)"),
+      minStatus: z
+        .number()
+        .int()
+        .min(100)
+        .max(599)
+        .optional()
+        .describe("Only entries with this HTTP status or higher, e.g. 400 for failed calls"),
+      contains: z.string().min(1).max(200).optional().describe("Only lines that contain this text (case-insensitive)"),
+      lines: z.number().int().min(1).max(500).optional().default(100).describe("Maximum entries to return (1-500)"),
+    },
+    handler: async (args, ctx) => {
+      const client = ctx.client;
+
+      if (!args.fileName) {
+        const page = await fetchPage<Record<string, unknown>>(client, "/api/v1/LogFiles", {
+          $filter: odataEq("LogFileType", "http"),
+        });
+        const files = page.items
+          .map((file) => ({ file, modified: epochMs(file["LastModified"]) ?? 0 }))
+          .sort((a, b) => b.modified - a.modified)
+          .slice(0, 20)
+          .map(({ file, modified }) =>
+            compact({
+              fileName: file["Name"],
+              application: file["Application"],
+              lastModified: iso(modified || undefined),
+              sizeBytes: file["Size"] !== undefined && file["Size"] !== null ? Number(file["Size"]) : undefined,
+            }),
+          );
+        return ctx.ok({ logFiles: page.items.length, files });
+      }
+
+      if (!args.application) {
+        return ctx.fail("INVALID_REQUEST", "application is required with fileName (both are shown in the file list)");
+      }
+      const key = odataKey({ Name: args.fileName, Application: args.application });
+      const meta = (await client.get<Record<string, unknown>>(`/api/v1/LogFiles${key}`)).data ?? {};
+      // Trace logs contain message payloads; this tool reads HTTP access logs only.
+      if (meta["LogFileType"] !== "http") {
+        return ctx.fail(
+          "INVALID_REQUEST",
+          "Only HTTP access log files (LogFileType 'http') can be read with this tool",
+        );
+      }
+
+      const download = await client.request<BinaryPayload>({
+        method: "GET",
+        path: `/api/v1/LogFiles${key}/$value`,
+        responseType: "binary",
+        maxResponseBytes: MAX_LOG_FILE_BYTES,
+      });
+      let text: string;
+      try {
+        text = await logFileText(download.data);
+      } catch {
+        return ctx.fail("PAYLOAD_TOO_LARGE", "The log file could not be unpacked within the size limit");
+      }
+
+      const all = text.split(/\r?\n/).filter((line) => line.trim().length > 0);
+      const needle = args.contains?.toLowerCase();
+      const matched = all
+        .filter((line) => !needle || line.toLowerCase().includes(needle))
+        .map(parseAccessLogLine)
+        .filter(
+          (entry) => args.minStatus === undefined || (entry.status !== undefined && entry.status >= args.minStatus),
+        );
+      return ctx.ok(
+        compact({
+          fileName: args.fileName,
+          application: args.application,
+          lastModified: iso(epochMs(meta["LastModified"])),
+          linesInFile: all.length,
+          matched: matched.length,
+          // The latest entries, oldest first.
+          entries: matched.slice(-args.lines),
+        }),
+      );
+    },
+  }),
+];

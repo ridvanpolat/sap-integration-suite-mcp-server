@@ -16,7 +16,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { setupServer } from "msw/node";
 import { http, HttpResponse } from "msw";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 
 import OpenConnectorsDomain, { OC_PATHS } from "../../src/domains/OpenConnectors/index.js";
 import { createDomainContext } from "../../src/core/domain.js";
@@ -479,15 +479,15 @@ describe("Open Connectors Tools & Resources Execution", () => {
       expect(elementsResource.contents[0].text).toContain("Jira Cloud");
     });
 
-    it("registers prompts and generates prompt messages", () => {
-      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> })
+    it("registers prompts and generates prompt messages", async () => {
+      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { handler: Function }> })
         ._registeredPrompts;
 
       expect(registeredPrompts["oc-inspect-connector"]).toBeDefined();
       expect(registeredPrompts["oc-troubleshoot-instance"]).toBeDefined();
       expect(registeredPrompts["oc-design-vdr"]).toBeDefined();
 
-      const promptRes = registeredPrompts["oc-inspect-connector"]!.callback({
+      const promptRes = await registeredPrompts["oc-inspect-connector"]!.handler({
         elementKey: "hubspot",
       });
 

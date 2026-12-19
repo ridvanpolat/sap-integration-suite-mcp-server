@@ -4,7 +4,7 @@
  * sap_ia_manage_application, sap_ia_manage_technology.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { IA_PATHS, resolveIaPath, formatEntityKey } from "../shared.js";
 
@@ -24,7 +24,10 @@ export const landscapeTools = [
       vendorId: z.string().optional().describe("Associated Vendor ID reference (for applications)"),
       applicationId: z.string().optional().describe("Parent Application ID reference (for application instances)"),
       deploymentModelId: z.string().optional().describe("DeploymentModel ID reference (for application instances)"),
-      payload: z.record(z.unknown()).optional().describe("Custom JSON payload override for advanced properties"),
+      payload: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe("Custom JSON payload override for advanced properties"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
@@ -110,7 +113,10 @@ export const landscapeTools = [
         .string()
         .optional()
         .describe("RecommendationDegree ID reference (for technology key characteristics)"),
-      payload: z.record(z.unknown()).optional().describe("Custom JSON payload override for advanced properties"),
+      payload: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe("Custom JSON payload override for advanced properties"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;

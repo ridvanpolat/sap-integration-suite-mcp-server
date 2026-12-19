@@ -76,6 +76,13 @@ describe("environment configuration", () => {
     expect(c.emWebhookAllowedHosts).toEqual(["hooks.example.test", "*.corp.example"]);
     expect(c.metrics).toEqual({ port: 9464, host: "0.0.0.0" });
   });
+
+  it("serves clients of the MCP revisions before 2026-07-28 unless MCP_LEGACY_PROTOCOL=reject", () => {
+    expect(parseEnvConfig({}).legacyProtocol).toBe("serve");
+    expect(parseEnvConfig({ MCP_LEGACY_PROTOCOL: "" }).legacyProtocol).toBe("serve");
+    expect(parseEnvConfig({ MCP_LEGACY_PROTOCOL: "reject" }).legacyProtocol).toBe("reject");
+    expect(() => parseEnvConfig({ MCP_LEGACY_PROTOCOL: "off" })).toThrow(/legacyProtocol/);
+  });
 });
 
 describe("HTTP transport configuration", () => {

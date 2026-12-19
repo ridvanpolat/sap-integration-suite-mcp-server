@@ -4,7 +4,7 @@
  * sap_cpi_query_entities, sap_cpi_get_entity.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKeyFromInput } from "../../../core/odata.js";
 import { CpiQueryableEntities } from "../shared.js";

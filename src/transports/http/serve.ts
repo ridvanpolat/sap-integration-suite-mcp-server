@@ -53,12 +53,14 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
     logger: log,
     metrics: runtime.instruments,
     readiness: () => readiness(runtime).status,
+    legacyProtocol: runtime.config.legacyProtocol,
     createSessionServer: (session) =>
       createMcpServer({
         runtime,
         enforceScopes: session.authenticated,
         scopes: session.scopes,
         sessionId: session.sessionId,
+        grantedScopes: session.grantedScopes,
       }),
   };
   const created = createStreamableHttpApp(options);

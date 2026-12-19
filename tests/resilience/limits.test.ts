@@ -26,7 +26,7 @@ describe("R5: result byte cap", () => {
       name: "sap_cpi_manage_package",
       arguments: { action: "get", packageId: "P1" },
     });
-    const text = textOf(result as { content?: unknown });
+    const text = textOf(result);
     expect(result.isError).toBe(false);
     expect(text).toContain("[Note: Result truncated at 4096 bytes");
     expect(Buffer.byteLength(text, "utf8")).toBeLessThan(4096 + 300);

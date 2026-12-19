@@ -4,7 +4,7 @@
  * sap_ia_query_entities, sap_ia_get_entity.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataNavigationPath } from "../../../core/odata.js";
 import { IA_PATHS, resolveIaPath, formatEntityKey, IaQueryableEntities } from "../shared.js";

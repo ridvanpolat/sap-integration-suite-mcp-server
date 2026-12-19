@@ -39,6 +39,7 @@ export class ScopedClient extends RequestVerbs {
       ...options,
       signal: options.signal ?? this.context.signal,
       headers: { ...this.context.headers, ...options.headers },
+      log: options.log ?? this.context.log,
     });
   }
 }

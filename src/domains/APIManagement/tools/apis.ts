@@ -4,7 +4,7 @@
  * sap_apim_manage_proxy, sap_apim_manage_product, sap_apim_manage_provider.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
 import { resolvePath } from "../shared.js";

@@ -4,7 +4,7 @@
  * sap_cpi_manage_data_store, sap_cpi_manage_security_material, sap_cpi_manage_partner_directory.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataEq, odataKey } from "../../../core/odata.js";
 

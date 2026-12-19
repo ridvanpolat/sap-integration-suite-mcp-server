@@ -4,7 +4,7 @@
  * sap_apim_get_analytics, sap_apim_manage_certificate_store.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataAnd, odataEq, odataKey } from "../../../core/odata.js";
 import { APIM_PATHS, resolvePath } from "../shared.js";

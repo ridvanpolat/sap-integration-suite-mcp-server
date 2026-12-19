@@ -71,6 +71,41 @@
     }
   },
   {
+    "name": "sap_cpi_find_messages_by_business_key",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "sap_cpi_summarize_failures",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "sap_cpi_get_process_health",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "sap_cpi_check_expiring_security_material",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "sap_cpi_get_inbound_access_log",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "sap_apim_query_entities",
     "annotations": {
       "readOnlyHint": true,

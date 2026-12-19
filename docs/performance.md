@@ -10,6 +10,7 @@ Reproduce:
 
 ```bash
 node --expose-gc --import tsx scripts/perf/load-test.ts --seconds 10 --clients 16
+node --expose-gc --import tsx scripts/perf/load-test.ts --seconds 10 --clients 16 --protocol 2026-07-28
 ```
 
 ## Budgets
@@ -18,11 +19,12 @@ node --expose-gc --import tsx scripts/perf/load-test.ts --seconds 10 --clients 1
 |---|---|---|---|
 | Cold start to listening (six domains, warm-up included) | ≤ 1,000 ms | 398 ms median of 9 (`main`: 335 ms, without warm-up after start) | The HTTP entry points now load and register every domain once before listening, so the first session is fast and a broken domain is reported at start-up. |
 | First session after start | — | not measured separately; expected ≈ construction time below | Without warm-up the first session paid the module loading (248 ms measured). |
-| New session construction (46 tools, 21 resources, 17 prompts) | p95 ≤ 25 ms | p50 2.2 ms, p95 9.4 ms | `createServer({ runtime })` per session, and per request with `MCP_STATELESS=true`. Measured for 2.0.0. |
-| Heap per idle session | ≤ 512 KiB | 284 KiB | 200 sessions, in-memory transport, after GC. |
-| Tool-pipeline overhead (authorization, redaction, error mapping, MCP framing) | mean ≤ 2 ms | +0.54 ms mean | In-memory MCP call minus direct client call. |
-| Streamable HTTP, 16 concurrent clients, instant upstream | 0 errors, p95 ≤ 150 ms | 0 errors, 330 calls/s, p50 44 ms, p95 75 ms, p99 109 ms | Load generator in the same process. |
-| CPU per call (server + load generator + stub) | — | 3.7 ms | Upper bound for the server's share. |
+| New server construction (51 tools, 21 resources, 17 prompts) | p95 ≤ 25 ms | p50 1.9 ms, p95 9.0 ms | `createServer({ runtime })` per session, and per request for MCP 2026-07-28 and with `MCP_STATELESS=true`. Includes building the tool list for the caller ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)). Measured on 2026-12-19 with the MCP SDK 2. |
+| Heap per idle session | ≤ 512 KiB | 358 KiB | 200 sessions, in-memory transport, after GC. Measured on 2026-12-19 with the MCP SDK 2. |
+| Tool-pipeline overhead (authorization, redaction, error mapping, MCP framing) | mean ≤ 2 ms | +0.38 ms mean | In-memory MCP call minus direct client call. Measured on 2026-12-19. |
+| Streamable HTTP, 16 concurrent clients with a session each (MCP 2025-11-25), instant upstream | 0 errors, p95 ≤ 150 ms | 0 errors, 432 calls/s, p50 33 ms, p95 60 ms, p99 89 ms | Load generator in the same process. Measured on 2026-12-19. |
+| Streamable HTTP, 16 concurrent clients of MCP 2026-07-28 (a server per request), instant upstream | 0 errors, p95 ≤ 150 ms | 0 errors, 196 calls/s, p50 77 ms, p95 114 ms, p99 180 ms | `--protocol 2026-07-28`. Load generator in the same process. Measured on 2026-12-19. |
+| CPU per call (server + load generator + stub) | — | 2.8 ms in a session, 6.6 ms for MCP 2026-07-28 | Upper bound for the server's share. Measured on 2026-12-19. |
 | Idle RSS of the HTTP server | — | 90 MiB | Six domains configured. |
 
 ## Capacity model (per instance)
@@ -31,14 +33,21 @@ node --expose-gc --import tsx scripts/perf/load-test.ts --seconds 10 --clients 1
   plan for about 400 MiB; a 512 MiB container limit leaves headroom for in-flight bodies
   (`SAP_MAX_RESPONSE_BYTES` caps each upstream body at 16 MiB, `SAP_MAX_CONCURRENCY` caps how many
   are in flight per domain). For a 256 MiB limit set `MCP_MAX_SESSIONS` to about 400.
-- **CPU**: at most ≈ 3.7 ms per call measured end to end on shared vCPUs, i.e. several hundred
-  calls per second per vCPU before SAP latency is considered.
+- **CPU**: at most ≈ 2.8 ms per call in an open session and ≈ 6.6 ms per request of MCP
+  2026-07-28, measured end to end on shared vCPUs. A 2026-07-28 request costs more because the
+  server that answers it is built for that request; it needs no session memory in exchange. Either
+  way that is more than a hundred calls per second per vCPU before SAP latency is considered.
 - **Upstream-bound throughput**: each domain serves at most `SAP_MAX_CONCURRENCY` (16) calls at a
   time, so throughput per domain ≈ 16 ÷ SAP latency (≈ 53 calls/s at 300 ms). Further calls wait
   in the bulkhead queue (`SAP_MAX_QUEUE`, 64) and are then rejected with `CONCURRENCY_LIMIT`.
+- **Request rate**: each domain sends at most `SAP_RATE_LIMIT_PER_MINUTE` (600) requests a minute
+  after a burst of `SAP_RATE_LIMIT_BURST` (50), which is 10 requests a second sustained. This is
+  the lower of the two bounds unless SAP answers slower than 1.6 s. The load test runs with the
+  limit off.
 - **Per session**: `MCP_MAX_CONCURRENT_TOOL_CALLS` (8) calls in parallel.
-- **Scale-out**: sessions are held in process memory; run more replicas behind a gateway with
-  session affinity on `Mcp-Session-Id` (ADR 0004). One SAP tenant per process.
+- **Scale-out**: requests of MCP 2026-07-28 can go to any replica. Sessions of clients of the
+  earlier revisions are held in process memory: run the replicas behind a gateway with session
+  affinity on `Mcp-Session-Id`, or set `MCP_STATELESS=true` (ADR 0004). One SAP tenant per process.
 
 ## Connection reuse
 

@@ -7,7 +7,7 @@
  * register is logged and skipped; the other domains keep working.
  */
 
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { DomainEntry } from "./domains.js";
 import type { DomainContext, SAPDomainModule } from "./domain.js";
 import type { ToolPolicy } from "./tools.js";

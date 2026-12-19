@@ -40,9 +40,16 @@ rule applies to the SAP and token URLs the server calls.
 3. Behind a proxy: set `MCP_TRUST_PROXY` (hop count or address list) so rate limits and session
    quotas key on the client address, not the proxy.
 4. Least privilege: give each SAP service key only the roles the deployment needs; use
-   `MCP_TOOL_PROFILE=read-only` for monitoring deployments.
-5. Keep `MCP_REDACT_SECRETS=true` unless the model deployment is approved for credentials.
+   `MCP_TOOL_PROFILE=read-only` for monitoring deployments. Callers are offered only the tools and
+   actions their token allows ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)).
+5. Keep `MCP_REDACT_SECRETS=true` unless the model deployment is approved for credentials, and
+   leave `MCP_ALLOW_PAYLOAD_ACCESS=false` unless message bodies and stored entries may enter the
+   model's context.
 6. Turn on metrics (`MCP_METRICS_PORT`) and keep the listener on a private interface.
+7. Set `SAP_RATE_LIMIT_PER_MINUTE` from the request limits of your SAP tenant, divided by the
+   number of replicas.
+8. With Microsoft Entra ID as the issuer, or behind an API gateway, follow
+   [gateways.md](gateways.md). Who is responsible for what is in section 11.
 
 ## 3. Probes
 
@@ -78,13 +85,14 @@ format on `/metrics`. Metrics are not collected when the port is not set.
 | `sap_upstream_requests_total` | counter | `domain`, `method`, `status` (`2xx`…`5xx`, `timeout`, `network`, `cancelled`, `too_large`) |
 | `sap_upstream_request_duration_seconds` | histogram | `domain`, `method` |
 | `sap_upstream_retries_total` | counter | `domain`, `reason` (`status` for 429/502/503/504, `network`, `unauthorized`, `csrf`) |
+| `sap_rate_limit_events_total` | counter | `domain`, `event` (`delayed`: a request waited for its slot; `rejected`: refused without calling SAP; `paused`: SAP answered 429) |
 | `sap_oauth_token_refresh_total` | counter | `domain`, `outcome` |
 | `sap_csrf_token_refresh_total` | counter | `domain`, `outcome` |
 | `sap_circuit_state` | gauge | `domain` (0 closed, 1 half-open, 2 open) |
 | `mcp_sessions_active` | gauge | `transport` |
 | `mcp_sessions_created_total` | counter | `transport` |
 | `mcp_sessions_evicted_total` | counter | `transport`, `reason` (`idle`, `shutdown`) |
-| `mcp_http_rejections_total` | counter | `reason` (`host`, `origin`, `unauthorized`, `rate_limit`, `session_cap`, `session_quota`) |
+| `mcp_http_rejections_total` | counter | `reason` (`host`, `origin`, `unauthorized`, `rate_limit`, `session_cap`, `session_quota`, `protocol`: a request the MCP 2026-07-28 handler refused as malformed, see `http.rejected`) |
 | `process_resident_memory_bytes`, `nodejs_heap_used_bytes`, `process_cpu_seconds_total` | gauge/counter | — |
 
 Suggested alerts:
@@ -94,6 +102,11 @@ Suggested alerts:
   or roles changed.
 - `rate(sap_upstream_retries_total{reason="status"}[5m])` rising: SAP throttling (429) or gateway
   errors (502–504); lower `SAP_MAX_CONCURRENCY` or spread load.
+- `increase(sap_rate_limit_events_total{event="paused"}[15m]) > 0`: SAP throttled the tenant; lower
+  `SAP_RATE_LIMIT_PER_MINUTE`. `event="rejected"` rising: callers ask for more than the configured
+  rate.
+- `rate(mcp_tool_calls_total{outcome="denied"}[5m])` rising: a caller keeps trying what it may not
+  do; read the `audit` records.
 - `rate(mcp_http_rejections_total{reason="unauthorized"}[5m])` spikes: token problems or probing.
 - `mcp_sessions_active` close to `MCP_MAX_SESSIONS`: scale out or lower `MCP_SESSION_IDLE_MS`.
 
@@ -108,29 +121,52 @@ session id, or `local` for STDIO.
 | Event | Level | Fields / meaning |
 |---|---|---|
 | `server.listening` | info | `transport`, `host`, `port`, `url`, `authentication`, `domains` |
-| `server.connected` | info | STDIO session connected; `domains` |
+| `server.started` | info | STDIO process ready for a client; `domains` |
+| `server.connected` | info | STDIO: the client's first message arrived; `domains` |
 | `server.startup_warning` | warn | authentication disabled, Host not validated on a public bind |
 | `server.metrics.listening` | info | operations listener `host`, `port` |
-| `server.lifecycle` | info/warn/error | domain registration (`Registered domain: …`, `Failed to register domain …`), tool profile |
+| `server.lifecycle` | info/warn/error | domain registration (`Registered domain: …`, `Failed to register domain …`), tool profile. A server built for a single request (MCP 2026-07-28, `MCP_STATELESS=true`) writes the informational lines at debug level |
 | `server.log` | any | messages of the legacy `createLogger(server)` function exported for library users |
-| `tool.call` | info (warn on error) | `toolName`, `domain`, `access`, `action`, `outcome`, `errorCode`, `durationMs`, `sessionId`, `requestId` |
-| `audit` | info, **always written** | every write or destructive call and every denied call: `subject`, `toolName`, `action`, `access`, `targets`, `outcome`, `errorCode`, `domain`, `sessionId`, `requestId` |
+| `tool.call` | info (warn on error) | `toolName`, `domain`, `access`, `action`, `outcome`, `errorCode`, `durationMs`, `sessionId`, `requestId`, `subject`, `clientId`, `correlationId`, `traceId` |
+| `sap.request` | info (warn on 5xx, timeout and network failures) | one record per request to SAP: `domain`, `method`, `path` (query values masked), `status`, `attempt`, `durationMs`, and from its tool call `toolName` (or `resource` for a resource read), `subject`, `clientId`, `correlationId`, `traceId`, `sessionId`, `requestId` |
+| `audit` | info, **always written** | every write or destructive call and every denied call: `subject`, `clientId`, `toolName`, `action`, `access`, `targets`, `outcome`, `errorCode`, `domain`, `sessionId`, `requestId`, `correlationId`, `traceId`; `offered: false` when the call named a tool or action that is not offered to the caller |
+| `sap.rate_limit` | warn | `domain`, `state: "paused"`: SAP answered 429 and requests to the domain are held back |
 | `sap.circuit` | warn | `domain`, `state` (open, half-open, closed) |
 | `sap.http` | debug (warn for refreshes) | SAP method, path with masked query, sanitized headers; token and CSRF refreshes |
-| `http.error` | error | unexpected transport error |
+| `http.error` | error (warn with `protocol: "2026-07-28"`) | unexpected transport error |
+| `http.rejected` | info | a request refused as malformed (4xx) by the MCP 2026-07-28 handler before any tool code ran: headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject`; `protocol`, `message` |
+| `stdio.error` | warn | STDIO transport error reported by the SDK |
+| `sdk.diagnostic` | debug/warn | diagnostics of the MCP SDK, which would otherwise go to the console |
 | `server.shutdown`, `server.draining` | info | shutdown reason; in-flight calls left after the drain wait |
 | `server.shutdown_timeout`, `server.shutdown_error`, `server.fatal` | error | shutdown overran the grace period, failed, or start-up failed |
 
 Audit records are written regardless of `LOG_LEVEL`. Ship stderr to a store with retention that
 matches your audit requirements; the server keeps no audit history of its own.
 
+### Following a call to SAP
+
+- `subject` is the caller: the claim named by `MCP_AUTH_SUBJECT_CLAIM` of the validated token
+  (`sub` by default), or `unauthenticated` on STDIO and without authentication. `clientId` is the
+  client application of the token when it differs from the subject.
+- `correlationId` is sent to SAP as `X-Correlation-ID` and `traceId` as part of `traceparent`. The
+  server calls SAP with its own technical user, so SAP's logs show that user for every caller;
+  search them for the correlation or trace id to find the request, and search these logs for the
+  same id to find the caller and the tool call.
+- All records of one tool call share `correlationId` and `traceId`:
+  `tool.call`, each `sap.request` (one per attempt) and, for changes and refusals, `audit`.
+
 ## 6. Tracing
 
 The server uses only `@opentelemetry/api`; without a registered SDK tracing is a no-op and costs
 nothing. To export spans, preload an SDK with `node --import`. Span names and attributes are listed
-in [ADR 0006](adr/0006-observability.md): one `tools/call <tool>` SERVER span per tool call (joined
-to the caller's trace when the request `_meta` carries `traceparent`), one `SAP <METHOD>` CLIENT
-span per upstream attempt, and `traceparent` forwarded to SAP.
+in [ADR 0006](adr/0006-observability.md): one `tools/call <tool>` SERVER span per tool call and one
+`resources/read` SERVER span per resource read (joined to the caller's trace when the request
+`_meta` carries `traceparent`), one `SAP <METHOD>` CLIENT span per upstream attempt, and
+`traceparent` forwarded to SAP.
+
+Without an SDK the server still sends a `traceparent` with every SAP request: the caller's, when the
+request `_meta` carries one, otherwise a new one per tool call. Its trace id is the `traceId` field
+of the log records (section 5).
 
 Minimal preload (`otel/preload.mjs`), verified against the built server with
 `@opentelemetry/sdk-trace-base` 2.12 and an in-process exporter:
@@ -168,6 +204,10 @@ instance: about 90 MiB RSS idle plus 0.3 MiB per open session; tool-pipeline ove
 `SAP_MAX_QUEUE` (64) waiting; `MCP_MAX_CONCURRENT_TOOL_CALLS` (8) per session.
 
 - **One SAP identity per process.** Run a separate deployment per SAP tenant or per identity.
+- **Requests of MCP 2026-07-28 have no session**: each is served by a server of its own, and any
+  replica answers it. What follows about sessions concerns clients of the earlier revisions, which
+  open with `initialize` (`MCP_LEGACY_PROTOCOL=reject` refuses them,
+  [ADR 0012](adr/0012-major-dependency-upgrades.md)).
 - **Sessions live in process memory** by default. With more than one replica, either route on
   `Mcp-Session-Id` (session affinity; a request that reaches another replica receives 404 "Session
   not found" and the client must initialize again), or set `MCP_STATELESS=true`
@@ -242,6 +282,12 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | 403 `insufficient_scope` on connect | token lacks the read scope | grant `sap.read` (or the configured name) |
 | Tool result `[INSUFFICIENT_SCOPE]` | token lacks `sap.write` / `sap.destructive` for that action | grant the scope, or use a read-only workflow |
 | Tool result `[FORBIDDEN_BY_PROFILE]` | `MCP_TOOL_PROFILE=read-only` | intended; use a full-profile deployment for changes |
+| A tool or an action is missing from the list; a call answers "tool not found" or "invalid arguments" | the caller may not use it: read-only profile, token scopes, or payload access off | intended ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)); grant the scope and open a new session, or set `MCP_TOOL_VISIBILITY=all` to list everything |
+| Tool result `[PAYLOAD_ACCESS_DISABLED]` | the call returns message bodies or stored content | set `MCP_ALLOW_PAYLOAD_ACCESS=true` if that data may reach the model |
+| Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
+| Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier and its `Retry-After` has not passed | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |
+| 401 `The token's client application is not allowed` | the token's `azp`/`appid`/`client_id` is not in `MCP_AUTH_ALLOWED_CLIENTS` | add the application, or use the intended client |
+| 403 `insufficient_scope` although the token has scopes | scopes are in another claim (`roles`) or carry a prefix | set `MCP_AUTH_SCOPE_CLAIMS` and `MCP_AUTH_SCOPE_PREFIX` ([gateways.md](gateways.md)) |
 | 500 `server_error` on every request | the issuer's JWKS cannot be fetched | check egress to the issuer and `MCP_AUTH_JWKS_URI` |
 | 403 `Forbidden: origin not allowed` | browser `Origin` not in `MCP_CORS_ORIGINS` | add the origin |
 | 403 `Invalid Host…` | Host header not allowed | add the hostname to `MCP_ALLOWED_HOSTS` |
@@ -258,3 +304,41 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 
 For more detail set `LOG_LEVEL=debug`: SAP requests are logged with method, path, masked query and
 sanitized headers. Debug logs still never contain tokens, secrets or bodies.
+
+## 11. Responsibilities
+
+This server is community software that you deploy and operate yourself. It is not an SAP product
+and SAP does not support it. SAP's reference architecture for third-party MCP servers puts it this
+way: "The operational responsibility for third-party MCP servers, including their security posture,
+availability, upgrade compatibility and compliance, rests entirely with the customer or partner
+deploying it" ([Third-Party MCP Access to SAP Solutions](https://architecture.learning.sap.com/docs/ref-arch/137800),
+read on 2026-12-19).
+
+| Area | Maintainer of this project | You, the operator |
+|---|---|---|
+| Server code, tests, release notes, security fixes for supported versions ([SECURITY.md](../SECURITY.md)) | yes | install the fixes |
+| Container image without known high or critical findings at release time | yes | rescan and redeploy; pin by digest |
+| Compatibility with SAP's public APIs | tested against SAP's published API definitions with a stubbed SAP, not against a tenant | test against your tenant before production, and again after SAP updates |
+| Identity provider, tokens, scopes, client allowlist | documented options | choose, configure and review |
+| SAP service keys and their roles | documented needs | least privilege, rotation, a secret store |
+| TLS, network exposure, gateway, rate limits of your tenant | documented options | deploy and monitor |
+| Logs, audit records, their retention and review | written to stderr | collect, retain, alert |
+| Data that reaches the model and its provider | payloads off and secrets masked by default | decide what may be switched on; your data protection assessment |
+| Availability and capacity | measured budgets in [performance.md](performance.md) | replicas, probes, alerts |
+
+What the reference architecture asks of an MCP server, and where this server stands:
+
+| Requirement | Status |
+|---|---|
+| Authenticate every inbound call | yes: OAuth 2.0 bearer tokens bound to this server's audience (ADR 0002) |
+| Never pass the caller's token on to a downstream API | yes: the token is validated and never forwarded |
+| Call SAP as the user, through token exchange (RFC 8693) | **no**: the server calls SAP with one technical user per SAP service ([ADR 0011](adr/0011-per-user-identity-toward-sap.md), proposed). The caller is in this server's logs, not in SAP's. Give the service key only the roles the callers are allowed to use, or run one deployment per group of callers |
+| TLS 1.2 or later | outbound to SAP: yes. Inbound: terminate TLS at your gateway or ingress |
+| Secrets in a secret store | read from environment variables; fill them from your secret store |
+| Validate input | yes: schemas for every tool, OData values encoded |
+| Rate limits within SAP's API limits, timeouts, circuit breaker | yes (ADR 0005); set the rate from your tenant's limits |
+| Log every tool invocation, with tracing | yes (ADR 0006) |
+
+Where SAP offers a managed alternative for your scenario, such as SAP's own MCP servers or the MCP
+Gateway of SAP Integration Suite, compare it with running this server yourself. This server can be
+registered behind a gateway as an external MCP server ([gateways.md](gateways.md)).
