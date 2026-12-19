@@ -171,6 +171,15 @@
     }
   },
   {
+    "name": "sap_em_acknowledge_message",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "sap_em_manage_webhook_subscription",
     "annotations": {
       "readOnlyHint": false,

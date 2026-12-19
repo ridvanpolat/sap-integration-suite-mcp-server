@@ -12,7 +12,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { connectHarness, freezeNondeterminism, textOf, type ConnectedHarness } from "./harness.js";
 import { generateCases, MANUAL_CASES } from "./cases.js";
-import { compareWithGolden, type CaseRecord } from "./normalize.js";
+import { ADDED_TOOLS, compareWithGolden, type CaseRecord } from "./normalize.js";
 import { readGolden } from "./golden.js";
 
 describe("Characterization: outbound requests per tool", () => {
@@ -37,7 +37,8 @@ describe("Characterization: outbound requests per tool", () => {
   it("tool calls match the Phase 0 golden", async () => {
     freezeNondeterminism();
     const { tools } = await h.client.listTools();
-    const cases = [...generateCases(tools), ...MANUAL_CASES];
+    // Tools added after Phase 0 have no golden record; their requests are asserted by domain tests.
+    const cases = [...generateCases(tools.filter((t) => !(t.name in ADDED_TOOLS))), ...MANUAL_CASES];
     expect(cases.length).toBeGreaterThan(400);
 
     const records: CaseRecord[] = [];

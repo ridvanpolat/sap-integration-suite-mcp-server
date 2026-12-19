@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **`sap_em_acknowledge_message`** acknowledges a message that `sap_em_consume_message` returned,
+  by queue name and `messageId`, which removes it from the queue. Since 2.0.0, consuming leaves a
+  message in the queue by default; there was no way to remove that message afterwards. The tool is
+  destructive (scope `sap.destructive`, rejected by the read-only profile). Not verified against a
+  real SAP tenant; the request follows SAP's published messaging API.
+
 ## [2.0.1] - 2026-12-19
 
 Security release for the container image. The server code is the same as in 2.0.0.

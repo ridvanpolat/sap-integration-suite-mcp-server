@@ -8,7 +8,7 @@
 [![CI](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache--2.0-yellow.svg?style=flat-square)](LICENSE)
 
-A **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. It gives AI clients (Claude Desktop, Cursor, VS Code, Zed, or any MCP client) 45 tools, 21 resources and 17 prompts across six SAP services — Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell — over **STDIO** and **Streamable HTTP**. It is built on the official `@modelcontextprotocol/sdk`.
+A **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. It gives AI clients (Claude Desktop, Cursor, VS Code, Zed, or any MCP client) 46 tools, 21 resources and 17 prompts across six SAP services — Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell — over **STDIO** and **Streamable HTTP**. It is built on the official `@modelcontextprotocol/sdk`.
 
 What the server does to make that safe to run is described in [Security & Compliance](#security--compliance) and the [architecture decision records](docs/adr/README.md); how to operate it is in the [operations runbook](docs/operations.md).
 
@@ -309,6 +309,7 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 - `sap_em_manage_queue_subscription`: Manage topic subscriptions for queues (subscribe, unsubscribe, list).
 - `sap_em_publish_message`: Publish synchronous messages or CloudEvents to topics or queues.
 - `sap_em_consume_message`: Consume a message from a queue; it stays in the queue unless `autoAcknowledge` is true.
+- `sap_em_acknowledge_message`: Acknowledge a consumed message by the `messageId` that `sap_em_consume_message` returned, which removes it from the queue.
 - `sap_em_manage_webhook_subscription`: Manage webhook push subscriptions, check handshake status, pause, or resume.
 
 #### Resources

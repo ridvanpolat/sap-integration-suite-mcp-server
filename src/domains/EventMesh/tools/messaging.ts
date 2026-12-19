@@ -1,7 +1,7 @@
 /**
  * src/domains/EventMesh/tools/messaging.ts
  *
- * sap_em_publish_message, sap_em_consume_message.
+ * sap_em_publish_message, sap_em_consume_message, sap_em_acknowledge_message.
  */
 
 import { z } from "zod/v3";
@@ -124,7 +124,7 @@ export const messagingTools = [
         .optional()
         .default(false)
         .describe(
-          "Acknowledge the message upon retrieval, which removes it from the queue (defaults to false: the message stays in the queue and is delivered again)",
+          "Acknowledge the message upon retrieval, which removes it from the queue (defaults to false: the message stays in the queue and is delivered again; acknowledge it later with sap_em_acknowledge_message and the returned messageId)",
         ),
     },
     handler: async (args, ctx) => {
@@ -151,6 +151,25 @@ export const messagingTools = [
         acknowledgement: ackStatus,
         payload: res.data,
       });
+    },
+  }),
+  defineTool({
+    name: "sap_em_acknowledge_message",
+    description:
+      "Acknowledge a message consumed with sap_em_consume_message, which removes it from the queue. Pass the queue name and the messageId that sap_em_consume_message returned.",
+    // Acknowledging removes the message from the queue.
+    access: { level: "destructive" },
+    inputSchema: {
+      queueName: z.string().describe("The name of the queue the message was consumed from"),
+      messageId: z.string().min(1).describe("The messageId returned by sap_em_consume_message"),
+    },
+    handler: async (args, ctx) => {
+      const path = resolveEmPath(
+        `queues/${pathSegment(args.queueName)}/messages/${pathSegment(args.messageId)}/acknowledgement`,
+        EM_PATHS.MESSAGING,
+      );
+      await ctx.client.post(path);
+      return ctx.ok({ queue: args.queueName, messageId: args.messageId, acknowledgement: "acknowledged" });
     },
   }),
 ];

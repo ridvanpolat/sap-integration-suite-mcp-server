@@ -330,6 +330,71 @@ describe("Event Mesh Tools & Resources Execution", () => {
   });
 
   // -------------------------------------------------------------------------
+  // 4b. sap_em_acknowledge_message
+  // -------------------------------------------------------------------------
+  describe("sap_em_acknowledge_message", () => {
+    it("acknowledges a message consumed earlier by its ID, which removes it", async () => {
+      const acknowledged: string[] = [];
+      server.use(
+        http.post(
+          requestTo(BASE_URL, `${EM_PATHS.MESSAGING}/queues/inbox/messages/msg-1/acknowledgement$`),
+          ({ request }) => {
+            acknowledged.push(new URL(request.url).pathname);
+            return new HttpResponse(null, { status: 202 });
+          },
+        ),
+      );
+
+      const res = await callTool("sap_em_acknowledge_message", { queueName: "inbox", messageId: "msg-1" });
+
+      expect(res.isError).toBe(false);
+      expect(JSON.parse(res.content[0].text)).toEqual({
+        queue: "inbox",
+        messageId: "msg-1",
+        acknowledgement: "acknowledged",
+      });
+      expect(acknowledged).toEqual([`${EM_PATHS.MESSAGING}/queues/inbox/messages/msg-1/acknowledgement`]);
+    });
+
+    it("keeps queue names and message IDs inside their path segments", async () => {
+      const paths: string[] = [];
+      server.use(
+        http.post(`${BASE_URL}/*`, ({ request }) => {
+          paths.push(new URL(request.url).pathname);
+          return new HttpResponse(null, { status: 202 });
+        }),
+      );
+
+      const res = await callTool("sap_em_acknowledge_message", { queueName: "a/b", messageId: "id/../x?y" });
+
+      expect(res.isError).toBe(false);
+      expect(paths).toEqual([`${EM_PATHS.MESSAGING}/queues/a%2Fb/messages/id%2F..%2Fx%3Fy/acknowledgement`]);
+    });
+
+    it.each([".", ".."])("rejects the message ID %j before any request", async (messageId) => {
+      const res = await callTool("sap_em_acknowledge_message", { queueName: "inbox", messageId });
+      expect(res.isError).toBe(true);
+      expect(res.content[0].text).toMatch(/^\[INVALID_REQUEST\]/);
+    });
+
+    it("reports the service's refusal of an unknown message ID", async () => {
+      server.use(
+        http.post(requestTo(BASE_URL, `${EM_PATHS.MESSAGING}/queues/inbox/messages/stale/acknowledgement$`), () =>
+          HttpResponse.json(
+            { error: { code: "INVALID_INPUT", message: "invalid message-id" }, message: "invalid message-id" },
+            { status: 400 },
+          ),
+        ),
+      );
+
+      const res = await callTool("sap_em_acknowledge_message", { queueName: "inbox", messageId: "stale" });
+
+      expect(res.isError).toBe(true);
+      expect(res.content[0].text).toContain("invalid message-id");
+    });
+  });
+
+  // -------------------------------------------------------------------------
   // 5. sap_em_manage_webhook_subscription
   // -------------------------------------------------------------------------
   describe("sap_em_manage_webhook_subscription", () => {

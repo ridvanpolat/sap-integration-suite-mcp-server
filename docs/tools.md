@@ -322,7 +322,19 @@ Consume messages from a specified Event Mesh queue, with optional automatic ackn
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `queueName` | string | yes | The name of the queue to consume messages from |
-| `autoAcknowledge` | boolean | no | Acknowledge the message upon retrieval, which removes it from the queue (defaults to false: the message stays in the queue and is delivered again) (default `false`) |
+| `autoAcknowledge` | boolean | no | Acknowledge the message upon retrieval, which removes it from the queue (defaults to false: the message stays in the queue and is delivered again; acknowledge it later with sap_em_acknowledge_message and the returned messageId) (default `false`) |
+
+### `sap_em_acknowledge_message`
+
+Acknowledge a message consumed with sap_em_consume_message, which removes it from the queue. Pass the queue name and the messageId that sap_em_consume_message returned.
+
+- **Annotations**: mutating, destructive
+- **Access**: destructive
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `queueName` | string | yes | The name of the queue the message was consumed from |
+| `messageId` | string | yes | The messageId returned by sap_em_consume_message |
 
 ### `sap_em_manage_webhook_subscription`
 
