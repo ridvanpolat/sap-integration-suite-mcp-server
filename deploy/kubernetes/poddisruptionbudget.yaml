@@ -1,0 +1,12 @@
+# Keeps one replica serving while nodes are drained.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: sap-integration-suite-mcp-server
+  labels:
+    app.kubernetes.io/name: sap-integration-suite-mcp-server
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sap-integration-suite-mcp-server

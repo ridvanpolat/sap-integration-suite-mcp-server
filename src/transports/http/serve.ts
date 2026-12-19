@@ -54,7 +54,12 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
     metrics: runtime.instruments,
     readiness: () => readiness(runtime).status,
     createSessionServer: (session) =>
-      createMcpServer({ runtime, enforceScopes: session.authenticated, scopes: session.scopes }),
+      createMcpServer({
+        runtime,
+        enforceScopes: session.authenticated,
+        scopes: session.scopes,
+        sessionId: session.sessionId,
+      }),
   };
   const created = createStreamableHttpApp(options);
   // Warm-up: load and register every configured domain once before accepting traffic, so the
@@ -91,6 +96,7 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
     port,
     url: `http://${shownHost}:${port}${MCP_PATH}`,
     authentication: http.auth ? "bearer" : "disabled",
+    sessions: http.stateless ? "stateless" : "stateful",
     domains: runtime.domains.map((d) => d.entry.key),
   });
   return server;

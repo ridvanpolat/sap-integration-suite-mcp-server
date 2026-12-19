@@ -50,6 +50,8 @@ export interface HttpConfig {
   readonly maxBodyBytes: number;
   readonly trustProxy: boolean | number | string;
   readonly shutdownGraceMs: number;
+  /** Serve every request without a session, so that any replica can answer it (ADR 0004). */
+  readonly stateless: boolean;
 }
 
 function isOrigin(value: string): boolean {
@@ -86,6 +88,7 @@ const HttpEnvSchema = z
     maxBodyBytes: envInt(10 * 1024 * 1024, { min: 1024 }),
     trustProxy: z.string().optional(),
     shutdownGraceMs: envInt(10_000, { min: 0 }),
+    stateless: envBoolean(false),
   })
   .superRefine((v, ctx) => {
     if (v.issuer && v.audience.length === 0) {
@@ -144,6 +147,7 @@ export function parseHttpConfig(env: Record<string, string | undefined>, default
     maxBodyBytes: env["MCP_MAX_BODY_BYTES"],
     trustProxy: env["MCP_TRUST_PROXY"],
     shutdownGraceMs: env["MCP_SHUTDOWN_GRACE_MS"],
+    stateless: env["MCP_STATELESS"],
   });
   if (!result.success) throw formatIssues(result.error, "HTTP transport configuration");
   const v = result.data;
@@ -172,6 +176,7 @@ export function parseHttpConfig(env: Record<string, string | undefined>, default
     maxBodyBytes: v.maxBodyBytes,
     trustProxy: parseTrustProxy(v.trustProxy),
     shutdownGraceMs: v.shutdownGraceMs,
+    stateless: v.stateless,
   });
 }
 

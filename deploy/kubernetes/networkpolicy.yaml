@@ -1,0 +1,38 @@
+# Takes effect only with a network plugin that enforces NetworkPolicy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sap-integration-suite-mcp-server
+  labels:
+    app.kubernetes.io/name: sap-integration-suite-mcp-server
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sap-integration-suite-mcp-server
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    # MCP clients and the ingress controller. Narrow it with namespaceSelector or podSelector.
+    - ports:
+        - port: http
+          protocol: TCP
+  egress:
+    # DNS (CoreDNS carries the label k8s-app=kube-dns on most clusters).
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    # HTTPS to SAP BTP and to the token issuer, except link-local addresses such as the cloud
+    # metadata service. Add a rule for an OpenTelemetry collector if tracing is on.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: ["169.254.0.0/16"]
+      ports:
+        - port: 443
+          protocol: TCP

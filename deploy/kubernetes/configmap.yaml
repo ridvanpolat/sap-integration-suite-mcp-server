@@ -1,0 +1,19 @@
+# Settings that are not secret. The SAP credentials come from the Secret
+# "sap-integration-suite-mcp-server" (README.md). Every variable is described in .env.example.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sap-integration-suite-mcp-server
+  labels:
+    app.kubernetes.io/name: sap-integration-suite-mcp-server
+data:
+  # Inbound OAuth 2.0: the issuer of the clients' access tokens and the audience they carry.
+  MCP_AUTH_ISSUER: https://idp.example.com
+  MCP_AUTH_AUDIENCE: https://mcp.example.com/mcp
+  # The host names clients use: the public one and the Service name inside the cluster.
+  MCP_ALLOWED_HOSTS: mcp.example.com,sap-integration-suite-mcp-server.sap-mcp.svc.cluster.local
+  # Any replica answers any request, so the Service needs no session affinity (ADR 0004).
+  MCP_STATELESS: "true"
+  # Only tools that change nothing. Set "full" to allow writes, which still need their scopes.
+  MCP_TOOL_PROFILE: read-only
+  LOG_LEVEL: info

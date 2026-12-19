@@ -1,0 +1,8 @@
+# The namespace enforces the "restricted" Pod Security Standard, which the Deployment meets.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sap-mcp
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

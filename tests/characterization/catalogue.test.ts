@@ -9,7 +9,13 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import path from "node:path";
 import { connectHarness, type ConnectedHarness } from "./harness.js";
-import { EXPECTED_RECORD_CHANGES, JUSTIFIED_DIFFERENCES, normalizeTool, stableStringify } from "./normalize.js";
+import {
+  ADDED_TOOLS,
+  EXPECTED_RECORD_CHANGES,
+  JUSTIFIED_DIFFERENCES,
+  normalizeTool,
+  stableStringify,
+} from "./normalize.js";
 import { GOLDEN_ROOT, readGolden } from "./golden.js";
 
 describe("Characterization: MCP catalogue", () => {
@@ -25,18 +31,30 @@ describe("Characterization: MCP catalogue", () => {
 
   it("tools/list matches the Phase 0 golden (names, descriptions, input schemas)", async () => {
     const { tools } = await h.client.listTools();
-    expect(tools.length).toBe(46);
+    expect(tools.length).toBe(47);
     const golden = readGolden<Array<Record<string, unknown>>>("tools-list.json");
-    expect(tools.map((t) => normalizeTool(t as unknown as Record<string, unknown>))).toEqual(golden.map(normalizeTool));
+    const phase0 = tools.filter((t) => !(t.name in ADDED_TOOLS));
+    expect(phase0.map((t) => normalizeTool(t as unknown as Record<string, unknown>))).toEqual(
+      golden.map(normalizeTool),
+    );
+  });
+
+  it("adds only the tools listed as justified additions", async () => {
+    const { tools } = await h.client.listTools();
+    const golden = readGolden<Array<{ name: string }>>("tools-list.json");
+    const added = tools.filter((t) => !golden.some((g) => g.name === t.name)).map((t) => t.name);
+    expect(added.sort()).toEqual(Object.keys(ADDED_TOOLS).sort());
   });
 
   it("sap_em_consume_message leaves messages in the queue by default (the only changed input schema)", async () => {
     const { tools } = await h.client.listTools();
     const golden = readGolden<Array<{ name: string; inputSchema: unknown }>>("tools-list.json");
-    const changed = tools.filter((t) => {
-      const before = golden.find((g) => g.name === t.name);
-      return JSON.stringify(before?.inputSchema) !== JSON.stringify(t.inputSchema);
-    });
+    const changed = tools
+      .filter((t) => !(t.name in ADDED_TOOLS))
+      .filter((t) => {
+        const before = golden.find((g) => g.name === t.name);
+        return JSON.stringify(before?.inputSchema) !== JSON.stringify(t.inputSchema);
+      });
     expect(changed.map((t) => t.name)).toEqual(["sap_em_consume_message"]);
     const property = (changed[0]?.inputSchema.properties as Record<string, Record<string, unknown>>)["autoAcknowledge"];
     expect(property).toMatchObject({ type: "boolean", default: false });
@@ -61,6 +79,7 @@ describe("Characterization: MCP catalogue", () => {
     const ids = new Set(JUSTIFIED_DIFFERENCES.map((d) => d.id));
     expect(ids.size).toBe(JUSTIFIED_DIFFERENCES.length);
     for (const differenceId of Object.values(EXPECTED_RECORD_CHANGES)) expect(ids.has(differenceId)).toBe(true);
+    for (const differenceId of Object.values(ADDED_TOOLS)) expect(ids.has(differenceId)).toBe(true);
     for (const d of JUSTIFIED_DIFFERENCES) {
       expect(d.justification.length).toBeGreaterThan(20);
       expect(d.assertedBy).toMatch(/^tests\//);

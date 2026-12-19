@@ -94,12 +94,14 @@ export interface CreateServerOptions {
   enforceScopes?: boolean;
   /** Scope names for read, write and destructive calls. */
   scopes?: ScopeNames;
+  /** Identifier of a request served without a transport session (stateless HTTP). */
+  sessionId?: string;
 }
 
 /** Builds the per-server tool policy from configuration and transport options. */
 export function buildToolPolicy(
   config: EnvConfig,
-  options: Pick<CreateServerOptions, "enforceScopes" | "scopes"> = {},
+  options: Pick<CreateServerOptions, "enforceScopes" | "scopes" | "sessionId"> = {},
 ): ToolPolicy {
   return {
     profile: config.toolProfile,
@@ -112,6 +114,7 @@ export function buildToolPolicy(
       config.maxConcurrentToolCalls > 0
         ? new Bulkhead(config.maxConcurrentToolCalls, 4 * config.maxConcurrentToolCalls)
         : undefined,
+    sessionId: options.sessionId,
   };
 }
 

@@ -55,6 +55,32 @@ jobs:
           path: coverage/
           retention-days: 14
 
+  # The test suite on the desktop platforms where the server runs through npx (STDIO).
+  portability:
+    name: Tests on ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows
+          - os: macos-latest
+            label: macOS
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install (lockfile only)
+        run: npm ci
+      - name: Tests
+        run: npm test
+
   secret-scan:
     name: Secret scanning
     # gitleaks-action exits with an error on `release` events, which would block the publish
@@ -160,3 +186,54 @@ jobs:
           name: sbom
           path: sbom.cdx.json
           retention-days: 30
+
+  # Deploys the Kubernetes example (deploy/kubernetes, through the overlay in tests/kubernetes) to a
+  # kind cluster, with kind and kubectl of the runner image.
+  kubernetes:
+    name: Kubernetes example
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: sap-integration-suite-mcp-server:ci
+      - name: Create a kind cluster
+        run: |
+          kind version
+          kubectl version --client
+          kind create cluster --name example --wait 120s
+          kind load docker-image sap-integration-suite-mcp-server:ci --name example
+      - name: Deploy the example
+        run: |
+          kubectl apply -k tests/kubernetes
+          kubectl -n sap-mcp rollout status deployment/sap-integration-suite-mcp-server --timeout=180s
+      - name: Answer MCP requests through the Service without a session
+        run: |
+          kubectl -n sap-mcp port-forward service/sap-integration-suite-mcp-server 8080:80 > port-forward.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/livez > /dev/null 2>&1 && break; sleep 1; done
+          mcp() {
+            curl -fsS -D headers.txt http://127.0.0.1:8080/mcp \
+              -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+              -H 'MCP-Protocol-Version: 2025-11-25' --data "$1"
+          }
+          mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ci","version":"1.0.0"}}}' | tee initialize.txt
+          grep -q '"serverInfo"' initialize.txt
+          if grep -qi '^mcp-session-id:' headers.txt; then echo "unexpected session id"; exit 1; fi
+          mcp '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' > tools.txt
+          grep -q '"name":"sap_em_' tools.txt
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl -n sap-mcp get all,events -o wide || true
+          kubectl -n sap-mcp describe pods || true
+          kubectl -n sap-mcp logs -l app.kubernetes.io/name=sap-integration-suite-mcp-server --tail=100 || true
+          cat port-forward.log || true

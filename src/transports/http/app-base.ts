@@ -26,6 +26,8 @@ export interface SessionServerOptions {
   /** True when the session was opened with a validated bearer token. */
   readonly authenticated: boolean;
   readonly scopes?: ScopeNames;
+  /** Request identifier in stateless mode, where the transport has no session id. */
+  readonly sessionId?: string;
 }
 
 export interface HttpAppOptions {
@@ -43,7 +45,7 @@ export interface HttpAppOptions {
 export interface BaseApp {
   readonly app: express.Express;
   readonly logger: Logger;
-  /** True while the process drains: new sessions are refused. */
+  /** True while the process drains: new sessions (stateless: new requests) are refused. */
   readonly draining: () => boolean;
   /** Authentication and rate limiting, applied to every MCP endpoint. */
   readonly protect: RequestHandler[];

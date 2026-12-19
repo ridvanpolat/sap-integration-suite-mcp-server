@@ -8,7 +8,7 @@
 [![CI](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache--2.0-yellow.svg?style=flat-square)](LICENSE)
 
-A **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. It gives AI clients (Claude Desktop, Cursor, VS Code, Zed, or any MCP client) 45 tools, 21 resources and 17 prompts across six SAP services — Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell — over **STDIO** and **Streamable HTTP**. It is built on the official `@modelcontextprotocol/sdk`.
+A **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. It gives AI clients (Claude Desktop, Cursor, VS Code, Zed, or any MCP client) 46 tools, 21 resources and 17 prompts across six SAP services — Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell — over **STDIO** and **Streamable HTTP**. It is built on the official `@modelcontextprotocol/sdk`.
 
 What the server does to make that safe to run is described in [Security & Compliance](#security--compliance) and the [architecture decision records](docs/adr/README.md); how to operate it is in the [operations runbook](docs/operations.md).
 
@@ -117,6 +117,7 @@ The server supports two transport modes, allowing flexible deployment across loc
 - **The current MCP HTTP transport** (protocol 2025-11-25 as implemented by the SDK).
 - **Endpoints**: `POST /mcp` (initialize and requests), `GET /mcp` (notification stream), `DELETE /mcp` (end session), `GET /livez`, `GET /readyz`, `GET /health`, and — with authentication — `GET /.well-known/oauth-protected-resource[/mcp]` (RFC 9728).
 - **Port and bind**: `PORT` or `MCP_PORT` (default `3001`), `HOST` (default `127.0.0.1`; the container image sets `0.0.0.0`).
+- **Several replicas**: with `MCP_STATELESS=true` every request is served without a session, so any replica can answer any request and no session affinity is needed; `GET` and `DELETE /mcp` then answer 405 ([ADR 0004](docs/adr/0004-scale-out-and-session-model.md)).
 
 The older HTTP+SSE transport was removed in 2.0.0 (see [ADR 0010](docs/adr/0010-generated-code-and-sse.md)); clients connect to `/mcp` instead of `/sse`.
 
@@ -215,6 +216,7 @@ cp .env.example .env
 | `MCP_ALLOW_UNAUTHENTICATED` | Explicit opt-out from inbound authentication (Default: `false`) | `false` |
 | `HOST` / `PORT` | Bind address (Default: `127.0.0.1`) and port (Default: `3001`; the container image uses `3000`) | `0.0.0.0`, `3000` |
 | `MCP_CORS_ORIGINS` / `MCP_ALLOWED_HOSTS` | Browser origins allowed by CORS; accepted `Host` names | `https://console.example.com` |
+| `MCP_STATELESS` | Serve every request without a session, so any replica can answer it (Default: `false`) | `true` |
 
 Resilience, limit and observability settings (`SAP_TIMEOUT_MS`, `SAP_RETRY_*`, `SAP_CIRCUIT_*`, `SAP_MAX_CONCURRENCY`, `MCP_MAX_RESULT_BYTES`, `MCP_METRICS_PORT`, session limits and more) are listed with their defaults in [`.env.example`](.env.example) and the [operations runbook](docs/operations.md).
 
@@ -309,6 +311,7 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 - `sap_em_manage_queue_subscription`: Manage topic subscriptions for queues (subscribe, unsubscribe, list).
 - `sap_em_publish_message`: Publish synchronous messages or CloudEvents to topics or queues.
 - `sap_em_consume_message`: Consume a message from a queue; it stays in the queue unless `autoAcknowledge` is true.
+- `sap_em_acknowledge_message`: Acknowledge a consumed message by the `messageId` that `sap_em_consume_message` returned, which removes it from the queue.
 - `sap_em_manage_webhook_subscription`: Manage webhook push subscriptions, check handshake status, pause, or resume.
 
 #### Resources
@@ -413,6 +416,8 @@ git clone https://github.com/ridvanpolat/sap-integration-suite-mcp-server.git
 cd sap-integration-suite-mcp-server
 npm install
 ```
+
+Without a clone, run the published package with `npx -y sap-integration-suite-mcp-server` or the [container image](#docker--containerization). The server is listed in the [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.ridvanpolat/sap-integration-suite-mcp-server) as `io.github.ridvanpolat/sap-integration-suite-mcp-server`.
 
 ### Available Scripts
 
@@ -554,6 +559,10 @@ curl http://localhost:3001/livez
 curl http://localhost:3001/readyz
 # {"status":"ready"}
 ```
+
+### 4. Kubernetes
+
+[`deploy/kubernetes`](deploy/kubernetes/README.md) is an example with two stateless replicas in a namespace that enforces the restricted Pod Security Standard: read-only root filesystem, probes, graceful shutdown, a PodDisruptionBudget and a NetworkPolicy. CI deploys it to a kind cluster.
 
 
 ---

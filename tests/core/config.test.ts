@@ -88,12 +88,19 @@ describe("HTTP transport configuration", () => {
       corsOrigins: [],
       allowedHosts: [],
       trustProxy: false,
+      stateless: false,
     });
     expect(h.auth).toBeUndefined();
     expect(() => assertAuthenticationConfigured(h)).toThrow(/MCP_ALLOW_UNAUTHENTICATED/);
     expect(() =>
       assertAuthenticationConfigured(parseHttpConfig({ MCP_ALLOW_UNAUTHENTICATED: "true" }, 0)),
     ).not.toThrow();
+  });
+
+  it("serves without sessions only with MCP_STATELESS=true", () => {
+    expect(parseHttpConfig({ MCP_STATELESS: "true" }, 0).stateless).toBe(true);
+    expect(parseHttpConfig({ MCP_STATELESS: "false" }, 0).stateless).toBe(false);
+    expect(() => parseHttpConfig({ MCP_STATELESS: "yes please" }, 0)).toThrow(/stateless/i);
   });
 
   it("builds the auth configuration with defaults and custom scopes", () => {
@@ -223,5 +230,70 @@ describe(".env file loading", () => {
     expect(() => loadEnvFile({ DOTENV_CONFIG_PATH: path.join(dir, "missing.env") }, target)).not.toThrow();
     expect(target).toEqual({});
     expect(log).not.toHaveBeenCalled();
+  });
+
+  it("ignores a path that is not a readable file", () => {
+    const target: Record<string, string | undefined> = {};
+    expect(() => loadEnvFile({ DOTENV_CONFIG_PATH: dir }, target)).not.toThrow();
+    expect(target).toEqual({});
+  });
+
+  // The syntax dotenv 16 accepted, which the built-in parser reads the same way (checked on
+  // Node.js 22, 24 and 26 for 2.1.0); the two differences are listed in the CHANGELOG.
+  it.each([
+    ["plain", "A=1", { A: "1" }],
+    ["spaces around =", "A = 1", { A: "1" }],
+    ["double quotes", 'A="two words"', { A: "two words" }],
+    ["single quotes", "A='two words'", { A: "two words" }],
+    ["backticks", "A=`two words`", { A: "two words" }],
+    ["escaped newline in double quotes", 'A="l1\\nl2"', { A: "l1\nl2" }],
+    ["escaped newline in single quotes", "A='l1\\nl2'", { A: "l1\\nl2" }],
+    ["multi-line double quotes", 'A="l1\nl2"\nB=2', { A: "l1\nl2", B: "2" }],
+    ["inline comment", "A=value # comment", { A: "value" }],
+    ["hash in quotes", 'A="value # kept"', { A: "value # kept" }],
+    ["export prefix", "export A=1", { A: "1" }],
+    ["empty value", "A=", { A: "" }],
+    ["comment lines and lines without =", "# c\nA\nB=2", { B: "2" }],
+    ["CRLF line endings", "A=1\r\nB=2\r\n", { A: "1", B: "2" }],
+    ["last duplicate wins", "A=1\nA=2", { A: "2" }],
+    ["equals in value", "A=b=c", { A: "b=c" }],
+    ["URL with query", "U=https://h.example/p?x=1&y=2", { U: "https://h.example/p?x=1&y=2" }],
+    ["special characters", "S=a$b!c%d^e&f*g(h)", { S: "a$b!c%d^e&f*g(h)" }],
+    ["no variable expansion", "A=${B}", { A: "${B}" }],
+    ["byte order mark", "\uFEFFA=1", { A: "1" }],
+  ])("reads %s", (_name, content, expected) => {
+    const target: Record<string, string | undefined> = {};
+    loadEnvFile({ DOTENV_CONFIG_PATH: envFile(content) }, target);
+    expect(target).toEqual(expected);
+  });
+
+  // The two differences from dotenv 16 (CHANGELOG 2.1.0), pinned so that a change in Node.js shows.
+  it("ignores KEY: value lines, which dotenv read as assignments", () => {
+    const target: Record<string, string | undefined> = {};
+    loadEnvFile({ DOTENV_CONFIG_PATH: envFile("A: 1\nB=2") }, target);
+    expect(target).toEqual({ B: "2" });
+  });
+
+  it("ends a double-quoted value at the next double quote, even after a backslash", () => {
+    const target: Record<string, string | undefined> = {};
+    loadEnvFile({ DOTENV_CONFIG_PATH: envFile('A="say \\"hi\\""\nB=\'say "hi"\'') }, target);
+    expect(target).toEqual({ A: "say \\", B: 'say "hi"' });
+  });
+
+  it("reads the file in DOTENV_CONFIG_ENCODING", () => {
+    const file = path.join(dir, "latin1.env");
+    writeFileSync(file, Buffer.from("A=caf\xe9\n", "latin1"));
+    const target: Record<string, string | undefined> = {};
+    loadEnvFile({ DOTENV_CONFIG_PATH: file, DOTENV_CONFIG_ENCODING: "latin1" }, target);
+    expect(target).toEqual({ A: "café" });
+  });
+
+  it("reads ./.env relative to the working directory by default", () => {
+    writeFileSync(path.join(dir, ".env"), "FROM_CWD=1\n");
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(dir);
+    const target: Record<string, string | undefined> = {};
+    loadEnvFile({}, target);
+    expect(cwd).toHaveBeenCalled();
+    expect(target).toEqual({ FROM_CWD: "1" });
   });
 });

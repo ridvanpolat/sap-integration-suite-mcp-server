@@ -54,6 +54,11 @@ export interface ToolPolicy {
   readonly maxResultBytes?: number;
   /** Per-server limit of concurrent tool calls (MCP_MAX_CONCURRENT_TOOL_CALLS). */
   readonly concurrency?: Bulkhead;
+  /**
+   * Identifier for calls whose transport has no session (stateless HTTP: one per request), so that
+   * logs and correlation headers stay distinct per request. Only its hash is ever written.
+   */
+  readonly sessionId?: string;
 }
 
 export const DEFAULT_TOOL_POLICY: ToolPolicy = {
@@ -240,7 +245,7 @@ export async function runToolCall<S extends ZodRawShape>(
   const level = classifyAccess(definition.access, record);
   const action = describeAction(definition.access, record);
   const domain = deps.domain ?? "unknown";
-  const sessionId = sessionReference(extra?.sessionId);
+  const sessionId = sessionReference(extra?.sessionId ?? policy.sessionId);
   const requestId = extra?.requestId !== undefined ? String(extra.requestId) : undefined;
   const started = performance.now();
   const lifecycle = telemetry.lifecycle;

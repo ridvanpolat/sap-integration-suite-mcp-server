@@ -10,7 +10,7 @@ fixes are described in the [CHANGELOG](../../CHANGELOG.md).
 | [0001](0001-composition-root-and-domain-manifest.md) | Composition root, domain manifest and dependency injection | Accepted |
 | [0002](0002-inbound-authentication-http.md) | Fail-closed bearer authentication for HTTP transports | Accepted (issuer choice: owner) |
 | [0003](0003-tool-access-classification.md) | Tool access classification, annotations and read-only profile | Accepted |
-| [0004](0004-scale-out-and-session-model.md) | Scale-out model and session store | Proposed |
+| [0004](0004-scale-out-and-session-model.md) | Scale-out model and session store | Accepted: stateless HTTP opt-in since 2.1.0 |
 | [0005](0005-upstream-resilience.md) | Upstream resilience policy | Accepted |
 | [0006](0006-observability.md) | Structured logs, metrics and tracing | Accepted |
 | [0007](0007-error-model.md) | Error model with stable codes | Accepted |

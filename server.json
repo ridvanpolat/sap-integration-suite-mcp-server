@@ -7,12 +7,12 @@
     "url": "https://github.com/ridvanpolat/sap-integration-suite-mcp-server",
     "source": "github"
   },
-  "version": "2.0.1",
+  "version": "2.1.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "sap-integration-suite-mcp-server",
-      "version": "2.0.1",
+      "version": "2.1.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

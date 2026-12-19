@@ -23,10 +23,11 @@ rule applies to the SAP and token URLs the server calls.
   `SAP_IA_URL`, `SAP_OC_URL`, `SAP_EIC_URL`); the export tool only with `MCP_ENABLE_EXPORT_TOOL=true`.
 - The configuration is validated once at start-up. Invalid values stop the process with exit code 1
   and a `server.fatal` log line listing each problem (`Environment validation failed: • …`).
-- `.env` is read from the working directory by the entry points (`DOTENV_CONFIG_PATH` selects
-  another file; variables already set win unless `DOTENV_CONFIG_OVERRIDE=true`). dotenv's own
-  diagnostics are always off because they would be written to stdout. In containers and
-  orchestrators pass variables from the secret store instead; never bake secrets into images.
+- `.env` is read from the working directory by the entry points with Node.js's built-in parser
+  (`DOTENV_CONFIG_PATH` selects another file, `DOTENV_CONFIG_ENCODING` its encoding; variables
+  already set win unless `DOTENV_CONFIG_OVERRIDE=true`). Nothing is written to stdout. In
+  containers and orchestrators pass variables from the secret store instead; never bake secrets
+  into images.
 
 ### Production checklist (HTTP)
 
@@ -167,12 +168,18 @@ instance: about 90 MiB RSS idle plus 0.3 MiB per open session; tool-pipeline ove
 `SAP_MAX_QUEUE` (64) waiting; `MCP_MAX_CONCURRENT_TOOL_CALLS` (8) per session.
 
 - **One SAP identity per process.** Run a separate deployment per SAP tenant or per identity.
-- **Sessions live in process memory.** With more than one replica, route on `Mcp-Session-Id`
-  (session affinity). A request that reaches another replica receives 404 "Session not found" and
-  the client must initialize again.
-  Stateless operation is proposed in [ADR 0004](adr/0004-scale-out-and-session-model.md) and needs
-  an owner decision.
-- Limits: `MCP_MAX_SESSIONS` (1000) per process, `MCP_MAX_SESSIONS_PER_CLIENT` (20),
+- **Sessions live in process memory** by default. With more than one replica, either route on
+  `Mcp-Session-Id` (session affinity; a request that reaches another replica receives 404 "Session
+  not found" and the client must initialize again), or set `MCP_STATELESS=true`
+  ([ADR 0004](adr/0004-scale-out-and-session-model.md)). Stateless, every request is served by a
+  server of its own without a session id, so any replica answers any request. Then `GET` and
+  `DELETE /mcp` answer 405, the session limits and `mcp_sessions_*` metrics do not apply,
+  `MCP_MAX_CONCURRENT_TOOL_CALLS` limits each request instead of each session, log notifications
+  reach the client only on the stream of the request they belong to, and `logging/setLevel` lasts
+  for one request. A client cancels a call by closing its request, which aborts the SAP request;
+  a `notifications/cancelled` arrives at another server and has no effect. Each request pays the
+  server construction cost (performance.md).
+- Limits (stateful): `MCP_MAX_SESSIONS` (1000) per process, `MCP_MAX_SESSIONS_PER_CLIENT` (20),
   `MCP_SESSION_IDLE_MS` (30 min), `MCP_RATE_LIMIT_PER_MINUTE` (600 per client),
   `MCP_MAX_BODY_BYTES` (10 MiB). For a 256 MiB memory limit set `MCP_MAX_SESSIONS` to about 400.
 
@@ -196,7 +203,8 @@ The image (published for `linux/amd64`) runs as the `node` user under `tini`, pi
 digest and applies Alpine security updates while building. It contains Node.js, the compiled server
 and its production dependencies. npm, npx, Corepack and Yarn are not in the image (since 2.0.1): the
 server never runs them, and the copies bundled with the base image bring their own advisories.
-Recommended runtime settings, which the CI container job starts the image with:
+Recommended runtime settings, which the CI container job starts the image with (for Kubernetes, see
+the example in [deploy/kubernetes](../deploy/kubernetes/README.md)):
 
 ```bash
 docker run --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \

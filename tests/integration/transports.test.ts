@@ -126,9 +126,9 @@ describe("STDIO transport (subprocess)", () => {
 });
 
 describe("STDIO transport and .env loading (subprocess)", () => {
-  it("loads the .env file without writing dotenv diagnostics to stdout", async () => {
-    // dotenv prints debug output and its "injecting env" message with console.log, i.e. on
-    // stdout; DOTENV_CONFIG_DEBUG / DOTENV_CONFIG_QUIET must not be able to corrupt the stream.
+  it("loads the .env file without writing to stdout", async () => {
+    // Up to 2.0.1, dotenv printed debug output and its "injecting env" message with console.log,
+    // i.e. on stdout; DOTENV_CONFIG_DEBUG / DOTENV_CONFIG_QUIET must never corrupt the stream.
     const dir = mkdtempSync(path.join(tmpdir(), "sap-mcp-env-"));
     const envFile = path.join(dir, "test.env");
     writeFileSync(envFile, `SAP_CPI_URL=${stub.url}\n`);
@@ -206,18 +206,32 @@ describe("Streamable HTTP transport (subprocess)", () => {
 });
 
 describe("Streamable HTTP logging (subprocess)", () => {
-  it("writes only JSON lines to stderr, including warnings and shutdown", async () => {
+  // Windows has no signals: kill() ends the child without running its shutdown handler. The
+  // shutdown record is checked where signals exist, the rest of the output on every platform.
+  const signals = process.platform !== "win32";
+
+  /** Starts the server, stops it once it listens, and checks what it wrote. */
+  async function startAndStop(): Promise<Array<Record<string, unknown>>> {
     const proc = await spawnEntry("src/streamable-http.ts", { MCP_ALLOW_UNAUTHENTICATED: "true" });
     try {
       expect(await proc.waitForStderr(/server\.listening/)).toBe(true);
     } finally {
       await proc.stop();
     }
+    expect(proc.stdout()).toBe("");
     const records = expectJsonLines(proc.stderr());
     expect(
       records.some((r) => r["level"] === "warn" && String(r["message"]).includes("MCP_ALLOW_UNAUTHENTICATED")),
     ).toBe(true);
+    return records;
+  }
+
+  it.runIf(signals)("writes only JSON lines to stderr, including warnings and shutdown", async () => {
+    const records = await startAndStop();
     expect(records.some((r) => r["event"] === "server.shutdown")).toBe(true);
-    expect(proc.stdout()).toBe("");
+  });
+
+  it.runIf(!signals)("writes only JSON lines to stderr, including warnings", async () => {
+    await startAndStop();
   });
 });

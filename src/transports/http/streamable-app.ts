@@ -8,6 +8,10 @@
  *   - GET    /health
  * Sessions are bound to the authenticated subject and subject to a global cap,
  * a per-client quota and an idle timeout.
+ *
+ * Stateless mode (MCP_STATELESS=true, docs/adr/0004): every POST is served by
+ * its own server and transport without a session id, so any replica can answer
+ * any request; GET and DELETE answer 405.
  */
 
 import { randomUUID } from "node:crypto";
@@ -40,10 +44,12 @@ function trackResponse(record: SessionRecord<StreamableSession>, res: Response):
   });
 }
 
-async function closeSession(record: SessionRecord<StreamableSession>): Promise<void> {
-  await record.value.transport.close().catch(() => undefined);
-  await record.value.server.close().catch(() => undefined);
+async function closeServer(value: StreamableSession): Promise<void> {
+  await value.transport.close().catch(() => undefined);
+  await value.server.close().catch(() => undefined);
 }
+
+const closeSession = (record: SessionRecord<StreamableSession>): Promise<void> => closeServer(record.value);
 
 export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttpApp {
   const { http } = options;
@@ -63,6 +69,53 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
   };
 
   const notFound = (res: Response) => jsonRpcError(res, 404, -32001, "Session not found");
+
+  if (http.stateless) {
+    // Servers of the requests in progress; closed when their response ends, or at shutdown.
+    const open = new Set<StreamableSession>();
+
+    app.post("/mcp", ...protect, jsonBody, async (req: Request, res: Response): Promise<void> => {
+      if (draining()) {
+        jsonRpcError(res, 503, -32000, "Server is shutting down", { "Retry-After": "5" });
+        return;
+      }
+      try {
+        const server = await options.createSessionServer({ ...sessionOptions, sessionId: randomUUID() });
+        const value: StreamableSession = {
+          server,
+          transport: new StreamableHTTPServerTransport({ sessionIdGenerator: undefined }),
+        };
+        open.add(value);
+        res.on("close", () => {
+          open.delete(value);
+          void closeServer(value);
+        });
+        await server.connect(value.transport);
+        await value.transport.handleRequest(req, res, req.body);
+      } catch (err: unknown) {
+        logger.error("http.error", {
+          transport: HTTP_TRANSPORT,
+          method: "POST",
+          message: err instanceof Error ? err.message : String(err),
+        });
+        if (!res.headersSent) jsonRpcError(res, 500, -32603, "Internal server error");
+      }
+    });
+
+    // Without sessions there is no event stream to open and no session to terminate.
+    const methodNotAllowed = (_req: Request, res: Response): void => {
+      jsonRpcError(res, 405, -32000, "Method not allowed: the server runs without sessions", { Allow: "POST" });
+    };
+    app.get("/mcp", ...protect, methodNotAllowed);
+    app.delete("/mcp", ...protect, methodNotAllowed);
+
+    const close = async (): Promise<void> => {
+      const values = [...open];
+      open.clear();
+      await Promise.all(values.map(closeServer));
+    };
+    return { app, sessions, close };
+  }
 
   app.post("/mcp", ...protect, jsonBody, async (req: Request, res: Response): Promise<void> => {
     const sessionId = req.headers["mcp-session-id"];

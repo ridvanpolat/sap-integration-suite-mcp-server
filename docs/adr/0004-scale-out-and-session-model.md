@@ -1,6 +1,7 @@
 # ADR 0004 — Scale-out model and session store
 
-- Status: **Proposed — owner decision required**
+- Status: **Accepted** — owner decision of 2026-12-19: option B, opt-in (`MCP_STATELESS=true`)
+  since 2.1.0; A stays the default; C rejected.
 - Findings: SC1, SC3
 
 ## Context
@@ -20,12 +21,30 @@ nothing it does requires a session beyond request/response.
 | B. Stateless Streamable HTTP (new transport + server per request) | small | any replica serves any request, matches 2026-07-28 | no GET notification stream, per-request server construction cost (measured: see performance budget), MCP logging notifications only on the request stream |
 | C. External session store (Redis) | large | keeps stateful semantics | new infrastructure; SDK transports are not serializable, so only routing state could move |
 
-## Recommendation
+## Decision
 
-Adopt **B** for horizontal scale (behind a feature flag first), keep **A** as interim for existing
-stateful clients. Do not adopt C. This record does not add any infrastructure.
+**B**, behind the flag `MCP_STATELESS` (default `false`). **A** stays the default for existing
+stateful clients. **C** is not adopted; this record adds no infrastructure.
 
-## Groundwork implemented (reversible; adds a default quota of 20 sessions per client)
+## Implementation (2.1.0)
+
+- `POST /mcp` builds a server and a transport without a session id for each request and closes both
+  when the response ends. Authentication, scopes, the rate limit, the Host and Origin checks and the
+  body limit apply to every request as before.
+- `GET` and `DELETE /mcp` answer 405 with `Allow: POST`; a session id sent by a client is ignored.
+- While draining, new requests receive 503 with `Retry-After: 5`, so the load balancer retries on
+  another replica; requests in progress finish within the grace period.
+- Each request gets a random identifier in place of the session id, so logs, audit records and the
+  `X-Correlation-ID` sent to SAP stay distinct per request (only its hash is written).
+- Closing the request (client disconnect or shutdown) aborts its SAP request. A
+  `notifications/cancelled` arrives as a separate request at another server and has no effect.
+- Not available without a session: the notification stream, `logging/setLevel` beyond one request,
+  the session limits and the `mcp_sessions_*` metrics. `MCP_MAX_CONCURRENT_TOOL_CALLS` applies per
+  request.
+- Tests: `tests/transports/stateless-http.test.ts` serves one client from two replicas that share
+  nothing, and covers the SDK client, 405, draining, scopes, correlation and cancellation.
+
+## Groundwork (2.0.0; adds a default quota of 20 sessions per client)
 
 - `SessionStore` interface with an in-memory implementation; idle timeout, global cap and
   per-client quota are configurable (`MCP_SESSION_IDLE_MS`, `MCP_MAX_SESSIONS`,

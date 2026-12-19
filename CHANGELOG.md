@@ -4,6 +4,40 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2026-12-19
+
+Several replicas without session affinity, acknowledgement of Event Mesh messages, a Kubernetes
+example, and `.env` files read by Node.js itself. Check the *Migrate* note under Changed if your
+`.env` file uses `KEY: value` lines or `\"` in double quotes.
+
+### Added
+
+- **`sap_em_acknowledge_message`** acknowledges a message that `sap_em_consume_message` returned,
+  by queue name and `messageId`, which removes it from the queue. Since 2.0.0, consuming leaves a
+  message in the queue by default; there was no way to remove that message afterwards. The tool is
+  destructive (scope `sap.destructive`, rejected by the read-only profile). Not verified against a
+  real SAP tenant; the request follows SAP's published messaging API.
+- **Stateless HTTP** (`MCP_STATELESS=true`, [ADR 0004](docs/adr/0004-scale-out-and-session-model.md)):
+  every request is served without a session, so several replicas can serve one client without
+  session affinity. `GET` and `DELETE /mcp` then answer 405, log notifications reach the client
+  only on the stream of their request, and a client cancels a call by closing its request. The
+  default stays stateful.
+- **The test suite also runs on Windows and macOS** in CI.
+- **Kubernetes example** ([`deploy/kubernetes`](deploy/kubernetes/README.md)): two stateless
+  replicas in a namespace that enforces the restricted Pod Security Standard, with probes, a
+  preStop pause, a PodDisruptionBudget and a NetworkPolicy. CI deploys it to a kind cluster.
+- **Release steps** for maintainers in CONTRIBUTING.md, and the MCP Registry entry in the README.
+
+### Changed
+
+- **`.env` files are read with Node.js's built-in parser** (`util.parseEnv`) instead of dotenv,
+  which is no longer a dependency. `DOTENV_CONFIG_PATH`, `DOTENV_CONFIG_ENCODING` and
+  `DOTENV_CONFIG_OVERRIDE` work as before, and variables already set still win. The parser reads
+  dotenv's syntax the same way (quotes, multi-line values, comments, `export`, CRLF, a byte order
+  mark) on Node.js 22, 24 and 26, with two exceptions: `KEY: value` lines are ignored, and in a
+  double-quoted value `\"` does not escape the quote.
+  *Migrate*: write `KEY=value`, and put values that contain `"` in single quotes.
+
 ## [2.0.1] - 2026-12-19
 
 Security release for the container image. The server code is the same as in 2.0.0.

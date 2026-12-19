@@ -61,7 +61,19 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
       "The REST messaging API requires x-qos for publishing and consuming; it was never sent. Additive header.",
     assertedBy: "tests/domains/EventMesh.test.ts",
   },
+  {
+    id: "event-mesh-acknowledge-tool",
+    phase: 6,
+    justification:
+      "2.1.0: sap_em_acknowledge_message acknowledges, and so removes, a message consumed earlier by its ID, which the consume default of 2.0.0 left no way to do. Additive tool.",
+    assertedBy: "tests/domains/EventMesh.test.ts, tests/security/tool-guardrails.test.ts",
+  },
 ];
+
+/** Tools added after Phase 0: left out of the golden comparison and asserted by their own tests. */
+export const ADDED_TOOLS: Readonly<Record<string, string>> = {
+  sap_em_acknowledge_message: "event-mesh-acknowledge-tool",
+};
 
 /** Record ids (tool cases, resource URIs, prompt names) whose Phase 0 record is intentionally different. */
 export const EXPECTED_RECORD_CHANGES: Readonly<Record<string, string>> = {

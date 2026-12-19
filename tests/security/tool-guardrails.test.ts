@@ -54,6 +54,7 @@ const DESTRUCTIVE_TOOLS = [
   "sap_em_manage_queue",
   "sap_em_manage_queue_subscription",
   "sap_em_consume_message",
+  "sap_em_acknowledge_message",
   "sap_em_manage_webhook_subscription",
   "sap_em_manage_webhook_credentials",
   "sap_ia_manage_application",
@@ -78,7 +79,7 @@ describe("S4: tool annotations", () => {
   it("every tool declares readOnlyHint, destructiveHint and openWorldHint", async () => {
     h = await connectHarness();
     const { tools } = await h.client.listTools();
-    expect(tools).toHaveLength(46);
+    expect(tools).toHaveLength(47);
     for (const tool of tools) {
       expect(tool.annotations, tool.name).toBeDefined();
       expect(typeof tool.annotations?.readOnlyHint, tool.name).toBe("boolean");
@@ -111,6 +112,7 @@ describe("S4: read-only profile (MCP_TOOL_PROFILE=read-only)", () => {
     ["sap_em_manage_queue", { action: "purge", queueName: "Q1" }],
     ["sap_em_consume_message", { queueName: "Q1" }],
     ["sap_em_consume_message", { queueName: "Q1", autoAcknowledge: false }],
+    ["sap_em_acknowledge_message", { queueName: "Q1", messageId: "m-1" }],
     ["sap_em_publish_message", { destinationType: "topic", destination: "a/b", payload: { x: 1 } }],
     ["sap_eic_manage_component", { action: "restart", componentId: "WORKER" }],
     ["sap_oc_manage_formula", { action: "execute", instanceId: 7 }],
@@ -153,6 +155,13 @@ describe("S4: consuming Event Mesh messages", () => {
       expect.stringMatching(/\/queues\/Q1\/messages\/consumption$/),
       expect.stringMatching(/\/queues\/Q1\/messages\/stub-message-1\/acknowledgement$/),
     ]);
+  });
+
+  it("acknowledging a message by ID is destructive", () => {
+    const acknowledge = messagingTools.find((t) => t.name === "sap_em_acknowledge_message");
+    expect(acknowledge && classifyAccess(acknowledge.access, { queueName: "Q1", messageId: "m-1" })).toBe(
+      "destructive",
+    );
   });
 
   it.each([

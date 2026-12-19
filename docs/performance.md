@@ -18,7 +18,7 @@ node --expose-gc --import tsx scripts/perf/load-test.ts --seconds 10 --clients 1
 |---|---|---|---|
 | Cold start to listening (six domains, warm-up included) | ≤ 1,000 ms | 398 ms median of 9 (`main`: 335 ms, without warm-up after start) | The HTTP entry points now load and register every domain once before listening, so the first session is fast and a broken domain is reported at start-up. |
 | First session after start | — | not measured separately; expected ≈ construction time below | Without warm-up the first session paid the module loading (248 ms measured). |
-| New session construction (46 tools, 21 resources, 17 prompts) | p95 ≤ 25 ms | p50 2.2 ms, p95 9.4 ms | `createServer({ runtime })` per session. |
+| New session construction (46 tools, 21 resources, 17 prompts) | p95 ≤ 25 ms | p50 2.2 ms, p95 9.4 ms | `createServer({ runtime })` per session, and per request with `MCP_STATELESS=true`. Measured for 2.0.0. |
 | Heap per idle session | ≤ 512 KiB | 284 KiB | 200 sessions, in-memory transport, after GC. |
 | Tool-pipeline overhead (authorization, redaction, error mapping, MCP framing) | mean ≤ 2 ms | +0.54 ms mean | In-memory MCP call minus direct client call. |
 | Streamable HTTP, 16 concurrent clients, instant upstream | 0 errors, p95 ≤ 150 ms | 0 errors, 330 calls/s, p50 44 ms, p95 75 ms, p99 109 ms | Load generator in the same process. |
