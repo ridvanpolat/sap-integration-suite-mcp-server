@@ -6,6 +6,12 @@ Access levels: **read** changes nothing; **write** creates or updates; **destruc
 deploys, restarts or removes messages. `MCP_TOOL_PROFILE=read-only` rejects write and destructive calls; on
 authenticated HTTP sessions each level needs its scope (`sap.read` ⊂ `sap.write` ⊂ `sap.destructive`).
 
+This is the whole catalogue. A caller is offered the tools and actions it may use: actions above its access
+level are left out of the `action` values, and tools with nothing left are not listed
+(`MCP_TOOL_VISIBILITY=all` lists everything). Calls marked **Payload access** return message bodies or stored
+content and need `MCP_ALLOW_PAYLOAD_ACCESS=true`. See
+[ADR 0013](adr/0013-tool-visibility-and-payload-access.md).
+
 ## Cloud Integration
 
 ### `sap_cpi_query_entities`
@@ -140,6 +146,75 @@ Manage the B2B Partner Directory: inspect Partners, Authorized Users, Parameters
 | `action` | `list` \| `get` | yes | Action to perform |
 | `pid` | string | no | Partner ID (PID) — required for get or filtering |
 | `id` | string | no | Parameter ID, User Name, or Scheme |
+
+### `sap_cpi_find_messages_by_business_key`
+
+Find message processing logs by a business key: the application message ID, a correlation ID, a message GUID, or the value of a custom header property (for example an order number). Returns a short list with status, integration flow and timing; use it instead of building an OData filter.
+
+- **Annotations**: read-only
+- **Access**: read
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `key` | string | yes | The key value to look for, e.g. an order or document number |
+| `searchIn` | `application_message_id` \| `correlation_id` \| `message_guid` \| `custom_header` | no | Where the key is stored: application_message_id (header SAP_ApplicationID, the default), correlation_id, message_guid, or custom_header (a custom header property written by the integration flow; needs headerName) (default `"application_message_id"`) |
+| `headerName` | string | no | Name of the custom header property (required when searchIn is custom_header) |
+| `integrationFlowId` | string | no | Only messages of this integration flow (technical ID) |
+| `status` | `COMPLETED` \| `FAILED` \| `RETRY` \| `ESCALATED` \| `PROCESSING` \| `CANCELLED` \| `DISCARDED` \| `ABANDONED` | no | Only messages with this status |
+| `sinceHours` | integer | no | Only messages that started within the last n hours (1-720); no time limit when omitted |
+| `top` | integer | no | Maximum messages to return (1-50) (default `10`) |
+
+### `sap_cpi_summarize_failures`
+
+Summarize failed messages of a time window: totals, failure rate, and per integration flow the number of failures, first and last failure and the latest error text. Use it to answer 'what is failing and why' in one call.
+
+- **Annotations**: read-only
+- **Access**: read
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `sinceHours` | integer | no | Look-back window in hours (1-720, defaults to 24) (default `24`) |
+| `integrationFlowId` | string | no | Only this integration flow (technical ID) |
+| `maxMessages` | integer | no | Most recent failed messages to analyse (1-1000, defaults to 200) (default `200`) |
+| `errorSamples` | integer | no | Integration flows, most failures first, for which the latest error text is fetched (0-10) (default `5`) |
+
+### `sap_cpi_get_process_health`
+
+Health of one integration flow: deployment status, message counts by status for a time window, failure rate, the latest failure with its error text, and a verdict (healthy, degraded, failing, not_deployed).
+
+- **Annotations**: read-only
+- **Access**: read
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `integrationFlowId` | string | yes | Technical ID of the integration flow |
+| `sinceHours` | integer | no | Look-back window in hours (1-720, defaults to 24) (default `24`) |
+
+### `sap_cpi_check_expiring_security_material`
+
+List keystore entries (certificates, key pairs) and certificate-to-user mappings that have expired or expire within a number of days, soonest first. Returns names, owners and dates only; no key material.
+
+- **Annotations**: read-only
+- **Access**: read
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `withinDays` | integer | no | Report entries that expire within this many days (1-730, defaults to 30) (default `30`) |
+
+### `sap_cpi_get_inbound_access_log`
+
+Read the HTTP access log of the runtime node, which records inbound calls including authentication and authorization failures. Without fileName it lists the available log files, newest first; with fileName it returns the last matching lines as short entries (time, client, user, method, path, status). Only HTTP access logs are read, never trace logs.
+
+- **Annotations**: read-only
+- **Access**: read
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `fileName` | string | no | Name of a log file from the list (e.g. http_access_04766fd_2026-12-19.log); omit to list the files |
+| `application` | string | no | Application of the log file, as shown in the list (required with fileName) |
+| `minStatus` | integer | no | Only entries with this HTTP status or higher, e.g. 400 for failed calls |
+| `contains` | string | no | Only lines that contain this text (case-insensitive) |
+| `lines` | integer | no | Maximum entries to return (1-500) (default `100`) |
 
 ## API Management
 
@@ -318,6 +393,7 @@ Consume messages from a specified Event Mesh queue, with optional automatic ackn
 
 - **Annotations**: mutating, destructive
 - **Access**: write or destructive (depends on arguments)
+- **Payload access**: every call
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -714,6 +790,7 @@ Inspect persisted message store entries, payloads ($value), attachments, and pro
 
 - **Annotations**: read-only
 - **Access**: read
+- **Payload access**: `get_entry_payload`, `get_attachment_payload`
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -728,6 +805,7 @@ Monitor JMS/Solace broker status, queues, messages, payloads, and execute messag
 
 - **Annotations**: mutating, destructive
 - **Access**: read: `broker_status`, `list_queues`, `get_queue`, `list_messages`, `get_message`, `get_message_payload`; write: `move_messages`, `retry_messages`; destructive: `delete_queue`, `delete_message`
+- **Payload access**: `get_message_payload`
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -751,6 +829,7 @@ Inspect edge Data Stores, Data Store Entries, Variables, and download stored pay
 
 - **Annotations**: read-only
 - **Access**: read
+- **Payload access**: `get_entry_payload`, `get_variable_payload`
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -797,6 +876,7 @@ Read-only raw GET export for automated pipelines. Returns untruncated JSON bodie
 
 - **Annotations**: read-only
 - **Access**: read (export tool)
+- **Payload access**: `$value` paths of messages, attachments, stored entries and log files
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

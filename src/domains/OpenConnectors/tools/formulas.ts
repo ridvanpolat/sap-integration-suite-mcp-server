@@ -4,7 +4,7 @@
  * sap_oc_manage_formula.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { executeFormulaAction } from "../shared.js";
 
@@ -54,10 +54,10 @@ export const formulasTools = [
       name: z.string().optional().describe("Formula or instance name"),
       description: z.string().optional().describe("Description"),
       active: z.boolean().optional().describe("Active status"),
-      trigger: z.record(z.unknown()).optional().describe("Execution trigger payload"),
-      configuration: z.record(z.unknown()).optional().describe("Configuration variables map"),
-      steps: z.array(z.record(z.unknown())).optional().describe("Workflow steps list"),
-      triggers: z.array(z.record(z.unknown())).optional().describe("Workflow triggers list"),
+      trigger: z.record(z.string(), z.unknown()).optional().describe("Execution trigger payload"),
+      configuration: z.record(z.string(), z.unknown()).optional().describe("Configuration variables map"),
+      steps: z.array(z.record(z.string(), z.unknown())).optional().describe("Workflow steps list"),
+      triggers: z.array(z.record(z.string(), z.unknown())).optional().describe("Workflow triggers list"),
       where: z.string().optional().describe("CEQL filter"),
       pageSize: z.number().int().min(1).max(50).optional().describe("Max records to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),

@@ -3,8 +3,9 @@
  *
  * Inbound authentication for the HTTP transport (docs/adr/0002):
  *   - JwtAccessTokenVerifier: validates JWT access tokens (signature via the
- *     issuer's JWKS, iss, aud, exp/nbf, algorithm allowlist) and maps them to
- *     the SDK's AuthInfo, expanding hierarchical scopes;
+ *     issuer's JWKS, iss, aud, exp/nbf, algorithm allowlist, optional client
+ *     allowlist) and maps them to the SDK's AuthInfo, reading scopes from the
+ *     configured claims and expanding the scope hierarchy;
  *   - protectedResourceMetadata: the RFC 9728 document;
  *   - createBearerAuth: the SDK's requireBearerAuth middleware with the
  *     resource_metadata challenge.
@@ -13,15 +14,18 @@
 import type { RequestHandler } from "express";
 import type * as JoseModule from "jose";
 import type { JWTPayload, JWTVerifyGetKey } from "jose";
-import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
-import { InvalidTokenError, ServerError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
-import type { OAuthTokenVerifier } from "@modelcontextprotocol/sdk/server/auth/provider.js";
-import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
+import { requireBearerAuth } from "@modelcontextprotocol/express";
+import { OAuthError, OAuthErrorCode, type AuthInfo, type OAuthTokenVerifier } from "@modelcontextprotocol/server";
 import { expandScopes } from "../../core/access.js";
 import { isSecureOrLoopbackUrl } from "../../config/shared.js";
 import type { AuthConfig } from "../../config/http.js";
 
 const DISCOVERY_TIMEOUT_MS = 5_000;
+
+/** The token is missing, expired, malformed or not meant for this server: answered with 401. */
+export const invalidToken = (message: string): OAuthError => new OAuthError(OAuthErrorCode.InvalidToken, message);
+/** The token could not be checked (signing keys unavailable): answered with 500. */
+export const verifierUnavailable = (message: string): OAuthError => new OAuthError(OAuthErrorCode.ServerError, message);
 
 /** `jose` is loaded on first use, so processes without inbound authentication never pay for it. */
 type Jose = typeof JoseModule;
@@ -48,13 +52,24 @@ export function authSubject(auth: AuthInfo | undefined): string | undefined {
   return auth?.clientId || undefined;
 }
 
-function parseScopes(payload: JWTPayload): string[] {
+/** Scope names as clients request them: with the configured prefix. */
+export function advertisedScopes(config: Pick<AuthConfig, "scopes" | "scopePrefix">): string[] {
+  return [config.scopes.read, config.scopes.write, config.scopes.destructive].map((s) => `${config.scopePrefix}${s}`);
+}
+
+/**
+ * Scopes from the configured claims (space-separated strings or string arrays), without the
+ * request prefix: an authorization server may issue `api://<id>/sap.read` as `sap.read`.
+ */
+function parseScopes(payload: JWTPayload, config: Pick<AuthConfig, "scopeClaims" | "scopePrefix">): string[] {
   const out: string[] = [];
-  for (const claim of [payload["scope"], payload["scp"]]) {
+  for (const name of config.scopeClaims) {
+    const claim = payload[name];
     if (typeof claim === "string") out.push(...claim.split(/\s+/).filter(Boolean));
     else if (Array.isArray(claim)) out.push(...claim.filter((s): s is string => typeof s === "string"));
   }
-  return [...new Set(out)];
+  const prefix = config.scopePrefix;
+  return [...new Set(out.map((s) => (prefix && s.startsWith(prefix) ? s.slice(prefix.length) : s)))];
 }
 
 /** RFC 8414 metadata location: /.well-known/oauth-authorization-server inserted before the issuer path. */
@@ -124,7 +139,7 @@ export class JwtAccessTokenVerifier implements OAuthTokenVerifier {
     try {
       keys = await this.keys();
     } catch {
-      throw new ServerError("The authorization server's signing keys are unavailable");
+      throw verifierUnavailable("The authorization server's signing keys are unavailable");
     }
     const { jwtVerify, errors: joseErrors } = await loadJose();
     let payload: JWTPayload;
@@ -138,19 +153,27 @@ export class JwtAccessTokenVerifier implements OAuthTokenVerifier {
       }));
     } catch (err) {
       if (err instanceof joseErrors.JWKSTimeout)
-        throw new ServerError("Timed out fetching the authorization server's signing keys");
-      if (err instanceof joseErrors.JWTExpired) throw new InvalidTokenError("Token has expired");
-      throw new InvalidTokenError("Invalid access token");
+        throw verifierUnavailable("Timed out fetching the authorization server's signing keys");
+      if (err instanceof joseErrors.JWTExpired) throw invalidToken("Token has expired");
+      throw invalidToken("Invalid access token");
     }
-    const clientId = [payload["client_id"], payload["azp"], payload["cid"], payload.sub].find(
-      (v): v is string => typeof v === "string" && v.length > 0,
-    );
+    const isName = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+    // The client application: `client_id` (RFC 9068), `azp` (OpenID Connect, Entra v2), `appid` (Entra v1).
+    const application = [payload["client_id"], payload["azp"], payload["appid"], payload["cid"]].find(isName);
+    const allowed = this.config.allowedClients;
+    if (allowed.length > 0 && (!application || !allowed.includes(application))) {
+      throw invalidToken("The token's client application is not allowed");
+    }
+    const subject = [payload[this.config.subjectClaim], payload.sub].find(isName);
+    const scopes = expandScopes(parseScopes(payload, this.config), this.config.scopes);
+    const prefix = this.config.scopePrefix;
     return {
       token,
-      clientId: clientId ?? "unknown",
-      scopes: expandScopes(parseScopes(payload), this.config.scopes),
+      clientId: application ?? payload.sub ?? "unknown",
+      // Both forms, so that checks against the plain and the prefixed (advertised) names match.
+      scopes: prefix ? [...scopes, ...scopes.map((s) => `${prefix}${s}`)] : scopes,
       expiresAt: payload.exp,
-      extra: { subject: payload.sub, issuer: payload.iss },
+      extra: { subject, issuer: payload.iss },
     };
   }
 }
@@ -166,7 +189,7 @@ export function protectedResourceMetadata(config: AuthConfig): Record<string, un
   return {
     resource: config.resourceUrl,
     authorization_servers: [config.issuer],
-    scopes_supported: [config.scopes.read, config.scopes.write, config.scopes.destructive],
+    scopes_supported: advertisedScopes(config),
     bearer_methods_supported: ["header"],
     resource_name: "SAP Integration Suite MCP Server",
   };
@@ -179,7 +202,7 @@ export function createBearerAuth(
 ): RequestHandler {
   return requireBearerAuth({
     verifier,
-    requiredScopes: [config.scopes.read],
+    requiredScopes: [`${config.scopePrefix}${config.scopes.read}`],
     resourceMetadataUrl: protectedResourceMetadataPaths(config).url,
   });
 }

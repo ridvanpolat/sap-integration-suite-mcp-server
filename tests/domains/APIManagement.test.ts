@@ -17,7 +17,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { setupServer } from "msw/node";
 import { http, HttpResponse } from "msw";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 
 import APIManagementDomain, { APIM_PATHS } from "../../src/domains/APIManagement/index.js";
 import { createDomainContext } from "../../src/core/domain.js";
@@ -455,15 +455,15 @@ describe("API Management Tools & Resources Execution", () => {
       expect(resourceResult.contents[0].text).toContain("Inventory API");
     });
 
-    it("registers prompts for proxy troubleshooting and audits", () => {
-      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> })
+    it("registers prompts for proxy troubleshooting and audits", async () => {
+      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { handler: Function }> })
         ._registeredPrompts;
 
       expect(registeredPrompts["apim-troubleshoot-proxy"]).toBeDefined();
       expect(registeredPrompts["apim-audit-api-products"]).toBeDefined();
       expect(registeredPrompts["apim-inspect-provider"]).toBeDefined();
 
-      const promptResult = registeredPrompts["apim-troubleshoot-proxy"]!.callback({
+      const promptResult = await registeredPrompts["apim-troubleshoot-proxy"]!.handler({
         proxyName: "Orders_Proxy",
       });
 

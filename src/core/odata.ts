@@ -207,6 +207,19 @@ export function odataEq(property: string, value: ODataKeyValue): string {
   return `${property} eq ${filterLiteral(value)}`;
 }
 
+/** OData v2 datetime literal in UTC, to the second: `datetime'2026-12-19T10:00:00'`. */
+export function odataDateTime(value: Date): string {
+  if (Number.isNaN(value.getTime())) throw new ODataInputError("Invalid date");
+  return `datetime'${value.toISOString().slice(0, 19)}'`;
+}
+
+/** `Property <op> <datetime literal>`, e.g. `LogStart ge datetime'2026-12-19T10:00:00'`. */
+export function odataDateCompare(property: string, op: "ge" | "gt" | "le" | "lt", value: Date): string {
+  if (!PROPERTY_PATH.test(property))
+    throw new ODataInputError(`Invalid OData property path: ${JSON.stringify(property)}`);
+  return `${property} ${op} ${odataDateTime(value)}`;
+}
+
 /** Joins the given clauses with `and`, skipping empty ones; undefined when none remain. */
 export function odataAnd(...clauses: Array<string | undefined | false | null>): string | undefined {
   const present = clauses.filter((c): c is string => typeof c === "string" && c.length > 0);

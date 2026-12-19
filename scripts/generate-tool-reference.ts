@@ -9,8 +9,8 @@
  */
 
 import { writeFileSync } from "node:fs";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { createServer } from "../src/app.js";
 import { parseEnvConfig } from "../src/config/env.js";
 import { DOMAIN_MANIFEST } from "../src/core/domains.js";
@@ -50,8 +50,20 @@ function describeAccess(spec: AccessSpec | undefined): string {
   return `${spec.levels.join(" or ")} (depends on arguments)`;
 }
 
+/** The calls of a tool that return business payloads, or undefined when none does. */
+function describePayload(name: string, spec: AccessSpec | undefined): string | undefined {
+  if (name === "sap_export_get") return "`$value` paths of messages, attachments, stored entries and log files";
+  if (!spec?.payload) return undefined;
+  return spec.payload === true ? "every call" : spec.payload.values.map((v) => `\`${v}\``).join(", ");
+}
+
 async function main(): Promise<void> {
-  const env: Record<string, string> = { MCP_ENABLE_EXPORT_TOOL: "true", LOG_LEVEL: "error" };
+  // The reference lists the whole catalogue: the export tool and the payload calls are switched on.
+  const env: Record<string, string> = {
+    MCP_ENABLE_EXPORT_TOOL: "true",
+    MCP_ALLOW_PAYLOAD_ACCESS: "true",
+    LOG_LEVEL: "error",
+  };
   for (const d of DOMAIN_MANIFEST) env[`${d.envPrefix}_URL`] = "https://sap.example.test";
   const server = await createServer({ config: parseEnvConfig(env) });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -81,6 +93,12 @@ async function main(): Promise<void> {
     "deploys, restarts or removes messages. `MCP_TOOL_PROFILE=read-only` rejects write and destructive calls; on",
     "authenticated HTTP sessions each level needs its scope (`sap.read` ⊂ `sap.write` ⊂ `sap.destructive`).",
     "",
+    "This is the whole catalogue. A caller is offered the tools and actions it may use: actions above its access",
+    "level are left out of the `action` values, and tools with nothing left are not listed",
+    "(`MCP_TOOL_VISIBILITY=all` lists everything). Calls marked **Payload access** return message bodies or stored",
+    "content and need `MCP_ALLOW_PAYLOAD_ACCESS=true`. See",
+    "[ADR 0013](adr/0013-tool-visibility-and-payload-access.md).",
+    "",
   ];
   let currentDomain = "";
   for (const tool of tools) {
@@ -98,7 +116,10 @@ async function main(): Promise<void> {
     ].filter(Boolean);
     lines.push(`### \`${tool.name}\``, "", tool.description ?? "", "");
     lines.push(`- **Annotations**: ${hints.join(", ")}`);
-    lines.push(`- **Access**: ${describeAccess(accessByTool.get(tool.name))}`, "");
+    lines.push(`- **Access**: ${describeAccess(accessByTool.get(tool.name))}`);
+    const payload = describePayload(tool.name, accessByTool.get(tool.name));
+    if (payload) lines.push(`- **Payload access**: ${payload}`);
+    lines.push("");
     const schema = tool.inputSchema as { properties?: Record<string, JsonSchemaProperty>; required?: string[] };
     const required = new Set(schema.required ?? []);
     const props = Object.entries(schema.properties ?? {});

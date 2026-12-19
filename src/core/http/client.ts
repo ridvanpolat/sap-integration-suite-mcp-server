@@ -4,6 +4,8 @@
  * SAP API client: orchestrates one logical request through the bulkhead,
  * the circuit breaker and up to `retry.maxAttempts` attempts (idempotent
  * methods only), with one OAuth2 refresh on 401 and one CSRF refresh on 403.
+ * Every attempt waits for a slot of the request rate limit, and a 429 from SAP
+ * pauses all requests to the service for its Retry-After.
  * `withContext()` returns a request-scoped view that carries the caller's
  * cancellation signal and correlation headers while sharing all state.
  */
@@ -20,6 +22,8 @@ import {
   CircuitBreaker,
   DEFAULT_RETRY_POLICY,
   RETRYABLE_STATUSES,
+  RateLimitExceededError,
+  RateLimiter,
   backoffDelay,
   parseRetryAfter,
   sleep,
@@ -76,7 +80,12 @@ interface RetryState {
   retries: number;
   authRetried: boolean;
   csrfRetried: boolean;
+  /** Attempts sent so far, of any kind. */
+  attempts: number;
 }
+
+/** Pause after a 429 that names no Retry-After. */
+const DEFAULT_THROTTLE_PAUSE_MS = 1_000;
 
 /** Serializes a request body; objects become JSON unless a Content-Type was set. */
 function encodeBody(body: unknown, headers: Record<string, string>): string | Uint8Array | undefined {
@@ -101,6 +110,7 @@ export class SapApiClient extends RequestVerbs {
   private readonly csrf: CsrfManager;
   private readonly breaker: CircuitBreaker;
   private readonly bulkhead: Bulkhead;
+  private readonly limiter: RateLimiter;
 
   constructor(options: ApiClientOptions) {
     super();
@@ -134,6 +144,12 @@ export class SapApiClient extends RequestVerbs {
     this.breaker = new CircuitBreaker({ ...breaker, onStateChange: (s) => this.telemetry.onCircuitStateChange?.(s) });
     const bulkhead = options.bulkhead ?? { maxConcurrent: 16, maxQueue: 64 };
     this.bulkhead = new Bulkhead(bulkhead.maxConcurrent, bulkhead.maxQueue);
+    this.limiter = new RateLimiter({
+      perMinute: options.rateLimit?.perMinute ?? 0,
+      burst: options.rateLimit?.burst ?? 1,
+      maxWaitMs: this.timeoutMs,
+      onEvent: (event) => this.telemetry.onRateLimit?.(event),
+    });
   }
 
   private log(level: LogLevel, message: string): void {
@@ -248,16 +264,31 @@ export class SapApiClient extends RequestVerbs {
       isBinary: options.responseType === "binary",
       maxBytes: Math.min(options.maxResponseBytes ?? this.maxResponseBytes, this.maxResponseBytes),
     };
-    const state: RetryState = { retries: 0, authRetried: false, csrfRetried: false };
+    const state: RetryState = { retries: 0, authRetried: false, csrfRetried: false, attempts: 0 };
 
     for (;;) {
       const { headers, authorization, csrfToken } = await this.buildHeaders(options, plan.useCsrf, plan.isBinary);
       const body = encodeBody(options.body, headers);
       this.log("debug", `HTTP ${method} ${redactUrl(url)} [Headers: ${JSON.stringify(sanitizeHeaders(headers))}]`);
 
+      try {
+        await this.limiter.acquire(options.signal);
+      } catch (err) {
+        if (!(err instanceof RateLimitExceededError)) throw err;
+        throw new SapApiError({
+          message: err.message,
+          status: 429,
+          statusText: "Rate Limited",
+          url,
+          method,
+          code: err.upstream ? "UPSTREAM_RATE_LIMITED" : "RATE_LIMITED",
+          retryAfterMs: err.retryInMs,
+        });
+      }
+
       let result: AttemptResult;
       try {
-        result = await this.attemptOnce(plan, headers, body, options.signal);
+        result = await this.attemptOnce(plan, headers, body, ++state.attempts, options);
       } catch (err) {
         if (err instanceof NetworkError && plan.idempotent && state.retries + 1 < this.retry.maxAttempts) {
           state.retries++;
@@ -268,6 +299,10 @@ export class SapApiClient extends RequestVerbs {
         throw transportError(err, url, method);
       }
 
+      if (result.response.status === 429) {
+        // The tenant is throttling: hold every request to this service back, not only this one.
+        this.limiter.pause(parseRetryAfter(result.response.headers.get("retry-after")) ?? DEFAULT_THROTTLE_PAUSE_MS);
+      }
       const delayMs = this.retryDelay(result.response, plan, state, authorization, csrfToken);
       if (delayMs === undefined)
         return toApiResponse<T>(result.response, result.body, options, method, url, plan.isBinary, this.maxResults);
@@ -280,8 +315,11 @@ export class SapApiClient extends RequestVerbs {
     plan: AttemptPlan,
     headers: Record<string, string>,
     body: string | Uint8Array | undefined,
-    signal?: AbortSignal,
+    attempt: number,
+    options: Pick<RequestOptions, "signal" | "log">,
   ): Promise<AttemptResult> {
+    const { signal, log } = options;
+    const path = redactUrl(plan.url);
     const started = Date.now();
     try {
       const result = await withUpstreamSpan(
@@ -305,6 +343,9 @@ export class SapApiClient extends RequestVerbs {
         method: plan.method,
         outcome: result.response.status,
         durationMs: Date.now() - started,
+        path,
+        attempt,
+        log,
       });
       return result;
     } catch (err) {
@@ -316,7 +357,14 @@ export class SapApiClient extends RequestVerbs {
             : err instanceof BodyTooLargeError
               ? "too_large"
               : "cancelled";
-      this.telemetry.onAttempt?.({ method: plan.method, outcome, durationMs: Date.now() - started });
+      this.telemetry.onAttempt?.({
+        method: plan.method,
+        outcome,
+        durationMs: Date.now() - started,
+        path,
+        attempt,
+        log,
+      });
       throw err;
     }
   }

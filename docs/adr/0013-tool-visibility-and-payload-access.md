@@ -1,0 +1,142 @@
+# ADR 0013 — Tool visibility, payload access and diagnostic tools
+
+- Status: Accepted (owner decision of 2026-12-19, after an external review of the server)
+- Related: ADR 0002 (scopes), ADR 0003 (access classification), ADR 0008 (redaction)
+
+## Context
+
+Since 2.0.0 every tool call is classified as read, write or destructive and refused when the tool
+profile or the caller's token does not allow it (ADR 0003). Three gaps remained:
+
+- **The tool list was the same for every caller.** A read-only deployment and a caller with a
+  read token still saw `delete`, `undeploy` and `purge` in the list. A model that sees an action
+  tries it, and text it reads in SAP data can talk it into trying. The call was refused, but the
+  action should not have been on offer.
+- **Calls that return business payloads were always available.** Message bodies, attachments and
+  stored entries can hold personal and commercial data, which then enters the model's context and
+  leaves the SAP landscape. They are also the place where an attacker can put text for the model
+  to read.
+- **Operations questions needed several raw OData calls.** "What is failing?" meant a query, a
+  second query per message for the error text, and a model that adds up rows. Raw rows are long,
+  and counting them is where a model makes mistakes.
+
+## Decision
+
+### 1. Payload access is off by default
+
+Access specifications can mark calls that return business payloads (`payload` in
+[`src/core/access.ts`](../../src/core/access.ts)): the whole tool, or some values of its dispatch
+argument. Such a call is refused with `[PAYLOAD_ACCESS_DISABLED]` before any request to SAP unless
+`MCP_ALLOW_PAYLOAD_ACCESS=true`. The refusal is written to the audit log.
+
+| Tool | Calls that need payload access |
+|---|---|
+| `sap_eic_manage_message_store` | `get_entry_payload`, `get_attachment_payload` |
+| `sap_eic_manage_data_stores` | `get_entry_payload`, `get_variable_payload` |
+| `sap_eic_manage_messaging_queues` | `get_message_payload` |
+| `sap_em_consume_message` | every call |
+| `sap_export_get` | `$value` of message store entries and attachments, message processing log attachments, traced messages, B2B documents and acknowledgements, data store entries, variables, JMS messages, log files and log file archives |
+
+The export tool takes a free path, so it decides from the path: the last segment is `$value` and
+the entity before it is in the list in [`src/core/export.ts`](../../src/core/export.ts). Design-time
+content (integration flow and script archives) and error texts are not payloads.
+
+Metadata stays available: message processing logs, headers, custom header properties, entry lists,
+attachment names and sizes, error texts.
+
+### 2. A caller is offered only what it may use
+
+`MCP_TOOL_VISIBILITY=permitted` (the default) registers each tool as its caller may use it:
+
+- Values of the dispatch argument that the caller may not use are removed from the published
+  input schema (the `enum` shrinks). The description ends with
+  `Not available to this caller: <values>.`, and the annotations describe what is left: a tool
+  whose remaining actions all read is listed with `readOnlyHint: true`.
+- A tool with no value left, or whose only access level is out of reach, is not registered.
+
+What a caller may use follows from:
+
+| Limit | Source |
+|---|---|
+| Highest access level | `MCP_TOOL_PROFILE=read-only` gives read. Otherwise, on HTTP with authentication, the scopes of the caller's token: `sap.read`, `sap.write` or `sap.destructive`. Otherwise everything. |
+| Payloads | `MCP_ALLOW_PAYLOAD_ACCESS` |
+
+On HTTP the list is built from the token that opens the session, and in stateless mode from the
+token of each request. Tool names, parameter names and result formats do not change; a caller with
+every right and payload access sees the same catalogue as before.
+
+`MCP_TOOL_VISIBILITY=all` lists every tool and action for every caller, as before this decision.
+
+### 3. The check per call stays
+
+The tool list is what the model sees. It is not the protection: a client can send any call. Every
+call is still classified and checked against the profile, the scopes of **its own request** and the
+payload switch, as in ADR 0003.
+
+### 4. Calls to what is not offered are audited
+
+The MCP SDK answers a call to an unregistered tool (JSON-RPC error -32602, "tool not found") or
+with an argument outside the published schema (an error result, "invalid arguments") before any
+tool code runs. So that such an attempt is
+still on record, the server looks at incoming `tools/call` messages and writes an audit record
+with `outcome: "denied"`, `offered: false` and the code the per-call check would have given
+(`FORBIDDEN_BY_PROFILE`, `INSUFFICIENT_SCOPE`, `PAYLOAD_ACCESS_DISABLED`, or `NOT_OFFERED` when the
+request's own token would have allowed the call but the session's list was built for fewer rights).
+The observation cannot change how the message is answered.
+
+### 5. Diagnostic tools
+
+Five read-only tools for Cloud Integration answer an operations question in one call with a short,
+structured result ([`src/domains/CloudIntegration/tools`](../../src/domains/CloudIntegration/tools)):
+
+| Tool | Answers | Bounds |
+|---|---|---|
+| `sap_cpi_find_messages_by_business_key` | Which messages belong to this order, document or correlation ID? | 50 messages |
+| `sap_cpi_summarize_failures` | What is failing, how often, and why? | 1000 messages analysed, 20 integration flows listed, 10 error texts |
+| `sap_cpi_get_process_health` | Is this integration flow deployed and working? | one integration flow |
+| `sap_cpi_check_expiring_security_material` | Which certificates and key pairs expire soon? | names and dates only |
+| `sap_cpi_get_inbound_access_log` | Who called the tenant, and which calls were refused? | 500 lines, 8 MiB per file |
+
+They read metadata only. Error texts are cut to 400 characters and access log lines to 500, and
+query strings in both are masked. The access log names client addresses and user names, which is
+what it is for; give the read scope only to callers who may see them. The access log tool reads a file only after SAP confirmed its type
+is `http`; trace logs, which contain message payloads, are refused. None of them needs payload
+access. They page through SAP's collections themselves, so `SAP_MAX_RESULTS` does not cut their
+input.
+
+## Alternatives considered
+
+- **Split each `manage_*` tool into a read tool and a write tool.** It gives the same separation,
+  but renames or removes tools, and tool names and schemas are the public contract of this server.
+  Narrowing the published schema per caller separates reads from writes without a breaking rename.
+- **Keep one list and refuse at call time only** (the state before this decision). The refusal
+  works, but the model is still offered actions it cannot use.
+- **Filter `tools/list` in a custom handler.** The SDK registers that handler itself; replacing it
+  means depending on SDK internals. Registering a narrowed schema uses the public API, and the SDK
+  then also validates arguments against the narrowed schema.
+- **Remove tools that can return secrets.** API keys and other credential fields are masked in every
+  result since 2.0.0 (ADR 0008), whichever tool returns them. Removing the tools would also remove
+  their metadata actions.
+- **Per-tool rules in an API gateway.** Gateways apply policies to the MCP endpoint as a whole and
+  would have to parse JSON-RPC bodies to tell tools apart (see [gateways](../gateways.md)). The rules
+  belong in the server, where the classification is.
+
+## Consequences
+
+- **Changed defaults (breaking).** Payload calls are refused until `MCP_ALLOW_PAYLOAD_ACCESS=true` is
+  set. Callers with less than the destructive scope, and every caller of a read-only deployment,
+  get a shorter tool list; a call to something that is no longer listed is answered by the protocol
+  layer ("tool not found" or "invalid arguments") instead of `[FORBIDDEN_BY_PROFILE]` or
+  `[INSUFFICIENT_SCOPE]`. `MCP_TOOL_VISIBILITY=all` restores the former list and error codes.
+- **The list of a session does not grow.** A client that obtains a token with more scopes has to
+  open a new session to see the additional actions (in stateless mode the next request is enough).
+  A call with the new token to an action that the session does not list is refused and audited as
+  `NOT_OFFERED`.
+- **`tools/list` differs per caller.** A gateway or client that caches the list must not share it
+  between callers with different scopes.
+- **Not verified against a real tenant.** The diagnostic tools follow SAP's published OData API
+  definitions bundled in `specs/CloudIntegration`. Two points are outside those definitions: the
+  custom header search uses the entity set `MessageProcessingLogCustomHeaderProperties`, which SAP
+  documents for the message processing log API but which is not in the bundled definition, and the
+  availability of the log file API differs between tenant types. Both fail with SAP's own error
+  when the tenant does not offer them.

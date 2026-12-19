@@ -17,7 +17,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { setupServer } from "msw/node";
 import { http, HttpResponse } from "msw";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 
 import CloudIntegrationDomain from "../../src/domains/CloudIntegration/index.js";
 import { createDomainContext } from "../../src/core/domain.js";
@@ -455,15 +455,15 @@ describe("Cloud Integration Tools & Resources Execution", () => {
       expect(resourceResult.contents[0].text).toContain("Package One");
     });
 
-    it("registers prompts for troubleshooting and inspection", () => {
-      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> })
+    it("registers prompts for troubleshooting and inspection", async () => {
+      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { handler: Function }> })
         ._registeredPrompts;
 
       expect(registeredPrompts["cpi-troubleshoot-failed-messages"]).toBeDefined();
       expect(registeredPrompts["cpi-audit-security-artifacts"]).toBeDefined();
       expect(registeredPrompts["cpi-inspect-package"]).toBeDefined();
 
-      const promptResult = registeredPrompts["cpi-troubleshoot-failed-messages"]!.callback({
+      const promptResult = await registeredPrompts["cpi-troubleshoot-failed-messages"]!.handler({
         messageGuid: "failed-msg-123",
       });
 

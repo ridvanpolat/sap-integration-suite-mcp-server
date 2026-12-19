@@ -9,8 +9,8 @@
  */
 
 import express, { type RequestHandler } from "express";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { OAuthTokenVerifier } from "@modelcontextprotocol/sdk/server/auth/provider.js";
+import type { McpServer } from "@modelcontextprotocol/server";
+import type { OAuthTokenVerifier } from "@modelcontextprotocol/server";
 import { assertAuthenticationConfigured, type HttpConfig } from "../../config/http.js";
 import type { ScopeNames } from "../../core/access.js";
 import { createLogger, type Logger } from "../../core/logger.js";
@@ -28,6 +28,8 @@ export interface SessionServerOptions {
   readonly scopes?: ScopeNames;
   /** Request identifier in stateless mode, where the transport has no session id. */
   readonly sessionId?: string;
+  /** Scopes of the token that opened the session (stateless: of the request); they shape the tool list. */
+  readonly grantedScopes?: readonly string[];
 }
 
 export interface HttpAppOptions {
@@ -40,6 +42,8 @@ export interface HttpAppOptions {
   readonly metrics?: ServerMetrics;
   /** Readiness from cached signals (default: always ready). */
   readonly readiness?: () => Readiness;
+  /** Clients of the revisions before 2026-07-28: served (default) or refused (MCP_LEGACY_PROTOCOL). */
+  readonly legacyProtocol?: "serve" | "reject";
 }
 
 export interface BaseApp {

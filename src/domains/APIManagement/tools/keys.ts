@@ -4,7 +4,7 @@
  * sap_apim_manage_key_value_map, sap_apim_manage_application.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
 import { resolvePath } from "../shared.js";

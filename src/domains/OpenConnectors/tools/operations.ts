@@ -4,7 +4,7 @@
  * sap_oc_manage_hub, sap_oc_manage_job, sap_oc_get_usage_analytics.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
 import { resolveOcPath } from "../shared.js";

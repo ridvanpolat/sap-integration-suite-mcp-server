@@ -6,7 +6,7 @@
  * point refuses to start on invalid or insecure settings.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { DEFAULT_SCOPES, type ScopeNames } from "../core/access.js";
 import { envBoolean, envInt, envList, formatIssues, isSecureOrLoopbackUrl, secureUrl } from "./shared.js";
 
@@ -34,6 +34,17 @@ export interface AuthConfig {
   /** Canonical URL of this MCP server, published as the protected resource (RFC 9728). */
   readonly resourceUrl: string;
   readonly scopes: ScopeNames;
+  /** Token claims that carry scopes: space-separated strings or string arrays (e.g. `scp`, `roles`). */
+  readonly scopeClaims: readonly string[];
+  /**
+   * Prefix of the scope names as clients request them (Microsoft Entra: `api://<application id>/`).
+   * Published in the metadata and challenges; tokens may carry the names with or without it.
+   */
+  readonly scopePrefix: string;
+  /** Claim that identifies the caller in logs and audit records (default `sub`). */
+  readonly subjectClaim: string;
+  /** Client applications whose tokens are accepted; empty accepts every client of the issuer. */
+  readonly allowedClients: readonly string[];
 }
 
 export interface HttpConfig {
@@ -77,6 +88,17 @@ const HttpEnvSchema = z
     scopeRead: z.string().min(1).default(DEFAULT_SCOPES.read),
     scopeWrite: z.string().min(1).default(DEFAULT_SCOPES.write),
     scopeDestructive: z.string().min(1).default(DEFAULT_SCOPES.destructive),
+    scopeClaims: envList().pipe(z.array(z.string().regex(/^[A-Za-z0-9_.:/-]+$/, "must be a claim name"))),
+    // Scope characters only (RFC 6749 section 3.3): the prefixed names go into the challenge header.
+    scopePrefix: z
+      .string()
+      .regex(/^[\x21\x23-\x5B\x5D-\x7E]*$/, "must not contain spaces, quotes or backslashes")
+      .default(""),
+    subjectClaim: z
+      .string()
+      .regex(/^[A-Za-z0-9_.:/-]+$/, "must be a claim name")
+      .default("sub"),
+    allowedClients: envList(),
     corsOrigins: envList().pipe(
       z.array(z.string().refine(isOrigin, "must be an origin such as https://app.example.com")),
     ),
@@ -138,6 +160,10 @@ export function parseHttpConfig(env: Record<string, string | undefined>, default
     scopeRead: env["MCP_AUTH_SCOPE_READ"] || undefined,
     scopeWrite: env["MCP_AUTH_SCOPE_WRITE"] || undefined,
     scopeDestructive: env["MCP_AUTH_SCOPE_DESTRUCTIVE"] || undefined,
+    scopeClaims: env["MCP_AUTH_SCOPE_CLAIMS"] || "scope,scp",
+    scopePrefix: env["MCP_AUTH_SCOPE_PREFIX"] || undefined,
+    subjectClaim: env["MCP_AUTH_SUBJECT_CLAIM"] || undefined,
+    allowedClients: env["MCP_AUTH_ALLOWED_CLIENTS"],
     corsOrigins: env["MCP_CORS_ORIGINS"],
     allowedHosts: env["MCP_ALLOWED_HOSTS"],
     rateLimitPerMinute: env["MCP_RATE_LIMIT_PER_MINUTE"],
@@ -160,6 +186,10 @@ export function parseHttpConfig(env: Record<string, string | undefined>, default
         clockToleranceSeconds: v.clockToleranceSeconds,
         resourceUrl: (v.publicUrl ?? v.audience[0] ?? "").replace(/\/+$/, ""),
         scopes: { read: v.scopeRead, write: v.scopeWrite, destructive: v.scopeDestructive },
+        scopeClaims: v.scopeClaims,
+        scopePrefix: v.scopePrefix,
+        subjectClaim: v.subjectClaim,
+        allowedClients: v.allowedClients,
       }
     : undefined;
   return Object.freeze({

@@ -6,18 +6,19 @@
  * the opt-in export tool. Importing this module has no side effects.
  */
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, type Transport } from "@modelcontextprotocol/server";
 import { loadEnvConfig, type EnvConfig } from "./config/env.js";
 import { registerActiveDomains } from "./core/registry.js";
 import { EXPORT_TOOL_NAME, registerExportTool } from "./core/export.js";
 import { DEFAULT_SCOPES, type ScopeNames } from "./core/access.js";
-import type { ToolPolicy } from "./core/tools.js";
+import { auditUnofferedCalls, type ToolPolicy } from "./core/tools.js";
 import { Bulkhead } from "./core/http/resilience.js";
 import { createRuntime, type Runtime } from "./runtime.js";
 import {
   createLogger as createStructuredLogger,
   legacyLogFunction,
   sanitizeLogValue,
+  sdkDiagnostics,
   type LogFields,
   type Logger,
   type LogLevel,
@@ -83,6 +84,31 @@ export function createLogger(
 // ---------------------------------------------------------------------------
 // Server Factory
 // ---------------------------------------------------------------------------
+
+/**
+ * McpServer that also records calls to tools and actions it does not offer to its caller. The
+ * protocol layer refuses such a call before any tool code runs; the record keeps it auditable.
+ */
+class SapMcpServer extends McpServer {
+  /** Called once the server is attached to a transport. */
+  onConnected?: () => void;
+
+  override async connect(transport: Transport): Promise<void> {
+    // A handler set before connect() is called by the protocol layer for every incoming message.
+    const previous = transport.onmessage;
+    transport.onmessage = (message, extra) => {
+      previous?.(message, extra);
+      try {
+        auditUnofferedCalls(this, message, extra?.authInfo, transport.sessionId);
+      } catch {
+        // Observation only: it must never affect how the message is handled.
+      }
+    };
+    await super.connect(transport);
+    this.onConnected?.();
+  }
+}
+
 export interface CreateServerOptions {
   /** Process-level runtime; created from `config` (or the environment) when absent. */
   runtime?: Runtime;
@@ -96,18 +122,25 @@ export interface CreateServerOptions {
   scopes?: ScopeNames;
   /** Identifier of a request served without a transport session (stateless HTTP). */
   sessionId?: string;
+  /** Scopes of the caller the server is built for; they shape the tool list (MCP_TOOL_VISIBILITY). */
+  grantedScopes?: readonly string[];
+  /** Called once the server is attached to a transport. */
+  onConnected?: (server: McpServer) => void;
 }
 
 /** Builds the per-server tool policy from configuration and transport options. */
 export function buildToolPolicy(
   config: EnvConfig,
-  options: Pick<CreateServerOptions, "enforceScopes" | "scopes" | "sessionId"> = {},
+  options: Pick<CreateServerOptions, "enforceScopes" | "scopes" | "sessionId" | "grantedScopes"> = {},
 ): ToolPolicy {
   return {
     profile: config.toolProfile,
     enforceScopes: options.enforceScopes ?? false,
     scopes: options.scopes ?? DEFAULT_SCOPES,
     redactSecrets: config.redactSecrets,
+    payloadAccess: config.payloadAccess,
+    visibility: config.toolVisibility,
+    grantedScopes: options.grantedScopes,
     maxResultBytes: config.maxResultBytes,
     // One limiter per server instance, i.e. per MCP session.
     concurrency:
@@ -126,11 +159,17 @@ export async function createServer(options: CreateServerOptions = {}): Promise<M
   const runtime = options.runtime ?? createRuntime(options.config ?? loadEnvConfig());
   const config = runtime.config;
 
-  const server = new McpServer(
+  const server = new SapMcpServer(
     { name: options.name ?? "sap-integration-suite", version: options.version ?? packageVersion() },
-    { capabilities: { logging: {} } },
+    { capabilities: { logging: {} }, logger: sdkDiagnostics(runtime.logger) },
   );
-  const log = legacyLogFunction(createSessionLogger(server, runtime.logger), "server.lifecycle");
+  const onConnected = options.onConnected;
+  if (onConnected) server.onConnected = () => onConnected(server);
+  const lifecycle = legacyLogFunction(createSessionLogger(server, runtime.logger), "server.lifecycle");
+  // A server built for a single request (stateless and 2026-07-28 HTTP) would repeat its
+  // registration lines with every request: they are written at debug level instead.
+  const perRequest = options.sessionId !== undefined;
+  const log: LegacyLogger = (level, message) => lifecycle(perRequest && level === "info" ? "debug" : level, message);
 
   if (runtime.domains.length === 0) {
     log("warn", "No SAP domains are configured. Set at least one SAP_*_URL variable in your .env file.");

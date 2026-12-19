@@ -5,42 +5,65 @@
  * `registerTool()`, which
  *   1. derives MCP annotations from the tool's access specification,
  *   2. classifies each call (read / write / destructive) and rejects it before
- *      any upstream request when the read-only profile or the caller's scopes
- *      forbid it,
+ *      any upstream request when the read-only profile, the caller's scopes or
+ *      the payload switch forbid it; with the default visibility the tool is
+ *      also registered only with the actions the caller may use,
  *   3. bounds concurrent calls per session,
  *   4. hands the handler a request-scoped client (cancellation signal,
- *      correlation header) and result helpers that apply the redaction policy,
+ *      correlation and trace headers, caller identity for the request log) and
+ *      result helpers that apply the redaction policy,
  *   5. maps every thrown error through the single error path,
  *   6. records a span, a `tool.call` log record, metrics and — for write and
  *      destructive calls — an audit record.
  */
 
-import { createHash } from "node:crypto";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
-import type { CallToolResult, ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js";
-import type { z, ZodRawShape } from "zod/v3";
+import type { AuthInfo, CallToolResult, McpServer, ServerContext } from "@modelcontextprotocol/server";
+import type { z } from "zod";
+import { toolInputSchema } from "./schema.js";
 import {
   DEFAULT_SCOPES,
   classifyAccess,
   deriveAnnotations,
   describeAction,
+  grantedLevel,
+  returnsPayload,
   scopeSatisfied,
   type AccessLevel,
+  type AccessLimits,
   type AccessSpec,
   type ScopeNames,
 } from "./access.js";
+import { offersCall, removedNote, restrictTool, type ToolShape, type ToolView } from "./visibility.js";
 import { errorResult, toErrorResult, type ErrorCode, type McpToolResult } from "./errors.js";
 import { isSensitiveKey, redactSensitive } from "./redaction.js";
-import { DEFAULT_MAX_RESULT_BYTES, createMcpSuccessResult, type SapApiClient, type SapClient } from "./apiClient.js";
+import {
+  DEFAULT_MAX_RESULT_BYTES,
+  createMcpSuccessResult,
+  type RequestContext,
+  type SapApiClient,
+  type SapClient,
+} from "./apiClient.js";
 import { BulkheadRejectedError, type Bulkhead } from "./http/resilience.js";
 import { recordToolOutcome, withToolSpan } from "./tracing.js";
+import {
+  callerClient,
+  callerSubject,
+  identifyCall,
+  requestOf,
+  sessionReference,
+  type IdentifiedRequest,
+} from "./caller.js";
+
+// Kept as an export of this module for existing importers.
+export { sessionReference } from "./caller.js";
 import type { EnvConfig } from "../config/env.js";
 import type { LogFields, Logger } from "./logger.js";
 import type { ServerMetrics } from "./metrics.js";
 
 export type ToolProfile = "full" | "read-only";
+
+/** "permitted": a caller is offered only the tools and actions it may use; "all": every tool is listed. */
+export type ToolVisibility = "permitted" | "all";
 
 /** Per-server policy applied to every tool call. */
 export interface ToolPolicy {
@@ -50,6 +73,15 @@ export interface ToolPolicy {
   readonly scopes: ScopeNames;
   /** Mask credential-like fields in model-facing output (ADR 0008). */
   readonly redactSecrets: boolean;
+  /** Allow calls that return business payloads (MCP_ALLOW_PAYLOAD_ACCESS, ADR 0013). */
+  readonly payloadAccess: boolean;
+  /** Which tools and actions are listed (MCP_TOOL_VISIBILITY, ADR 0013). */
+  readonly visibility: ToolVisibility;
+  /**
+   * Scopes of the caller the server was built for (authenticated HTTP). They only shape the tool
+   * list; every call is still checked against the scopes of its own request.
+   */
+  readonly grantedScopes?: readonly string[];
   /** Byte cap for model-facing result text (MCP_MAX_RESULT_BYTES). */
   readonly maxResultBytes?: number;
   /** Per-server limit of concurrent tool calls (MCP_MAX_CONCURRENT_TOOL_CALLS). */
@@ -66,7 +98,20 @@ export const DEFAULT_TOOL_POLICY: ToolPolicy = {
   enforceScopes: false,
   scopes: DEFAULT_SCOPES,
   redactSecrets: true,
+  payloadAccess: false,
+  visibility: "permitted",
 };
+
+/** What the policy lets the caller of this server do; it decides which tools and actions are listed. */
+export function accessLimits(policy: ToolPolicy): AccessLimits {
+  let maxLevel: AccessLevel = "destructive";
+  if (policy.profile === "read-only") maxLevel = "read";
+  else if (policy.enforceScopes && policy.grantedScopes) {
+    // A caller without any scope of this server never reaches a tool; list the read view.
+    maxLevel = grantedLevel(policy.grantedScopes, policy.scopes) ?? "read";
+  }
+  return { maxLevel, payload: policy.payloadAccess };
+}
 
 /** Observability sinks of the pipeline; all optional. */
 export interface ToolTelemetry {
@@ -77,13 +122,16 @@ export interface ToolTelemetry {
   readonly lifecycle?: { inFlight: number };
 }
 
-export type ToolExtra = Partial<RequestHandlerExtra<ServerRequest, ServerNotification>>;
+/** The parts of the MCP request a tool call is served for (see `requestOf`). */
+export type ToolExtra = IdentifiedRequest;
 
 export interface ToolContext {
   /** Request-scoped client for the tool's SAP domain (cancellation signal, correlation header). */
   readonly client: SapClient;
   /** Aborted when the MCP request is cancelled. */
   readonly signal: AbortSignal;
+  /** Context of this call for clients the tool builds itself: signal, correlation headers, log identifiers. */
+  readonly request: RequestContext;
   /** Application configuration (read-only), when the registrar provides it. */
   readonly config?: EnvConfig;
   /** Wraps data into a success result, applying the redaction policy. */
@@ -92,9 +140,9 @@ export interface ToolContext {
   fail(code: ErrorCode, message: string): McpToolResult;
 }
 
-export type ToolArgs<S extends ZodRawShape> = z.infer<z.ZodObject<S>>;
+export type ToolArgs<S extends ToolShape> = z.infer<z.ZodObject<S>>;
 
-export interface ToolDefinition<S extends ZodRawShape = ZodRawShape> {
+export interface ToolDefinition<S extends ToolShape = ToolShape> {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: S;
@@ -119,22 +167,11 @@ export interface ToolDeps {
 }
 
 /** Identity helper that keeps the argument types of a tool definition. */
-export function defineTool<S extends ZodRawShape>(definition: ToolDefinition<S>): ToolDefinition<S> {
+export function defineTool<S extends ToolShape>(definition: ToolDefinition<S>): ToolDefinition<S> {
   return definition;
 }
 
 const NEVER_ABORTED = new AbortController().signal;
-
-/** Non-reversible reference to a transport session id (logs and correlation headers never carry the raw id). */
-export function sessionReference(sessionId: string | undefined): string {
-  return sessionId ? createHash("sha256").update(sessionId).digest("hex").slice(0, 16) : "local";
-}
-
-function callerSubject(auth: AuthInfo | undefined): string {
-  const subject = auth?.extra?.["subject"];
-  if (typeof subject === "string" && subject.length > 0) return subject;
-  return auth?.clientId ?? "unauthenticated";
-}
 
 const PAYLOAD_KEYS =
   /^(payload|body|content|data|value|configuration|config|fields|steps|triggers?|parameters|schedule|transformationPayload|contentZipBase64|cloudEventOptions|description|filter|where|select|expand|orderBy|query)$/i;
@@ -185,11 +222,27 @@ export function authorizeCall(
   return undefined;
 }
 
-async function execute<S extends ZodRawShape>(
+/** Rejects a call that returns business payloads while payload access is off. */
+export function authorizePayload(
+  tool: string,
+  action: string | undefined,
+  spec: AccessSpec,
+  args: Readonly<Record<string, unknown>>,
+  policy: ToolPolicy,
+): McpToolResult | undefined {
+  if (policy.payloadAccess || !returnsPayload(spec, args)) return undefined;
+  const subject = action ? `"${tool}" (action "${action}")` : `"${tool}"`;
+  return errorResult(
+    "PAYLOAD_ACCESS_DISABLED",
+    `${subject} returns message or stored payloads; payload access is off on this server (MCP_ALLOW_PAYLOAD_ACCESS=true turns it on).`,
+  );
+}
+
+async function execute<S extends ToolShape>(
   definition: ToolDefinition<S>,
   args: ToolArgs<S>,
   signal: AbortSignal,
-  correlationId: string,
+  request: { readonly headers: Record<string, string>; readonly log: LogFields },
   policy: ToolPolicy,
   deps: ToolDeps,
 ): Promise<CallToolResult> {
@@ -207,13 +260,15 @@ async function execute<S extends ZodRawShape>(
   }
   try {
     let client: SapClient | undefined;
+    const context: RequestContext = { signal, headers: request.headers, log: request.log };
     const ctx: ToolContext = {
       // Resolved on first use: a call rejected during validation never builds a client.
       get client() {
-        client ??= deps.resolveClient().withContext({ signal, headers: { "X-Correlation-ID": correlationId } });
+        client ??= deps.resolveClient().withContext(context);
         return client;
       },
       signal,
+      request: context,
       config: deps.config,
       ok: (data, hasMore) =>
         createMcpSuccessResult(
@@ -232,8 +287,12 @@ async function execute<S extends ZodRawShape>(
   }
 }
 
+function dispatchField(spec: AccessSpec): string | undefined {
+  return "field" in spec ? spec.field : undefined;
+}
+
 /** Runs one tool call through the pipeline. Exported for unit tests. */
-export async function runToolCall<S extends ZodRawShape>(
+export async function runToolCall<S extends ToolShape>(
   definition: ToolDefinition<S>,
   args: ToolArgs<S>,
   extra: ToolExtra | undefined,
@@ -263,19 +322,26 @@ export async function runToolCall<S extends ZodRawShape>(
       },
       extra?._meta,
       async (span) => {
-        const denial = authorizeCall(definition.name, level, action, policy, extra?.authInfo?.scopes);
+        // Every SAP request of this call carries the identifiers, and its log record names the caller.
+        const call = identifyCall(span, extra, policy.sessionId);
+        const identity = call.fields;
+        const denial =
+          authorizeCall(definition.name, level, action, policy, extra?.authInfo?.scopes) ??
+          authorizePayload(definition.name, action, definition.access, record, policy);
         const result =
           denial ??
           (await execute(
             definition,
             args,
             extra?.signal ?? NEVER_ABORTED,
-            `${sessionId}.${requestId ?? "0"}`,
+            { headers: call.headers, log: { ...identity, toolName: definition.name, sessionId, requestId } },
             policy,
             deps,
           ));
-        const outcome = denial ? "denied" : result.isError ? "error" : "success";
         const errorCode = result.isError ? errorCodeOf(result) : undefined;
+        // A handler can refuse by policy as well: the export tool decides from the requested path.
+        const refused = denial !== undefined || errorCode === "PAYLOAD_ACCESS_DISABLED";
+        const outcome = refused ? "denied" : result.isError ? "error" : "success";
         const durationMs = Math.round((performance.now() - started) * 100) / 100;
         recordToolOutcome(span, outcome, errorCode);
 
@@ -289,19 +355,20 @@ export async function runToolCall<S extends ZodRawShape>(
           errorCode,
           access: level,
           action,
+          ...identity,
         };
         if (outcome === "error") telemetry.logger?.warn("tool.call", fields);
         else telemetry.logger?.info("tool.call", fields);
         telemetry.metrics?.toolCalls.inc({ tool: definition.name, domain, outcome });
         telemetry.metrics?.toolDuration.observe({ tool: definition.name, domain }, durationMs / 1000);
         if (errorCode) telemetry.metrics?.toolErrors.inc({ tool: definition.name, domain, code: errorCode });
-        if (level !== "read" || denial) {
+        if (level !== "read" || refused) {
           telemetry.audit?.({
-            subject: callerSubject(extra?.authInfo),
+            ...identity,
             toolName: definition.name,
             action,
             access: level,
-            targets: auditTargets(record, "field" in definition.access ? definition.access.field : undefined),
+            targets: auditTargets(record, dispatchField(definition.access)),
             outcome,
             errorCode,
             domain,
@@ -317,24 +384,104 @@ export async function runToolCall<S extends ZodRawShape>(
   }
 }
 
-/** Registers one tool on the server through the pipeline. */
-export function registerTool<S extends ZodRawShape>(
+/**
+ * Registers one tool on the server through the pipeline. With the default visibility the tool is
+ * registered as the caller may use it: actions above the caller's level and payload actions without
+ * payload access are left out of the input schema, and a tool with nothing left is not registered.
+ * @returns false when the tool was not registered.
+ */
+export function registerTool<S extends ToolShape>(
   server: McpServer,
   deps: ToolDeps,
   definition: ToolDefinition<S>,
-): void {
-  // Widened to the concrete shape type so the SDK's conditional callback type resolves.
-  const inputSchema: ZodRawShape = definition.inputSchema;
+): boolean {
+  const policy = deps.policy ?? DEFAULT_TOOL_POLICY;
+  const view: ToolView | undefined =
+    policy.visibility === "all"
+      ? { inputSchema: definition.inputSchema, access: definition.access, removed: new Map() }
+      : restrictTool(definition, accessLimits(policy));
+  const catalogue = CATALOGUES.get(server) ?? new Map<string, CatalogueEntry>();
+  catalogue.set(definition.name, { definition: definition, view, deps });
+  CATALOGUES.set(server, catalogue);
+  if (!view) return false;
   server.registerTool(
     definition.name,
     {
-      description: definition.description,
-      inputSchema,
-      annotations: deriveAnnotations(definition.access, {
+      description: `${definition.description}${removedNote(view)}`,
+      inputSchema: toolInputSchema(view.inputSchema),
+      annotations: deriveAnnotations(view.access, {
         idempotent: definition.idempotent,
         openWorld: definition.openWorld,
       }),
     },
-    (args: unknown, extra: ToolExtra) => runToolCall(definition, args as ToolArgs<S>, extra, deps),
+    (args: unknown, ctx: ServerContext) => runToolCall(definition, args as ToolArgs<S>, requestOf(ctx), deps),
   );
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Calls to tools and actions that are not offered
+// ---------------------------------------------------------------------------
+
+interface CatalogueEntry {
+  readonly definition: ToolDefinition;
+  /** The tool as registered for the caller; undefined when it is not offered at all. */
+  readonly view: ToolView | undefined;
+  readonly deps: ToolDeps;
+}
+
+/** Every tool definition of a server, offered or not. */
+const CATALOGUES = new WeakMap<McpServer, Map<string, CatalogueEntry>>();
+
+/**
+ * Writes the audit record for `tools/call` requests that name a tool or an action the server does
+ * not offer to the caller. Such a request never reaches the pipeline (the protocol layer answers
+ * "tool not found" or "invalid arguments"), so it is recorded here, from the incoming message.
+ * It changes nothing about how the request is answered.
+ */
+export function auditUnofferedCalls(
+  server: McpServer,
+  message: unknown,
+  authInfo?: AuthInfo,
+  transportSessionId?: string,
+): void {
+  const catalogue = CATALOGUES.get(server);
+  if (!catalogue) return;
+  for (const item of Array.isArray(message) ? message : [message]) {
+    const request = item as { method?: unknown; id?: unknown; params?: { name?: unknown; arguments?: unknown } };
+    if (!request || typeof request !== "object" || request.method !== "tools/call") continue;
+    const entry = typeof request.params?.name === "string" ? catalogue.get(request.params.name) : undefined;
+    if (!entry) continue;
+    const raw = request.params?.arguments;
+    const args = (raw && typeof raw === "object" ? raw : {}) as Readonly<Record<string, unknown>>;
+    if (entry.view && offersCall(entry.view, args)) continue;
+
+    const { definition, deps } = entry;
+    const policy = deps.policy ?? DEFAULT_TOOL_POLICY;
+    const level = classifyAccess(definition.access, args);
+    const action = describeAction(definition.access, args);
+    const denial =
+      authorizeCall(definition.name, level, action, policy, authInfo?.scopes) ??
+      authorizePayload(definition.name, action, definition.access, args, policy);
+    const domain = deps.domain ?? "unknown";
+    const sessionId = sessionReference(transportSessionId ?? policy.sessionId);
+    const requestId = typeof request.id === "string" || typeof request.id === "number" ? String(request.id) : undefined;
+    deps.telemetry?.audit?.({
+      subject: callerSubject(authInfo),
+      clientId: callerClient(authInfo),
+      toolName: definition.name,
+      action,
+      access: level,
+      targets: auditTargets(args, dispatchField(definition.access)),
+      outcome: "denied",
+      // NOT_OFFERED: the tool list was built for a caller with fewer rights than this request has.
+      errorCode: (denial && errorCodeOf(denial)) ?? "NOT_OFFERED",
+      domain,
+      sessionId,
+      requestId,
+      correlationId: `${sessionId}.${requestId ?? "0"}`,
+      offered: false,
+    });
+    deps.telemetry?.metrics?.toolCalls.inc({ tool: definition.name, domain, outcome: "denied" });
+  }
 }

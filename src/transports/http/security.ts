@@ -10,10 +10,7 @@
 
 import type { Request, RequestHandler, Response } from "express";
 import cors from "cors";
-import {
-  hostHeaderValidation,
-  localhostHostValidation,
-} from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
+import { hostHeaderValidation, localhostHostValidation } from "@modelcontextprotocol/express";
 import { isLoopbackHostname } from "../../config/shared.js";
 import { authSubject } from "./auth.js";
 
@@ -67,6 +64,9 @@ export function corsForAllowedOrigins(allowedOrigins: readonly string[]): Reques
       "authorization",
       "mcp-session-id",
       "mcp-protocol-version",
+      // MCP 2026-07-28: the method and the tool, resource or prompt name of the request.
+      "mcp-method",
+      "mcp-name",
       "last-event-id",
     ],
     maxAge: 600,

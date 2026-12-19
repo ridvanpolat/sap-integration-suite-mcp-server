@@ -187,6 +187,11 @@ export function serverMetrics(registry: MetricsRegistry) {
       "domain",
       "reason",
     ]),
+    rateLimit: registry.counter(
+      "sap_rate_limit_events_total",
+      "Request rate limit events per domain: delayed, rejected, or paused after a 429 from SAP.",
+      ["domain", "event"],
+    ),
     tokenRefresh: registry.counter("sap_oauth_token_refresh_total", "OAuth2 token requests by outcome.", [
       "domain",
       "outcome",

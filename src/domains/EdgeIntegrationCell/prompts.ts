@@ -4,7 +4,7 @@
  * Guided MCP prompts of the domain.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { definePrompt } from "../../core/domain.js";
 
 export const prompts = [

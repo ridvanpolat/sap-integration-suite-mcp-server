@@ -4,7 +4,7 @@
  * sap_apim_query_entities.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { APIM_PATHS, resolvePath, ApimQueryableEntities } from "../shared.js";
 

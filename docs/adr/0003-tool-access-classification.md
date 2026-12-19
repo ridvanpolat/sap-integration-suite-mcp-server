@@ -36,6 +36,15 @@ SAP's REST messaging API needs for a message to stay in the queue until it is ac
 that is not acknowledged is delivered again. With `autoAcknowledge: true` the call is destructive and
 needs the destructive scope.
 
+## Extended by ADR 0013
+
+Since [ADR 0013](0013-tool-visibility-and-payload-access.md) the classification also decides which
+tools and actions a caller is offered, and calls that return business payloads need
+`MCP_ALLOW_PAYLOAD_ACCESS=true`. With the default tool list a call to an action outside the caller's
+rights is answered by the protocol layer, and `[FORBIDDEN_BY_PROFILE]` and `[INSUFFICIENT_SCOPE]`
+are returned for calls that reach the pipeline (`MCP_TOOL_VISIBILITY=all`, or a request whose token
+has fewer scopes than the one its session was opened with).
+
 ## Consequences
 
 Clients that honour annotations can ask for confirmation. The tool catalogue gains `annotations`

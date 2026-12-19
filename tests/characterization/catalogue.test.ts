@@ -8,6 +8,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { connectHarness, type ConnectedHarness } from "./harness.js";
 import {
   ADDED_TOOLS,
@@ -15,6 +16,8 @@ import {
   JUSTIFIED_DIFFERENCES,
   normalizeTool,
   stableStringify,
+  PUBLISHED_DIALECT,
+  withoutDialect,
 } from "./normalize.js";
 import { GOLDEN_ROOT, readGolden } from "./golden.js";
 
@@ -31,7 +34,7 @@ describe("Characterization: MCP catalogue", () => {
 
   it("tools/list matches the Phase 0 golden (names, descriptions, input schemas)", async () => {
     const { tools } = await h.client.listTools();
-    expect(tools.length).toBe(47);
+    expect(tools.length).toBe(52);
     const golden = readGolden<Array<Record<string, unknown>>>("tools-list.json");
     const phase0 = tools.filter((t) => !(t.name in ADDED_TOOLS));
     expect(phase0.map((t) => normalizeTool(t as unknown as Record<string, unknown>))).toEqual(
@@ -49,13 +52,17 @@ describe("Characterization: MCP catalogue", () => {
   it("sap_em_consume_message leaves messages in the queue by default (the only changed input schema)", async () => {
     const { tools } = await h.client.listTools();
     const golden = readGolden<Array<{ name: string; inputSchema: unknown }>>("tools-list.json");
-    const changed = tools
-      .filter((t) => !(t.name in ADDED_TOOLS))
-      .filter((t) => {
-        const before = golden.find((g) => g.name === t.name);
-        return JSON.stringify(before?.inputSchema) !== JSON.stringify(t.inputSchema);
-      });
+    const phase0 = tools.filter((t) => !(t.name in ADDED_TOOLS));
+    // Keyword for keyword: the order of keys carries no meaning in JSON Schema.
+    const changed = phase0.filter((t) => {
+      const before = golden.find((g) => g.name === t.name);
+      return !isDeepStrictEqual(withoutDialect(before?.inputSchema), withoutDialect(t.inputSchema));
+    });
     expect(changed.map((t) => t.name)).toEqual(["sap_em_consume_message"]);
+    // "json-schema-dialect": the only other difference, and the same for every tool.
+    expect([...new Set(tools.map((t) => t.inputSchema["$schema"]))]).toEqual([PUBLISHED_DIALECT]);
+    // "tool-execution-field"
+    expect(tools.filter((t) => t.execution !== undefined)).toEqual([]);
     const property = (changed[0]?.inputSchema.properties as Record<string, Record<string, unknown>>)["autoAcknowledge"];
     expect(property).toMatchObject({ type: "boolean", default: false });
     expect(property?.["description"]).toContain("defaults to false");

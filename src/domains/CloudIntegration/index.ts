@@ -11,6 +11,8 @@
  *   - Data Stores & Variables (Payload persistence, message store inspection)
  *   - Security Content (Keystores, certificates, credentials, certificate mappings)
  *   - Partner Directory (B2B Partners, authorized users, parameters, alternative partners)
+ *   - Diagnostics (message search by business key, failure summary, flow health,
+ *     expiring security material, inbound access log)
  *
  */
 
@@ -19,6 +21,8 @@ import { catalogTools } from "./tools/catalog.js";
 import { designTools } from "./tools/design.js";
 import { runtimeTools } from "./tools/runtime.js";
 import { storesTools } from "./tools/stores.js";
+import { messageDiagnosticsTools } from "./tools/diagnostics.js";
+import { tenantDiagnosticsTools } from "./tools/diagnostics-tenant.js";
 import { resources } from "./resources.js";
 import { prompts } from "./prompts.js";
 
@@ -26,7 +30,14 @@ export * from "./shared.js";
 
 const CloudIntegrationDomain = defineDomain({
   domainKey: "cloud-integration",
-  tools: [...catalogTools, ...designTools, ...runtimeTools, ...storesTools],
+  tools: [
+    ...catalogTools,
+    ...designTools,
+    ...runtimeTools,
+    ...storesTools,
+    ...messageDiagnosticsTools,
+    ...tenantDiagnosticsTools,
+  ],
   resources,
   prompts,
 });

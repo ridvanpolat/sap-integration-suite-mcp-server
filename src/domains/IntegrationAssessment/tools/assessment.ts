@@ -4,7 +4,7 @@
  * sap_ia_manage_request, sap_ia_manage_characteristic, sap_ia_manage_content.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { IA_PATHS, resolveIaPath, formatEntityKey } from "../shared.js";
 
@@ -44,7 +44,7 @@ export const assessmentTools = [
         .optional()
         .describe("Target ApplicationInstance IDs (for create_interface_request)"),
       payload: z
-        .record(z.unknown())
+        .record(z.string(), z.unknown())
         .optional()
         .describe("Custom JSON payload override for advanced request properties"),
     },
@@ -136,7 +136,10 @@ export const assessmentTools = [
         .string()
         .optional()
         .describe("Parent KeyCharacteristic ID reference (for characteristic values)"),
-      payload: z.record(z.unknown()).optional().describe("Custom JSON payload override for advanced properties"),
+      payload: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe("Custom JSON payload override for advanced properties"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;

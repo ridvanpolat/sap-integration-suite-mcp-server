@@ -4,7 +4,7 @@
  * Paths, enums and helpers shared by the EdgeIntegrationCell tool groups.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { odataKey } from "../../core/odata.js";
 import type { ToolContext } from "../../core/tools.js";
 import type { McpToolResult } from "../../core/errors.js";

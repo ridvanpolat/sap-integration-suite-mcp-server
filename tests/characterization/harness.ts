@@ -11,8 +11,8 @@
  */
 
 import { vi } from "vitest";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
 
 const STUB_BASE_URLS = {
   SAP_CPI_URL: "https://cpi.example.test",
@@ -23,7 +23,7 @@ const STUB_BASE_URLS = {
   SAP_EIC_URL: "https://eic.example.test",
 } as const;
 
-/** Full environment enabling every domain plus the opt-in export tool. */
+/** Full environment enabling every domain plus the opt-in export tool and payload access. */
 export const CHARACTERIZATION_ENV: Record<string, string> = {
   ...STUB_BASE_URLS,
   SAP_CPI_TOKEN_URL: "https://auth.example.test/cpi/oauth/token",
@@ -44,6 +44,9 @@ export const CHARACTERIZATION_ENV: Record<string, string> = {
   SAP_EIC_CLIENT_ID: "eic-client",
   SAP_EIC_CLIENT_SECRET: "eic-secret-value",
   MCP_ENABLE_EXPORT_TOOL: "true",
+  MCP_ALLOW_PAYLOAD_ACCESS: "true",
+  // The harness sends several hundred requests in one burst; the request rate limit has its own tests.
+  SAP_RATE_LIMIT_PER_MINUTE: "0",
   SAP_MAX_RESULTS: "50",
   LOG_LEVEL: "error",
 };
@@ -57,6 +60,8 @@ export interface RecordedRequest {
   /** Value of X-Correlation-ID / traceparent (correlation values are not secrets). */
   correlationId?: string;
   traceparent?: string;
+  /** Value of Accept (content negotiation, not a secret). */
+  accept?: string;
 }
 
 function headerNames(init: RequestInit | undefined): { names: string[]; get: (n: string) => string | undefined } {
@@ -95,6 +100,7 @@ export function createFetchRecorder() {
       kind: isToken ? "token" : isCsrf ? "csrf" : "api",
       correlationId: headers.get("x-correlation-id"),
       traceparent: headers.get("traceparent"),
+      accept: headers.get("accept"),
     });
 
     if (isToken) {
@@ -165,7 +171,13 @@ export interface ConnectedHarness {
  */
 export async function connectHarness(
   env: Record<string, string> = CHARACTERIZATION_ENV,
-  options: { realFetch?: boolean } = {},
+  options: {
+    realFetch?: boolean;
+    /** Options for `createServer`, e.g. `enforceScopes` and `grantedScopes`. */
+    serverOptions?: Record<string, unknown>;
+    /** Verified caller attached to every client message, as the HTTP transport does after authentication. */
+    authInfo?: { token: string; clientId: string; scopes: string[]; extra?: Record<string, unknown> };
+  } = {},
 ): Promise<ConnectedHarness> {
   const restoreEnv = applyEnv(env);
   const recorder = createFetchRecorder();
@@ -178,8 +190,12 @@ export async function connectHarness(
       options?: Record<string, unknown>,
     ) => Promise<{ connect: (t: unknown) => Promise<void>; close: () => Promise<void> }>;
   };
-  const server = await app.createServer();
+  const server = await app.createServer(options.serverOptions);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  if (options.authInfo) {
+    const send = clientTransport.send.bind(clientTransport);
+    clientTransport.send = (message, sendOptions) => send(message, { ...sendOptions, authInfo: options.authInfo });
+  }
   await server.connect(serverTransport);
   const client = new Client({ name: "characterization-harness", version: "1.0.0" });
   await client.connect(clientTransport);
@@ -208,7 +224,7 @@ export function freezeNondeterminism(): void {
 }
 
 /** Extracts the concatenated text content of a tool or resource result. */
-export function textOf(result: { content?: unknown } | { contents?: unknown }): string {
+export function textOf(result: object): string {
   const items = ("content" in result ? result.content : (result as { contents?: unknown }).contents) as
     Array<{ type?: string; text?: string; resource?: { blob?: string; mimeType?: string } }> | undefined;
   return (items ?? [])

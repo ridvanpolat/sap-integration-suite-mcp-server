@@ -8,10 +8,8 @@
  */
 
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { LoggingMessageNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { SpanStatusCode, context, propagation, trace } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
@@ -26,7 +24,7 @@ import { createServer, createSessionLogger } from "../../src/app.js";
 import { createRuntime } from "../../src/runtime.js";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { readiness, startMetricsServer } from "../../src/transports/metrics-server.js";
-import { createLogger } from "../../src/core/logger.js";
+import { createLogger, sdkDiagnostics } from "../../src/core/logger.js";
 import { registerActiveDomains } from "../../src/core/registry.js";
 import { DEFAULT_TOOL_POLICY } from "../../src/core/tools.js";
 
@@ -157,7 +155,7 @@ describe("MCP log notifications", () => {
     const server = await createServer({ config: parseEnvConfig({}) });
     const client = new Client({ name: "log-test", version: "1.0.0" });
     const received: unknown[] = [];
-    client.setNotificationHandler(LoggingMessageNotificationSchema, (n) => {
+    client.setNotificationHandler("notifications/message", (n) => {
       received.push(n.params);
     });
     const written: string[] = [];
@@ -415,5 +413,41 @@ describe("tracing", () => {
       manager.disable();
       await provider.shutdown();
     }
+  });
+});
+
+describe("SDK diagnostics", () => {
+  it("go to the structured log on stderr, never to the console", async () => {
+    const consoleCalls: string[] = [];
+    const spies = (["debug", "log", "info", "warn", "error"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => void consoleCalls.push(method)),
+    );
+    const written: string[] = [];
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    try {
+      const logger = createLogger({ level: "debug", sink: (line) => void written.push(line) });
+      const sink = sdkDiagnostics(logger);
+      sink.debug("probe", { n: 1 });
+      sink.warn("careful", new Error("boom"));
+
+      // Every server of this package hands the sink to the SDK. The SDK warns about a tool name
+      // outside the MCP naming rules when the tool is registered.
+      const runtime = createRuntime(parseEnvConfig({ SAP_CPI_URL: "https://cpi.example.test" }), { logger });
+      const server = await createServer({ runtime });
+      server.registerTool("not a valid name!", { description: "d" }, () => ({ content: [] }));
+      await server.close();
+      expect(stdout).not.toHaveBeenCalled();
+    } finally {
+      stdout.mockRestore();
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(consoleCalls).toEqual([]);
+    const records = written.map((line) => JSON.parse(line) as Record<string, unknown>);
+    const diagnostics = records.filter((r) => r["event"] === "sdk.diagnostic");
+    expect(diagnostics.slice(0, 2)).toEqual([
+      expect.objectContaining({ level: "debug", message: 'probe {"n":1}' }),
+      expect.objectContaining({ level: "warn", message: "careful boom" }),
+    ]);
+    expect(diagnostics.some((r) => String(r["message"]).includes("not a valid name!"))).toBe(true);
   });
 });

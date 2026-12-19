@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect } from "vitest";
+import { z } from "zod";
 import {
   DEFAULT_SCOPES,
   classifyAccess,
@@ -79,7 +80,7 @@ describe("per-call authorization", () => {
     const tool = defineTool({
       name: "t",
       description: "d",
-      inputSchema: {},
+      inputSchema: { action: z.string() },
       access: actionSpec,
       handler: () => {
         called++;
