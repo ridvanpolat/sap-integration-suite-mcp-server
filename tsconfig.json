@@ -23,5 +23,5 @@
     "noUncheckedIndexedAccess": true
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["node_modules", "dist", "scripts", "tests", "src/generated"]
+  "exclude": ["node_modules", "dist", "scripts", "tests"]
 }

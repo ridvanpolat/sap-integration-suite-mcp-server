@@ -1,7 +1,6 @@
 node_modules/
 dist/
 coverage/
-src/generated/
 specs/
 package-lock.json
 # Immutable characterization goldens (byte-identical since Phase 0)

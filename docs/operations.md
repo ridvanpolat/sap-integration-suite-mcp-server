@@ -332,7 +332,7 @@ What the reference architecture asks of an MCP server, and where this server sta
 |---|---|
 | Authenticate every inbound call | yes: OAuth 2.0 bearer tokens bound to this server's audience (ADR 0002) |
 | Never pass the caller's token on to a downstream API | yes: the token is validated and never forwarded |
-| Call SAP as the user, through token exchange (RFC 8693) | **no**: the server calls SAP with one technical user per SAP service ([ADR 0011](adr/0011-per-user-identity-toward-sap.md), proposed). The caller is in this server's logs, not in SAP's. Give the service key only the roles the callers are allowed to use, or run one deployment per group of callers |
+| Call SAP as the user, through token exchange (RFC 8693) | **no**: the server calls SAP with one technical user per SAP service ([ADR 0011](adr/0011-per-user-identity-toward-sap.md)). The caller is in this server's logs, not in SAP's. Give the service key only the roles the callers are allowed to use, or run one deployment per group of callers |
 | TLS 1.2 or later | outbound to SAP: yes. Inbound: terminate TLS at your gateway or ingress |
 | Secrets in a secret store | read from environment variables; fill them from your secret store |
 | Validate input | yes: schemas for every tool, OData values encoded |

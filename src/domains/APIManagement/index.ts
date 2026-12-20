@@ -12,7 +12,7 @@
  *   - Analytics & Metrics (Traffic volumes, error rates, latency analysis)
  *   - Certificate Stores (Keystores, truststores, certificates)
  *
- * Uses build-time extracted metadata from specs/APIManagement.
+ * Requests follow SAP's API definitions in specs/APIManagement.
  */
 
 import { defineDomain } from "../../core/domain.js";

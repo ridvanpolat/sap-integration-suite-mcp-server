@@ -45,8 +45,8 @@ describe("entry points", () => {
   });
 
   it("do not use the SDK's SSE transport", () => {
-    const sources = readdirSync(path.join(REPO_ROOT, "src"), { recursive: true, encoding: "utf8" }).filter(
-      (file) => file.endsWith(".ts") && !file.startsWith("generated"),
+    const sources = readdirSync(path.join(REPO_ROOT, "src"), { recursive: true, encoding: "utf8" }).filter((file) =>
+      file.endsWith(".ts"),
     );
     expect(sources.length).toBeGreaterThan(50);
     const users = sources.filter((file) => read(path.join("src", file)).includes("SSEServerTransport"));

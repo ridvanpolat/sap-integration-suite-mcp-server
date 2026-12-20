@@ -12,7 +12,7 @@
  *   - Data Stores & Variables (Local edge payload stores, variables lifecycle)
  *   - Partner Directory (B2B Partners, alternative partners, authorized users, parameters)
  *
- * Uses build-time extracted metadata from specs/EdgeIntegrationCell.
+ * Requests follow SAP's API definitions in specs/EdgeIntegrationCell.
  */
 
 import { defineDomain } from "../../core/domain.js";

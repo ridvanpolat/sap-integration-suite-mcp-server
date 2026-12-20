@@ -464,7 +464,6 @@ The project includes purpose-built scripts for development, testing, and product
 | `npm run build` | Build | Cleans `dist/` and compiles `src/` |
 | `npm run docs:tools` | Docs | Regenerates [`docs/tools.md`](docs/tools.md) from the tool schemas |
 | `npm run perf` | Performance | Load test against a local stub ([docs/performance.md](docs/performance.md)) |
-| `npm run generate` | Code Generation | Regenerates `src/generated/` from `specs/` (not compiled; see ADR 0010) |
 
 ### Local Development & Typecheck
 
@@ -520,15 +519,9 @@ npm run start:stdio
 npm run start:streamable-http
 ```
 
-### Generating Types & Metadata from OpenAPI Specs
+### SAP API definitions
 
-If you update the OpenAPI/Swagger YAML specifications in the `specs/` directory, regenerate the TypeScript types and metadata constants:
-
-```bash
-npm run generate
-```
-
-This rewrites `src/generated/`. The generated types are not imported by the server and are excluded from the build and the package; whether to keep or delete them is an open owner decision ([ADR 0010](docs/adr/0010-generated-code-and-sse.md)).
+`specs/` holds SAP's published API definitions (OpenAPI and Swagger YAML) for each service. They are the reference for the requests the tools send and are not compiled or shipped. The types once generated from them were never used and have been deleted ([ADR 0010](docs/adr/0010-generated-code-and-sse.md)).
 
 ---
 

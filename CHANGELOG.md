@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Repository maintenance: the published package and image do not change.
+
+### Removed
+
+- `src/generated/`, its generator `scripts/generate-types-and-metadata.ts`, `npm run generate` and
+  the generator's development dependencies (`openapi-typescript`, `swagger2openapi`,
+  `@types/swagger2openapi`). Nothing imported the generated types, and since 2.0.0 they were neither
+  compiled nor shipped ([ADR 0010](docs/adr/0010-generated-code-and-sse.md)). `specs/` stays as the
+  reference for the requests the tools send.
+
+### Changed
+
+- [ADR 0011](docs/adr/0011-per-user-identity-toward-sap.md) is decided: a deployment calls each SAP
+  service with one technical identity. Deployments for a wide audience run read-only, write access
+  goes to a separate deployment whose service keys carry only the roles its callers may use, and
+  token exchange toward SAP is evaluated per service when a requirement appears.
+
 ## [3.0.0] - 2026-12-19
 
 MCP 2026-07-28, and safer for agents: clients of the new protocol revision connect without a

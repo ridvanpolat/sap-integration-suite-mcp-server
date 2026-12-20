@@ -10,7 +10,7 @@
  *   - Integration Assessment Requests & Decisions (Requests, Line Items, Decisions, CreateInterfaceRequest)
  *   - Tenant Content Management (ExportContent, ImportContent)
  *
- * Uses build-time extracted metadata from specs/IntegrationAssessment.
+ * Requests follow SAP's API definitions in specs/IntegrationAssessment.
  */
 
 import { defineDomain } from "../../core/domain.js";
