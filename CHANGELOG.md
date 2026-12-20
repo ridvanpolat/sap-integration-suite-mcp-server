@@ -22,6 +22,10 @@ Repository maintenance: the published package and image do not change.
   service with one technical identity. Deployments for a wide audience run read-only, write access
   goes to a separate deployment whose service keys carry only the roles its callers may use, and
   token exchange toward SAP is evaluated per service when a requirement appears.
+- Development: TypeScript 7.1, the native compiler, type-checks and builds (`@typescript/native`),
+  and typescript-eslint keeps the TypeScript 6 API through the `typescript` alias, as Microsoft
+  recommends until typescript-eslint supports TypeScript 7. The emitted JavaScript is byte-identical
+  to TypeScript 5.9's ([ADR 0014](docs/adr/0014-typescript-7.md)).
 
 ## [3.0.0] - 2026-12-19
 

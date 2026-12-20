@@ -30,6 +30,13 @@ updates:
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "@opentelemetry/*"
         update-types: ["version-update:semver-major"]
+      # `typescript` is an alias of the TypeScript 6 API for typescript-eslint and
+      # `@typescript/native` one of the TypeScript 7 compiler: a new major of either needs a spike
+      # and typescript-eslint support first (docs/adr/0014).
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@typescript/native"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

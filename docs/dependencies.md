@@ -75,7 +75,8 @@ which read dotenv's syntax the same way on Node.js 22, 24 and 26 except `KEY: va
 
 | Package | Licence | Own size | Purpose |
 |---|---|---|---|
-| `typescript` | Apache-2.0 | 22.9 MiB | Compiler. Major 7 needs a spike, including typescript-eslint support, before adoption. |
+| `@typescript/native` | Apache-2.0 | 5.2 MiB, plus 30 MiB for the platform binary | Compiler: an alias of `typescript` 7, the native compiler. Its `tsc` type-checks the sources and tests and builds `dist/`, with output identical to TypeScript 5.9's ([ADR 0014](adr/0014-typescript-7.md)). npm installs one statically linked binary for the platform (`@typescript/typescript-<platform>`), which also runs in the Alpine build stage. |
+| `typescript` | Apache-2.0 | 24 MiB | An alias of `@typescript/typescript6`: the TypeScript 6 compiler API, which typescript-eslint loads under the name `typescript`. TypeScript 7 has no compatible API yet; this is the setup Microsoft recommends for such tools. Nothing is compiled with it. |
 | `tsx` | MIT | 0.5 MiB | Runs TypeScript entry points in development and in subprocess tests. |
 | `vitest` | MIT | 2.9 MiB | Test runner. |
 | `@vitest/coverage-v8` | MIT | 68 KiB | Coverage gate; missing on `main`, so coverage could not run. Exact pin, moves together with Vitest. |
