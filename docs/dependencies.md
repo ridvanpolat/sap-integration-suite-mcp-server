@@ -55,10 +55,10 @@ the three SDK packages above and their shared `@modelcontextprotocol/core` came 
 licence changed from MIT to Apache-2.0 with version 2; the closure is now MIT 69, Apache-2.0 5,
 ISC 4, BSD-3-Clause 1.
 
-Removed from runtime: `yaml` (2.0.0; used only by the generator script, now a development
-dependency) and `dotenv` (2.1.0; `src/config/env-file.ts` reads `.env` with Node.js's built-in
-`util.parseEnv`, which read dotenv's syntax the same way on Node.js 22, 24 and 26 except
-`KEY: value` lines and `\"` in double-quoted values, see CHANGELOG).
+Removed from runtime: `yaml` (2.0.0; not used by the server, now a development dependency) and
+`dotenv` (2.1.0; `src/config/env-file.ts` reads `.env` with Node.js's built-in `util.parseEnv`,
+which read dotenv's syntax the same way on Node.js 22, 24 and 26 except `KEY: value` lines and
+`\"` in double-quoted values, see CHANGELOG).
 
 ### Considered and not added
 
@@ -92,9 +92,11 @@ dependency) and `dotenv` (2.1.0; `src/config/env-file.ts` reads `.env` with Node
 | `@opentelemetry/context-async-hooks` | Apache-2.0 | 0.1 MiB | Context manager in tests. |
 | `@types/node` | MIT | 2.7 MiB | Node typings, kept at the supported line (Node 24) so newer APIs are not used by accident. |
 | `@types/express`, `@types/cors` | MIT | 44 KiB | Typings. |
-| `yaml` | ISC | 1.3 MiB | Generator script only (`npm run generate`). |
-| `openapi-typescript` | MIT | 1.1 MiB | Generator script only. |
-| `swagger2openapi`, `@types/swagger2openapi` | BSD-3-Clause, MIT | 0.2 MiB | Generator script only. Last published in 2021; goes away with the generator (ADR 0010). |
+| `yaml` | ISC | 1.3 MiB | Reads the workflows, the Dependabot configuration and the Kubernetes example in regression tests. |
+
+Removed from development: `openapi-typescript`, `swagger2openapi` and `@types/swagger2openapi`,
+together with the generator script and `src/generated/` they produced (ADR 0010). Nothing imported
+the generated types, and `openapi-typescript` does not accept TypeScript 7.
 
 ## Accepted advisories
 

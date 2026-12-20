@@ -48,8 +48,7 @@
     "format:check": "prettier --check .",
     "verify": "npm run lint && npm run typecheck:test && npm run format:check && npm run test:coverage && npm run build",
     "docs:tools": "tsx scripts/generate-tool-reference.ts",
-    "perf": "node --expose-gc --import tsx scripts/perf/load-test.ts",
-    "generate": "tsx scripts/generate-types-and-metadata.ts"
+    "perf": "node --expose-gc --import tsx scripts/perf/load-test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/express": "^2.0.3",
@@ -70,15 +69,12 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "^24.19.4",
-    "@types/swagger2openapi": "^7.0.4",
     "@vitest/coverage-v8": "5.1.2",
     "eslint": "^10.14.0",
     "eslint-config-prettier": "^10.1.8",
     "fast-check": "^4.10.2",
     "msw": "^3.0.10",
-    "openapi-typescript": "^7.6.1",
     "prettier": "^3.9.10",
-    "swagger2openapi": "^7.0.8",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.72.2",

@@ -11,7 +11,7 @@
  *   - Webhook Subscriptions (Push config, endpoint verification handshakes, state management)
  *   - Webhook Credentials (Inspect credentials and reference statuses)
  *
- * Uses build-time extracted metadata from specs/EventMesh.
+ * Requests follow SAP's API definitions in specs/EventMesh.
  */
 
 import { defineDomain } from "../../core/domain.js";
