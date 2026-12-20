@@ -11,7 +11,8 @@
 import { createHash } from "node:crypto";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { setupServer } from "msw/node";
-import { http, HttpResponse } from "msw";
+import { STRICT_MSW } from "../support/msw.js";
+import { http, HttpResponse } from "msw/http";
 import { McpServer } from "@modelcontextprotocol/server";
 
 import { createApiClient } from "../../src/core/apiClient.js";
@@ -66,7 +67,7 @@ function getHandler(server: McpServer, name: string) {
 }
 
 const mswServer = setupServer();
-beforeAll(() => mswServer.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => mswServer.listen(STRICT_MSW));
 afterEach(() => mswServer.resetHandlers());
 afterAll(() => mswServer.close());
 

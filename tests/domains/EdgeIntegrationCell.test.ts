@@ -17,7 +17,8 @@
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { setupServer } from "msw/node";
-import { http, HttpResponse } from "msw";
+import { STRICT_MSW } from "../support/msw.js";
+import { http, HttpResponse } from "msw/http";
 import { McpServer } from "@modelcontextprotocol/server";
 
 import EdgeIntegrationCellDomain, { EIC_PATHS } from "../../src/domains/EdgeIntegrationCell/index.js";
@@ -33,7 +34,7 @@ const BASE_URL = "https://eic-runtime.edge.internal.corp:8443";
 
 const server = setupServer();
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen(STRICT_MSW));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 

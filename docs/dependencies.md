@@ -80,7 +80,7 @@ which read dotenv's syntax the same way on Node.js 22, 24 and 26 except `KEY: va
 | `vitest` | MIT | 2.9 MiB | Test runner. |
 | `@vitest/coverage-v8` | MIT | 68 KiB | Coverage gate; missing on `main`, so coverage could not run. Exact pin, moves together with Vitest. |
 | `@modelcontextprotocol/client` | Apache-2.0 | 8.1 MiB | MCP client of the SDK, used by the tests, the tool reference generator and the load test to talk to the server in memory and over HTTP, in both protocol eras. It was part of `@modelcontextprotocol/sdk` 1.x. |
-| `msw` | MIT | 7.7 MiB | HTTP mocking in domain tests. Major 3 via Dependabot when convenient. |
+| `msw` | MIT | 5.1 MiB | HTTP mocking in domain tests. Since 3.x it intercepts at the socket level; every server refuses unmatched requests with `onUnhandledFrame: "error"` (`tests/support/msw.ts`), and the network guard lets an intercepted socket connect only to loopback. |
 | `fast-check` | MIT | 1.5 MiB | Property tests for OData encoding and URL joining (S2 family). |
 | `eslint` | MIT | 3.8 MiB | Linting, including the rules that forbid `console` in `src/` and raw OData interpolation. |
 | `@eslint/js` | MIT | 48 KiB | ESLint recommended rules. |
