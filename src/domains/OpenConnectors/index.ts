@@ -12,7 +12,7 @@
  *   - Background Jobs & Event Polling (Scheduled tasks, suspended polling detection)
  *   - Usage, Analytics & Audit Logs (Traffic metrics, latency percentiles, audit trails)
  *
- * Uses build-time extracted metadata from specs/OpenConnectors.
+ * Requests follow SAP's API definitions in specs/OpenConnectors.
  */
 
 import { defineDomain } from "../../core/domain.js";
