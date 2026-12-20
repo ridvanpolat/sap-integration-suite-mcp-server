@@ -16,7 +16,8 @@
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { setupServer } from "msw/node";
-import { http, HttpResponse } from "msw";
+import { STRICT_MSW } from "../support/msw.js";
+import { http, HttpResponse } from "msw/http";
 import { McpServer } from "@modelcontextprotocol/server";
 
 import CloudIntegrationDomain from "../../src/domains/CloudIntegration/index.js";
@@ -29,7 +30,7 @@ const BASE_URL = "https://tenant-tmn.hci.eu10.hana.ondemand.com";
 
 const server = setupServer();
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen(STRICT_MSW));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 

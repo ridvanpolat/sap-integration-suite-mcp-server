@@ -15,7 +15,8 @@
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { setupServer } from "msw/node";
-import { http, HttpResponse } from "msw";
+import { STRICT_MSW } from "../support/msw.js";
+import { http, HttpResponse } from "msw/http";
 
 import {
   SapApiClient,
@@ -37,7 +38,7 @@ const TOKEN_URL = "https://oauth.authentication.eu10.hana.ondemand.com/oauth/tok
 // ---------------------------------------------------------------------------
 const server = setupServer();
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen(STRICT_MSW));
 afterEach(() => {
   server.resetHandlers();
   vi.clearAllMocks();
