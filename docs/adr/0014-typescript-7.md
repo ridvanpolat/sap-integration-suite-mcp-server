@@ -20,7 +20,11 @@
 ## Decision
 
 - `"@typescript/native": "npm:typescript@^7.1.2"` provides `tsc`: the type checks of `src/` and the
-  tests, and the build.
+  tests, and the build. It has to be 7.1 or later: typescript-eslint 8.75 declares an optional peer
+  under the same name for 7.1 and later, and with 7.0.2 npm installs separate copies of its parser
+  with their own TypeScript 7.1. 7.1.2 was published on 2026-12-17 without an npm provenance
+  attestation; under the 7-day rule for new releases (`.github/dependabot.yml`), this change lands
+  no earlier than 2026-12-24.
 - `"typescript": "npm:@typescript/typescript6@^6.0.2"` provides the TypeScript 6 API that
   typescript-eslint imports (and a `tsc6` command). Nothing is compiled with it.
 - `tsconfig.json` lists `"types": ["node"]`: TypeScript 6 and 7 no longer include every `@types`
