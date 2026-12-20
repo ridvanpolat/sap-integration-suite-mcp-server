@@ -74,7 +74,7 @@
     "eslint": "^10.14.0",
     "eslint-config-prettier": "^10.1.8",
     "fast-check": "^4.10.2",
-    "msw": "^2.7.3",
+    "msw": "^3.0.10",
     "prettier": "^3.9.10",
     "tsx": "^4.19.3",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
