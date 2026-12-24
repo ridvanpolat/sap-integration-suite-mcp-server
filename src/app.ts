@@ -144,6 +144,8 @@ export function buildToolPolicy(
     allowedTools: config.allowedTools,
     grantedScopes: options.grantedScopes,
     maxResultBytes: config.maxResultBytes,
+    structuredResults: config.structuredResults,
+    source: config.deployment,
     // One limiter per server instance, i.e. per MCP session.
     concurrency:
       config.maxConcurrentToolCalls > 0

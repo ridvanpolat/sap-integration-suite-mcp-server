@@ -55,7 +55,7 @@ export const messagesTools = [
       switch (args.action) {
         case "list": {
           const res = await client.get(`${base}/MessageProcessingLogs`, q);
-          return ctx.ok(res.data, res.hasMore);
+          return ctx.ok(res.data, res);
         }
         case "count":
           return ctx.ok((await client.get(`${base}/MessageProcessingLogs/$count`, q)).data);

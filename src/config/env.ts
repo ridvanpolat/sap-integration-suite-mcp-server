@@ -127,8 +127,13 @@ const GlobalSchema = z.object({
   /** Optional host allowlist for Event Mesh webhook endpoints. */
   emWebhookAllowedHosts: envList(),
   resilience: ResilienceEnvSchema.prefault({}),
-  /** Byte cap for model-facing tool result text. */
+  /** Byte cap for the text of a tool result, and for its structured form. */
   maxResultBytes: envInt(1024 * 1024, { min: 1024 }),
+  /**
+   * Results that also have a structured form: "declared" (default) those of tools with an output
+   * schema and all errors, "all" those of every tool, "off" none.
+   */
+  structuredResults: z.enum(["declared", "all", "off"]).default("declared"),
   /** Concurrent tool calls per MCP session (0 disables the limit). */
   maxConcurrentToolCalls: envInt(8, { min: 0 }),
   /** Prometheus endpoint on a separate listener; disabled unless MCP_METRICS_PORT is set. */
@@ -211,6 +216,7 @@ function mapEnv(e: Record<string, string | undefined>): Record<string, unknown> 
       rateLimitBurst: e["SAP_RATE_LIMIT_BURST"],
     },
     maxResultBytes: e["MCP_MAX_RESULT_BYTES"],
+    structuredResults: e["MCP_STRUCTURED_RESULTS"] || undefined,
     maxConcurrentToolCalls: e["MCP_MAX_CONCURRENT_TOOL_CALLS"],
     metrics: { port: e["MCP_METRICS_PORT"], host: e["MCP_METRICS_HOST"] || undefined },
   };

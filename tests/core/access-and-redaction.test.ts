@@ -105,6 +105,34 @@ describe("per-call authorization", () => {
   });
 });
 
+describe("the structured form of a result", () => {
+  const tool = defineTool({
+    name: "t",
+    description: "d",
+    inputSchema: {},
+    access: { level: "read" },
+    redactKeys: ["pin"],
+    handler: (_args, ctx) => {
+      const found = { user: "shop", password: "hunter2", pin: "1234" };
+      return Promise.resolve(ctx.ok(found, { structured: { item: { untrusted: found } } }));
+    },
+  });
+  const deps = { resolveClient: () => ({}) as SapApiClient };
+  const call = (redactSecrets: boolean) =>
+    runToolCall(tool, {}, {}, { ...deps, policy: { ...DEFAULT_TOOL_POLICY, redactSecrets } });
+
+  it("masks what the text masks, also in a tool that declares its schema", async () => {
+    const masked = { user: "shop", password: REDACTED, pin: REDACTED };
+    const result = await call(true);
+    expect(result.content).toEqual([{ type: "text", text: JSON.stringify(masked, null, 2) }]);
+    expect(result.structuredContent).toEqual({ source: {}, item: { untrusted: masked } });
+  });
+
+  it("shows the values when the operator switched masking off", async () => {
+    expect(JSON.stringify((await call(false)).structuredContent)).toContain("hunter2");
+  });
+});
+
 describe("redaction", () => {
   it.each([
     ["password", true],

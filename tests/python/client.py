@@ -64,6 +64,23 @@ async def main(mode: str, version: str, transport: str, *target: str) -> None:
         missing = await client.call_tool("sap_cpi_manage_package", {"action": "get", "packageId": "globex"})
         expect(bool(missing.is_error), "a missing package is no error")
         expect(missing.content[0].text.startswith("[UPSTREAM_NOT_FOUND]"), f"error: {missing.content[0].text}")
+        error = missing.structured_content or {}
+        expect(error.get("error_code") == "UPSTREAM_NOT_FOUND" and error.get("retryable") is False, f"structured error: {error}")
+
+        # The SDK checks a structured result against the schema that the tool publishes, and raises if it doesn't fit.
+        diagnosis = "sap_cpi_find_messages_by_business_key"
+        expect(tools[diagnosis].output_schema is not None, "no output schema")
+        found = await client.call_tool(diagnosis, {"key": "4711"})
+        expect(not found.is_error, f"tool error: {found.content}")
+        structured = found.structured_content or {}
+        expect(structured.get("source", {}).get("customer") == "acme", f"source: {structured.get('source')}")
+        [message] = structured["items"]
+        expect(message["status"] == "FAILED", f"status: {message}")
+        expect(message["untrusted"] == {"integration_flow_id": "acme_orders", "application_message_id": "4711"}, f"untrusted: {message}")
+
+        refused = await client.call_tool(diagnosis, {"key": "4711", "top": "many"})
+        expect(bool(refused.is_error), "a wrong argument is no error")
+        expect((refused.structured_content or {}).get("error_code") == "INVALID_REQUEST", f"error: {refused.structured_content}")
 
         try:
             invalid = await client.call_tool("sap_cpi_manage_package", {"action": "delete", "packageId": "acme"})

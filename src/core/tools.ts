@@ -18,18 +18,21 @@
  *      destructive calls — an audit record.
  */
 
-import type { AuthInfo, CallToolResult, McpServer, ServerContext } from "@modelcontextprotocol/server";
+import type {
+  AuthInfo,
+  CallToolResult,
+  McpServer,
+  ServerContext,
+  StandardSchemaWithJSON,
+} from "@modelcontextprotocol/server";
 import type { z } from "zod";
-import { toolInputSchema } from "./schema.js";
+import { InvalidArguments, reportInvalid, toolInputSchema } from "./schema.js";
 import {
   DEFAULT_SCOPES,
   classifyAccess,
   deriveAnnotations,
   describeAction,
   grantedLevel,
-  isAllowed,
-  returnsPayload,
-  scopeSatisfied,
   UNLIMITED_ACCESS,
   type AccessLevel,
   type AccessLimits,
@@ -37,16 +40,13 @@ import {
   type AllowedTools,
   type ScopeNames,
 } from "./access.js";
+import { authorizeCall, authorizePayload, authorizeTool } from "./authorize.js";
 import { offersCall, removedNote, restrictTool, type ToolShape, type ToolView } from "./visibility.js";
-import { errorResult, toErrorResult, type ErrorCode, type McpToolResult } from "./errors.js";
-import { isSensitiveKey, redactSensitive } from "./redaction.js";
-import {
-  DEFAULT_MAX_RESULT_BYTES,
-  createMcpSuccessResult,
-  type RequestContext,
-  type SapApiClient,
-  type SapClient,
-} from "./apiClient.js";
+import { errorResult, toErrorResult, type ErrorCode, type ErrorDetails, type McpToolResult } from "./errors.js";
+import type { ResultSource, StructuredData, StructuredMode } from "./results.js";
+import { invalidArguments, success, withStructuredError } from "./tool-results.js";
+import { isSensitiveKey } from "./redaction.js";
+import type { RequestContext, SapApiClient, SapClient } from "./apiClient.js";
 import { BulkheadRejectedError, type Bulkhead } from "./http/resilience.js";
 import { recordToolOutcome, withToolSpan } from "./tracing.js";
 import {
@@ -58,8 +58,9 @@ import {
   type IdentifiedRequest,
 } from "./caller.js";
 
-// Kept as an export of this module for existing importers.
+// Kept as exports of this module for existing importers.
 export { sessionReference } from "./caller.js";
+export { authorizeCall, authorizePayload, authorizeTool } from "./authorize.js";
 import type { EnvConfig } from "../config/env.js";
 import type { LogFields, Logger } from "./logger.js";
 import type { ServerMetrics } from "./metrics.js";
@@ -88,8 +89,12 @@ export interface ToolPolicy {
    * list; every call is still checked against the scopes of its own request.
    */
   readonly grantedScopes?: readonly string[];
-  /** Byte cap for model-facing result text (MCP_MAX_RESULT_BYTES). */
+  /** Byte cap for the text of a result, and for its structured form (MCP_MAX_RESULT_BYTES). */
   readonly maxResultBytes?: number;
+  /** Which results also have a structured form (MCP_STRUCTURED_RESULTS, ADR 0016). */
+  readonly structuredResults?: StructuredMode;
+  /** The deployment that a structured result names. */
+  readonly source?: ResultSource;
   /** Per-server limit of concurrent tool calls (MCP_MAX_CONCURRENT_TOOL_CALLS). */
   readonly concurrency?: Bulkhead;
   /**
@@ -141,9 +146,18 @@ export interface ToolContext {
   /** Application configuration (read-only), when the registrar provides it. */
   readonly config?: EnvConfig;
   /** Wraps data into a success result, applying the redaction policy. */
-  ok(data: unknown, hasMore?: boolean): McpToolResult;
+  ok(data: unknown, more?: boolean | ResultOptions): McpToolResult;
   /** Builds an error result with a stable code. */
-  fail(code: ErrorCode, message: string): McpToolResult;
+  fail(code: ErrorCode, message: string, details?: ErrorDetails): McpToolResult;
+}
+
+export interface ResultOptions {
+  /** SAP has more entries than `data` holds. */
+  readonly hasMore?: boolean;
+  /** Number of matches, when SAP counted them. */
+  readonly totalCount?: number;
+  /** The same result under the names of the tool's output schema. */
+  readonly structured?: StructuredData;
 }
 
 export type ToolArgs<S extends ToolShape> = z.infer<z.ZodObject<S>>;
@@ -152,6 +166,8 @@ export interface ToolDefinition<S extends ToolShape = ToolShape> {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: S;
+  /** Declares `structuredContent` (see `toolOutputSchema`); every success then passes `structured`. */
+  readonly outputSchema?: StandardSchemaWithJSON;
   readonly access: AccessSpec;
   /** All mutating actions can be repeated without additional effect. */
   readonly idempotent?: boolean;
@@ -201,74 +217,14 @@ function errorCodeOf(result: CallToolResult): string | undefined {
   return /^\[([A-Z_]+)\]/.exec(text)?.[1];
 }
 
-const subjectOf = (tool: string, action: string | undefined) =>
-  action ? `"${tool}" (action "${action}")` : `"${tool}"`;
-
-/** Rejects a call to a tool or an action that is not in the deployment's list (MCP_ALLOWED_TOOLS). */
-export function authorizeTool(
-  tool: string,
-  args: Readonly<Record<string, unknown>>,
-  policy: ToolPolicy,
-): McpToolResult | undefined {
-  const action = args["action"];
-  if (isAllowed(policy.allowedTools, tool, action)) return undefined;
-  return errorResult(
-    "FORBIDDEN_BY_PROFILE",
-    `${subjectOf(tool, typeof action === "string" ? action : undefined)} is not among the tools of this deployment (MCP_ALLOWED_TOOLS).`,
-  );
-}
-
-/**
- * Checks the read-only profile and the caller's scopes for a classified call.
- * Returns an error result when the call must not proceed.
- */
-export function authorizeCall(
-  tool: string,
-  level: AccessLevel,
-  action: string | undefined,
-  policy: ToolPolicy,
-  grantedScopes: readonly string[] | undefined,
-): McpToolResult | undefined {
-  const subject = subjectOf(tool, action);
-  if (policy.profile === "read-only" && level !== "read") {
-    return errorResult(
-      "FORBIDDEN_BY_PROFILE",
-      `${subject} is a ${level} operation; this server runs with MCP_TOOL_PROFILE=read-only.`,
-    );
-  }
-  if (policy.enforceScopes && !scopeSatisfied(level, grantedScopes ?? [], policy.scopes)) {
-    return errorResult(
-      "INSUFFICIENT_SCOPE",
-      `${subject} is a ${level} operation and requires the scope "${policy.scopes[level]}".`,
-    );
-  }
-  return undefined;
-}
-
-/** Rejects a call that returns business payloads while payload access is off. */
-export function authorizePayload(
-  tool: string,
-  action: string | undefined,
-  spec: AccessSpec,
-  args: Readonly<Record<string, unknown>>,
-  policy: ToolPolicy,
-): McpToolResult | undefined {
-  if (policy.payloadAccess || !returnsPayload(spec, args)) return undefined;
-  const subject = subjectOf(tool, action);
-  return errorResult(
-    "PAYLOAD_ACCESS_DISABLED",
-    `${subject} returns message or stored payloads; payload access is off on this server (MCP_ALLOW_PAYLOAD_ACCESS=true turns it on).`,
-  );
-}
-
 async function execute<S extends ToolShape>(
   definition: ToolDefinition<S>,
   args: ToolArgs<S>,
-  signal: AbortSignal,
-  request: { readonly headers: Record<string, string>; readonly log: LogFields },
+  context: RequestContext & { readonly signal: AbortSignal },
   policy: ToolPolicy,
   deps: ToolDeps,
 ): Promise<CallToolResult> {
+  const { signal } = context;
   let release: (() => void) | undefined;
   try {
     release = await policy.concurrency?.acquire(signal);
@@ -283,7 +239,6 @@ async function execute<S extends ToolShape>(
   }
   try {
     let client: SapClient | undefined;
-    const context: RequestContext = { signal, headers: request.headers, log: request.log };
     const ctx: ToolContext = {
       // Resolved on first use: a call rejected during validation never builds a client.
       get client() {
@@ -293,14 +248,8 @@ async function execute<S extends ToolShape>(
       signal,
       request: context,
       config: deps.config,
-      ok: (data, hasMore) =>
-        createMcpSuccessResult(
-          redactSensitive(data, { enabled: policy.redactSecrets, extraKeys: definition.redactKeys }),
-          hasMore,
-          undefined,
-          policy.maxResultBytes ?? DEFAULT_MAX_RESULT_BYTES,
-        ),
-      fail: (code, message) => errorResult(code, message),
+      ok: (data, more) => success(definition, args, policy, data, typeof more === "object" ? more : { hasMore: more }),
+      fail: errorResult,
     };
     return await definition.handler(args, ctx);
   } catch (err) {
@@ -352,16 +301,14 @@ export async function runToolCall<S extends ToolShape>(
           authorizeTool(definition.name, record, policy) ??
           authorizeCall(definition.name, level, action, policy, extra?.authInfo?.scopes) ??
           authorizePayload(definition.name, action, definition.access, record, policy);
-        const result =
-          denial ??
-          (await execute(
-            definition,
-            args,
-            extra?.signal ?? NEVER_ABORTED,
-            { headers: call.headers, log: { ...identity, toolName: definition.name, sessionId, requestId } },
-            policy,
-            deps,
-          ));
+        const context = {
+          signal: extra?.signal ?? NEVER_ABORTED,
+          headers: call.headers,
+          log: { ...identity, toolName: definition.name, sessionId, requestId },
+          changes: { sent: 0 },
+        };
+        const answer = denial ?? (await execute(definition, args, context, policy, deps));
+        const result = withStructuredError(answer, policy, context.changes.sent > 0);
         const errorCode = result.isError ? errorCodeOf(result) : undefined;
         // A handler can refuse by policy as well: the export tool decides from the requested path.
         const refused = denial !== undefined || errorCode === "PAYLOAD_ACCESS_DISABLED";
@@ -433,13 +380,17 @@ export function registerTool<S extends ToolShape>(
     definition.name,
     {
       description: `${definition.description}${removedNote(view)}`,
-      inputSchema: toolInputSchema(view.inputSchema),
+      inputSchema: reportInvalid(toolInputSchema(view.inputSchema)),
+      outputSchema: policy.structuredResults === "off" ? undefined : definition.outputSchema,
       annotations: deriveAnnotations(view.access, {
         idempotent: definition.idempotent,
         openWorld: definition.openWorld,
       }),
     },
-    (args: unknown, ctx: ServerContext) => runToolCall(definition, args as ToolArgs<S>, requestOf(ctx), deps),
+    (args: unknown, ctx: ServerContext) =>
+      args instanceof InvalidArguments
+        ? invalidArguments(definition.name, args, policy)
+        : runToolCall(definition, args as ToolArgs<S>, requestOf(ctx), deps),
   );
   return true;
 }
@@ -460,8 +411,8 @@ const CATALOGUES = new WeakMap<McpServer, Map<string, CatalogueEntry>>();
 
 /**
  * Writes the audit record for `tools/call` requests that name a tool or an action the server does
- * not offer to the caller. Such a request never reaches the pipeline (the protocol layer answers
- * "tool not found" or "invalid arguments"), so it is recorded here, from the incoming message.
+ * not offer to the caller. Such a request never reaches the pipeline (the answer is "tool not
+ * found" or "invalid arguments"), so it is recorded here, from the incoming message.
  * It changes nothing about how the request is answered.
  */
 export function auditUnofferedCalls(

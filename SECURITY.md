@@ -30,7 +30,8 @@ Please report vulnerabilities privately — do not open a public issue.
   annotations mark destructive tools for clients that ask for confirmation.
 - **Data handling**: secrets are masked in tool output and logs; logs never contain payloads at
   info level; error results do not echo query values or HTML pages. Tool output contains data from
-  SAP and should be treated as untrusted by the agent that reads it.
+  SAP and should be treated as untrusted by the agent that reads it; structured results keep text that
+  others wrote in objects named `untrusted`.
 - **Supply chain**: lockfile installs (`npm ci`), SHA-pinned GitHub Actions and Dependabot. The
   workflows run CodeQL, secret scanning, dependency review, a Trivy image scan and a CycloneDX SBOM;
   the release workflows add npm provenance and an image build provenance attestation.

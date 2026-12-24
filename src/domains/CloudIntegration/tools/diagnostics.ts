@@ -31,6 +31,14 @@ import {
   summarizeMessage,
   type MplRecord,
 } from "./diagnostics-support.js";
+import {
+  failureList,
+  failureListOutput,
+  health,
+  healthOutput,
+  messageList,
+  messageListOutput,
+} from "./diagnostics-output.js";
 import { describeBasis, externalLogging, failureRate, logLevelsOf } from "./message-basis.js";
 import { errorExcerpt, messageError } from "./message-errors.js";
 import { describeWindow, fromSchema, sinceHoursSchema, timeWindow, toSchema } from "./time-window.js";
@@ -246,6 +254,7 @@ export const messageDiagnosticsTools = [
       to: toSchema,
       top: z.number().int().min(1).max(50).optional().default(10).describe("Maximum messages to return (1-50)"),
     },
+    outputSchema: messageListOutput,
     handler: async (args, ctx) => {
       const window = timeWindow(args);
       const searchedIn = args.searchIn;
@@ -266,7 +275,7 @@ export const messageDiagnosticsTools = [
           .filter((log) => !window.from || start(log) >= window.from.getTime())
           .filter((log) => !args.to || start(log) < window.to.getTime())
           .sort((a, b) => start(b) - start(a));
-        return ctx.ok({
+        const result = {
           searchedIn,
           headerName: args.headerName,
           key: args.key,
@@ -275,7 +284,8 @@ export const messageDiagnosticsTools = [
           hitsRead: hits.items.length,
           complete: hits.complete && logs.length <= args.top,
           basis: describeBasis({ window, externalLogging: external, nothingFound: logs.length === 0 }),
-        });
+        };
+        return ctx.ok(result, { structured: messageList({ ...result, counted: hits.complete }) });
       }
 
       const property = {
@@ -300,14 +310,16 @@ export const messageDiagnosticsTools = [
       ]);
       const messages = page.items.map(summarizeMessage);
       const found = page.total ?? messages.length;
-      return ctx.ok({
+      const result = {
         searchedIn,
         key: args.key,
         found,
         messages,
         complete: page.complete && found <= messages.length,
         basis: describeBasis({ window, externalLogging: external, nothingFound: found === 0 }),
-      });
+      };
+      const counted = page.total !== undefined || page.complete;
+      return ctx.ok(result, { structured: messageList({ ...result, counted }) });
     },
   }),
 
@@ -338,6 +350,7 @@ export const messageDiagnosticsTools = [
         .default(5)
         .describe("Integration flows, most affected first, for which error texts are fetched (0-10)"),
     },
+    outputSchema: failureListOutput,
     handler: async (args, ctx) => {
       const window = timeWindow(args);
       const scope = odataAnd(
@@ -371,7 +384,7 @@ export const messageDiagnosticsTools = [
         byIntegrationFlow.push(await describeFlow(ctx, flow, index < args.errorSamples));
       }
 
-      return ctx.ok({
+      const result = {
         window: describeWindow(window),
         failed: count(failed),
         escalated: count(escalated),
@@ -385,7 +398,8 @@ export const messageDiagnosticsTools = [
         integrationFlowsAffected: ranked.length,
         byIntegrationFlow,
         basis: describeBasis({ window, externalLogging: external, logLevels, note }),
-      });
+      };
+      return ctx.ok(result, { structured: failureList(result) });
     },
   }),
 
@@ -400,6 +414,7 @@ export const messageDiagnosticsTools = [
       from: fromSchema,
       to: toSchema,
     },
+    outputSchema: healthOutput,
     handler: async (args, ctx) => {
       const client = ctx.client;
       const window = timeWindow(args);
@@ -439,20 +454,25 @@ export const messageDiagnosticsTools = [
           fingerprint: error?.fingerprint,
         });
 
-      return ctx.ok({
+      const result = {
         integrationFlow: args.integrationFlowId,
         verdict: verdictOf({ deployment, total, withError, rate }),
         deployment: deployment ?? { status: "NOT_DEPLOYED" },
         window: describeWindow(window),
         messages: {
-          ...Object.fromEntries(MPL_STATUSES.map((status) => [status.toLowerCase(), countOf(status)])),
+          completed: countOf("COMPLETED"),
+          failed: countOf("FAILED"),
+          retry: countOf("RETRY"),
+          escalated: countOf("ESCALATED"),
+          processing: countOf("PROCESSING"),
           ...(total > counted ? { other: total - counted } : {}),
           total,
         },
         failureRate: rate,
         ...(lastFailure && { lastFailure }),
         basis: describeBasis({ window, externalLogging: external, logLevels, note }),
-      });
+      };
+      return ctx.ok(result, { structured: health(result) });
     },
   }),
 ];

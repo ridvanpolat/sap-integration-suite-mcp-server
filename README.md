@@ -152,9 +152,10 @@ The server covers six components of SAP Integration Suite. A component is active
 - **Published requests only**: a test compares every request of every tool with SAP's API definitions, and the server refuses a request to anything SAP doesn't publish with `[NOT_AVAILABLE]` instead of sending it ([ADR 0015](docs/adr/0015-published-requests-only.md)).
 - **OAuth2 and CSRF**: OAuth2 tokens are cached per domain and CSRF tokens per SAP service, refreshed single-flight, invalidated only when they fail, and never cached after a failed refresh. A 401 triggers one token refresh; a 403 on a mutation triggers one CSRF refresh.
 - **Upstream resilience**: one deadline per attempt covers headers and body (`SAP_TIMEOUT_MS`); MCP cancellation aborts the SAP request; GET/HEAD are retried with exponential backoff, full jitter and `Retry-After`; a circuit breaker and a concurrency bulkhead protect each domain; requests to each SAP service are limited to `SAP_RATE_LIMIT_PER_MINUTE` (default 600), and a 429 from SAP pauses all requests to that service until its `Retry-After` has passed; bodies are capped while streaming (`SAP_MAX_RESPONSE_BYTES`). See [ADR 0005](docs/adr/0005-upstream-resilience.md).
-- **Context window protection**: collections are truncated to `SAP_MAX_RESULTS` (default 50) with a pagination note, and result text is capped at `MCP_MAX_RESULT_BYTES` (default 1 MiB).
+- **Context window protection**: collections are truncated to `SAP_MAX_RESULTS` (default 50) with a pagination note. A result above `MCP_MAX_RESULT_BYTES` (default 1 MiB) is cut between two entries, so its JSON stays valid.
 - **Output redaction**: credential-like fields (passwords, secrets, API keys, tokens) and Key-Value Map values are masked as `[REDACTED]` in tool results; error results keep SAP's message but not query values or raw HTML. `MCP_REDACT_SECRETS=false` opts out. See [ADR 0008](docs/adr/0008-output-redaction.md).
 - **Stable error codes**: every error result starts with a code such as `[UPSTREAM_NOT_FOUND]` or `[FORBIDDEN_BY_PROFILE]` ([ADR 0007](docs/adr/0007-error-model.md)).
+- **Structured results**: the diagnostic tools publish an output schema and return their result as `structuredContent` next to the text, and every error says in it whether the same call can be sent again. Text that other people wrote stands only in objects named `untrusted`, and `source` names the deployment that answered. `MCP_STRUCTURED_RESULTS=all` does the same for every tool ([operations runbook](docs/operations.md#results-for-programs), [ADR 0016](docs/adr/0016-structured-results.md)).
 - **Observability**: structured JSON logs on stderr with redaction, audit records for every write, destructive and refused call, one log record per SAP request that names the caller and the tool call, optional Prometheus metrics (`MCP_METRICS_PORT`) and OpenTelemetry tracing. Every SAP request carries `X-Correlation-ID` and a W3C `traceparent`, so a call can be followed from the client to SAP ([ADR 0006](docs/adr/0006-observability.md)).
 
 
@@ -226,6 +227,7 @@ npx -y sap-integration-suite-mcp-server --check
 | `MCP_ALLOW_PAYLOAD_ACCESS` | Allow calls that return message bodies, attachments and stored entries (Default: `false`) | `false` |
 | `MCP_TOOL_VISIBILITY` | `permitted` (default) lists only the tools and actions the caller may use; `all` lists everything | `permitted` |
 | `MCP_ALLOWED_TOOLS` | The only tools this deployment offers, as `<tool>` or `<tool>:<action>`, separated by commas (Default: all). An unknown name stops the start | `sap_cpi_get_process_health,sap_cpi_manage_runtime_artifact:list` |
+| `MCP_STRUCTURED_RESULTS` | Results that also have a structured form: `declared` (Default: the tools with an output schema, and every error), `all` or `off` | `all` |
 | `SAP_RATE_LIMIT_PER_MINUTE` / `SAP_RATE_LIMIT_BURST` | Requests per minute to each SAP service (Default: `600`, `0` disables) and the burst before the rate applies (Default: `50`) | `300`, `20` |
 | `SAP_EM_WEBHOOK_ALLOWED_HOSTS` | Optional allowlist for Event Mesh webhook endpoints (`*.example.com` allowed); HTTPS only when set | `hooks.example.com` |
 | **HTTP transport** | | |
@@ -773,7 +775,7 @@ You can also run the containerized server directly through any MCP client suppor
 - **No credential storage**: tokens and CSRF state live in process memory only.
 - **Log hygiene**: logs never contain authorization headers, cookies, CSRF tokens, client secrets or request payloads at info level; a test scans all log output for these patterns.
 - **Transport security**: SAP service and token URLs must use HTTPS; plain HTTP is rejected by configuration validation except for loopback hosts (local development).
-- **Model-facing output**: secrets are masked by default and SAP-sourced text is returned as data. Treat tool results as untrusted input in your agent.
+- **Model-facing output**: secrets are masked by default and SAP-sourced text is returned as data. Treat tool results as untrusted input in your agent. [Structured results](docs/operations.md#results-for-programs) keep text by others apart from everything else.
 - **Reporting vulnerabilities**: see [SECURITY.md](SECURITY.md).
 
 ---

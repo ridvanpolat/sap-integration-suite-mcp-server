@@ -88,6 +88,12 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** Identifiers for the request log; never sent to SAP. */
   log?: Readonly<Record<string, unknown>>;
+  changes?: ChangeCounter;
+}
+
+/** Counts the changing requests that SAP may have carried out: sent, and not refused with 429. */
+export interface ChangeCounter {
+  sent: number;
 }
 
 export interface ApiResponse<T = unknown> {
@@ -139,4 +145,6 @@ export interface RequestContext {
   readonly headers?: Readonly<Record<string, string>>;
   /** Identifiers of the tool call for the request log; never sent to SAP. */
   readonly log?: Readonly<Record<string, unknown>>;
+  /** Shared by all requests of the tool call. */
+  readonly changes?: ChangeCounter;
 }

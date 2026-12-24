@@ -52,7 +52,7 @@ export const catalogTools = [
 
       const path = resolveIaPath(args.entity, IA_PATHS.ENTITIES);
       const res = await client.get(path, query);
-      return ctx.ok(res.data, res.hasMore);
+      return ctx.ok(res.data, res);
     },
   }),
   defineTool({

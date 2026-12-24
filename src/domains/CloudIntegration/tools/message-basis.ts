@@ -68,7 +68,9 @@ const RETENTION = "SAP keeps monitoring data for 30 days by default, so the olde
 
 /** Log levels of the messages found, as SAP names them. */
 export function logLevelsOf(messages: readonly MplRecord[]): string[] {
-  const levels = messages.map((m) => m.LogLevel?.toUpperCase()).filter((level): level is string => Boolean(level));
+  const levels = messages.flatMap(({ LogLevel: level }) =>
+    typeof level === "string" && level ? [level.toUpperCase()] : [],
+  );
   return [...new Set(levels)].sort();
 }
 

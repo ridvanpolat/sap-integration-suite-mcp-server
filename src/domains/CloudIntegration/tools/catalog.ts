@@ -83,7 +83,7 @@ export const catalogTools = [
       if (args.skiptoken) query["$skiptoken"] = args.skiptoken;
 
       const res = await client.get(`/api/v1/${args.entity}`, query);
-      return ctx.ok(res.data, res.hasMore);
+      return ctx.ok(res.data, res);
     },
   }),
   defineTool({

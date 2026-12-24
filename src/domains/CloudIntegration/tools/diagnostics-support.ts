@@ -9,6 +9,7 @@ import { SapApiError, type SapClient } from "../../../core/apiClient.js";
 import { ToolInputError } from "../../../core/errors.js";
 import { readCollection, type Collection } from "../../../core/odata-pages.js";
 import { truncateText } from "../../../core/redaction.js";
+import { isPlainTime } from "./time-window.js";
 
 export const MPL = "/api/v1/MessageProcessingLogs";
 /** Statuses counted one by one in a health report; any other status is reported as `other`. */
@@ -59,15 +60,22 @@ export interface MplRecord {
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Epoch milliseconds from `/Date(1522069440003)/`, a number, or an ISO string (UTC when it names no zone). */
-export function epochMs(value: unknown): number | undefined {
-  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
-  if (typeof value !== "string" || value.length === 0) return undefined;
+function parseTime(value: unknown): number {
+  if (typeof value === "number") return value;
+  if (typeof value !== "string" || value.length === 0) return Number.NaN;
   const legacy = /^\/Date\((-?\d+)(?:[+-]\d{4})?\)\/$/.exec(value);
   if (legacy) return Number(legacy[1]);
   if (/^-?\d+$/.test(value)) return Number(value);
-  const parsed = Date.parse(/(Z|[+-]\d{2}:?\d{2})$/.test(value) ? value : `${value}Z`);
-  return Number.isNaN(parsed) ? undefined : parsed;
+  return Date.parse(/(Z|[+-]\d{2}:?\d{2})$/.test(value) ? value : `${value}Z`);
+}
+
+/**
+ * Epoch milliseconds from `/Date(1522069440003)/`, a number, or an ISO string (UTC when it names no
+ * zone); undefined for anything that is no time, or none that can be shown.
+ */
+export function epochMs(value: unknown): number | undefined {
+  const ms = parseTime(value);
+  return isPlainTime(ms) ? ms : undefined;
 }
 
 export const iso = (ms: number | undefined): string | undefined =>
@@ -93,8 +101,11 @@ export function shorten(text: string, max: number): string {
   return truncateText(maskQueries(text), max);
 }
 
+/** Shown for a message whose integration flow SAP doesn't name. */
+export const UNKNOWN_FLOW = "(unknown)";
+
 export function flowOf(m: MplRecord): string {
-  return m.IntegrationArtifact?.Id ?? m.IntegrationFlowName ?? "(unknown)";
+  return m.IntegrationArtifact?.Id ?? m.IntegrationFlowName ?? UNKNOWN_FLOW;
 }
 
 export function summarizeMessage(m: MplRecord) {

@@ -44,10 +44,16 @@ export interface TimeWindow {
   readonly filter?: string;
 }
 
+const FIRST_MS = Date.parse("0000-01-01T00:00:00Z");
+const LAST_MS = Date.parse("9999-12-31T23:59:59.999Z");
+
+/** True for an instant whose year has four digits. Others can't be written as a common ISO 8601 time. */
+export const isPlainTime = (ms: number): boolean => ms >= FIRST_MS && ms <= LAST_MS;
+
 function pointInTime(name: "from" | "to", value: string | undefined): Date | undefined {
   if (value === undefined) return undefined;
   const ms = ZONED_TIME.test(value) ? Date.parse(value) : Number.NaN;
-  if (Number.isNaN(ms)) {
+  if (!isPlainTime(ms)) {
     throw new ToolInputError(`${name} must be an ISO 8601 time with a zone, for example 2026-12-24T08:00:00Z`);
   }
   return new Date(ms);

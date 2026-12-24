@@ -20,6 +20,7 @@ import {
 } from "../config/env.js";
 import { manifestEntry, type DomainEntry } from "./domains.js";
 import { toErrorResult, type McpToolResult } from "./errors.js";
+import { fitJson } from "./fit.js";
 import { SapApiClient, type ApiClientOptions, type Logger } from "./http/client.js";
 import type { DomainAuthConfig } from "./http/auth.js";
 
@@ -42,20 +43,14 @@ export type {
 } from "./http/client.js";
 export type { BearerAuthConfig, DomainAuthConfig, OAuth2AuthConfig, OpenConnectorsAuthConfig } from "./http/auth.js";
 
-/** Default byte cap for model-facing result text (MCP_MAX_RESULT_BYTES). */
+/** Default byte cap for a result's text, and for its structured form (MCP_MAX_RESULT_BYTES). */
 export const DEFAULT_MAX_RESULT_BYTES = 1024 * 1024;
 
-function truncateUtf8(text: string, maxBytes: number): string {
-  const buffer = Buffer.from(text, "utf8");
-  if (buffer.byteLength <= maxBytes) return text;
-  // Decoding a cut buffer may end in a partial character; drop it.
-  return buffer.subarray(0, maxBytes).toString("utf8").replace(/�+$/, "");
-}
-
 /**
- * Formats data into an MCP tool success result. Collections truncated to
- * `maxResults` get a pagination note; text above `maxResultBytes` is cut with
- * a note so a single result cannot flood the model's context.
+ * Formats data into the text of an MCP tool success result: JSON, and a note when something is
+ * missing. Collections truncated to `maxResults` get a pagination note. A result above
+ * `maxResultBytes` is shortened between two entries, so a single result cannot flood the model's
+ * context and its JSON can always be parsed.
  */
 export function createMcpSuccessResult(
   data: unknown,
@@ -63,9 +58,14 @@ export function createMcpSuccessResult(
   maxResults?: number,
   maxResultBytes: number = DEFAULT_MAX_RESULT_BYTES,
 ): McpToolResult {
-  let text = JSON.stringify(data, null, 2) ?? "null";
-  if (Buffer.byteLength(text, "utf8") > maxResultBytes) {
-    text = `${truncateUtf8(text, maxResultBytes)}\n\n[Note: Result truncated at ${maxResultBytes} bytes (MCP_MAX_RESULT_BYTES). Narrow the request with $select, $filter or $top.]`;
+  const fitted = fitJson(data, maxResultBytes, { indent: 2 });
+  let text = fitted.text;
+  if (fitted.shortened) {
+    const shown =
+      Array.isArray(data) && Array.isArray(fitted.value)
+        ? `, with the first ${fitted.value.length} of ${data.length} entries`
+        : "";
+    text += `\n\n[Note: Result truncated at ${maxResultBytes} bytes (MCP_MAX_RESULT_BYTES)${shown}. Narrow the request with $select, $filter or $top.]`;
   }
   if (hasMore) {
     const limitNote = maxResults ? ` to ${maxResults} items` : "";

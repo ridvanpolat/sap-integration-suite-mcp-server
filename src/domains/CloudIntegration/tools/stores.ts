@@ -216,6 +216,7 @@ export const storesTools = [
           complete
             ? `SAP lists no partner with the ID ${JSON.stringify(pid)}`
             : `The partner ${JSON.stringify(pid)} is not among the first ${items.length} that SAP lists, and there are more`,
+          { quoted: true },
         );
       }
 

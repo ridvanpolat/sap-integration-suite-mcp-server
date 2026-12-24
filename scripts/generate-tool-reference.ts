@@ -22,11 +22,14 @@ import { withRoleTables } from "./role-table.js";
 
 interface JsonSchemaProperty {
   type?: string | string[];
+  format?: string;
   enum?: unknown[];
   description?: string;
   default?: unknown;
   items?: JsonSchemaProperty;
   anyOf?: JsonSchemaProperty[];
+  properties?: Record<string, JsonSchemaProperty>;
+  required?: string[];
 }
 
 function typeOf(p: JsonSchemaProperty): string {
@@ -36,6 +39,35 @@ function typeOf(p: JsonSchemaProperty): string {
   if (Array.isArray(p.type)) return p.type.join(" | ");
   return p.type ?? "any";
 }
+
+/** The fields of a structured result in TypeScript notation; times and descriptions become comments. */
+function resultType(schema: JsonSchemaProperty, indent = ""): string {
+  if (schema.enum) return schema.enum.map((value) => JSON.stringify(value)).join(" | ");
+  if (schema.anyOf) return schema.anyOf.map((option) => resultType(option, indent)).join(" | ");
+  if (schema.type === "array") return `${resultType(schema.items ?? {}, indent)}[]`;
+  if (!schema.properties) return typeOf(schema).replace("integer", "number");
+  const required = new Set(schema.required ?? []);
+  const fields = Object.entries(schema.properties).map(([name, field]) => {
+    const [first, ...rest] = resultType(field, `${indent}  `).split("\n");
+    const note = [field.format, name === "untrusted" ? undefined : field.description].filter(Boolean).join(". ");
+    // A comment stands on the first line of its field.
+    const comment = note ? ` // ${note}` : "";
+    const line = `${indent}  ${name}${required.has(name) ? "" : "?"}: ${first}`;
+    return rest.length > 0 ? `${line}${comment}\n${rest.join("\n")};` : `${line};${comment}`;
+  });
+  return `{\n${fields.join("\n")}\n${indent}}`;
+}
+
+/** Fields that every structured result can have; the introduction explains them. */
+const COMMON_FIELDS = new Set([
+  "source",
+  "page",
+  "error_code",
+  "retryable",
+  "retry_after_seconds",
+  "message",
+  "untrusted",
+]);
 
 function describeAccess(spec: AccessSpec | undefined): string {
   if (!spec) return "read (export tool)";
@@ -103,6 +135,10 @@ async function main(): Promise<void> {
     "",
     "The role at SAP that each tool needs is in the [operations runbook](operations.md#roles-at-sap).",
     "",
+    "Tools with a **structured result** publish these fields as their output schema and return them as",
+    "`structuredContent`, together with `source` and, for a list, `page`. Text by other people or systems stands only",
+    "in `untrusted`. See [Results for programs](operations.md#results-for-programs), also for errors.",
+    "",
   ];
   let currentDomain = "";
   for (const tool of tools) {
@@ -136,6 +172,13 @@ async function main(): Promise<void> {
         );
       }
       lines.push("");
+    }
+    if (tool.outputSchema) {
+      const { properties = {}, anyOf } = tool.outputSchema as JsonSchemaProperty;
+      const own = Object.fromEntries(Object.entries(properties).filter(([name]) => !COMMON_FIELDS.has(name)));
+      // The first alternative is a result, the second an error.
+      const result = resultType({ properties: own, required: anyOf?.[0]?.required });
+      lines.push("Structured result:", "", "```ts", result, "```", "");
     }
   }
   writeFileSync(new URL("../docs/tools.md", import.meta.url), `${lines.join("\n")}\n`);

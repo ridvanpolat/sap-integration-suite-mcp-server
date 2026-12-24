@@ -71,7 +71,7 @@ export const webhooksTools = [
           return ctx.fail("INVALID_REQUEST", "subscriptionName, queueName, and webhookUrl are required for create");
         }
         const rejection = checkWebhookEndpoint(args.webhookUrl, ctx.config?.emWebhookAllowedHosts ?? []);
-        if (rejection) return ctx.fail("INVALID_REQUEST", rejection);
+        if (rejection) return ctx.fail("INVALID_REQUEST", rejection, { quoted: true });
         const payload = {
           name: args.subscriptionName,
           address: args.queueName,

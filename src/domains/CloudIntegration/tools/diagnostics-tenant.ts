@@ -17,6 +17,13 @@ import { odataEq, odataKey } from "../../../core/odata.js";
 import { readCollection, type Collection } from "../../../core/odata-pages.js";
 import { truncateText } from "../../../core/redaction.js";
 import { TENANT_KEYSTORE } from "../shared.js";
+import {
+  accessLogEntries,
+  accessLogFiles,
+  accessLogOutput,
+  expiryList,
+  expiryListOutput,
+} from "./diagnostics-output.js";
 import { compact, epochMs, isMissing, iso, shorten } from "./diagnostics-support.js";
 import { DAY_MS } from "./time-window.js";
 
@@ -92,6 +99,7 @@ export const tenantDiagnosticsTools = [
         .default(30)
         .describe("Report entries that expire within this many days (1-730, defaults to 30)"),
     },
+    outputSchema: expiryListOutput,
     handler: async (args, ctx) => {
       const now = Date.now();
       const horizon = now + args.withinDays * DAY_MS;
@@ -137,7 +145,7 @@ export const tenantDiagnosticsTools = [
       }
 
       findings.sort((a, b) => a.daysLeft - b.daysLeft);
-      return ctx.ok({
+      const result = {
         checkedAt: new Date(now).toISOString(),
         withinDays: args.withinDays,
         summary: {
@@ -149,7 +157,8 @@ export const tenantDiagnosticsTools = [
         findings,
         // False when SAP has more entries than were read.
         complete: keystore.complete && (mappings?.complete ?? true),
-      });
+      };
+      return ctx.ok(result, { structured: expiryList(result) });
     },
   }),
 
@@ -181,6 +190,7 @@ export const tenantDiagnosticsTools = [
       contains: z.string().min(1).max(200).optional().describe("Only lines that contain this text (case-insensitive)"),
       lines: z.number().int().min(1).max(500).optional().default(100).describe("Maximum entries to return (1-500)"),
     },
+    outputSchema: accessLogOutput,
     handler: async (args, ctx) => {
       const client = ctx.client;
 
@@ -206,12 +216,13 @@ export const tenantDiagnosticsTools = [
               sizeBytes: file["Size"] !== undefined && file["Size"] !== null ? Number(file["Size"]) : undefined,
             }),
           );
-        return ctx.ok({
+        const result = {
           logFiles: page.items.length,
           files,
           complete: page.complete && page.items.length <= MAX_LISTED_FILES,
           ...(files.length === 0 && { basis: { notes: [`SAP lists no HTTP access log. ${WITHOUT_ACCESS_LOG}`] } }),
-        });
+        };
+        return ctx.ok(result, { structured: accessLogFiles(result) });
       }
 
       if (!args.application) {
@@ -255,17 +266,16 @@ export const tenantDiagnosticsTools = [
         .filter(
           (entry) => args.minStatus === undefined || (entry.status !== undefined && entry.status >= args.minStatus),
         );
-      return ctx.ok(
-        compact({
-          fileName: args.fileName,
-          application: args.application,
-          lastModified: iso(epochMs(meta["LastModified"])),
-          linesInFile: all.length,
-          matched: matched.length,
-          // The latest entries, oldest first.
-          entries: matched.slice(-args.lines),
-        }),
-      );
+      const result = compact({
+        fileName: args.fileName,
+        application: args.application,
+        lastModified: iso(epochMs(meta["LastModified"])),
+        linesInFile: all.length,
+        matched: matched.length,
+        // The latest entries, oldest first.
+        entries: matched.slice(-args.lines),
+      });
+      return ctx.ok(result, { structured: accessLogEntries(result) });
     },
   }),
 ];
