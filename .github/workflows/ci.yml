@@ -81,6 +81,31 @@ jobs:
       - name: Tests
         run: npm test
 
+  # A client of the official Python SDK: the other tests use the TypeScript SDK, which shares its
+  # protocol code with the server.
+  python-client:
+    name: Python client
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install (lockfile only)
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Install the Python SDK (lockfile only)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install --require-hashes -r tests/python/requirements.txt
+      - name: Call the server over HTTP and STDIO
+        run: PYTHON="$RUNNER_TEMP/python/bin/python" npx tsx tests/python/run.ts
+
   secret-scan:
     name: Secret scanning
     # gitleaks-action exits with an error on `release` events, which would block the publish

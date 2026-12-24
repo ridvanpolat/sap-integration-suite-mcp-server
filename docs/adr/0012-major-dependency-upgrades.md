@@ -122,5 +122,7 @@ keyword instead of by serialized text, because key order carries no meaning in J
 
 ## Not verified
 
-Run only against the SDK's own client, in memory, over HTTP and over STDIO. Not run against a
-third-party client or a gateway that speaks 2026-07-28 (Azure API Management, SAP's MCP gateway).
+Run against the client of the same SDK, in memory, over HTTP and over STDIO, and since 3.1.0 against
+the official Python SDK (`tests/python/`), over HTTP with a bearer token and over STDIO, at MCP
+2026-07-28 and 2025-11-25. Not run against a gateway that speaks 2026-07-28 (Azure API Management,
+SAP's MCP gateway).

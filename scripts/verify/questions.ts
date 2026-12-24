@@ -1,0 +1,237 @@
+/**
+ * scripts/verify/questions.ts
+ *
+ * Questions that the outcome of a tool doesn't answer: how SAP's log files look, which way to search
+ * by a custom header works, which form of a request is faster, and which sign-in an edge runtime
+ * accepts. Only reads, and like the rest of the report no value of the tenant.
+ */
+
+import { gunzipSync } from "node:zlib";
+import type { EnvConfig } from "../../src/config/env.js";
+import type { FetchLike } from "../../src/core/http/transport.js";
+import type { BinaryPayload, SapClient } from "../../src/core/http/types.js";
+import { SapApiError } from "../../src/core/errors.js";
+import { odataAnd, odataEq, odataKey } from "../../src/core/odata.js";
+import { readCollection } from "../../src/core/odata-pages.js";
+import { epochMs } from "../../src/domains/CloudIntegration/tools/diagnostics-support.js";
+import { parseAccessLogLine } from "../../src/domains/CloudIntegration/tools/diagnostics-tenant.js";
+import type { Entry } from "./examples.js";
+import { patternsOf } from "./names.js";
+import { mediaTypeOf } from "./recorder.js";
+
+export interface Answer {
+  readonly question: string;
+  readonly facts: readonly string[];
+}
+
+const MESSAGES = "/api/v1/MessageProcessingLogs";
+const HEADERS = "/api/v1/MessageProcessingLogCustomHeaderProperties";
+const MAX_LOG_BYTES = 64 * 1024 * 1024;
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface Timed<T> {
+  readonly data?: T;
+  /** Outcome and time, e.g. `200 in 1.2 s` or `501 UPSTREAM_ERROR in 0.3 s`. */
+  readonly said: string;
+}
+
+async function timed<T>(read: () => Promise<T>): Promise<Timed<T>> {
+  const start = performance.now();
+  const seconds = () => `in ${((performance.now() - start) / 1000).toFixed(1)} s`;
+  try {
+    return { data: await read(), said: `200 ${seconds()}` };
+  } catch (error) {
+    const said = error instanceof SapApiError ? `${error.status || ""} ${error.code}`.trim() : "no answer";
+    return { said: `${said} ${seconds()}` };
+  }
+}
+
+const list = (client: SapClient, path: string, query: Record<string, string | number | undefined> = {}) =>
+  timed(async () => (await readCollection<Entry>(client, path, query)).items);
+
+const textsOf = (entries: readonly Entry[], name: string) =>
+  entries.map((entry) => entry[name]).filter((value) => typeof value === "string");
+
+function countBy(values: readonly string[]): string {
+  const counts = new Map<string, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return [...counts].map(([value, count]) => `\`${value}\` (${count})`).join(", ") || "none";
+}
+
+/** SAP documents the Log Files API for Neo only (docs/sap-api-policy.md). */
+async function logFiles(client: SapClient): Promise<string[]> {
+  const all = await list(client, "/api/v1/LogFiles");
+  const facts = [`List of all files: ${all.said}, files: ${all.data?.length ?? 0}.`];
+  const http = await list(client, "/api/v1/LogFiles", { $filter: odataEq("LogFileType", "http") });
+  facts.push(`List with \`LogFileType eq 'http'\`: ${http.said}, files: ${http.data?.length ?? 0}.`);
+  const files = all.data ?? [];
+  if (files.length === 0) return facts;
+
+  facts.push(`Values of \`LogFileType\`: ${countBy(textsOf(files, "LogFileType"))}.`);
+  facts.push(`Names: ${patternsOf(textsOf(files, "Name"), 5).join(", ")}.`);
+  facts.push(`Applications: ${patternsOf(textsOf(files, "Application"), 3).join(", ")}.`);
+
+  const newest = [
+    ...(http.data?.length ? http.data : files.filter((file) => /http|access/i.test(String(file["Name"])))),
+  ]
+    .filter((file) => Number(file["Size"]) !== 0)
+    .sort((a, b) => (epochMs(b["LastModified"]) ?? 0) - (epochMs(a["LastModified"]) ?? 0))[0];
+  if (!newest) return [...facts, "No access log to download."];
+
+  const key = odataKey({ Name: String(newest["Name"]), Application: String(newest["Application"]) });
+  const download = await timed(
+    async () =>
+      (
+        await client.request<BinaryPayload>({
+          method: "GET",
+          path: `/api/v1/LogFiles${key}/$value`,
+          responseType: "binary",
+          maxResponseBytes: MAX_LOG_BYTES,
+        })
+      ).data,
+  );
+  if (!download.data) return [...facts, `Download of the newest access log: ${download.said}.`];
+
+  const bytes = Buffer.from(download.data.base64, "base64");
+  const packed =
+    bytes[0] === 0x1f && bytes[1] === 0x8b ? "gzip" : bytes.subarray(0, 2).toString() === "PK" ? "zip" : "";
+  const text = packed === "gzip" ? gunzipSync(bytes, { maxOutputLength: MAX_LOG_BYTES }) : bytes;
+  const size = Number(newest["Size"]);
+  const times = (length: number) => `${(size / length).toFixed(2)} ×`;
+  const counts =
+    size === bytes.length
+      ? "the bytes sent"
+      : size === text.length
+        ? "the bytes unpacked"
+        : `something else: ${times(bytes.length)} the bytes sent, ${times(text.length)} the bytes unpacked`;
+  facts.push(
+    `Download of the newest access log: ${download.said}, ${(bytes.length / 1024).toFixed(0)} KiB, ${packed || "not packed"}, media type \`${mediaTypeOf(download.data.contentType)}\`.`,
+    `\`Size\` counts ${counts}.`,
+  );
+  if (packed !== "zip") {
+    const lines = text
+      .toString("utf8")
+      .split(/\r?\n/)
+      .filter((line) => line.trim());
+    const read = lines.filter((line) => parseAccessLogLine(line).status !== undefined).length;
+    facts.push(
+      `The access log tool reads ${read} of ${lines.length} lines.`,
+      `Lines: ${patternsOf(lines, 3).join(", ")}.`,
+    );
+  }
+  return facts;
+}
+
+/** The tool expands `Log`; SAP also documents a filter on the messages themselves. */
+async function customHeaderSearch(client: SapClient): Promise<string[]> {
+  const some = await list(client, HEADERS, { $top: 1 });
+  const { Id: id, Name: name, Value: value } = some.data?.[0] ?? {};
+  if (typeof name !== "string" || typeof value !== "string") {
+    return [`List of the properties: ${some.said}. No example on this tenant.`];
+  }
+  const guids = (entries: readonly Entry[] = []) => new Set(textsOf(entries, "MessageGuid"));
+  const expanded = await list(client, HEADERS, {
+    $filter: odataAnd(odataEq("Name", name), odataEq("Value", value)),
+    $expand: "Log",
+    $top: 100,
+  });
+  const logs = (expanded.data ?? []).map((hit) => hit["Log"]).filter((log) => log !== null && typeof log === "object");
+  const text = (raw: string) => `'${raw.replaceAll("'", "''")}'`;
+  const direct = await list(client, MESSAGES, {
+    filterCustomHeaderProperties: `${text(name)} eq ${text(value)}`,
+    $top: 100,
+  });
+  const facts = [
+    `Properties by name and value with \`$expand=Log\`, as the tool asks: ${expanded.said}, hits: ${expanded.data?.length ?? 0}, with their message: ${logs.length}.`,
+    `Messages with \`filterCustomHeaderProperties\`: ${direct.said}, messages: ${direct.data?.length ?? 0}.`,
+  ];
+  const [a, b] = [guids(logs as Entry[]), guids(direct.data)];
+  if (a.size > 0 && b.size > 0) {
+    const same = a.size === b.size && [...a].every((guid) => b.has(guid));
+    facts.push(same ? "Both name the same messages." : "They name different messages.");
+  }
+  if (typeof id === "string" || typeof id === "number") {
+    const one = await timed(() => client.get(`${HEADERS}${odataKey(String(id))}/Log`));
+    facts.push(`The message of one property (\`…('id')/Log\`): ${one.said}.`);
+  }
+  return facts;
+}
+
+/** SAP recommends asking for an ID without other filters; the search by business key adds them. */
+async function idFilters(client: SapClient): Promise<string[]> {
+  const latest = await list(client, MESSAGES, { $top: 1, $select: "CorrelationId", $orderby: "LogStart desc" });
+  const id = latest.data?.[0]?.["CorrelationId"];
+  if (typeof id !== "string") return [`Latest message: ${latest.said}. No example on this tenant.`];
+  const since = new Date(Date.now() - WEEK_MS).toISOString().slice(0, 19);
+  const query = { $top: 10, $inlinecount: "allpages" };
+  const alone = await list(client, MESSAGES, { ...query, $filter: odataEq("CorrelationId", id) });
+  const combined = await list(client, MESSAGES, {
+    ...query,
+    $filter: odataAnd(odataEq("CorrelationId", id), odataEq("Status", "COMPLETED"), `LogStart ge datetime'${since}'`),
+  });
+  return [`Correlation ID alone: ${alone.said}.`, `With status and time: ${combined.said}.`];
+}
+
+/** The tool asks with the first part of the host name and assumes that SAP ignores the key. */
+async function externalLogging(client: SapClient, host: string): Promise<string[]> {
+  const ask = (key: string) =>
+    timed(async () => (await client.get<Entry>(`/api/v1/ExternalLoggingActivationStatus${odataKey(key)}`)).data);
+  const own = await ask(host.split(".")[0] ?? "tenant");
+  const other = await ask("tenant");
+  const same = own.data && other.data && JSON.stringify(own.data) === JSON.stringify(other.data);
+  return [
+    `With the first part of the host name: ${own.said}.`,
+    `With another name: ${other.said}${own.data && other.data ? `, ${same ? "the same" : "another"} answer` : ""}.`,
+  ];
+}
+
+/**
+ * SAP documents client certificates and Basic authentication for the local API of an edge runtime
+ * (https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Edge_Integration_Cell/local-odata-api-access-fe61332.md).
+ * The server sends a bearer token.
+ */
+export async function askEdgeRuntime(client: SapClient, config: EnvConfig, fetch: FetchLike): Promise<Answer[]> {
+  const { url, clientId, clientSecret } = config.eic;
+  const path = "/local/api/eic/v1/Components/$count";
+  // SAP's cloud access serves the partner directory alone.
+  if (!url || !clientId || !clientSecret || url.includes("/location/")) return [];
+  const token = await timed(() => client.get(path));
+  const basic = await timed(async () => {
+    const authorization = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`;
+    return (await fetch(new URL(path, url).href, { headers: { Authorization: authorization } })).status;
+  });
+  const said = basic.data === undefined ? basic.said : basic.said.replace(/^200/, String(basic.data));
+  return [
+    {
+      question: "Which sign-in does the local API accept?",
+      facts: [
+        `Bearer token, as the server sends it: ${token.said}.`,
+        `Client ID and secret as Basic authentication: ${said}.`,
+      ],
+    },
+  ];
+}
+
+const QUESTIONS: ReadonlyArray<readonly [string, (client: SapClient, host: string) => Promise<string[]>]> = [
+  ["Which search by a custom header property works?", customHeaderSearch],
+  ["Does the Log Files API answer, and how do its files look?", logFiles],
+  ["Is the search by an ID slower together with other filters?", idFilters],
+  ["Does SAP ignore the key of the External Logging status?", externalLogging],
+];
+
+export async function askCloudIntegration(
+  client: SapClient,
+  host: string,
+  log: (line: string) => void,
+): Promise<Answer[]> {
+  const answers: Answer[] = [];
+  // One after the other, so that no request slows another down.
+  for (const [question, ask] of QUESTIONS) {
+    const facts = await ask(client, host).catch((error: unknown) => {
+      log(`${question} ${String(error)}`);
+      return ["Not answered; the reason is in the output of the run."];
+    });
+    answers.push({ question, facts });
+  }
+  return answers;
+}

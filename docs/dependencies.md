@@ -98,6 +98,15 @@ Removed from development: `openapi-typescript`, `swagger2openapi` and `@types/sw
 together with the generator script and `src/generated/` they produced (ADR 0010). Nothing imported
 the generated types, and `openapi-typescript` does not accept TypeScript 7.
 
+## Python packages of one test
+
+`tests/python/requirements.txt`, which `pip-compile` makes from `requirements.in`, holds the official
+Python SDK `mcp` (MIT) and the 27 packages it needs, in exact versions with their hashes. The CI job
+"Python client" installs them, wheels only, to call the built server with an SDK that shares no code
+with it. Nothing of them is part of the npm package or the image. Their licences are MIT, MIT-0,
+BSD-3-Clause, Apache-2.0 and PSF-2.0, and PyPI listed no advisory for any of them on 2026-12-24.
+Dependabot proposes updates once a release is 7 days old.
+
 ## Accepted advisories
 
 None. An advisory that is accepted instead of fixed is recorded here with the reason, an owner and

@@ -3,7 +3,7 @@
  *
  * Minimal local OpenID Connect issuer for authentication tests: generates a
  * fresh RS256 key pair, serves OIDC discovery and a JWKS document on
- * 127.0.0.1, and mints signed access tokens.
+ * 127.0.0.1, and mints signed access tokens, also at its token endpoint.
  */
 
 import { createServer, type Server } from "node:http";
@@ -48,6 +48,13 @@ export async function startTestIssuer(defaults: { audience: string }): Promise<T
       fetches++;
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ keys: [jwk] }));
+      return;
+    }
+    if (url.pathname === "/token") {
+      void sign({ azp: "acme-agent" }).then((token) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ access_token: token, token_type: "Bearer", expires_in: 300 }));
+      });
       return;
     }
     res.writeHead(404).end();
