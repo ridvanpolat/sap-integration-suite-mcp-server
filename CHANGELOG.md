@@ -87,6 +87,10 @@ read the *Migrate* notes. Nothing here has run against an SAP tenant.
   | `sap_cpi_check_expiring_security_material`, `sap_cpi_get_inbound_access_log` and the tools above | follow SAP's link where SAP cuts a long list (up to 5,000 entries) | nothing |
   | `sap_cpi_get_process_health` and `sap_cpi_summarize_failures` | a count from SAP that isn't a number is an `[UPSTREAM_INVALID_RESPONSE]`; before, it counted as 0 | nothing |
 
+- **A web page is no answer from SAP.** With a wrong address or behind a logon page, SAP answers with
+  HTML and status 200. Tools reported that as success; now it is an `[UPSTREAM_INVALID_RESPONSE]`.
+  *Migrate*: nothing, unless a tool "worked" with such an address: correct the address.
+
 - **The prompt `cpi-troubleshoot-failed-messages`** starts from the diagnostic tools.
 - **The README** promises what the tools do.
 - **`tools/list` changes** for `sap_cpi_get_entity`, `sap_cpi_manage_designtime_artifact`,
@@ -129,6 +133,14 @@ read the *Migrate* notes. Nothing here has run against an SAP tenant.
   `@types/swagger2openapi`). Nothing imported the generated types, and since 2.0.0 they were neither
   compiled nor shipped ([ADR 0010](docs/adr/0010-generated-code-and-sse.md)). `specs/` stays as the
   reference for the requests the tools send.
+
+### Fixed
+
+- **Texts and messages that contain HTML arrive whole.** An error text that quotes the web page of a
+  receiver was replaced by the page's title, and so was the body of a stored or consumed message, even
+  when `sap_em_consume_message` then acknowledged and so removed it. A body that looks like an OData
+  answer (`d`, or a list named `value`) lost that envelope and everything after 50 entries.
+  *Migrate*: a client that expects the shortened body gets the whole one.
 
 ## [3.0.0] - 2026-12-19
 

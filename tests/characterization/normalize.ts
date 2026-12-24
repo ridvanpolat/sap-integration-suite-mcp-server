@@ -240,6 +240,13 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
     assertedBy: "tests/domains/MessageDiagnostics.test.ts",
   },
   {
+    id: "message-content",
+    phase: 10,
+    justification:
+      "sap_em_consume_message took the entries out of a message body that looks like an OData envelope, and cut them. It returns the body whole.",
+    assertedBy: "tests/domains/EventMesh.test.ts",
+  },
+  {
     id: "troubleshoot-prompt",
     phase: 10,
     justification:
@@ -306,6 +313,7 @@ export const REWORDED_PARAMETERS: Readonly<Record<string, Readonly<Record<string
 export const EXPECTED_RECORD_CHANGES: Readonly<Record<string, string>> = {
   "oc-troubleshoot-instance": "prompt-oc-troubleshoot-instance",
   "sap_em_consume_message[]#required": "event-mesh-consume-default",
+  "sap_em_consume_message[]#full": "message-content",
   "sap_cpi_query_entities[entity=IntegrationDesigntimeArtifacts]#*": "published-designtime-list",
   "sap_cpi_manage_designtime_artifact[action=list]#required": "published-designtime-list",
   "sap_cpi_query_entities[entity=KeystoreEntries]#*": "published-keystore",

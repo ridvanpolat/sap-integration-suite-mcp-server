@@ -287,6 +287,16 @@ describe("error texts", () => {
     expect((await summary()).byIntegrationFlow[0].lastError).toBe(error);
   });
 
+  it("stay readable when they quote the web page of a receiver", async () => {
+    const quoted =
+      "HttpResponseException: 503, responseBody: <html><head><title>Maintenance</title></head></html> Caused by: pool exhausted";
+    await tenant({ runs: runs(1, { status: "FAILED", error: quoted }) });
+    expect((await health()).lastFailure).toMatchObject({ error: quoted });
+    expect((await summary()).byIntegrationFlow[0].lastError).toBe(quoted);
+    const logs = await call("sap_cpi_get_message_processing_logs", { detail: "error_info", messageGuid: "FAILED0" });
+    expect(logs.json()).toMatchObject({ errorText: quoted });
+  });
+
   it("stay whole up to 800 characters and never show a query string", () => {
     expect(errorExcerpt("x".repeat(800))).toBe("x".repeat(800));
     expect(errorExcerpt("x".repeat(801))).toBe(`${"x".repeat(300)} … [1 characters left out] … ${"x".repeat(500)}`);

@@ -336,6 +336,28 @@ describe("Event Mesh Tools & Resources Execution", () => {
     });
   });
 
+  it.each([
+    ["an HTML page", "text/html", "<html><body>Order 4711</body></html>"],
+    ["a text that quotes HTML", "text/plain", "Mail body: <html>Order 4711</html>"],
+    ["broken JSON", "application/json", '{"order": 47'],
+  ])("sap_em_consume_message returns %s as the payload", async (_what, contentType, body) => {
+    const headers = { "Content-Type": contentType, "x-message-id": "msg-1" };
+    const queue = `${EM_PATHS.MESSAGING}/queues/inbox/messages`;
+    server.use(
+      http.post(requestTo(BASE_URL, `${queue}/consumption$`), () => new HttpResponse(body, { headers })),
+      http.post(requestTo(BASE_URL, `${queue}/msg-1/acknowledgement$`), () => new HttpResponse(null, { status: 204 })),
+    );
+    const res = await callTool("sap_em_consume_message", { queueName: "inbox", autoAcknowledge: true });
+    expect(JSON.parse(res.content[0].text)).toMatchObject({ acknowledgement: "acknowledged", payload: body });
+  });
+
+  it("sap_em_consume_message returns a JSON message whole, also with a list named `value`", async () => {
+    const message = { value: Array.from({ length: 80 }, (_, i) => i), total: 80 };
+    server.use(http.post(`${BASE_URL}/*`, () => HttpResponse.json(message)));
+    const res = await callTool("sap_em_consume_message", { queueName: "inbox" });
+    expect(JSON.parse(res.content[0].text)).toMatchObject({ payload: message });
+  });
+
   // -------------------------------------------------------------------------
   // 4b. sap_em_acknowledge_message
   // -------------------------------------------------------------------------

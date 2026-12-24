@@ -76,8 +76,12 @@ export interface RequestOptions {
   body?: unknown;
   skipCsrf?: boolean;
   skipUnwrap?: boolean;
-  /** "binary": successful bodies are returned as a base64 BinaryPayload. */
-  responseType?: "auto" | "binary";
+  /**
+   * "binary": successful bodies are returned as a base64 BinaryPayload.
+   * "content": the body is something SAP passes on, such as a message. It is returned as it is: HTML is
+   * no error page, and nothing is taken out of a JSON envelope. Paths ending in `$value` always work so.
+   */
+  responseType?: "auto" | "binary" | "content";
   /** Per-request body limit (tightens the client limit). */
   maxResponseBytes?: number;
   /** Cancels the request (MCP cancellation, client disconnect). */

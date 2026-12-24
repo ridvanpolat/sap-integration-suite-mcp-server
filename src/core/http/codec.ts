@@ -15,17 +15,24 @@ export interface DecodedBody {
 
 const decoder = new TextDecoder();
 
-export function decodeBody(bytes: Uint8Array, contentType: string): DecodedBody {
+/** A text that only quotes HTML, such as the error of a receiver, is not a page; nor is an empty answer. */
+const isPage = (text: string, contentType: string) =>
+  /^\s*<(?:!doctype\s+html|html)\b/i.test(text) || (contentType.includes("text/html") && /<html\b/i.test(text));
+
+/** `isContent`: something SAP stores or passes on, returned as it is even if it's HTML or broken JSON. */
+export function decodeBody(bytes: Uint8Array, contentType: string, isContent = false): DecodedBody {
   const text = decoder.decode(bytes);
   if (contentType.includes("application/json")) {
     if (text.trim().length === 0) return { data: null, isHtml: false, malformedJson: false };
     try {
       return { data: JSON.parse(text) as unknown, isHtml: false, malformedJson: false };
     } catch {
-      return { data: null, isHtml: false, malformedJson: true };
+      return isContent
+        ? { data: text, isHtml: false, malformedJson: false }
+        : { data: null, isHtml: false, malformedJson: true };
     }
   }
-  if (text.includes("<!DOCTYPE html>") || text.includes("<html") || text.includes("<HTML")) {
+  if (!isContent && isPage(text, contentType)) {
     const title = /<title>([^<]*)<\/title>/i.exec(text)?.[1];
     const bodyText = /<body>([\s\S]*?)<\/body>/i
       .exec(text)?.[1]
