@@ -15,6 +15,7 @@ import {
   ADDED_TOOLS,
   comparableSchema,
   EXPECTED_RECORD_CHANGES,
+  EXTENDED_ENUMS,
   JUSTIFIED_DIFFERENCES,
   normalizeTool,
   stableStringify,
@@ -56,7 +57,7 @@ describe("Characterization: MCP catalogue", () => {
     expect(added.sort()).toEqual(Object.keys(ADDED_TOOLS).sort());
   });
 
-  it("changes parameters only as declared: additions are optional, rewordings change nothing but the text", async () => {
+  it("changes parameters only as declared: additions are optional, enums only grow, rewordings change nothing but the text", async () => {
     const { tools } = await h.client.listTools();
     const golden = readGolden<Array<{ name: string; inputSchema: GoldenSchema }>>("tools-list.json");
     const schemas = (tool: string) => ({
@@ -77,6 +78,13 @@ describe("Characterization: MCP catalogue", () => {
         const [a, b] = [now.properties[name], before.properties[name]];
         expect(a?.["description"], `${tool}.${name}`).not.toBe(b?.["description"]);
         expect({ ...a, description: "" }, `${tool}.${name}`).toEqual({ ...b, description: "" });
+      }
+    }
+    for (const [tool, parameters] of Object.entries(EXTENDED_ENUMS)) {
+      const { now, before } = schemas(tool);
+      for (const [name, { values }] of Object.entries(parameters)) {
+        const known = before.properties[name]?.["enum"] as string[];
+        expect(now.properties[name]?.["enum"], `${tool}.${name}`).toEqual([...known, ...values]);
       }
     }
   });
@@ -121,6 +129,9 @@ describe("Characterization: MCP catalogue", () => {
     for (const differenceId of Object.values(ADDED_TOOLS)) expect(ids.has(differenceId)).toBe(true);
     for (const parameters of [...Object.values(ADDED_PARAMETERS), ...Object.values(REWORDED_PARAMETERS)]) {
       for (const differenceId of Object.values(parameters)) expect(ids.has(differenceId)).toBe(true);
+    }
+    for (const parameters of Object.values(EXTENDED_ENUMS)) {
+      for (const { difference } of Object.values(parameters)) expect(ids.has(difference)).toBe(true);
     }
     for (const d of JUSTIFIED_DIFFERENCES) {
       expect(d.justification.length).toBeGreaterThan(20);

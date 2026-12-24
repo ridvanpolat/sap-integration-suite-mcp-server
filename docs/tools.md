@@ -100,8 +100,10 @@ Query and inspect Message Processing Logs (MPL) to monitor message runs, diagnos
 |---|---|---|---|
 | `detail` | `list` \| `summary` \| `error_info` \| `runs` \| `attachments` \| `custom_headers` | no | Detail level to retrieve (default `"list"`) |
 | `messageGuid` | string | no | Message GUID (required for summary, error_info, runs, attachments, custom_headers) |
-| `status` | `FAILED` \| `COMPLETED` \| `PROCESSING` \| `ESCALATED` | no | Filter logs by status |
+| `status` | `FAILED` \| `COMPLETED` \| `PROCESSING` \| `ESCALATED` \| `RETRY` \| `CANCELLED` \| `DISCARDED` \| `ABANDONED` | no | Filter logs by status |
 | `integrationFlowName` | string | no | Filter logs by specific Integration Flow name |
+| `from` | string | no | list: messages that started at or after this time, ISO 8601 with a zone |
+| `to` | string | no | list: messages that started before this time, ISO 8601 with a zone |
 | `top` | integer | no | Max number of logs to return (1-50, defaults to 20) (default `20`) |
 | `skip` | integer | no | Skip offset for pagination |
 
@@ -153,7 +155,7 @@ Manage the B2B Partner Directory: inspect Partners, Authorized Users, Parameters
 
 ### `sap_cpi_find_messages_by_business_key`
 
-Find message processing logs by a business key: the application message ID, a correlation ID, a message GUID, or the value of a custom header property (for example an order number). Returns a short list with status, integration flow and timing; use it instead of building an OData filter.
+Find message processing logs by a business key: the application message ID, a correlation ID, a message GUID, or the value of a custom header property (for example an order number). Returns a short list with status, integration flow and timing; use it instead of building an OData filter. `basis` says when SAP's log can't show every message.
 
 - **Annotations**: read-only
 - **Access**: read
@@ -166,11 +168,13 @@ Find message processing logs by a business key: the application message ID, a co
 | `integrationFlowId` | string | no | Only messages of this integration flow (technical ID) |
 | `status` | `COMPLETED` \| `FAILED` \| `RETRY` \| `ESCALATED` \| `PROCESSING` \| `CANCELLED` \| `DISCARDED` \| `ABANDONED` | no | Only messages with this status |
 | `sinceHours` | integer | no | Only messages that started within the last n hours (1-720); no time limit when omitted |
+| `from` | string | no | Start of the time window, ISO 8601 with a zone, e.g. 2026-12-24T08:00:00Z or 2026-12-24T09:00:00+01:00 |
+| `to` | string | no | End of the time window (exclusive), ISO 8601 with a zone; now when omitted |
 | `top` | integer | no | Maximum messages to return (1-50) (default `10`) |
 
 ### `sap_cpi_summarize_failures`
 
-Summarize failed messages of a time window: totals, failure rate, and per integration flow the number of failures, first and last failure and the latest error text. Use it to answer 'what is failing and why' in one call.
+Summarize the messages with errors in a time window: how many failed, were escalated or are being retried, the failure rate, and per integration flow the counts, first and last failure and the distinct errors of the latest messages, each with a fingerprint that stays the same for the same error. Use it to answer 'what is failing and why' in one call. `basis` says when SAP's log can't carry the numbers.
 
 - **Annotations**: read-only
 - **Access**: read
@@ -178,13 +182,15 @@ Summarize failed messages of a time window: totals, failure rate, and per integr
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `sinceHours` | integer | no | Look-back window in hours (1-720, defaults to 24) (default `24`) |
+| `from` | string | no | Start of the time window, ISO 8601 with a zone, e.g. 2026-12-24T08:00:00Z or 2026-12-24T09:00:00+01:00 |
+| `to` | string | no | End of the time window (exclusive), ISO 8601 with a zone; now when omitted |
 | `integrationFlowId` | string | no | Only this integration flow (technical ID) |
-| `maxMessages` | integer | no | Most recent failed messages to analyse (1-1000, defaults to 200) (default `200`) |
-| `errorSamples` | integer | no | Integration flows, most failures first, for which the latest error text is fetched (0-10) (default `5`) |
+| `maxMessages` | integer | no | Most recent messages to analyse, per status (1-1000, defaults to 200) (default `200`) |
+| `errorSamples` | integer | no | Integration flows, most affected first, for which error texts are fetched (0-10) (default `5`) |
 
 ### `sap_cpi_get_process_health`
 
-Health of one integration flow: deployment status, message counts by status for a time window, failure rate, the latest failure with its error text, and a verdict (healthy, degraded, failing, not_deployed).
+Health of one integration flow: deployment status, message counts by status for a time window, failure rate, the latest message with an error and its text, and a verdict (healthy, degraded, failing, no_messages, not_deployed). `basis` says what the verdict rests on, and why there is no failure rate when SAP's log can't carry one.
 
 - **Annotations**: read-only
 - **Access**: read
@@ -193,6 +199,8 @@ Health of one integration flow: deployment status, message counts by status for 
 |---|---|---|---|
 | `integrationFlowId` | string | yes | Technical ID of the integration flow |
 | `sinceHours` | integer | no | Look-back window in hours (1-720, defaults to 24) (default `24`) |
+| `from` | string | no | Start of the time window, ISO 8601 with a zone, e.g. 2026-12-24T08:00:00Z or 2026-12-24T09:00:00+01:00 |
+| `to` | string | no | End of the time window (exclusive), ISO 8601 with a zone; now when omitted |
 
 ### `sap_cpi_check_expiring_security_material`
 

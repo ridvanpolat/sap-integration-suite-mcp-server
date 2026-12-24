@@ -1,13 +1,12 @@
 /**
  * src/domains/CloudIntegration/tools/diagnostics-support.ts
  *
- * Shared helpers of the diagnostic tools: date parsing, short result shapes, collection pages
- * without the context-window cut, and message counts.
+ * Shared helpers of the diagnostic tools: date parsing, short result shapes, message lists without
+ * the context-window cut, and message counts.
  */
 
-import { z } from "zod";
-import { SapApiError, unwrapODataResponse, type SapClient } from "../../../core/apiClient.js";
-import { odataKey } from "../../../core/odata.js";
+import { SapApiError, type SapClient } from "../../../core/apiClient.js";
+import { readCollection, type Collection } from "../../../core/odata-pages.js";
 import { truncateText } from "../../../core/redaction.js";
 
 export const MPL = "/api/v1/MessageProcessingLogs";
@@ -15,6 +14,8 @@ export const MPL = "/api/v1/MessageProcessingLogs";
 export const MPL_STATUSES = ["COMPLETED", "FAILED", "RETRY", "ESCALATED", "PROCESSING"] as const;
 /** Statuses a search can be narrowed to. */
 export const MPL_FILTER_STATUSES = [...MPL_STATUSES, "CANCELLED", "DISCARDED", "ABANDONED"] as const;
+/** Statuses SAP gives a message after an error, the final one first. */
+export const MPL_ERROR_STATUSES = ["FAILED", "ESCALATED", "RETRY"] as const;
 export const MPL_SELECT = [
   "MessageGuid",
   "CorrelationId",
@@ -24,6 +25,7 @@ export const MPL_SELECT = [
   "IntegrationArtifact",
   "Status",
   "CustomStatus",
+  "LogLevel",
   "LogStart",
   "LogEnd",
   "Sender",
@@ -36,10 +38,6 @@ export const MPL_SELECT = [
  */
 export const TEXT_ACCEPT = { Accept: "text/plain, application/json;q=0.9, */*;q=0.5" };
 
-export const HOUR_MS = 3_600_000;
-export const DAY_MS = 24 * HOUR_MS;
-export const ERROR_TEXT_CHARS = 400;
-
 export interface MplRecord {
   MessageGuid?: string | null;
   CorrelationId?: string | null;
@@ -49,6 +47,7 @@ export interface MplRecord {
   IntegrationArtifact?: { Id?: string | null; Name?: string | null; PackageId?: string | null } | null;
   Status?: string | null;
   CustomStatus?: string | null;
+  LogLevel?: string | null;
   LogStart?: unknown;
   LogEnd?: unknown;
   Sender?: string | null;
@@ -80,15 +79,17 @@ export function compact<T extends Record<string, unknown>>(value: T): Partial<T>
   ) as Partial<T>;
 }
 
-/** Masks query strings and shortens free text from SAP (error texts, log lines). */
+/** Free text from SAP on one line, with query strings masked: they can carry credentials. */
+export function maskQueries(text: string): string {
+  return text
+    .replace(/\?[^\s"'<>]*/g, "?…")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Masks and shortens a line of a log. */
 export function shorten(text: string, max: number): string {
-  return truncateText(
-    text
-      .replace(/\?[^\s"'<>]*/g, "?…")
-      .replace(/\s+/g, " ")
-      .trim(),
-    max,
-  );
+  return truncateText(maskQueries(text), max);
 }
 
 export function flowOf(m: MplRecord): string {
@@ -114,48 +115,53 @@ export function summarizeMessage(m: MplRecord) {
   });
 }
 
-/** One page of a collection without the context-window cut that `client.get` applies. */
-export async function fetchPage<T>(
+const MESSAGES_PER_REQUEST = 100;
+
+/** The latest messages that match, newest first. `complete` is false when SAP has more than were read. */
+export async function latestMessages(
   client: SapClient,
-  path: string,
-  query: Record<string, string | number | undefined>,
-): Promise<{ items: T[]; total?: number }> {
-  const res = await client.request<unknown>({ method: "GET", path, query, skipUnwrap: true });
-  const unwrapped = unwrapODataResponse<unknown>(res.data, Number.MAX_SAFE_INTEGER);
-  return { items: Array.isArray(unwrapped.data) ? (unwrapped.data as T[]) : [], total: unwrapped.totalCount };
+  filter: string | undefined,
+  max: number,
+): Promise<Collection<MplRecord>> {
+  const items: MplRecord[] = [];
+  let total: number | undefined;
+  let complete: boolean;
+  do {
+    const asked = Math.min(MESSAGES_PER_REQUEST, max - items.length);
+    const page = await readCollection<MplRecord>(client, MPL, {
+      $filter: filter,
+      $orderby: "LogEnd desc",
+      $top: asked,
+      $skip: items.length > 0 ? items.length : undefined,
+      $inlinecount: items.length === 0 ? "allpages" : undefined,
+      $select: MPL_SELECT,
+    });
+    total ??= page.total;
+    items.push(...page.items);
+    complete = page.complete && (total === undefined ? page.items.length < asked : items.length >= total);
+    if (page.items.length < asked) break;
+  } while (!complete && items.length < max);
+  return { items, total, complete };
 }
 
-export async function countMessages(client: SapClient, filter: string | undefined): Promise<number | undefined> {
+/** Number of messages that match. Anything but a number is an error: taken as 0 it would read as "nothing failed". */
+export async function countMessages(client: SapClient, filter: string | undefined): Promise<number> {
   const res = await client.get<unknown>(`${MPL}/$count`, { $filter: filter }, TEXT_ACCEPT);
-  const count = Number(typeof res.data === "string" ? res.data.trim() : res.data);
-  return Number.isFinite(count) ? count : undefined;
+  const text = String(res.data).trim();
+  if (!/^\d+$/.test(text)) {
+    throw new SapApiError({
+      message: "SAP answered a count of messages with something else than a number",
+      status: res.status,
+      statusText: res.statusText,
+      url: res.url ?? `${MPL}/$count`,
+      method: "GET",
+      code: "UPSTREAM_INVALID_RESPONSE",
+    });
+  }
+  return Number(text);
 }
 
 /** True for the answers SAP gives when a resource or a whole API does not exist on the tenant. */
 export function isMissing(err: unknown): boolean {
   return err instanceof SapApiError && (err.status === 404 || err.status === 501);
 }
-
-/** Shortened error text of a failed message; undefined when SAP has none. */
-export async function errorText(client: SapClient, messageGuid: string): Promise<string | undefined> {
-  try {
-    const res = await client.get<unknown>(
-      `${MPL}${odataKey(messageGuid)}/ErrorInformation/$value`,
-      undefined,
-      TEXT_ACCEPT,
-    );
-    return typeof res.data === "string" && res.data.length > 0 ? shorten(res.data, ERROR_TEXT_CHARS) : undefined;
-  } catch (err) {
-    if (isMissing(err)) return undefined;
-    throw err;
-  }
-}
-
-export const sinceHoursSchema = z
-  .number()
-  .int()
-  .min(1)
-  .max(720)
-  .optional()
-  .default(24)
-  .describe("Look-back window in hours (1-720, defaults to 24)");

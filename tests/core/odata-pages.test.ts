@@ -61,4 +61,11 @@ describe("readCollection", () => {
     expect(await readCollection(client, "/api/v1/Partners")).toMatchObject({ items: [{ Id: 0 }], complete: false });
     expect(urls).toHaveLength(1);
   });
+
+  it("reads no more than was asked for, whatever SAP links to", async () => {
+    const { client, urls } = sap(9, (n) => `Partners?$skiptoken=${n}`);
+    const result = await readCollection(client, "/api/v1/Partners", { $top: 2 });
+    expect(result).toEqual({ items: [{ Id: 0 }, { Id: 1 }], total: 9, complete: true });
+    expect(urls).toHaveLength(2);
+  });
 });

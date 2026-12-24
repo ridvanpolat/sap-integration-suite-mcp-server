@@ -308,6 +308,34 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 For more detail set `LOG_LEVEL=debug`: SAP requests are logged with method, path, masked query and
 sanitized headers. Debug logs still never contain tokens, secrets or bodies.
 
+### What the message diagnostics rest on
+
+`sap_cpi_get_process_health`, `sap_cpi_summarize_failures` and `sap_cpi_find_messages_by_business_key`
+read SAP's message processing log. What it holds depends on the tenant, so each result says in `basis`
+what it rests on:
+
+| Field | Meaning |
+|---|---|
+| `logLevels` | log levels of the messages with an error that were read. At `ERROR` SAP keeps failed messages only, at `NONE` none ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/setting-log-levels-4e6d3fc.md)) |
+| `externalLogging` | `active`: messages can be stored outside SAP instead. `inactive`. `not_available`: the tenant has no External Logging, as on Neo. `unknown`: SAP didn't say; grant the technical user `ExternalLoggingActivationRead` ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/external-logging-ad719c1.md)). Asked for at most every ten minutes |
+| `notes` | what follows from that, in words: why there is no failure rate, that the log may be incomplete, that the window reaches back further than the 30 days SAP keeps by default |
+
+`failureRate` is `null` when the log doesn't hold the messages that succeeded. Verdicts of
+`sap_cpi_get_process_health`:
+
+| Verdict | When |
+|---|---|
+| `not_deployed` | SAP knows no deployed artifact with this ID |
+| `failing` | it is deployed and not started, or at least half of its messages failed |
+| `no_messages` | started, and the log holds no message for the window. This is no proof of health |
+| `degraded` | messages failed, were escalated or are being retried |
+| `healthy` | the log holds messages, and none with an error |
+
+A summary reads the error texts of the three latest messages of a flow and lists each distinct error once;
+`messages` says how many of the three it hit. Its `fingerprint` is the same wherever the same error occurs,
+because IDs, numbers and times are left out, so alerts and tickets can refer to it. Error texts are shortened to their first 300 and last 500 characters;
+`sap_cpi_get_message_processing_logs` with `detail: "error_info"` returns up to 6,000.
+
 ## 11. Responsibilities
 
 This server is community software that you deploy and operate yourself. It is not an SAP product

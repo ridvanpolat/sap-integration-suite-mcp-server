@@ -13,7 +13,7 @@ export interface Collection<T> {
   readonly items: T[];
   /** Total number SAP reports (`$inlinecount=allpages`). */
   readonly total?: number;
-  /** False when SAP has more pages than were read. */
+  /** False when SAP has more of what was asked for than was read. */
   readonly complete: boolean;
 }
 
@@ -40,6 +40,7 @@ export async function readCollection<T>(
   maxPages: number = MAX_PAGES,
 ): Promise<Collection<T>> {
   const items: T[] = [];
+  const wanted = Number(query["$top"] ?? Number.POSITIVE_INFINITY);
   let total: number | undefined;
   let page: QueryParams = query;
   for (let read = 1; ; read++) {
@@ -47,7 +48,7 @@ export async function readCollection<T>(
     const { data, totalCount, nextPageToken } = unwrapODataResponse<unknown>(res.data, Number.MAX_SAFE_INTEGER);
     if (Array.isArray(data)) items.push(...(data as T[]));
     total ??= totalCount;
-    if (!nextPageToken) return { items, total, complete: true };
+    if (!nextPageToken || items.length >= wanted) return { items: items.slice(0, wanted), total, complete: true };
     const next = read < maxPages ? nextQuery(nextPageToken, query) : undefined;
     if (!next) return { items, total, complete: false };
     page = next;

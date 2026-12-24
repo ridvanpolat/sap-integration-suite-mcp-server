@@ -14,13 +14,16 @@ import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { SapApiError, type BinaryPayload } from "../../../core/apiClient.js";
 import { odataEq, odataKey } from "../../../core/odata.js";
+import { readCollection, type Collection } from "../../../core/odata-pages.js";
 import { truncateText } from "../../../core/redaction.js";
 import { TENANT_KEYSTORE } from "../shared.js";
-import { DAY_MS, compact, epochMs, fetchPage, isMissing, iso, shorten } from "./diagnostics-support.js";
+import { compact, epochMs, isMissing, iso, shorten } from "./diagnostics-support.js";
+import { DAY_MS } from "./time-window.js";
 
 const LOG_LINE_CHARS = 500;
 const MAX_LOG_FILE_BYTES = 8 * 1024 * 1024;
 const MAX_LOG_TEXT_BYTES = 32 * 1024 * 1024;
+const MAX_LISTED_FILES = 20;
 
 const gunzipAsync = promisify(gunzip);
 
@@ -96,7 +99,7 @@ export const tenantDiagnosticsTools = [
         });
       };
 
-      const keystore = await fetchPage<Record<string, unknown>>(ctx.client, "/api/v1/KeystoreEntries", {
+      const keystore = await readCollection<Record<string, unknown>>(ctx.client, "/api/v1/KeystoreEntries", {
         ...TENANT_KEYSTORE,
       });
       for (const entry of keystore.items) {
@@ -111,11 +114,10 @@ export const tenantDiagnosticsTools = [
       }
 
       // Certificate-to-user mappings do not exist on every tenant; their absence is reported, not an error.
-      let mappings: number | undefined;
+      let mappings: Collection<Record<string, unknown>> | undefined;
       try {
-        const page = await fetchPage<Record<string, unknown>>(ctx.client, "/api/v1/CertificateUserMappings", {});
-        mappings = page.items.length;
-        for (const mapping of page.items) {
+        mappings = await readCollection<Record<string, unknown>>(ctx.client, "/api/v1/CertificateUserMappings");
+        for (const mapping of mappings.items) {
           assess(epochMs(mapping["ValidUntil"]), () => ({
             kind: "certificate_user_mapping",
             id: mapping["Id"],
@@ -132,11 +134,13 @@ export const tenantDiagnosticsTools = [
         withinDays: args.withinDays,
         summary: {
           keystoreEntries: keystore.items.length,
-          certificateUserMappings: mappings ?? "not available on this tenant",
+          certificateUserMappings: mappings?.items.length ?? "not available on this tenant",
           expired: findings.filter((f) => f["state"] === "expired").length,
           expiring: findings.filter((f) => f["state"] === "expiring").length,
         },
         findings,
+        // False when SAP has more entries than were read.
+        complete: keystore.complete && (mappings?.complete ?? true),
       });
     },
   }),
@@ -173,13 +177,13 @@ export const tenantDiagnosticsTools = [
       const client = ctx.client;
 
       if (!args.fileName) {
-        const page = await fetchPage<Record<string, unknown>>(client, "/api/v1/LogFiles", {
+        const page = await readCollection<Record<string, unknown>>(client, "/api/v1/LogFiles", {
           $filter: odataEq("LogFileType", "http"),
         });
         const files = page.items
           .map((file) => ({ file, modified: epochMs(file["LastModified"]) ?? 0 }))
           .sort((a, b) => b.modified - a.modified)
-          .slice(0, 20)
+          .slice(0, MAX_LISTED_FILES)
           .map(({ file, modified }) =>
             compact({
               fileName: file["Name"],
@@ -188,7 +192,11 @@ export const tenantDiagnosticsTools = [
               sizeBytes: file["Size"] !== undefined && file["Size"] !== null ? Number(file["Size"]) : undefined,
             }),
           );
-        return ctx.ok({ logFiles: page.items.length, files });
+        return ctx.ok({
+          logFiles: page.items.length,
+          files,
+          complete: page.complete && page.items.length <= MAX_LISTED_FILES,
+        });
       }
 
       if (!args.application) {

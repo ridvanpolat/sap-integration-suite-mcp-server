@@ -513,6 +513,40 @@ describe("Error Handling", () => {
     }
   });
 
+  const PAGE = "<!DOCTYPE html>\n<html><head><title>Log On</title></head><body>Sign in</body></html>";
+  /** The client's answer to a body with status 200, or its error. */
+  const answer = async (path: string, body: string, contentType: string, method: "GET" | "POST" = "GET") => {
+    server.use(http.all(`${BASE_URL}/*`, () => new HttpResponse(body, { headers: { "Content-Type": contentType } })));
+    const client = createApiClient({ baseUrl: BASE_URL, csrfEnabled: false });
+    return client.request({ method, path }).then(
+      (res) => res.data,
+      (err: unknown) => err as SapApiError,
+    );
+  };
+
+  it.each([
+    ["GET", "text/html"],
+    ["GET", "text/plain"],
+    ["POST", "text/html;charset=utf-8"],
+  ] as const)("reports a web page with status 200 as an error (%s, %s)", async (method, contentType) => {
+    const error = await answer("/api/v1/IntegrationPackages", PAGE, contentType, method);
+    expect(error).toMatchObject({ code: "UPSTREAM_INVALID_RESPONSE", status: 200, isHtmlError: true });
+    expect((error as SapApiError).message).toMatch(/web page instead of data.*Log On/);
+  });
+
+  it("takes neither an empty answer nor a plain ID for a web page, whatever their type", async () => {
+    expect(await answer("/api/v1/Deploy", "", "text/html", "POST")).toBe("");
+    expect(await answer("/api/v1/Deploy", "task-4711", "text/html", "POST")).toBe("task-4711");
+  });
+
+  it("returns what SAP stores as it is, HTML, broken JSON and envelopes included", async () => {
+    const value = "/api/v1/MessageStoreEntryAttachments('a1')/$value";
+    expect(await answer(value, PAGE, "text/html; charset=utf-8")).toBe(PAGE);
+    expect(await answer(value, '{"order": 47', "application/json")).toBe('{"order": 47');
+    const list = { value: Array.from({ length: 80 }, (_, i) => i) };
+    expect(await answer(value, JSON.stringify(list), "application/json")).toEqual(list);
+  });
+
   it("routes logging exclusively through the logger callback without STDIO pollution", async () => {
     const loggedMessages: Array<{ level: string; msg: string }> = [];
     const mockLogger = (level: "debug" | "info" | "warn" | "error", msg: string) => {

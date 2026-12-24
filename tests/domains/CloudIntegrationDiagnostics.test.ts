@@ -43,6 +43,8 @@ const collection = (results: unknown[], count?: number) =>
   Response.json({ d: { results, ...(count === undefined ? {} : { __count: String(count) }) } });
 const entity = (value: unknown) => Response.json({ d: value });
 const text = (value: string) => new Response(value, { headers: { "content-type": "text/plain" } });
+/** Whether a list or count request asks for messages in this status. */
+const asksFor = (url: URL, status: string) => (url.searchParams.get("$filter") ?? "").includes(`Status eq '${status}'`);
 const notFound = () =>
   Response.json({ error: { code: "Not Found", message: { lang: "en", value: "Not found" } } }, { status: 404 });
 
@@ -221,7 +223,9 @@ describe("sap_cpi_summarize_failures", () => {
     await start(({ url }) => {
       const path = decodeURIComponent(url.pathname);
       if (path.endsWith("/MessageProcessingLogs/$count")) return text("40");
-      if (path.endsWith("/MessageProcessingLogs")) return collection(failures, 4);
+      if (path.endsWith("/MessageProcessingLogs")) {
+        return asksFor(url, "FAILED") ? collection(failures, 4) : collection([], 0);
+      }
       if (path.includes("('o3')/ErrorInformation/$value")) {
         return text(
           `HTTP 500 calling https://erp.example.test/orders?sap-client=100&token=abc123 : ${"x".repeat(900)}`,
@@ -241,7 +245,7 @@ describe("sap_cpi_summarize_failures", () => {
     );
     // Counts and error texts are plain text: the requests say so, or an OData service may answer 406.
     const plainText = calls.filter((c) => c.path.endsWith("/$count") || c.path.endsWith("/$value"));
-    expect(plainText).toHaveLength(3);
+    expect(plainText).toHaveLength(5);
     for (const c of plainText) expect(c.accept).toMatch(/^text\/plain,/);
     expect(calls[0]?.accept).toBe("application/json");
 
@@ -269,8 +273,8 @@ describe("sap_cpi_summarize_failures", () => {
     const error = json.byIntegrationFlow[0].lastError as string;
     expect(error).toContain("https://erp.example.test/orders?…");
     expect(error).not.toContain("abc123");
-    expect(error).toContain("[truncated");
-    expect(error.length).toBeLessThan(500);
+    expect(error).toContain("characters left out]");
+    expect(error.length).toBeLessThan(850);
     expect(json.byIntegrationFlow[1]).toEqual({
       integrationFlow: "Invoices_Out",
       packageId: "Finance",
@@ -286,6 +290,7 @@ describe("sap_cpi_summarize_failures", () => {
     await start(({ url }) => {
       if (url.pathname.endsWith("/$count")) return text("1000");
       if (!url.pathname.endsWith("/MessageProcessingLogs")) return undefined;
+      if (!asksFor(url, "FAILED")) return collection([], 0);
       const top = Number(url.searchParams.get("$top"));
       const skip = Number(url.searchParams.get("$skip") ?? 0);
       pages.push(`${skip}+${top}`);
@@ -338,7 +343,9 @@ describe("sap_cpi_get_process_health", () => {
         const all = Object.values(counts).reduce((sum, n) => sum + n, 0);
         return text(String(status ? (counts[status] ?? 0) : all));
       }
-      if (path.endsWith("/MessageProcessingLogs")) return collection([message({ MessageGuid: "f1" })]);
+      if (path.endsWith("/MessageProcessingLogs"))
+        return collection([message({ MessageGuid: "f1", LogLevel: "INFO" })]);
+      if (path.includes("/ExternalLoggingActivationStatus(")) return entity({ Id: "TENANT", Active: false });
       if (path.endsWith("('f1')/ErrorInformation/$value")) return text("Mapping failed: field Amount is missing");
       return undefined;
     };
@@ -368,6 +375,7 @@ describe("sap_cpi_get_process_health", () => {
       window: { from: "2025-12-31T00:00:00.000Z", to: "2026-01-01T00:00:00.000Z", hours: 24 },
       messages: { completed: 120, failed: 0, retry: 0, escalated: 0, processing: 0, total: 120 },
       failureRate: 0,
+      basis: { externalLogging: "inactive" },
     });
     const counts = apiCalls().filter((c) => c.path.endsWith("/$count"));
     expect(counts).toHaveLength(6);
@@ -608,6 +616,7 @@ describe("sap_cpi_get_inbound_access_log", () => {
           sizeBytes: 4096,
         },
       ],
+      complete: true,
     });
   });
 

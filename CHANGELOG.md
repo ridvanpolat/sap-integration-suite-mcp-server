@@ -6,9 +6,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
-Right requests: everything the server sends to SAP is something SAP publishes, and a call that SAP
-doesn't offer says so. Most of the calls listed under Changed failed at SAP before. `tools/list`
-changes; read the *Migrate* notes. Nothing here has run against an SAP tenant.
+Right requests, honest answers. Everything the server sends to SAP is something SAP publishes, and a
+call that SAP doesn't offer says so; most of the calls replaced below failed at SAP before. The message
+diagnostics say what they rest on and claim nothing that SAP's log can't carry. `tools/list` changes;
+read the *Migrate* notes. Nothing here has run against an SAP tenant.
 
 ### Added
 
@@ -25,6 +26,22 @@ changes; read the *Migrate* notes. Nothing here has run against an SAP tenant.
   `sap_apim_get_analytics`.
 - **The partner directory of an edge runtime through SAP's cloud access**:
   `SAP_EIC_URL=https://<API host>/location/<runtime location>`.
+- **`basis` in the message diagnostics**: the log levels found, whether External Logging is active, and
+  what follows from that for the result ([operations runbook](docs/operations.md#what-the-message-diagnostics-rest-on)).
+  *Migrate*: the state of External Logging needs the role `ExternalLoggingActivationRead`. Without it the
+  tools work and report `unknown`.
+- **`from` and `to`** (ISO 8601 with a zone) in `sap_cpi_find_messages_by_business_key`,
+  `sap_cpi_summarize_failures`, `sap_cpi_get_process_health` and the list of
+  `sap_cpi_get_message_processing_logs`. `from` takes the place of `sinceHours`.
+- **More in the existing results**:
+  - `sap_cpi_summarize_failures`: `escalated`, `retry` and `integrationFlowsAffected`; per flow `escalated`,
+    `retry` and `errors`, the distinct errors of its three latest messages with a stable `fingerprint`.
+  - `sap_cpi_get_process_health`: `status` and `fingerprint` in `lastFailure`.
+  - `sap_cpi_get_message_processing_logs`: `errorText` with detail `error_info`, and the statuses `RETRY`,
+    `CANCELLED`, `DISCARDED` and `ABANDONED`.
+  - `sap_cpi_find_messages_by_business_key`: `hitsRead` for a custom header search, which reads up to 500
+    hits instead of 50.
+  - `sap_cpi_check_expiring_security_material` and `sap_cpi_get_inbound_access_log`: `complete`.
 - **[SAP's API Policy and this server](docs/sap-api-policy.md)**: SAP's rules, what the server does
   about each one, SAP's rate limits, when a use of the export tool counts as large-scale extraction,
   and what an operator has to settle. The [gateway guide](docs/gateways.md) now has the facts SAP
@@ -57,10 +74,31 @@ changes; read the *Migrate* notes. Nothing here has run against an SAP tenant.
   | `sap_ia_get_entity` | `navigationProperty` must be one SAP publishes for the entity; the error lists them | use one of them |
   | `sap_eic_query_entities` and `sap_eic_manage_partner_directory` | read the partner directory at the local API access. SAP offers no changes there, so they answer `[NOT_AVAILABLE]` | to change it, run a deployment with SAP's cloud access in `SAP_EIC_URL` |
 
+- **The message diagnostics no longer take silence for health or a log of errors for failure.**
+
+  | Tool | Change | *Migrate* |
+  |---|---|---|
+  | `sap_cpi_get_process_health` | a started flow without messages is `no_messages`, not `healthy` | handle the new verdict; it is no alarm and no all-clear |
+  | the same | messages in `RETRY` make the verdict at least `degraded`, and `lastFailure` can describe an escalated or retried message | read `lastFailure.status` |
+  | the same, and `sap_cpi_summarize_failures` | `failureRate` is `null`, not 0 or 1, when SAP's log doesn't hold the messages that succeeded: without any message, and at log level `ERROR` | expect `null`; `basis.notes` says why |
+  | `sap_cpi_summarize_failures` | lists flows with escalated or retried messages too, the most affected first. `failed`, `lastError`, `lastMessageGuid`, `firstFailure` and `lastFailure` still describe failed messages only, and `complete` covers all three statuses | a flow can have `failed: 0` |
+  | both | error texts keep their first 300 and last 500 characters, because a Java exception names its root cause last; before, the first 400 | nothing, unless you compare texts: use `fingerprint` |
+  | `sap_cpi_find_messages_by_business_key` | `complete` is also `false` when a custom header search found more messages than `top` | raise `top` |
+  | `sap_cpi_check_expiring_security_material`, `sap_cpi_get_inbound_access_log` and the tools above | follow SAP's link where SAP cuts a long list (up to 5,000 entries) | nothing |
+  | `sap_cpi_get_process_health` and `sap_cpi_summarize_failures` | a count from SAP that isn't a number is an `[UPSTREAM_INVALID_RESPONSE]`; before, it counted as 0 | nothing |
+
+- **A web page is no answer from SAP.** With a wrong address or behind a logon page, SAP answers with
+  HTML and status 200. Tools reported that as success; now it is an `[UPSTREAM_INVALID_RESPONSE]`.
+  *Migrate*: nothing, unless a tool "worked" with such an address: correct the address.
+
+- **The prompt `cpi-troubleshoot-failed-messages`** starts from the diagnostic tools.
+- **The README** promises what the tools do.
 - **`tools/list` changes** for `sap_cpi_get_entity`, `sap_cpi_manage_designtime_artifact`,
-  `sap_cpi_manage_data_store`, `sap_cpi_manage_partner_directory`, `sap_apim_get_analytics`,
+  `sap_cpi_manage_data_store`, `sap_cpi_manage_partner_directory`,
+  `sap_cpi_get_message_processing_logs`, `sap_cpi_find_messages_by_business_key`,
+  `sap_cpi_summarize_failures`, `sap_cpi_get_process_health`, `sap_apim_get_analytics`,
   `sap_apim_manage_certificate_store`, `sap_oc_get_usage_analytics`, `sap_eic_manage_data_stores` and
-  `sap_eic_manage_partner_directory`: the added parameters, and parameter descriptions.
+  `sap_eic_manage_partner_directory`: the added parameters and statuses, and descriptions.
   *Migrate*: a client that compares the list with a stored copy takes a new copy.
 - **CSRF tokens** are fetched with `GET`, not `HEAD`, from the root of the service that a change goes
   to, one per service. Integration Assessment is asked for one only after it refuses a change for
@@ -95,6 +133,14 @@ changes; read the *Migrate* notes. Nothing here has run against an SAP tenant.
   `@types/swagger2openapi`). Nothing imported the generated types, and since 2.0.0 they were neither
   compiled nor shipped ([ADR 0010](docs/adr/0010-generated-code-and-sse.md)). `specs/` stays as the
   reference for the requests the tools send.
+
+### Fixed
+
+- **Texts and messages that contain HTML arrive whole.** An error text that quotes the web page of a
+  receiver was replaced by the page's title, and so was the body of a stored or consumed message, even
+  when `sap_em_consume_message` then acknowledged and so removed it. A body that looks like an OData
+  answer (`d`, or a list named `value`) lost that envelope and everything after 50 entries.
+  *Migrate*: a client that expects the shortened body gets the whole one.
 
 ## [3.0.0] - 2026-12-19
 
