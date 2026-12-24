@@ -139,4 +139,4 @@ input.
   custom header search uses the entity set `MessageProcessingLogCustomHeaderProperties`, which SAP
   documents for the message processing log API but which is not in the bundled definition, and the
   availability of the log file API differs between tenant types. Both fail with SAP's own error
-  when the tenant does not offer them.
+  when the tenant does not offer them. `scripts/verify-tenant.ts` answers both once it has run.

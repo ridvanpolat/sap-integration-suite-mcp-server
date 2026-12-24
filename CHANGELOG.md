@@ -41,6 +41,12 @@ read the *Migrate* notes. Nothing here has run against an SAP tenant.
   *Migrate*: nothing. A container or a pipeline can run it before the server starts.
 - **[Roles at SAP](docs/operations.md#roles-at-sap)**: each tool with the role its service key needs, and
   the roles that a read-only deployment can do without.
+- **Tested with the official Python SDK**: CI calls the built server with `mcp` 2.3.0, over HTTP with a
+  bearer token and over STDIO, at MCP 2026-07-28 and 2025-11-25. Until now only the TypeScript SDK was
+  tested.
+- **`scripts/verify-tenant.ts`** in the repository calls every read action against a real tenant and
+  writes a report without a single value of the tenant
+  ([contribution guide](CONTRIBUTING.md#checking-against-a-real-tenant)).
 - **More in the existing results**:
   - `sap_cpi_summarize_failures`: `escalated`, `retry` and `integrationFlowsAffected`; per flow `escalated`,
     `retry` and `errors`, the distinct errors of its three latest messages with a stable `fingerprint`.

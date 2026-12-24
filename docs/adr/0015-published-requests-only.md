@@ -148,7 +148,8 @@ SAP's definitions. Four things follow from the manifest:
 
 ## Not verified
 
-No request in this decision has run against an SAP tenant. Open until one is available:
+No request in this decision has run against an SAP tenant. `scripts/verify-tenant.ts` answers the
+questions about reads once it has run. Open until then:
 
 - whether `Runs`, the custom header search and the Log Files API answer on Cloud Foundry;
 - whether API Management accepts a batch without a CSRF token inside the part;

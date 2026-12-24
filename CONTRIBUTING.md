@@ -59,6 +59,43 @@ requests. These files are never regenerated. An intended difference is added to
 asserts the new behaviour. Snapshots of later phases (`__golden__/phase1/`) may be updated with
 `vitest -u` when the change is intended and reviewed.
 
+## The Python client
+
+The other tests call the server with the TypeScript SDK, which shares its protocol code with the
+server. `tests/python/` calls the built server with the official Python SDK, over HTTP with a bearer
+token and over STDIO. The CI job "Python client" runs it. By hand, with Python 3.11 or later on Linux
+or macOS:
+
+```bash
+npm run build
+python3 -m venv <folder>
+<folder>/bin/pip install --require-hashes -r tests/python/requirements.txt
+PYTHON=<folder>/bin/python npx tsx tests/python/run.ts
+```
+
+`requirements.txt` is made from `requirements.in`; run
+`pip-compile --generate-hashes --strip-extras requirements.in` in that folder after a change.
+
+## Checking against a real tenant
+
+For maintainers with a test tenant. The script calls every read action, reads every resource and
+writes the outcome to `docs/compatibility.md`, with the date, the server version and the platform:
+
+```bash
+DOTENV_CONFIG_PATH=<settings file outside the repository> npx tsx scripts/verify-tenant.ts
+```
+
+- The settings are those of `.env.example`, for the services to check. Use a service key with the
+  read-only roles of the [operations runbook](docs/operations.md#roles-at-sap).
+- It sends reads and token requests only, whatever the settings say.
+- The file holds outcomes, error codes, times and the names of published fields, never a value of the
+  tenant. SAP's error texts can hold some, so they are printed and not written. Read the file before
+  you commit it.
+- `MCP_ALLOW_PAYLOAD_ACCESS=true` includes the calls that return the content of messages.
+- With `MCP_AUTH_ISSUER`, `MCP_AUTH_AUDIENCE` and a client application in `VERIFY_CLIENT_ID` and
+  `VERIFY_CLIENT_SECRET`, one more call goes through the HTTP server with a token of that identity
+  provider. Microsoft Entra ID also needs `VERIFY_SCOPE=api://<application ID>/.default`.
+
 ## Dependencies
 
 Every new dependency, runtime or dev, needs an entry in `docs/dependencies.md` (purpose, licence,

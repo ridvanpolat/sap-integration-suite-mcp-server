@@ -62,7 +62,8 @@ SSE and Streamable HTTP accepted every request, bound to `0.0.0.0`, answered any
 ## Not verified
 
 The token options were tested with tokens that the local test issuer mints in Entra's claim layout
-(`tests/transports/entra-tokens.test.ts`), not against an Entra tenant.
+(`tests/transports/entra-tokens.test.ts`), not against an Entra tenant. `scripts/verify-tenant.ts`
+makes that call once a tenant is available.
 
 ## Consequences
 
