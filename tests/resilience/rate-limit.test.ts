@@ -162,10 +162,10 @@ describe("API client", () => {
     const { client, calls, events } = clientWith([ok], { rateLimit: { perMinute: 1200, burst: 2 } });
     await Promise.all([client.get("/a"), client.get("/b"), client.get("/c"), client.get("/d")]);
     expect(calls).toHaveLength(4);
-    // Lower bounds only: the third and fourth request wait one and two intervals after the burst.
-    const first = calls[0]!.at;
-    expect(calls[2]!.at - first).toBeGreaterThanOrEqual(45);
-    expect(calls[3]!.at - first).toBeGreaterThanOrEqual(95);
+    // Lower bounds only: the third and fourth request wait one and two intervals after the burst. `at`
+    // counts from before the first request got its slot; its fetch can come milliseconds after that.
+    expect(calls[2]!.at).toBeGreaterThanOrEqual(45);
+    expect(calls[3]!.at).toBeGreaterThanOrEqual(95);
     expect(events).toEqual(["delayed", "delayed"]);
   });
 
