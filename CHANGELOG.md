@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.1.0] - 2026-12-24
 
 Right requests, honest answers. Everything the server sends to SAP is something SAP publishes, and a
 call that SAP doesn't offer says so; most of the calls replaced below failed at SAP before. The message
