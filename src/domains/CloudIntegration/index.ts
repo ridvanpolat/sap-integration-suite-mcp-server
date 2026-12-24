@@ -23,6 +23,7 @@ import { runtimeTools } from "./tools/runtime.js";
 import { storesTools } from "./tools/stores.js";
 import { messageDiagnosticsTools } from "./tools/diagnostics.js";
 import { tenantDiagnosticsTools } from "./tools/diagnostics-tenant.js";
+import { permissions } from "./permissions.js";
 import { resources } from "./resources.js";
 import { prompts } from "./prompts.js";
 
@@ -38,6 +39,7 @@ const CloudIntegrationDomain = defineDomain({
     ...messageDiagnosticsTools,
     ...tenantDiagnosticsTools,
   ],
+  permissions,
   resources,
   prompts,
 });

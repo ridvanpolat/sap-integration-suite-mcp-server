@@ -22,7 +22,7 @@ describe("stub SAP server", () => {
   it("serves OAuth2 tokens and CSRF handshakes", async () => {
     const token = await fetch(`${stub.url}/oauth/token`, { method: "POST" }).then((r) => r.json());
     expect(token).toMatchObject({ access_token: "stub-token-1", expires_in: 3600 });
-    const csrf = await fetch(`${stub.url}/api/v1/`, { method: "HEAD", headers: { "X-CSRF-Token": "Fetch" } });
+    const csrf = await fetch(`${stub.url}/api/v1/`, { headers: { "X-CSRF-Token": "Fetch" } });
     expect(csrf.headers.get("x-csrf-token")).toBe("stub-csrf-token");
     expect(stub.tokenRequests()).toBe(1);
   });

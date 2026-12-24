@@ -419,6 +419,8 @@ describe("Open Connectors Tools & Resources Execution", () => {
       const activityRes = await callTool("sap_oc_get_usage_analytics", {
         category: "activity",
         interval: "day",
+        from: "2026-10-01",
+        to: "2026-10-31",
       });
       expect(activityRes.isError).toBe(false);
       expect(activityRes.content[0].text).toContain("120");

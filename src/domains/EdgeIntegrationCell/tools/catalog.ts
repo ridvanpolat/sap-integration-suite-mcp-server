@@ -6,7 +6,7 @@
 
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
-import { EIC_PATHS, EicQueryableEntities } from "../shared.js";
+import { EIC_PATHS, EicQueryableEntities, partnerDirectoryRoot } from "../shared.js";
 
 export const catalogTools = [
   defineTool({
@@ -64,7 +64,7 @@ export const catalogTools = [
         case "BinaryParameters":
         case "StringParameters":
         case "Partners":
-          basePath = EIC_PATHS.PARTNER_DIRECTORY;
+          basePath = partnerDirectoryRoot(ctx.config);
           break;
         default:
           basePath = EIC_PATHS.LOCAL_CORE;

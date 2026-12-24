@@ -12,6 +12,7 @@ import { z } from "zod";
 import type { EnvConfig } from "../config/env.js";
 import { manifestEntry, type DomainKey } from "./domains.js";
 import type { SapApiClient, SapClient } from "./apiClient.js";
+import type { SapPermission } from "./permissions.js";
 import { redactSensitive } from "./redaction.js";
 import { withResourceSpan } from "./tracing.js";
 import { requestOf, resourceRequestContext } from "./caller.js";
@@ -55,6 +56,8 @@ export interface SAPDomainModule {
   readonly name: string;
   readonly domainKey: DomainKey;
   readonly tools: readonly ToolDefinition[];
+  /** What SAP asks for before it answers these tools. */
+  readonly permissions: readonly SapPermission[];
   readonly resources: readonly ResourceDefinition[];
   readonly prompts: readonly PromptDefinition[];
   registerTools(server: McpServer, ctx: DomainContext): void;
@@ -71,6 +74,7 @@ export function definePrompt<S extends PromptArgs>(definition: PromptDefinition<
 export function defineDomain(definition: {
   domainKey: DomainKey;
   tools: readonly ToolDefinition[];
+  permissions: readonly SapPermission[];
   resources: readonly ResourceDefinition[];
   prompts: readonly PromptDefinition[];
 }): SAPDomainModule {

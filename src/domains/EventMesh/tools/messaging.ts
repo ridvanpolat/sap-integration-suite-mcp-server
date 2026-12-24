@@ -134,7 +134,7 @@ export const messagingTools = [
       const encodedQueue = pathSegment(args.queueName);
       const path = resolveEmPath(`queues/${encodedQueue}/messages/consumption`, EM_PATHS.MESSAGING);
 
-      const res = await client.post(path, undefined, undefined, CONSUME_QOS);
+      const res = await client.request({ method: "POST", path, headers: CONSUME_QOS, responseType: "content" });
       const messageId = res.headers["x-message-id"];
 
       let ackStatus = "not_acknowledged";

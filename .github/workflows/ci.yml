@@ -81,6 +81,31 @@ jobs:
       - name: Tests
         run: npm test
 
+  # A client of the official Python SDK: the other tests use the TypeScript SDK, which shares its
+  # protocol code with the server.
+  python-client:
+    name: Python client
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install (lockfile only)
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Install the Python SDK (lockfile only)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install --require-hashes -r tests/python/requirements.txt
+      - name: Call the server over HTTP and STDIO
+        run: PYTHON="$RUNNER_TEMP/python/bin/python" npx tsx tests/python/run.ts
+
   secret-scan:
     name: Secret scanning
     # gitleaks-action exits with an error on `release` events, which would block the publish
@@ -166,6 +191,15 @@ jobs:
           docker logs smoke
           [ "$status" = "healthy" ]
           docker rm -f smoke
+      # Without any SAP service nothing can work: the report says so, and the exit code is 1.
+      - name: Self-check in the image
+        run: |
+          code=0
+          docker run --rm --read-only --cap-drop ALL -e MCP_ALLOW_UNAUTHENTICATED=true \
+            sap-integration-suite-mcp-server:ci node dist/streamable-http.js --check > report.json || code=$?
+          cat report.json
+          [ "$code" = 1 ]
+          jq -e '.ok == false and (.failed[0].reason | startswith("No SAP service is configured"))' report.json
       - name: Vulnerability scan (fails on fixable HIGH/CRITICAL)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

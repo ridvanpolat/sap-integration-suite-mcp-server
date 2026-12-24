@@ -128,16 +128,30 @@ Not stated in the documentation, and not tested: support for the MCP revision 20
 
 ## 4. MCP Gateway of SAP Integration Suite
 
-SAP's reference architecture
+SAP's API Policy lets agents use SAP's APIs only through architectures SAP endorses, and its MCP
+Gateway is one of them ([sap-api-policy.md](sap-api-policy.md)). SAP's reference architecture
 [Third-Party MCP Access to SAP Solutions](https://architecture.learning.sap.com/docs/ref-arch/137800)
-recommends SAP's own MCP servers and the MCP Gateway of SAP Integration Suite as the governed entry
-point, and says that external MCP servers can be onboarded under the same entry point. If your
-edition of SAP Integration Suite includes the MCP Gateway, registering this server there puts it
-under the same policies, monitoring and catalogue as your other MCP servers.
+recommends it as the governed entry point and says that external MCP servers can be onboarded under
+the same entry point. The gateway then acts as a proxy: you create an MCP server artifact in SAP
+Integration Suite with this server as its source, and agents connect to that artifact.
 
-Not confirmed for this guide: which editions include the MCP Gateway, since when, and the
-onboarding steps. Take them from SAP's product documentation. What the gateway needs from this
-server is in section 1; the rules there apply unchanged.
+From SAP's documentation, read on 2026-12-24
+([MCP Server](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/mcp-server-9eb9239.md),
+[remote MCP server as the source](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/create-an-mcp-server-using-remote-mcp-server-as-the-source-742216d.md),
+[its destination](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/configure-a-destination-to-connect-an-mcp-server-to-a-remote-mcp-server-1c8b388.md),
+[its configuration](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/configure-an-mcp-server-created-by-connecting-to-a-remote-mcp-server-edb5d69.md)):
+
+| Topic | What SAP documents | What it means here |
+|---|---|---|
+| Availability | depends on the service plan (SAP Note 2903776); needs the API Management capability and the Integration Cell runtime | check your plan first |
+| MCP revisions | 2025-11-25 and 2026-07-28 | the server speaks both |
+| Connection | Streamable HTTP, and only destinations of proxy type `Internet` | `https://<public host>/mcp` must be reachable from SAP's cloud, so leave the server's authentication on |
+| Identity | the gateway signs in with the credentials of a destination: `OAuth2ClientCredentials`, `OAuth2JWTBearer`, a client certificate and others | with `OAuth2ClientCredentials` every agent arrives as the same client. Its scopes decide what all of them may do, and the audit records here name that client; look for the person in the gateway's logs. Give it `sap.read` only, unless every caller may make changes |
+| Size | up to 50 tools and 30 resources per MCP server | this server offers 50 tools with all six domains and default settings, 51 with payload access and one more with the export tool. Configure fewer domains, or create two artifacts with a part of the tools each |
+| Updates | tools and resources are copied when the artifact is created, and compared again with *Synchronize*; prompts are not synchronised | synchronise after every update of this server that changes `tools/list` (see the CHANGELOG) |
+
+Nothing here was run against an SAP MCP Gateway. The rules of section 1 apply, except that the gateway
+presents its destination's token instead of the caller's.
 
 The reference architecture also asks that a server calls SAP in the name of the user, through a
 token exchange. This server calls SAP with one technical user per SAP service

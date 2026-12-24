@@ -335,7 +335,10 @@ describe("Cloud Integration Tools & Resources Execution", () => {
           });
         }),
         http.delete(
-          requestTo(BASE_URL, `/api/v1/DataStoreEntries\\(DataStoreName='OrderStore',Id='entry-999'\\)`),
+          requestTo(
+            BASE_URL,
+            `/api/v1/DataStoreEntries\\(Id='entry-999',DataStoreName='OrderStore',IntegrationFlow='OrderFlow',Type=''\\)$`,
+          ),
           () => new HttpResponse(null, { status: 204 }),
         ),
       );
@@ -351,6 +354,7 @@ describe("Cloud Integration Tools & Resources Execution", () => {
         storeType: "data_store",
         action: "delete_entry",
         dataStoreName: "OrderStore",
+        integrationFlow: "OrderFlow",
         entryId: "entry-999",
       });
       expect(delRes.isError).toBe(false);
@@ -364,22 +368,28 @@ describe("Cloud Integration Tools & Resources Execution", () => {
   describe("sap_cpi_manage_security_material", () => {
     it("lists Keystore entries and retrieves a specific alias", async () => {
       server.use(
-        http.get(`${BASE_URL}/api/v1/KeystoreEntries`, () => {
+        http.get(`${BASE_URL}/api/v1/KeystoreEntries`, ({ request }) => {
+          expect(new URL(request.url).searchParams.get("keystoreName")).toBe("system");
           return HttpResponse.json({
             d: {
               results: [{ Alias: "sap_backend_cert" }],
             },
           });
         }),
-        http.get(requestTo(BASE_URL, `/api/v1/KeystoreEntries\\('sap_backend_cert'\\)`), () => {
-          return HttpResponse.json({
-            d: {
-              Alias: "sap_backend_cert",
-              ValidNotAfter: "2027-12-31T23:59:59Z",
-              SubjectDN: "CN=sap-backend.internal",
-            },
-          });
-        }),
+        // SAP takes the alias in hex form, and the name of the keystore (ADR 0015).
+        http.get(
+          requestTo(BASE_URL, `/api/v1/KeystoreEntries\\('7361705F6261636B656E645F63657274'\\)$`),
+          ({ request }) => {
+            expect(new URL(request.url).searchParams.get("keystoreName")).toBe("system");
+            return HttpResponse.json({
+              d: {
+                Alias: "sap_backend_cert",
+                ValidNotAfter: "2027-12-31T23:59:59Z",
+                SubjectDN: "CN=sap-backend.internal",
+              },
+            });
+          },
+        ),
       );
 
       const listRes = await callTool("sap_cpi_manage_security_material", {
@@ -405,7 +415,7 @@ describe("Cloud Integration Tools & Resources Execution", () => {
   describe("sap_cpi_manage_partner_directory", () => {
     it("lists and gets partner directory parameters", async () => {
       server.use(
-        http.get(`${BASE_URL}/api/v1/Parameters`, ({ request }) => {
+        http.get(`${BASE_URL}/api/v1/StringParameters`, ({ request }) => {
           const url = new URL(request.url);
           expect(url.searchParams.get("$filter")).toBe("Pid eq 'PARTNER_ACME'");
           return HttpResponse.json({

@@ -355,7 +355,7 @@ describe("CSRF Handshake & Retry", () => {
     let csrfHandshakeCalled = false;
 
     server.use(
-      http.head(`${BASE_URL}/`, () => {
+      http.get(`${BASE_URL}/`, () => {
         csrfHandshakeCalled = true;
         return new HttpResponse(null, { headers: { "X-CSRF-Token": "token-1" } });
       }),
@@ -374,8 +374,9 @@ describe("CSRF Handshake & Retry", () => {
     let csrfCalls = 0;
 
     server.use(
-      http.head(`${BASE_URL}/api/v1/`, () => {
+      http.get(`${BASE_URL}/api/v1/`, ({ request }) => {
         csrfCalls++;
+        expect(request.headers.get("X-CSRF-Token")).toBe("Fetch");
         const headers = new Headers();
         headers.set("X-CSRF-Token", "fresh_csrf_token_abc");
         headers.append("Set-Cookie", "JSESSIONID=sess_123; Path=/; HttpOnly");
@@ -394,7 +395,7 @@ describe("CSRF Handshake & Retry", () => {
     const client = createApiClient({
       baseUrl: BASE_URL,
       csrfEnabled: true,
-      csrfFetchPath: "/api/v1/",
+      services: [{ root: "/api/v1", csrf: "fetch" }],
     });
 
     const res = await client.post("/api/v1/IntegrationPackages", { Id: "NewPkg" });
@@ -407,7 +408,7 @@ describe("CSRF Handshake & Retry", () => {
     let postAttempts = 0;
 
     server.use(
-      http.head(`${BASE_URL}/`, () => {
+      http.get(`${BASE_URL}/`, () => {
         csrfFetches++;
         const token = csrfFetches === 1 ? "expired_csrf_token" : "fresh_csrf_token_2";
         const headers = new Headers();
@@ -510,6 +511,40 @@ describe("Error Handling", () => {
       expect(sapErr.isHtmlError).toBe(true);
       expect(sapErr.message).toContain("504 Gateway Timeout");
     }
+  });
+
+  const PAGE = "<!DOCTYPE html>\n<html><head><title>Log On</title></head><body>Sign in</body></html>";
+  /** The client's answer to a body with status 200, or its error. */
+  const answer = async (path: string, body: string, contentType: string, method: "GET" | "POST" = "GET") => {
+    server.use(http.all(`${BASE_URL}/*`, () => new HttpResponse(body, { headers: { "Content-Type": contentType } })));
+    const client = createApiClient({ baseUrl: BASE_URL, csrfEnabled: false });
+    return client.request({ method, path }).then(
+      (res) => res.data,
+      (err: unknown) => err as SapApiError,
+    );
+  };
+
+  it.each([
+    ["GET", "text/html"],
+    ["GET", "text/plain"],
+    ["POST", "text/html;charset=utf-8"],
+  ] as const)("reports a web page with status 200 as an error (%s, %s)", async (method, contentType) => {
+    const error = await answer("/api/v1/IntegrationPackages", PAGE, contentType, method);
+    expect(error).toMatchObject({ code: "UPSTREAM_INVALID_RESPONSE", status: 200, isHtmlError: true });
+    expect((error as SapApiError).message).toMatch(/web page instead of data.*Log On/);
+  });
+
+  it("takes neither an empty answer nor a plain ID for a web page, whatever their type", async () => {
+    expect(await answer("/api/v1/Deploy", "", "text/html", "POST")).toBe("");
+    expect(await answer("/api/v1/Deploy", "task-4711", "text/html", "POST")).toBe("task-4711");
+  });
+
+  it("returns what SAP stores as it is, HTML, broken JSON and envelopes included", async () => {
+    const value = "/api/v1/MessageStoreEntryAttachments('a1')/$value";
+    expect(await answer(value, PAGE, "text/html; charset=utf-8")).toBe(PAGE);
+    expect(await answer(value, '{"order": 47', "application/json")).toBe('{"order": 47');
+    const list = { value: Array.from({ length: 80 }, (_, i) => i) };
+    expect(await answer(value, JSON.stringify(list), "application/json")).toEqual(list);
   });
 
   it("routes logging exclusively through the logger callback without STDIO pollution", async () => {

@@ -10,12 +10,12 @@
  * cancellation signal and correlation headers while sharing all state.
  */
 
-import { SapApiError } from "../errors.js";
+import { SapApiError, ToolInputError } from "../errors.js";
 import { redactUrl, sanitizeHeaders } from "../redaction.js";
 import { createAuthProvider, OAuth2ClientCredentialsProvider, type AuthProvider } from "./auth.js";
 import { toApiResponse, transportError } from "./response.js";
 import { RequestVerbs, ScopedClient } from "./verbs.js";
-import { CsrfManager } from "./csrf.js";
+import { CsrfTokens, type ServiceCsrf } from "./csrf.js";
 import {
   Bulkhead,
   BulkheadRejectedError,
@@ -38,7 +38,7 @@ import {
   type AttemptResult,
   type FetchLike,
 } from "./transport.js";
-import { buildRequestUrl } from "./url.js";
+import { buildRequestUrl, locateServices, whyNotOffered, type ServiceMap } from "./url.js";
 import { upstreamAttributes, withUpstreamSpan } from "../tracing.js";
 import type {
   ApiClientOptions,
@@ -71,7 +71,8 @@ interface AttemptPlan {
   readonly method: HttpMethod;
   readonly url: string;
   readonly idempotent: boolean;
-  readonly useCsrf: boolean;
+  /** CSRF token of the service a write goes to; undefined for reads and services without one. */
+  readonly csrf?: ServiceCsrf;
   readonly isBinary: boolean;
   readonly maxBytes: number;
 }
@@ -83,6 +84,9 @@ interface RetryState {
   /** Attempts sent so far, of any kind. */
   attempts: number;
 }
+
+/** Without a list of services, the base URL is the only one and hands out the token. */
+const ONE_SERVICE = [{ root: "", csrf: "fetch" }] as const;
 
 /** Pause after a 429 that names no Retry-After. */
 const DEFAULT_THROTTLE_PAUSE_MS = 1_000;
@@ -97,8 +101,9 @@ function encodeBody(body: unknown, headers: Record<string, string>): string | Ui
 
 export class SapApiClient extends RequestVerbs {
   private readonly baseUrl: string;
+  /** Published services of the domain; undefined for a client without a list of them. */
+  private readonly published?: ServiceMap;
   private readonly domain: string;
-  private readonly csrfEnabled: boolean;
   private readonly maxResults: number;
   private readonly timeoutMs: number;
   private readonly maxResponseBytes: number;
@@ -107,16 +112,16 @@ export class SapApiClient extends RequestVerbs {
   private readonly fetchImpl?: FetchLike;
   private readonly telemetry: ClientTelemetry;
   private readonly authProvider: AuthProvider;
-  private readonly csrf: CsrfManager;
+  private readonly csrf: CsrfTokens;
   private readonly breaker: CircuitBreaker;
   private readonly bulkhead: Bulkhead;
   private readonly limiter: RateLimiter;
 
   constructor(options: ApiClientOptions) {
     super();
-    this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+    this.published = options.services && locateServices(options.baseUrl, options.services);
+    this.baseUrl = this.published?.base ?? options.baseUrl.replace(/\/+$/, "");
     this.domain = options.domain ?? new URL(this.baseUrl).host;
-    this.csrfEnabled = options.csrfEnabled !== false;
     this.maxResults = options.maxResults ?? 50;
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.maxResponseBytes = options.maxResponseBytes ?? 16 * 1024 * 1024;
@@ -132,8 +137,8 @@ export class SapApiClient extends RequestVerbs {
       log,
       onTokenRefresh: (outcome) => this.telemetry.onTokenRefresh?.(outcome),
     });
-    this.csrf = new CsrfManager({
-      url: buildRequestUrl(this.baseUrl, options.csrfFetchPath ?? "/"),
+    const services = options.csrfEnabled === false ? [] : (this.published?.services ?? ONE_SERVICE);
+    this.csrf = new CsrfTokens(this.baseUrl, services, {
       timeoutMs: this.timeoutMs,
       authorization: () => this.authProvider.authorization(),
       fetchImpl: this.fetchImpl,
@@ -178,18 +183,11 @@ export class SapApiClient extends RequestVerbs {
     return this.authProvider.getAccessToken();
   }
 
-  async fetchCsrfToken(forceRefresh = false): Promise<{ token: string; cookies: string[] }> {
-    const state = await this.csrf.get(undefined, forceRefresh);
-    return { token: state.token, cookies: [...state.cookies] };
-  }
-
-  invalidateCsrfToken(): void {
-    this.csrf.invalidate();
-  }
-
   async request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
     const method = (options.method ?? "GET").toUpperCase() as HttpMethod;
     const url = buildRequestUrl(this.baseUrl, options.path, options.query, method);
+    const notOffered = this.published && whyNotOffered(url, this.published);
+    if (notOffered) throw new ToolInputError(notOffered, "NOT_AVAILABLE");
     let release: () => void;
     try {
       release = await this.bulkhead.acquire(options.signal);
@@ -240,14 +238,14 @@ export class SapApiClient extends RequestVerbs {
     }
   }
 
-  private async buildHeaders(options: RequestOptions, useCsrf: boolean, isBinary: boolean) {
+  private async buildHeaders(options: RequestOptions, csrf: ServiceCsrf | undefined, isBinary: boolean) {
     const headers: Record<string, string> = { Accept: isBinary ? "*/*" : "application/json" };
     const authorization = await this.authProvider.authorization(options.signal);
     if (authorization) headers["Authorization"] = authorization;
     if (options.headers) Object.assign(headers, options.headers);
     let csrfToken: string | undefined;
-    if (useCsrf) {
-      const state = await this.csrf.get(options.signal);
+    if (csrf?.needed) {
+      const state = await csrf.tokens.get(options.signal);
       csrfToken = state.token;
       headers["X-CSRF-Token"] = state.token;
       if (state.cookies.length > 0) headers["Cookie"] = state.cookies.join("; ");
@@ -260,14 +258,14 @@ export class SapApiClient extends RequestVerbs {
       method,
       url,
       idempotent: method === "GET" || method === "HEAD",
-      useCsrf: MUTATING.has(method) && this.csrfEnabled && !options.skipCsrf,
+      csrf: MUTATING.has(method) && !options.skipCsrf ? this.csrf.forUrl(url) : undefined,
       isBinary: options.responseType === "binary",
       maxBytes: Math.min(options.maxResponseBytes ?? this.maxResponseBytes, this.maxResponseBytes),
     };
     const state: RetryState = { retries: 0, authRetried: false, csrfRetried: false, attempts: 0 };
 
     for (;;) {
-      const { headers, authorization, csrfToken } = await this.buildHeaders(options, plan.useCsrf, plan.isBinary);
+      const { headers, authorization, csrfToken } = await this.buildHeaders(options, plan.csrf, plan.isBinary);
       const body = encodeBody(options.body, headers);
       this.log("debug", `HTTP ${method} ${redactUrl(url)} [Headers: ${JSON.stringify(sanitizeHeaders(headers))}]`);
 
@@ -389,14 +387,13 @@ export class SapApiClient extends RequestVerbs {
       );
       return 0;
     }
-    if (response.status === 403 && plan.useCsrf && !state.csrfRetried) {
+    if (response.status === 403 && !state.csrfRetried && plan.csrf?.retryAfterRefusal(response, csrfToken)) {
       state.csrfRetried = true;
       this.telemetry.onRetry?.("csrf");
       this.log(
         "warn",
-        `Received 403 Forbidden for ${plan.method} ${redactUrl(plan.url)}. Invalidating CSRF token and retrying...`,
+        `Received 403 Forbidden for ${plan.method} ${redactUrl(plan.url)}. Fetching a new CSRF token and retrying...`,
       );
-      this.csrf.invalidate(csrfToken);
       return 0;
     }
     if (!RETRYABLE_STATUSES.has(response.status) || !plan.idempotent || state.retries + 1 >= this.retry.maxAttempts)

@@ -32,7 +32,13 @@ export const storesTools = [
         .describe("Action on data stores or variables"),
       dataStoreName: z.string().optional().describe("Data store name"),
       integrationFlow: z.string().optional().describe("Integration Flow ID"),
-      type: z.string().optional().default("default").describe("Data store type (defaults to 'default')"),
+      type: z
+        .string()
+        .optional()
+        .default("default")
+        .describe(
+          "Data store type as the lists show it (defaults to 'default'); pass an empty string for a store without a type",
+        ),
       entryId: z.string().optional().describe("Data store entry ID"),
       variableName: z.string().optional().describe("Variable name"),
       overdueOnly: z.boolean().optional().describe("Filter for overdue messages/entries only"),
@@ -43,7 +49,7 @@ export const storesTools = [
       const base = EIC_PATHS.LOCAL_CORE;
       const dsName = args.dataStoreName ?? "";
       const iflow = args.integrationFlow ?? "";
-      const dsType = args.type || "default";
+      const dsType = args.type ?? "default";
       const eId = args.entryId ?? "";
       const vName = args.variableName ?? "";
 

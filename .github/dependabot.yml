@@ -1,6 +1,6 @@
 # Weekly dependency updates: npm (minor and patch grouped), GitHub Actions (SHA pins, one pull
-# request) and the digest of the container base image.
-# npm packages and actions are proposed only once a release is 7 days old, which leaves time for a
+# request), the Python SDK of one test and the digest of the container base image.
+# Packages and actions are proposed only once a release is 7 days old, which leaves time for a
 # compromised release to be found and withdrawn. The base image keeps Dependabot's default of 3
 # days, because its new digests carry Node.js and Alpine security fixes. Security updates are never
 # delayed.
@@ -47,6 +47,13 @@ updates:
       # The CodeQL steps only work with the same version of the action.
       actions:
         patterns: ["*"]
+  # requirements.in names the SDK; pip-compile makes requirements.txt from it, with all hashes.
+  - package-ecosystem: pip
+    directory: /tests/python
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: docker
     directory: /
     schedule:

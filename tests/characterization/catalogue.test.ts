@@ -11,15 +11,23 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { connectHarness, type ConnectedHarness } from "./harness.js";
 import {
+  ADDED_PARAMETERS,
   ADDED_TOOLS,
+  comparableSchema,
   EXPECTED_RECORD_CHANGES,
+  EXTENDED_ENUMS,
   JUSTIFIED_DIFFERENCES,
   normalizeTool,
   stableStringify,
   PUBLISHED_DIALECT,
-  withoutDialect,
+  REWORDED_PARAMETERS,
 } from "./normalize.js";
 import { GOLDEN_ROOT, readGolden } from "./golden.js";
+
+interface GoldenSchema {
+  properties: Record<string, Record<string, unknown>>;
+  required?: string[];
+}
 
 describe("Characterization: MCP catalogue", () => {
   let h: ConnectedHarness;
@@ -49,14 +57,46 @@ describe("Characterization: MCP catalogue", () => {
     expect(added.sort()).toEqual(Object.keys(ADDED_TOOLS).sort());
   });
 
-  it("sap_em_consume_message leaves messages in the queue by default (the only changed input schema)", async () => {
+  it("changes parameters only as declared: additions are optional, enums only grow, rewordings change nothing but the text", async () => {
+    const { tools } = await h.client.listTools();
+    const golden = readGolden<Array<{ name: string; inputSchema: GoldenSchema }>>("tools-list.json");
+    const schemas = (tool: string) => ({
+      now: tools.find((t) => t.name === tool)?.inputSchema as GoldenSchema,
+      before: golden.find((g) => g.name === tool)?.inputSchema as GoldenSchema,
+    });
+    for (const [tool, parameters] of Object.entries(ADDED_PARAMETERS)) {
+      const { now, before } = schemas(tool);
+      for (const name of Object.keys(parameters)) {
+        expect(now.properties[name], `${tool}.${name}`).toBeDefined();
+        expect(before.properties[name], `${tool}.${name}`).toBeUndefined();
+        expect(now.required ?? [], `${tool}.${name}`).not.toContain(name);
+      }
+    }
+    for (const [tool, parameters] of Object.entries(REWORDED_PARAMETERS)) {
+      const { now, before } = schemas(tool);
+      for (const name of Object.keys(parameters)) {
+        const [a, b] = [now.properties[name], before.properties[name]];
+        expect(a?.["description"], `${tool}.${name}`).not.toBe(b?.["description"]);
+        expect({ ...a, description: "" }, `${tool}.${name}`).toEqual({ ...b, description: "" });
+      }
+    }
+    for (const [tool, parameters] of Object.entries(EXTENDED_ENUMS)) {
+      const { now, before } = schemas(tool);
+      for (const [name, { values }] of Object.entries(parameters)) {
+        const known = before.properties[name]?.["enum"] as string[];
+        expect(now.properties[name]?.["enum"], `${tool}.${name}`).toEqual([...known, ...values]);
+      }
+    }
+  });
+
+  it("sap_em_consume_message leaves messages in the queue by default (the only changed default or type)", async () => {
     const { tools } = await h.client.listTools();
     const golden = readGolden<Array<{ name: string; inputSchema: unknown }>>("tools-list.json");
     const phase0 = tools.filter((t) => !(t.name in ADDED_TOOLS));
     // Keyword for keyword: the order of keys carries no meaning in JSON Schema.
     const changed = phase0.filter((t) => {
       const before = golden.find((g) => g.name === t.name);
-      return !isDeepStrictEqual(withoutDialect(before?.inputSchema), withoutDialect(t.inputSchema));
+      return !isDeepStrictEqual(comparableSchema(t.name, before?.inputSchema), comparableSchema(t.name, t.inputSchema));
     });
     expect(changed.map((t) => t.name)).toEqual(["sap_em_consume_message"]);
     // "json-schema-dialect": the only other difference, and the same for every tool.
@@ -87,6 +127,12 @@ describe("Characterization: MCP catalogue", () => {
     expect(ids.size).toBe(JUSTIFIED_DIFFERENCES.length);
     for (const differenceId of Object.values(EXPECTED_RECORD_CHANGES)) expect(ids.has(differenceId)).toBe(true);
     for (const differenceId of Object.values(ADDED_TOOLS)) expect(ids.has(differenceId)).toBe(true);
+    for (const parameters of [...Object.values(ADDED_PARAMETERS), ...Object.values(REWORDED_PARAMETERS)]) {
+      for (const differenceId of Object.values(parameters)) expect(ids.has(differenceId)).toBe(true);
+    }
+    for (const parameters of Object.values(EXTENDED_ENUMS)) {
+      for (const { difference } of Object.values(parameters)) expect(ids.has(difference)).toBe(true);
+    }
     for (const d of JUSTIFIED_DIFFERENCES) {
       expect(d.justification.length).toBeGreaterThan(20);
       expect(d.assertedBy).toMatch(/^tests\//);

@@ -6,8 +6,7 @@
 
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
-import { odataNavigationPath } from "../../../core/odata.js";
-import { IA_PATHS, resolveIaPath, formatEntityKey, IaQueryableEntities } from "../shared.js";
+import { IA_PATHS, resolveIaPath, formatEntityKey, IaQueryableEntities, navigationSegment } from "../shared.js";
 
 export const catalogTools = [
   defineTool({
@@ -79,7 +78,7 @@ export const catalogTools = [
       let path = resolveIaPath(`${args.entity}${key}`, IA_PATHS.ENTITIES);
 
       if (args.navigationProperty) {
-        path += `/${odataNavigationPath(args.navigationProperty)}`;
+        path += navigationSegment(args.entity, args.navigationProperty);
       }
 
       const query: Record<string, string | undefined> = {};

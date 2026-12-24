@@ -4,6 +4,7 @@
  * Public types of the SAP API client.
  */
 
+import type { SapService } from "../domains.js";
 import type { DomainAuthConfig } from "./auth.js";
 import type { CircuitState, RetryPolicy } from "./resilience.js";
 import type { FetchLike } from "./transport.js";
@@ -43,8 +44,12 @@ export interface ApiClientOptions {
   auth?: DomainAuthConfig;
   /** CSRF handshake for mutating requests (default true). */
   csrfEnabled?: boolean;
-  /** Path for the CSRF handshake (default "/"). */
-  csrfFetchPath?: string;
+  /**
+   * Published services behind the base URL, each with its own CSRF token. The part of the base URL
+   * that belongs to one of them is removed, so every service is reached from the same configuration.
+   * Default: one service at the base URL.
+   */
+  services?: readonly SapService[];
   /** Collection items returned before truncation (context window guard). */
   maxResults?: number;
   /** Deadline per attempt covering headers and body (default 30 000 ms). */
@@ -71,8 +76,12 @@ export interface RequestOptions {
   body?: unknown;
   skipCsrf?: boolean;
   skipUnwrap?: boolean;
-  /** "binary": successful bodies are returned as a base64 BinaryPayload. */
-  responseType?: "auto" | "binary";
+  /**
+   * "binary": successful bodies are returned as a base64 BinaryPayload.
+   * "content": the body is something SAP passes on, such as a message. It is returned as it is: HTML is
+   * no error page, and nothing is taken out of a JSON envelope. Paths ending in `$value` always work so.
+   */
+  responseType?: "auto" | "binary" | "content";
   /** Per-request body limit (tightens the client limit). */
   maxResponseBytes?: number;
   /** Cancels the request (MCP cancellation, client disconnect). */

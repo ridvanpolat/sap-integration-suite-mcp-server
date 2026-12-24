@@ -21,3 +21,4 @@ fixes are described in the [CHANGELOG](../../CHANGELOG.md).
 | [0012](0012-major-dependency-upgrades.md) | Zod 4, MCP SDK 2 and MCP 2026-07-28 | Accepted: Zod 4 API, SDK 2, both protocol eras on one endpoint |
 | [0013](0013-tool-visibility-and-payload-access.md) | Tool visibility, payload access and diagnostic tools | Accepted |
 | [0014](0014-typescript-7.md) | TypeScript 7, with the TypeScript 6 API for linting | Accepted after spike: identical build output |
+| [0015](0015-published-requests-only.md) | Published requests only | Accepted |

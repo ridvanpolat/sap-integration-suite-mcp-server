@@ -19,7 +19,7 @@ What the server does to make that safe to run is described in [Security & Compli
 - [Architectural Overview](#architectural-overview)
 - [Supported SAP Domains](#supported-sap-domains)
 - [Multi-Transport Architecture (STDIO, Streamable HTTP)](#multi-transport-architecture-stdio-streamable-http)
-- [Enterprise Resilience & Security Core](#enterprise-resilience--security-core)
+- [Resilience & Security Core](#resilience--security-core)
 - [Environment Configuration & Strict Namespacing](#environment-configuration--strict-namespacing)
   - [Domain Activation Mechanism](#domain-activation-mechanism)
   - [Environment Variables Reference](#environment-variables-reference)
@@ -37,7 +37,7 @@ What the server does to make that safe to run is described in [Security & Compli
   - [Local Development & Typecheck](#local-development--typecheck)
   - [Running the Test Suite](#running-the-test-suite)
   - [Building for Production](#building-for-production)
-  - [Generating Types & Metadata from OpenAPI Specs](#generating-types--metadata-from-openapi-specs)
+  - [SAP API definitions](#sap-api-definitions)
 - [Docker & Containerization](#docker--containerization)
 - [MCP Client Configuration Guide](#mcp-client-configuration-guide)
   - [Claude Desktop](#claude-desktop)
@@ -131,14 +131,14 @@ The HTTP transport validates OAuth 2.0 bearer tokens (JWT, signature checked aga
 
 ## Supported SAP Domains
 
-The server unifies access across six major SAP Integration Suite components:
+The server covers six components of SAP Integration Suite. A component is active once its URL is configured. This is what the tools do; with `MCP_TOOL_PROFILE=read-only` they only read:
 
-1. **Cloud Integration (CPI)**: Full lifecycle management for Cloud Integration tenants. Query integration packages, explore designtime artifacts (iFlows, value mappings, script collections), deploy/undeploy runtime artifacts, monitor Message Processing Logs (MPL) and error runs, query runtime data stores and variables, audit keystores and security material, and manage B2B Partner Directory entries.
-2. **API Management (APIM)**: Complete API governance across API Portal and Developer Portal. Inspect, configure, and manage API Proxies, routing targets, policies, and virtual hosts; package APIs into published API Products; configure backend API Provider destinations and SSL certificates; manage Key-Value Maps (KVM) for environment configurations; track developer applications and subscriptions; and analyze traffic metrics and error rates.
-3. **Event Mesh (SAP Event Mesh / Enterprise Messaging)**: High-performance asynchronous event-driven architecture. Provision, monitor, purge, and manage message queues; bind and subscribe queues to topic filters; publish synchronous messages and CloudEvents; consume queue payloads with auto-acknowledgment; and manage webhook push subscriptions and handshake validations.
-4. **Integration Assessment (IA)**: Architectural governance based on the SAP Integration Solution Advisory Methodology (ISA-M). Discover and document landscape business applications, technology instances, and architectural domains; evaluate integration patterns, styles, and recommendation degrees; initiate and track interface requests; and export/import tenant architecture content.
-5. **Open Connectors (OC)**: Out-of-the-box connectivity to over 170 third-party SaaS systems (CRM, ERP, Helpdesk, Cloud Storage, Finance). Discover connectors in the catalog; manage authenticated connector instances and validate live connectivity; design Virtual Data Resources (VDR / Common Resources) and map vendor field transformations; manage workflow formulas and triggers; and inspect background polling jobs and audit logs.
-6. **Edge Integration Cell (EIC)**: Hybrid on-premise and private cloud runtime deployed within customer-managed Kubernetes environments. Monitor microservice components and pod health statuses, restart counts, events, and metrics; configure diagnostic and maintenance jobs; inspect local Message Processing Logs (MPLs) and persisted message stores; manage the local Solace/JMS message broker, queues, retry, and move operations; manage edge data stores and variables; and govern local Partner Directory entities.
+1. **Cloud Integration (CPI)**: Reads integration packages and their artifacts, deployed artifacts, message processing logs, data stores, variables, keystore entries, credentials (never their secrets) and the B2B Partner Directory. Creates, updates and deletes packages, deploys and undeploys integration flows, and deletes data store entries. Diagnostic tools summarize failures, judge the health of an integration flow, find messages by business key and report expiring certificates. It doesn't edit integration flows, security material or the Partner Directory.
+2. **API Management (APIM)**: Reads API proxies with their endpoints and policies, products, providers, applications, developers, key-value maps, certificate stores, virtual hosts and traffic analytics. Creates and deletes proxies, products, providers and key-value map entries, updates providers, and publishes products.
+3. **Event Mesh**: Creates, updates, purges and deletes queues, manages their topic subscriptions and the webhook subscriptions, publishes messages and CloudEvents, and consumes and acknowledges messages.
+4. **Integration Assessment (IA)**: Reads the catalog of the Integration Solution Advisory Methodology (ISA-M): applications, technologies, domains, styles, patterns and requests. Maintains applications, technologies, characteristics and requests, and exports and imports the content.
+5. **Open Connectors (OC)**: Reads the connector catalog, hubs, jobs and usage analytics. Manages connector instances, virtual data resources with their transformations, and workflow formulas.
+6. **Edge Integration Cell (EIC)**: Reads the components, pods, events and metrics of an edge runtime, its message processing logs, message store, data stores, queues and Partner Directory. Restarts components, manages jobs, and moves, retries and deletes queued messages.
 
 ---
 
@@ -148,7 +148,8 @@ The server unifies access across six major SAP Integration Suite components:
 - **Reads separated from writes**: a caller is offered only the tools and actions it may use. With a read token or the read-only profile, `delete`, `deploy`, `purge` and the other changing actions are not in the tool list at all, and tools that only change things are not listed. Every call is still checked. `MCP_TOOL_VISIBILITY=all` lists everything. See [ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md).
 - **Payloads off by default**: calls that return message bodies, attachments or stored entries are refused with `[PAYLOAD_ACCESS_DISABLED]` unless `MCP_ALLOW_PAYLOAD_ACCESS=true`. Metadata, headers and error texts stay available.
 - **Safe URLs**: key predicates and `$filter` literals are built with escaping (`O'Brien` → `'O''Brien'`), caller-supplied predicates are parsed and re-serialized, path segments are encoded and `.`/`..` rejected, absolute URLs are only followed to the configured origin, and SAP and token URLs must use HTTPS (loopback hosts excepted for development).
-- **OAuth2 and CSRF**: tokens and CSRF tokens are cached per domain, refreshed single-flight, invalidated only when they fail, and never cached after a failed refresh. A 401 triggers one token refresh; a 403 on a mutation triggers one CSRF refresh.
+- **Published requests only**: a test compares every request of every tool with SAP's API definitions, and the server refuses a request to anything SAP doesn't publish with `[NOT_AVAILABLE]` instead of sending it ([ADR 0015](docs/adr/0015-published-requests-only.md)).
+- **OAuth2 and CSRF**: OAuth2 tokens are cached per domain and CSRF tokens per SAP service, refreshed single-flight, invalidated only when they fail, and never cached after a failed refresh. A 401 triggers one token refresh; a 403 on a mutation triggers one CSRF refresh.
 - **Upstream resilience**: one deadline per attempt covers headers and body (`SAP_TIMEOUT_MS`); MCP cancellation aborts the SAP request; GET/HEAD are retried with exponential backoff, full jitter and `Retry-After`; a circuit breaker and a concurrency bulkhead protect each domain; requests to each SAP service are limited to `SAP_RATE_LIMIT_PER_MINUTE` (default 600), and a 429 from SAP pauses all requests to that service until its `Retry-After` has passed; bodies are capped while streaming (`SAP_MAX_RESPONSE_BYTES`). See [ADR 0005](docs/adr/0005-upstream-resilience.md).
 - **Context window protection**: collections are truncated to `SAP_MAX_RESULTS` (default 50) with a pagination note, and result text is capped at `MCP_MAX_RESULT_BYTES` (default 1 MiB).
 - **Output redaction**: credential-like fields (passwords, secrets, API keys, tokens) and Key-Value Map values are masked as `[REDACTED]` in tool results; error results keep SAP's message but not query values or raw HTML. `MCP_REDACT_SECRETS=false` opts out. See [ADR 0008](docs/adr/0008-output-redaction.md).
@@ -176,6 +177,12 @@ Copy `.env.example` to `.env` in the root of the project to get started:
 cp .env.example .env
 ```
 
+Then check the settings, the service keys and their [roles at SAP](docs/operations.md#roles-at-sap). The report names what is missing, and the exit code is 1 when something can't work ([how to read it](docs/operations.md#checking-a-deployment)):
+
+```bash
+npx -y sap-integration-suite-mcp-server --check
+```
+
 | Environment Variable | Description | Example / Format |
 |---|---|---|
 | **Cloud Integration (CPI)** | | |
@@ -184,7 +191,7 @@ cp .env.example .env
 | `SAP_CPI_CLIENT_ID` | OAuth2 Client ID | `sb-clone-cpi!b1234...` |
 | `SAP_CPI_CLIENT_SECRET` | OAuth2 Client Secret | `secret...` |
 | **API Management (APIM)** | | |
-| `SAP_APIM_URL` | API Management API Portal base URL | `https://<tenant>.apimanagement.<region>.hana.ondemand.com/apiportal/api/1.0` |
+| `SAP_APIM_URL` | API Management: `url` of the service key (plan `apiportal-apiaccess`) | `https://<region>apiportal.cfapps.<region>.hana.ondemand.com` |
 | `SAP_APIM_TOKEN_URL` | OAuth2 Token Endpoint | `https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token` |
 | `SAP_APIM_CLIENT_ID` | OAuth2 Client ID | `sb-clone-apim!b1234...` |
 | `SAP_APIM_CLIENT_SECRET`| OAuth2 Client Secret | `secret...` |
@@ -194,7 +201,7 @@ cp .env.example .env
 | `SAP_EM_CLIENT_ID` | OAuth2 Client ID | `sb-clone-em!b1234...` |
 | `SAP_EM_CLIENT_SECRET` | OAuth2 Client Secret | `secret...` |
 | **Integration Assessment (IA)** | | |
-| `SAP_IA_URL` | Integration Assessment base API URL | `https://<tenant>.integrationsuite.<region>.hana.ondemand.com/api/v1` |
+| `SAP_IA_URL` | Integration Assessment base API URL: the host in `entities` of the service key | `https://intas-api.cfapps.<region>.hana.ondemand.com` |
 | `SAP_IA_TOKEN_URL` | OAuth2 Token Endpoint | `https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token` |
 | `SAP_IA_CLIENT_ID` | OAuth2 Client ID | `sb-clone-ia!b1234...` |
 | `SAP_IA_CLIENT_SECRET` | OAuth2 Client Secret | `secret...` |
@@ -203,7 +210,7 @@ cp .env.example .env
 | `SAP_OC_USER_SECRET` | User Secret (Header: `User <secret>`) | `usr_secret_abc...` |
 | `SAP_OC_ORG_SECRET` | Organization Secret (Header: `Organization <secret>`) | `org_secret_xyz...` |
 | **Edge Integration Cell (EIC)** | | |
-| `SAP_EIC_URL` | Edge Integration Cell host (the server appends `/api/v1/...` and `/local/api/...`) | `https://<edge-node-host>` |
+| `SAP_EIC_URL` | Edge Integration Cell: API virtual host of the runtime (local API access). To change the partner directory, SAP's cloud access instead: `https://<API host>/location/<runtime location>` | `https://<api-virtual-host>` |
 | `SAP_EIC_TOKEN_URL` | OAuth2 Token Endpoint | `https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token` |
 | `SAP_EIC_CLIENT_ID` | OAuth2 Client ID | `sb-clone-eic!b1234...` |
 | `SAP_EIC_CLIENT_SECRET`| OAuth2 Client Secret | `secret...` |
@@ -253,12 +260,15 @@ Guarantees:
   - A path must start with `/`.
   - It must not contain a host or scheme, traversal segments (`.`, `..`, or percent-encoded variants), `?`, `#`, `\`, whitespace or control characters.
   - Query parameters go through `query`.
+  - It must lie in a service that SAP publishes for the domain; anything else answers `[NOT_AVAILABLE]` and is not sent.
 - **Size caps.** JSON and binary bodies are streamed and rejected once they exceed the limit (`[PAYLOAD_TOO_LARGE]`), before anything is buffered.
 - **Redaction.** JSON output follows the same redaction policy as the other tools; binary archives are returned unchanged.
 - **Payloads need the switch.** `$value` of message store entries, attachments, traced messages, B2B documents, data store entries, variables, JMS messages and log files is refused with `[PAYLOAD_ACCESS_DISABLED]` unless `MCP_ALLOW_PAYLOAD_ACCESS=true`. Design-time archives are not affected.
 - **Traceable.** Requests carry the correlation and trace ids of the tool call and are logged with the caller.
 - **Stable error codes.** `[DOMAIN_NOT_CONFIGURED]`, `[INVALID_REQUEST]`, `[PAYLOAD_TOO_LARGE]` and the other codes of the [error model](docs/adr/0007-error-model.md) prefix error texts so pipelines can branch on them.
 
+> SAP's API Policy forbids systematic and large-scale extraction. When a use of this tool would count as that is described in [SAP's API Policy and this server](docs/sap-api-policy.md#4-reading-in-bulk-and-the-export-tool).
+>
 > Clients that share a server with interactive LLM agents should hide `sap_export_get` from the agent's tool list, because raw pages and base64 archives are not suitable for chat context.
 
 ---
@@ -270,23 +280,25 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 ### 1. Cloud Integration (CPI)
 
 #### Tools
-- `sap_cpi_query_entities`: Generic OData v2 query engine supporting collections: `IntegrationPackages`, `IntegrationDesigntimeArtifacts`, `IntegrationRuntimeArtifacts`, `MessageProcessingLogs`, `DataStores`, `DataStoreEntries`, `Variables`, `KeystoreEntries`, `UserCredentials`, `CertificateUserMappings`, `Partners`, `AuthorizedUsers`, `AlternativePartners`. Supports `$filter`, `$select`, `$orderby`, `$expand`, `$top`, and `$skip`.
-- `sap_cpi_get_entity`: Retrieve a single CPI entity by ID or key predicate.
+- `sap_cpi_query_entities`: Generic OData v2 query engine supporting collections: `IntegrationPackages`, `IntegrationDesigntimeArtifacts`, `IntegrationRuntimeArtifacts`, `MessageProcessingLogs`, `DataStores`, `DataStoreEntries`, `Variables`, `KeystoreEntries`, `UserCredentials`, `CertificateUserMappings`, `Partners`, `AuthorizedUsers`, `AlternativePartners`. Supports `$filter`, `$select`, `$orderby`, `$expand`, `$top`, and `$skip`; SAP offers only paging for data stores, their entries and variables, and lists `IntegrationDesigntimeArtifacts` per package (`sap_cpi_manage_package`).
+- `sap_cpi_get_entity`: Retrieve a single CPI entity by ID, or by key predicate where SAP uses several keys.
 - `sap_cpi_manage_package`: Inspect, create, update, or delete Integration Packages.
 - `sap_cpi_manage_designtime_artifact`: Manage iFlows, value mappings, and script collections (get details, list configurations, deploy artifact).
 - `sap_cpi_manage_runtime_artifact`: Query worker node deployment status, inspect runtime errors, or undeploy artifacts.
-- `sap_cpi_get_message_processing_logs`: Query MPLs with filtering by status (`COMPLETED`, `FAILED`, `PROCESSING`), time range, or fetch error information, run steps, and attachments.
+- `sap_cpi_get_message_processing_logs`: List message processing logs (MPL) by status, integration flow and time window, or read one message: summary, error with its text, run steps, attachments and custom header properties.
 - `sap_cpi_manage_data_store`: Query data stores, inspect and delete entries, and manage variables.
 - `sap_cpi_manage_security_material`: Inspect keystore entries, view certificate expiration dates, and list deployed credentials.
-- `sap_cpi_manage_partner_directory`: CRUD operations for B2B Partners, Authorized Users, and Alternative Partners.
+- `sap_cpi_manage_partner_directory`: Read B2B Partners, string and binary Parameters, Authorized Users, and Alternative Partners.
 
 Diagnostic tools answer an operations question in one call with a short, structured result. They only read, and they never return message bodies:
 
 - `sap_cpi_find_messages_by_business_key`: Find messages by application message ID, correlation ID, message GUID, or the value of a custom header property such as an order number.
-- `sap_cpi_summarize_failures`: Failed messages of a time window, grouped by integration flow, with counts, failure rate, first and last failure and the latest error text.
-- `sap_cpi_get_process_health`: Deployment status, message counts by status, failure rate, latest failure and a verdict (`healthy`, `degraded`, `failing`, `not_deployed`) for one integration flow.
+- `sap_cpi_summarize_failures`: Messages of a time window that failed, were escalated or are being retried, grouped by integration flow, with counts, failure rate, first and last failure and the distinct errors, each with a fingerprint.
+- `sap_cpi_get_process_health`: Deployment status, message counts by status, failure rate, latest error and a verdict (`healthy`, `degraded`, `failing`, `no_messages`, `not_deployed`) for one integration flow.
 - `sap_cpi_check_expiring_security_material`: Keystore entries and certificate-to-user mappings that have expired or expire within a number of days.
-- `sap_cpi_get_inbound_access_log`: The HTTP access log of the runtime node: inbound calls with client, user, path and status, for example every call that was refused.
+- `sap_cpi_get_inbound_access_log`: The HTTP access log of the runtime node: inbound calls with client, user, path and status, for example every call that was refused. SAP documents this API for Neo; on Cloud Foundry it has not been tested, and a tenant without it gets an answer that says what to check instead.
+
+SAP's log doesn't hold every message on every tenant. The field `basis` says what a result rests on, and why there is no failure rate when the log can't carry one ([What the message diagnostics rest on](docs/operations.md#what-the-message-diagnostics-rest-on)).
 
 #### Resources
 - `sap://cpi/packages`: Summary catalog of all Integration Packages.
@@ -294,7 +306,7 @@ Diagnostic tools answer an operations question in one call with a short, structu
 - `sap://cpi/failed-messages`: Recent failed message processing logs.
 
 #### Prompts
-- `cpi-troubleshoot-failed-messages`: Root-cause diagnosis workflow for failed executions and stack traces.
+- `cpi-troubleshoot-failed-messages`: Diagnosis of one message or of the recent failures, from the summary down to the single error.
 - `cpi-audit-security-artifacts`: Audit keystore certificates, credentials, and user mappings.
 - `cpi-inspect-package`: Inspect package contents and cross-reference active runtime deployments.
 
@@ -303,14 +315,14 @@ Diagnostic tools answer an operations question in one call with a short, structu
 ### 2. API Management (APIM)
 
 #### Tools
-- `sap_apim_query_entities`: Query collections: `APIProxies`, `APIProducts`, `APIProviders`, `Applications`, `Developers`, `KeyMapEntries`, `CertificateStores`, `VirtualHosts`, `Subscriptions`, `RatePlans`.
-- `sap_apim_manage_proxy`: Inspect, configure, list policies, or delete API Proxies.
+- `sap_apim_query_entities`: Query collections: `APIProxies`, `APIProducts`, `APIProviders`, `Applications`, `Developers`, `KeyMapEntries`, `CertificateStores`, `VirtualHosts`. SAP offers no request for `Subscriptions` and `RatePlans`; they answer `[NOT_AVAILABLE]`.
+- `sap_apim_manage_proxy`: Inspect API Proxies with their endpoints and policies, create, or delete them.
 - `sap_apim_manage_product`: Manage API Products, bundle proxies, set rate limits and quotas, publish, or delete.
 - `sap_apim_manage_provider`: Manage backend API Provider connectivity destinations, hosts, ports, and SSL settings.
 - `sap_apim_manage_key_value_map`: Inspect and manage Key-Value Maps (KVM) for configurations and environment parameters.
-- `sap_apim_manage_application`: Inspect developer apps, retrieve API keys/credentials, and list subscriptions.
+- `sap_apim_manage_application`: Inspect developer apps, their API Products and their API key.
 - `sap_apim_get_analytics`: Retrieve API traffic volumes, response latency, and HTTP error rate metrics.
-- `sap_apim_manage_certificate_store`: Inspect Keystores, Truststores, and Certificates.
+- `sap_apim_manage_certificate_store`: Inspect Keystores and Truststores. SAP offers no request for the certificates in them.
 
 #### Resources
 - `sap://apim/proxies`: List of registered API Proxies.
@@ -405,7 +417,7 @@ Diagnostic tools answer an operations question in one call with a short, structu
 - `sap_eic_manage_data_stores`: Inspect edge data stores, entries, variables, and download stored payloads.
 
 The payload actions of these three tools (`get_entry_payload`, `get_attachment_payload`, `get_message_payload`, `get_variable_payload`) need `MCP_ALLOW_PAYLOAD_ACCESS=true`.
-- `sap_eic_manage_partner_directory`: Manage B2B Partner Directory entities and string/binary parameters.
+- `sap_eic_manage_partner_directory`: Read B2B Partner Directory entities and string/binary parameters. SAP offers changes only through its cloud access (`https://<API host>/location/<runtime location>` in `SAP_EIC_URL`).
 
 #### Resources
 - `sap://eic/components`: Overview of Edge microservice components and pods.
@@ -462,7 +474,7 @@ The project includes purpose-built scripts for development, testing, and product
 | `npm run format` / `format:check` | Formatting | Prettier |
 | `npm run verify` | Gate | Lint, type checks, formatting, tests with coverage, build |
 | `npm run build` | Build | Cleans `dist/` and compiles `src/` |
-| `npm run docs:tools` | Docs | Regenerates [`docs/tools.md`](docs/tools.md) from the tool schemas |
+| `npm run docs:tools` | Docs | Regenerates [`docs/tools.md`](docs/tools.md) and the role tables of the [runbook](docs/operations.md#roles-at-sap) |
 | `npm run perf` | Performance | Load test against a local stub ([docs/performance.md](docs/performance.md)) |
 
 ### Local Development & Typecheck
@@ -521,7 +533,7 @@ npm run start:streamable-http
 
 ### SAP API definitions
 
-`specs/` holds SAP's published API definitions (OpenAPI and Swagger YAML) for each service. They are the reference for the requests the tools send and are not compiled or shipped. The types once generated from them were never used and have been deleted ([ADR 0010](docs/adr/0010-generated-code-and-sse.md)).
+`specs/` holds SAP's published API definitions (OpenAPI and Swagger YAML) for each service. They are the reference for the requests the tools send: `tests/conformance/` compares every request with them, and `npm run verify` fails on one that SAP doesn't publish ([ADR 0015](docs/adr/0015-published-requests-only.md)). They are not compiled or shipped. The types once generated from them were never used and have been deleted ([ADR 0010](docs/adr/0010-generated-code-and-sse.md)).
 
 ---
 
@@ -606,7 +618,7 @@ Edit your Claude Desktop configuration file:
         "SAP_CPI_CLIENT_ID": "sb-cpi-client",
         "SAP_CPI_CLIENT_SECRET": "cpi-secret",
 
-        "SAP_APIM_URL": "https://<tenant>.apimanagement.<region>.hana.ondemand.com/apiportal/api/1.0",
+        "SAP_APIM_URL": "https://<region>apiportal.cfapps.<region>.hana.ondemand.com",
         "SAP_APIM_TOKEN_URL": "https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token",
         "SAP_APIM_CLIENT_ID": "sb-apim-client",
         "SAP_APIM_CLIENT_SECRET": "apim-secret",
@@ -751,7 +763,8 @@ You can also run the containerized server directly through any MCP client suppor
 ## Security & Compliance
 
 - **Who is responsible**: this is community software that you deploy and operate yourself; it is not an SAP product. The split between this project and the operator, and where the server stands on SAP's requirements for third-party MCP servers, is in [section 11 of the operations runbook](docs/operations.md#11-responsibilities).
-- **Identity model**: each SAP domain uses one technical identity per process (OAuth2 client credentials or Open Connectors secrets). Every authenticated MCP user acts in SAP with that identity; per-user identity toward SAP is not implemented ([ADR 0011](docs/adr/0011-per-user-identity-toward-sap.md)). The caller is named in this server's logs and audit records, with the correlation and trace ids sent to SAP. Grant the SAP service keys only the roles you need, and use `MCP_TOOL_PROFILE=read-only` for monitoring deployments.
+- **SAP's API Policy**: which rules SAP sets for calling its APIs, what the server does about each one, and what you have to settle before production use is in [SAP's API Policy and this server](docs/sap-api-policy.md).
+- **Identity model**: each SAP domain uses one technical identity per process (OAuth2 client credentials or Open Connectors secrets). Every authenticated MCP user acts in SAP with that identity; per-user identity toward SAP is not implemented ([ADR 0011](docs/adr/0011-per-user-identity-toward-sap.md)). The caller is named in this server's logs and audit records, with the correlation and trace ids sent to SAP. Grant the SAP service keys only the [roles you need](docs/operations.md#roles-at-sap), and use `MCP_TOOL_PROFILE=read-only` for monitoring deployments.
 - **Inbound authentication**: the HTTP transport requires OAuth 2.0 bearer tokens issued for this server, or the explicit `MCP_ALLOW_UNAUTHENTICATED=true` opt-out; STDIO relies on the local process boundary. Keep it on behind a gateway and inside a private network ([gateways](docs/gateways.md)).
 - **Least exposure to the model**: a caller is offered only the tools and actions its token allows, and message bodies and stored entries are returned only with `MCP_ALLOW_PAYLOAD_ACCESS=true` ([ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md)).
 - **No credential storage**: tokens and CSRF state live in process memory only.
@@ -764,7 +777,8 @@ You can also run the containerized server directly through any MCP client suppor
 
 ## Further Documentation
 
-- [Operations runbook](docs/operations.md): ports, environment variables, probes, metrics, logs, tracing, scaling and shutdown
+- [Operations runbook](docs/operations.md): ports, environment variables, self-check, roles at SAP, probes, metrics, logs, tracing, scaling and shutdown
+- [SAP's API Policy and this server](docs/sap-api-policy.md): SAP's rules, rate limits, the route for agents, bulk reads
 - [Identity providers and gateways](docs/gateways.md): Microsoft Entra ID, Azure API Management, the MCP Gateway of SAP Integration Suite
 - [Tool reference](docs/tools.md): every tool with access level, annotations and parameters (generated)
 - [Architecture decision records](docs/adr/README.md)

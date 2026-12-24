@@ -1,0 +1,5 @@
+# The official Python SDK, for tests/python/run.ts only: nothing of it is part of the server, its package
+# or its image. requirements.txt is made from this file and holds exact versions with their hashes.
+# Dependabot proposes updates once a release is 7 days old.
+--only-binary :all:
+mcp==2.3.0

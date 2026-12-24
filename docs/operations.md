@@ -12,7 +12,9 @@ the [ADRs](adr/README.md); every variable with its default is in [`.env.example`
 | Operations listener (optional) | started by any transport when `MCP_METRICS_PORT` is set | `127.0.0.1:<MCP_METRICS_PORT>` | `GET /metrics`, `/status`, `/livez` |
 
 `PORT` (alias `MCP_PORT`) and `HOST` choose the HTTP bind. The container image sets `HOST=0.0.0.0`
-and `PORT=3000` and starts Streamable HTTP; override the command for STDIO.
+and `PORT=3000` and starts Streamable HTTP; override the command for STDIO. With `--check` either
+command reports on the configured services instead of serving
+([checking a deployment](#checking-a-deployment)).
 
 The server speaks plain HTTP. Terminate TLS at a gateway or ingress in front of it; the HTTPS-only
 rule applies to the SAP and token URLs the server calls.
@@ -29,6 +31,36 @@ rule applies to the SAP and token URLs the server calls.
   containers and orchestrators pass variables from the secret store instead; never bake secrets
   into images.
 
+### Checking a deployment
+
+`--check` tells you whether the tools can work with these settings and service keys, before a client
+connects. It gets a token for each configured service and sends one small documented `GET` for each
+permission that the offered tools need. It changes nothing and reads no message.
+
+```bash
+npx -y sap-integration-suite-mcp-server --check          # settings from the environment or ./.env
+npx -y -p sap-integration-suite-mcp-server sap-integration-suite-mcp-server-http --check
+docker run --rm --env-file .env <image> node dist/streamable-http.js --check
+kubectl exec deploy/sap-integration-suite-mcp-server -- node dist/streamable-http.js --check
+```
+
+Use the command you deploy: the HTTP one also checks the settings of its transport and fetches the
+signing keys of the token issuer. The report is one JSON document on stdout. It names settings, roles,
+tools and error codes, and never a configured value; what SAP said about an error is in the log on
+stderr.
+
+| Field | Content |
+|---|---|
+| `ok` | `false` when `failed` has an entry, or `missingRoles` one that isn't `optional`. The exit code is then 1, otherwise 0 |
+| `failed` | settings that can't be read, services that gave no token or no usable answer, and what to check |
+| `missingRoles` | what SAP refused with 403, and the tools that need it. A key that has fewer roles on purpose ends up here too |
+| `unsafe` | settings that reduce protection. They don't change the exit code |
+| `notOnTenant` | what SAP doesn't offer on this tenant, such as log files, External Logging or JMS queues. The tools say so when they are called |
+| `notChecked` | permissions that only a change or the reading of a message would show |
+| `works` | permissions whose read SAP answered |
+
+The check hasn't run against an SAP tenant yet.
+
 ### Production checklist (HTTP)
 
 1. Inbound authentication: `MCP_AUTH_ISSUER` and `MCP_AUTH_AUDIENCE` (the server refuses to start
@@ -39,17 +71,142 @@ rule applies to the SAP and token URLs the server calls.
    `MCP_ALLOWED_HOSTS`; list browser origins in `MCP_CORS_ORIGINS` only if browsers connect.
 3. Behind a proxy: set `MCP_TRUST_PROXY` (hop count or address list) so rate limits and session
    quotas key on the client address, not the proxy.
-4. Least privilege: give each SAP service key only the roles the deployment needs; use
-   `MCP_TOOL_PROFILE=read-only` for monitoring deployments. Callers are offered only the tools and
-   actions their token allows ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)).
+4. Least privilege: give each SAP service key only the roles the deployment needs
+   ([roles at SAP](#roles-at-sap)); use `MCP_TOOL_PROFILE=read-only` for monitoring deployments.
+   Callers are offered only the tools and actions their token allows
+   ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)).
 5. Keep `MCP_REDACT_SECRETS=true` unless the model deployment is approved for credentials, and
    leave `MCP_ALLOW_PAYLOAD_ACCESS=false` unless message bodies and stored entries may enter the
    model's context.
 6. Turn on metrics (`MCP_METRICS_PORT`) and keep the listener on a private interface.
-7. Set `SAP_RATE_LIMIT_PER_MINUTE` from the request limits of your SAP tenant, divided by the
-   number of replicas.
+7. Set `SAP_RATE_LIMIT_PER_MINUTE` and `SAP_RATE_LIMIT_BURST` from SAP's request limits
+   ([sap-api-policy.md](sap-api-policy.md#2-saps-rate-limits)), divided by the number of replicas.
 8. With Microsoft Entra ID as the issuer, or behind an API gateway, follow
    [gateways.md](gateways.md). Who is responsible for what is in section 11.
+9. SAP's API Policy: settle the points of
+   [sap-api-policy.md, section 5](sap-api-policy.md#5-what-you-have-to-settle).
+10. Run [`--check`](#checking-a-deployment) with the final settings, and again after every change of a
+    service key.
+
+### Roles at SAP
+
+How a service key gets its rights differs by service:
+
+- **Cloud Integration and Edge Integration Cell**: a service instance of *Process Integration Runtime*,
+  plan `api`, takes role templates in its parameters, for example
+  `{"roles": ["MonitoringDataRead"], "grant-types": ["client_credentials"]}`
+  ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/40-RemoteSystems/specifying-service-instance-and-service-key-parameters-in-json-format-ae419b6.md)).
+  The names below are those of Cloud Foundry. SAP's
+  [Tasks and Permissions](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/60-Security/tasks-and-permissions-for-cloud-integration-556d557.md)
+  has the ones for Neo next to them. For the local API of an edge runtime SAP documents client
+  certificates and Basic authentication with client ID and secret
+  ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Edge_Integration_Cell/local-odata-api-access-fe61332.md)); this
+  server sends an OAuth token, and nobody has tested whether the runtime accepts it.
+- **API Management**: an instance of *API Management, API portal*, plan `apiportal-apiaccess`, takes one
+  role ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/accessing-api-management-apis-programmatically-24a2c37.md)).
+- **Event Mesh**: a message client has no roles. The `rules` of its service descriptor say to which
+  queues and topics it may publish and from which it may consume
+  ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Event_Mesh/service-descriptor-syntax-b70eaad.md)).
+- **Integration Assessment**: SAP names no roles for a key of *Integration Assessment APIs*, plan
+  `default`, so it opens everything
+  ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integration_Assessment/creating-service-instance-and-service-key-to-enable-api-calling-749897f.md)).
+- **Open Connectors**: the secrets belong to a person, who needs the role collection below and has to be
+  a member of the Open Connectors account
+  ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite/60-Security/identity-and-access-management-for-open-connectors-d6c2716.md)).
+
+The tables follow SAP's documentation and haven't been compared with a tenant. SAP names no role for
+reading application keys, for moving JMS messages or for the log files as an API; the tables name the
+closest one.
+
+<!-- Role tables, generated by `npm run docs:tools`; do not edit by hand. -->
+
+| Service | Role or setting | Opens | Needed with `MCP_TOOL_PROFILE=read-only` |
+|---|---|---|---|
+| Cloud Integration | `MonitoringDataRead` | message processing logs, deployed artifacts, security material | yes |
+| Cloud Integration | `MonitoringDataRead` | HTTP access log | yes |
+| Cloud Integration | `ExternalLoggingActivationRead` | state of External Logging | optional |
+| Cloud Integration | `WorkspacePackagesRead` | packages and design-time artifacts | yes |
+| Cloud Integration | `DataStoresAndQueuesRead` | data stores and their entries | yes |
+| Cloud Integration | `DataStorePayloadsRead` | variables | yes |
+| Cloud Integration | `AuthGroup_TenantPartnerDirectoryConfigurator` | partner directory, reading and changing | yes |
+| Cloud Integration | `WorkspacePackagesEdit` | changes to packages | no |
+| Cloud Integration | `WorkspaceArtifactsDeploy` | deployment | no |
+| Cloud Integration | `MonitoringArtifactsDeploy` | undeployment | no |
+| Cloud Integration | `DataStoresAndQueuesDelete` | deletion of data store entries and variables | no |
+| API Management | `APIPortal.Guest` | reading; APIPortal.Administrator includes it | yes |
+| API Management | `APIPortal.Administrator` | changes, and application keys | only for `get_api_key` |
+| Event Mesh | message client | queues, subscriptions and webhooks | yes |
+| Event Mesh | `publishFilter` | publishing to the queues and topics it names | no |
+| Event Mesh | `subscribeFilter` | consuming from the queues it names | no |
+| Integration Assessment | service key | all entities, reading and changing | yes |
+| Open Connectors | `OpenConnectors_User` | everything the user of the secrets may do | yes |
+| Edge Integration Cell | `IntegrationCellOperationCockpitRead` | components and jobs | yes |
+| Edge Integration Cell | `MonitoringDataRead` | message processing logs and message store entries | yes |
+| Edge Integration Cell | `DataStoresAndQueuesRead` | data stores and their entries | yes |
+| Edge Integration Cell | `DataStoresAndQueuesRead` | JMS queues and their messages | yes |
+| Edge Integration Cell | `DataStorePayloadsRead` | variables and the content of data store entries | only for `Variables`, `list_variables`, `get_variable` |
+| Edge Integration Cell | `AuthGroup_TenantPartnerDirectoryConfigurator` | partner directory, reading and changing | yes |
+| Edge Integration Cell | `MessagePayloadsRead` | content of message store entries and JMS messages | with `MCP_ALLOW_PAYLOAD_ACCESS=true` |
+| Edge Integration Cell | `IntegrationCellOperationCockpitWrite` | restarts and changes to jobs | no |
+| Edge Integration Cell | `QueuesRetry` | retrying and moving JMS messages | no |
+| Edge Integration Cell | `DataStoresAndQueuesDelete` | deletion of JMS queues and messages | no |
+
+| Tool | Role or setting |
+|---|---|
+| `sap_cpi_query_entities` | `MonitoringDataRead`: `IntegrationRuntimeArtifacts`, `MessageProcessingLogs`, `KeystoreEntries`, `UserCredentials`, `CertificateUserMappings`; `WorkspacePackagesRead`: `IntegrationPackages`; `DataStoresAndQueuesRead`: `DataStores`, `DataStoreEntries`; `DataStorePayloadsRead`: `Variables`; `AuthGroup_TenantPartnerDirectoryConfigurator`: `Partners`, `AuthorizedUsers`, `AlternativePartners` |
+| `sap_cpi_get_entity` | `MonitoringDataRead`: `IntegrationRuntimeArtifacts`, `MessageProcessingLogs`, `KeystoreEntries`, `UserCredentials`, `CertificateUserMappings`; `WorkspacePackagesRead`: `IntegrationPackages`, `IntegrationDesigntimeArtifacts`; `DataStoresAndQueuesRead`: `DataStores`, `DataStoreEntries`; `DataStorePayloadsRead`: `Variables`; `AuthGroup_TenantPartnerDirectoryConfigurator`: `AuthorizedUsers`, `AlternativePartners` |
+| `sap_cpi_manage_package` | `WorkspacePackagesRead`: `get`, `list_artifacts`; `WorkspacePackagesEdit`: `create`, `update`, `delete` |
+| `sap_cpi_manage_designtime_artifact` | `WorkspacePackagesRead`: `list`, `get`, `configurations`; `WorkspaceArtifactsDeploy`: `deploy` |
+| `sap_cpi_manage_runtime_artifact` | `MonitoringDataRead`: `list`, `get_status`, `get_error_info`; `MonitoringArtifactsDeploy`: `undeploy` |
+| `sap_cpi_get_message_processing_logs` | `MonitoringDataRead` |
+| `sap_cpi_manage_data_store` | `DataStoresAndQueuesRead`: `data_store`; `DataStorePayloadsRead`: `variable`; `DataStoresAndQueuesDelete`: `delete_entry` |
+| `sap_cpi_manage_security_material` | `MonitoringDataRead` |
+| `sap_cpi_manage_partner_directory` | `AuthGroup_TenantPartnerDirectoryConfigurator` |
+| `sap_cpi_find_messages_by_business_key` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional) |
+| `sap_cpi_summarize_failures` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional) |
+| `sap_cpi_get_process_health` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional) |
+| `sap_cpi_check_expiring_security_material` | `MonitoringDataRead` |
+| `sap_cpi_get_inbound_access_log` | `MonitoringDataRead` |
+| `sap_apim_query_entities` | `APIPortal.Guest` |
+| `sap_apim_manage_proxy` | `APIPortal.Guest`: `get`, `list_endpoints`, `list_policies`; `APIPortal.Administrator`: `create`, `delete` |
+| `sap_apim_manage_product` | `APIPortal.Guest`: `get`, `list_proxies`; `APIPortal.Administrator`: `create`, `publish`, `delete` |
+| `sap_apim_manage_provider` | `APIPortal.Guest`: `get`; `APIPortal.Administrator`: `create`, `update`, `delete` |
+| `sap_apim_manage_key_value_map` | `APIPortal.Guest`: `list_entries`, `get_entry`; `APIPortal.Administrator`: `create_entry`, `delete_entry` |
+| `sap_apim_manage_application` | `APIPortal.Guest`: `get`, `list_products`; `APIPortal.Administrator`: `get_api_key` |
+| `sap_apim_get_analytics` | `APIPortal.Guest` |
+| `sap_apim_manage_certificate_store` | `APIPortal.Guest` |
+| `sap_em_manage_queue` | message client |
+| `sap_em_manage_queue_subscription` | message client |
+| `sap_em_publish_message` | `publishFilter` |
+| `sap_em_consume_message` | `subscribeFilter` |
+| `sap_em_acknowledge_message` | `subscribeFilter` |
+| `sap_em_manage_webhook_subscription` | message client |
+| `sap_em_manage_webhook_credentials` | message client |
+| `sap_ia_query_entities` | service key |
+| `sap_ia_get_entity` | service key |
+| `sap_ia_manage_application` | service key |
+| `sap_ia_manage_technology` | service key |
+| `sap_ia_manage_request` | service key |
+| `sap_ia_manage_characteristic` | service key |
+| `sap_ia_manage_content` | service key |
+| `sap_oc_manage_connector` | `OpenConnectors_User` |
+| `sap_oc_manage_instance` | `OpenConnectors_User` |
+| `sap_oc_manage_vdr` | `OpenConnectors_User` |
+| `sap_oc_manage_formula` | `OpenConnectors_User` |
+| `sap_oc_manage_hub` | `OpenConnectors_User` |
+| `sap_oc_manage_job` | `OpenConnectors_User` |
+| `sap_oc_get_usage_analytics` | `OpenConnectors_User` |
+| `sap_eic_query_entities` | `IntegrationCellOperationCockpitRead`: `Components`, `Jobs`; `MonitoringDataRead`: `MessageProcessingLogs`; `DataStoresAndQueuesRead`: `DataStores`, `DataStoreEntries`, `MessagingQueues`; `DataStorePayloadsRead`: `Variables`; `AuthGroup_TenantPartnerDirectoryConfigurator`: `Partners`, `AlternativePartners`, `AuthorizedUsers`, `StringParameters`, `BinaryParameters` |
+| `sap_eic_manage_component` | `IntegrationCellOperationCockpitRead`: `list`, `get`, `count`, `list_pods`, `count_pods`, `get_pod`, `pod_events`, `count_pod_events`, `pod_metrics`, `count_pod_metrics`, `runtime_parameters`, `count_runtime_parameters`; `IntegrationCellOperationCockpitWrite`: `restart` |
+| `sap_eic_manage_job` | `IntegrationCellOperationCockpitRead`: `list`, `count`, `get`, `get_schedule`; `IntegrationCellOperationCockpitWrite`: `create`, `update`, `patch`, `update_schedule`, `patch_schedule`, `delete` |
+| `sap_eic_get_message_processing_logs` | `MonitoringDataRead` |
+| `sap_eic_manage_message_store` | `MonitoringDataRead`: `get_entry`, `list_entry_properties`, `get_entry_property`, `list_attachments`, `get_attachment`, `list_attachment_properties`, `get_attachment_property`; `MessagePayloadsRead`: `get_entry_payload`, `get_attachment_payload` |
+| `sap_eic_manage_messaging_queues` | `DataStoresAndQueuesRead`: `broker_status`, `list_queues`, `get_queue`, `list_messages`, `get_message`; `MessagePayloadsRead`: `get_message_payload`; `QueuesRetry`: `retry_messages`, `move_messages`; `DataStoresAndQueuesDelete`: `delete_queue`, `delete_message` |
+| `sap_eic_manage_data_stores` | `DataStoresAndQueuesRead`: `list_data_stores`, `get_data_store`, `list_entries`, `get_entry`; `DataStorePayloadsRead`: `list_variables`, `get_variable`, `get_variable_payload`, `get_entry_payload` |
+| `sap_eic_manage_partner_directory` | `AuthGroup_TenantPartnerDirectoryConfigurator` |
+| `sap_export_get` | whatever opens the resource it reads |
+
+<!-- End of the role tables -->
 
 ## 3. Probes
 
@@ -284,6 +441,8 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Tool result `[FORBIDDEN_BY_PROFILE]` | `MCP_TOOL_PROFILE=read-only` | intended; use a full-profile deployment for changes |
 | A tool or an action is missing from the list; a call answers "tool not found" or "invalid arguments" | the caller may not use it: read-only profile, token scopes, or payload access off | intended ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)); grant the scope and open a new session, or set `MCP_TOOL_VISIBILITY=all` to list everything |
 | Tool result `[PAYLOAD_ACCESS_DISABLED]` | the call returns message bodies or stored content | set `MCP_ALLOW_PAYLOAD_ACCESS=true` if that data may reach the model |
+| Tool result `[NOT_AVAILABLE]` | SAP publishes no such request, or none at the configured address, in the tenant's environment (Cloud Foundry or Neo) or on this tenant | use the alternative the message names. If the address is wrong, compare the `SAP_*_URL` with `.env.example` ([ADR 0015](adr/0015-published-requests-only.md)) |
+| Inbound calls to an integration flow are refused, and `sap_cpi_get_inbound_access_log` finds no log | SAP documents its API for these logs for Neo only; on Cloud Foundry it hasn't been tested with this server | open *System Log Files* under *Access Logs* in the monitor, where [SAP has enabled it](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-logs-c1649cd.md). Check the authentication and authorization settings of the sender adapter, and the caller's role: `ESBMessaging.send` unless the adapter names another |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
 | Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier and its `Retry-After` has not passed | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |
 | 401 `The token's client application is not allowed` | the token's `azp`/`appid`/`client_id` is not in `MCP_AUTH_ALLOWED_CLIENTS` | add the application, or use the intended client |
@@ -300,15 +459,46 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Tool result `[PAYLOAD_TOO_LARGE]` | SAP response above `SAP_MAX_RESPONSE_BYTES` | use `$select`/`$top`, or raise the limit |
 | Tool result `[UPSTREAM_URL_REJECTED]` | SAP returned a link to another origin | intended: credentials are never sent to other origins |
 | Tool result `[UPSTREAM_UNAUTHORIZED]` after a token refresh | wrong client credentials or token URL | check the service key |
+| Tool result `[UPSTREAM_FORBIDDEN]` | the service key lacks the role for this call | [`--check`](#checking-a-deployment) names it; add the [role](#roles-at-sap) to the service key |
+| Tool result `[UPSTREAM_INVALID_RESPONSE]` that names a web page | a wrong `SAP_*_URL`, or a logon page in front of the API | take the address from the service key |
 | STDIO client reports parse errors | something writes to stdout (for example a preload or exporter) | send diagnostics to stderr only |
 
 For more detail set `LOG_LEVEL=debug`: SAP requests are logged with method, path, masked query and
 sanitized headers. Debug logs still never contain tokens, secrets or bodies.
 
+### What the message diagnostics rest on
+
+`sap_cpi_get_process_health`, `sap_cpi_summarize_failures` and `sap_cpi_find_messages_by_business_key`
+read SAP's message processing log. What it holds depends on the tenant, so each result says in `basis`
+what it rests on:
+
+| Field | Meaning |
+|---|---|
+| `logLevels` | log levels of the messages with an error that were read. At `ERROR` SAP keeps failed messages only, at `NONE` none ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/setting-log-levels-4e6d3fc.md)) |
+| `externalLogging` | `active`: messages can be stored outside SAP instead. `inactive`. `not_available`: the tenant has no External Logging, as on Neo. `unknown`: SAP didn't say; grant the technical user `ExternalLoggingActivationRead` ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/external-logging-ad719c1.md)). Asked for at most every ten minutes |
+| `notes` | what follows from that, in words: why there is no failure rate, that the log may be incomplete, that the window reaches back further than the 30 days SAP keeps by default |
+
+`failureRate` is `null` when the log doesn't hold the messages that succeeded. Verdicts of
+`sap_cpi_get_process_health`:
+
+| Verdict | When |
+|---|---|
+| `not_deployed` | SAP knows no deployed artifact with this ID |
+| `failing` | it is deployed and not started, or at least half of its messages failed |
+| `no_messages` | started, and the log holds no message for the window. This is no proof of health |
+| `degraded` | messages failed, were escalated or are being retried |
+| `healthy` | the log holds messages, and none with an error |
+
+A summary reads the error texts of the three latest messages of a flow and lists each distinct error once;
+`messages` says how many of the three it hit. Its `fingerprint` is the same wherever the same error occurs,
+because IDs, numbers and times are left out, so alerts and tickets can refer to it. Error texts are shortened to their first 300 and last 500 characters;
+`sap_cpi_get_message_processing_logs` with `detail: "error_info"` returns up to 6,000.
+
 ## 11. Responsibilities
 
 This server is community software that you deploy and operate yourself. It is not an SAP product
-and SAP does not support it. SAP's reference architecture for third-party MCP servers puts it this
+and SAP does not support it. What SAP's API Policy asks of software that calls its APIs, and what you have
+to settle before production use, is in [sap-api-policy.md](sap-api-policy.md). SAP's reference architecture for third-party MCP servers puts it this
 way: "The operational responsibility for third-party MCP servers, including their security posture,
 availability, upgrade compatibility and compliance, rests entirely with the customer or partner
 deploying it" ([Third-Party MCP Access to SAP Solutions](https://architecture.learning.sap.com/docs/ref-arch/137800),
@@ -318,7 +508,7 @@ read on 2026-12-19).
 |---|---|---|
 | Server code, tests, release notes, security fixes for supported versions ([SECURITY.md](../SECURITY.md)) | yes | install the fixes |
 | Container image without known high or critical findings at release time | yes | rescan and redeploy; pin by digest |
-| Compatibility with SAP's public APIs | tested against SAP's published API definitions with a stubbed SAP, not against a tenant | test against your tenant before production, and again after SAP updates |
+| Compatibility with SAP's public APIs | every request is compared with SAP's published API definitions ([ADR 0015](adr/0015-published-requests-only.md)); SAP itself is a stub in the tests, not a tenant | test against your tenant before production, and again after SAP updates |
 | Identity provider, tokens, scopes, client allowlist | documented options | choose, configure and review |
 | SAP service keys and their roles | documented needs | least privilege, rotation, a secret store |
 | TLS, network exposure, gateway, rate limits of your tenant | documented options | deploy and monitor |
@@ -336,7 +526,7 @@ What the reference architecture asks of an MCP server, and where this server sta
 | TLS 1.2 or later | outbound to SAP: yes. Inbound: terminate TLS at your gateway or ingress |
 | Secrets in a secret store | read from environment variables; fill them from your secret store |
 | Validate input | yes: schemas for every tool, OData values encoded |
-| Rate limits within SAP's API limits, timeouts, circuit breaker | yes (ADR 0005); set the rate from your tenant's limits |
+| Rate limits within SAP's API limits, timeouts, circuit breaker | yes (ADR 0005); the default rate is above SAP's limits for some APIs, so set it from [SAP's figures](sap-api-policy.md#2-saps-rate-limits) |
 | Log every tool invocation, with tracing | yes (ADR 0006) |
 
 Where SAP offers a managed alternative for your scenario, such as SAP's own MCP servers or the MCP

@@ -28,7 +28,7 @@ function isDomainModule(value: unknown): value is SAPDomainModule {
 }
 
 /** Loads the module named by the manifest entry (src/domains/<module>/index). */
-async function loadDomainModule(entry: DomainEntry): Promise<SAPDomainModule> {
+export async function loadDomainModule(entry: DomainEntry): Promise<SAPDomainModule> {
   // Runtime specifier: resolved by Node (dist/*.js), tsx and Vitest alike.
   const specifier = new URL(`../domains/${entry.module}/index.js`, import.meta.url).href;
   const mod: unknown = await import(specifier);
