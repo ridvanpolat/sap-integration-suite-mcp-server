@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
@@ -42,8 +42,16 @@ function anchorsOf(markdown: string): Set<string> {
   return anchors;
 }
 
-function deadLinks(file: string): string[] {
-  const markdown = readFileSync(path.join(ROOT, file), "utf8");
+/** What a link leads to: the text of a file, nothing for a folder; undefined when it isn't there. */
+function read(target: string): string | undefined {
+  try {
+    return readFileSync(target, "utf8");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EISDIR" ? "" : undefined;
+  }
+}
+
+function deadLinks(file: string, markdown = readFileSync(path.join(ROOT, file), "utf8")): string[] {
   const targets = [...prose(markdown).matchAll(/\]\(([^()\s]+(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\)/g)].map(
     (m) => m[1] ?? "",
   );
@@ -54,9 +62,10 @@ function deadLinks(file: string): string[] {
       const linked = relative
         ? path.resolve(ROOT, path.dirname(file), decodeURIComponent(relative))
         : path.join(ROOT, file);
-      if (!linked.startsWith(ROOT) || !existsSync(linked)) return true;
-      if (!anchor || statSync(linked).isDirectory() || !linked.endsWith(".md")) return false;
-      return !anchorsOf(readFileSync(linked, "utf8")).has(decodeURIComponent(anchor));
+      const text = linked.startsWith(ROOT) ? read(linked) : undefined;
+      if (text === undefined) return true;
+      if (!anchor || !linked.endsWith(".md")) return false;
+      return !anchorsOf(text).has(decodeURIComponent(anchor));
     });
 }
 
@@ -70,6 +79,12 @@ describe("documentation links", () => {
   });
 
   it("finds a dead link", () => {
+    const dead = ["docs/gone.md", "#gone", "docs/operations.md#gone", "../gone.md"];
+    const alive = ["docs", "docs/adr/README.md", "docs/operations.md#5-logs", "https://example.test/gone"];
+    expect(deadLinks("README.md", [...dead, ...alive].map((target) => `[link](${target})`).join(" "))).toEqual(dead);
+  });
+
+  it("names headings as GitHub does", () => {
     expect(anchorsOf("# A `b` & C\n\n## A\n\n## A\n\n```\n# no heading\n```\n")).toEqual(
       new Set(["a-b--c", "a", "a-1"]),
     );
