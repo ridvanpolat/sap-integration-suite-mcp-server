@@ -15,6 +15,7 @@ import { defineTool } from "../../../core/tools.js";
 import { SapApiError, type BinaryPayload } from "../../../core/apiClient.js";
 import { odataEq, odataKey } from "../../../core/odata.js";
 import { truncateText } from "../../../core/redaction.js";
+import { TENANT_KEYSTORE } from "../shared.js";
 import { DAY_MS, compact, epochMs, fetchPage, isMissing, iso, shorten } from "./diagnostics-support.js";
 
 const LOG_LINE_CHARS = 500;
@@ -95,7 +96,9 @@ export const tenantDiagnosticsTools = [
         });
       };
 
-      const keystore = await fetchPage<Record<string, unknown>>(ctx.client, "/api/v1/KeystoreEntries", {});
+      const keystore = await fetchPage<Record<string, unknown>>(ctx.client, "/api/v1/KeystoreEntries", {
+        ...TENANT_KEYSTORE,
+      });
       for (const entry of keystore.items) {
         assess(epochMs(entry["ValidNotAfter"]), () => ({
           kind: "keystore_entry",

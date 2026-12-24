@@ -120,8 +120,7 @@ export function createDomainApiClient(
     baseUrl,
     domain: entry.key,
     auth: authFor(entry, env),
-    csrfEnabled: entry.csrf.enabled,
-    csrfFetchPath: entry.csrf.fetchPath,
+    services: entry.services,
     maxResults: env.maxResults,
     timeoutMs: r?.timeoutMs,
     retry: r

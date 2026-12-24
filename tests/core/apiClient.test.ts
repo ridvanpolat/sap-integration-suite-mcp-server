@@ -355,7 +355,7 @@ describe("CSRF Handshake & Retry", () => {
     let csrfHandshakeCalled = false;
 
     server.use(
-      http.head(`${BASE_URL}/`, () => {
+      http.get(`${BASE_URL}/`, () => {
         csrfHandshakeCalled = true;
         return new HttpResponse(null, { headers: { "X-CSRF-Token": "token-1" } });
       }),
@@ -374,8 +374,9 @@ describe("CSRF Handshake & Retry", () => {
     let csrfCalls = 0;
 
     server.use(
-      http.head(`${BASE_URL}/api/v1/`, () => {
+      http.get(`${BASE_URL}/api/v1/`, ({ request }) => {
         csrfCalls++;
+        expect(request.headers.get("X-CSRF-Token")).toBe("Fetch");
         const headers = new Headers();
         headers.set("X-CSRF-Token", "fresh_csrf_token_abc");
         headers.append("Set-Cookie", "JSESSIONID=sess_123; Path=/; HttpOnly");
@@ -394,7 +395,7 @@ describe("CSRF Handshake & Retry", () => {
     const client = createApiClient({
       baseUrl: BASE_URL,
       csrfEnabled: true,
-      csrfFetchPath: "/api/v1/",
+      services: [{ root: "/api/v1", csrf: "fetch" }],
     });
 
     const res = await client.post("/api/v1/IntegrationPackages", { Id: "NewPkg" });
@@ -407,7 +408,7 @@ describe("CSRF Handshake & Retry", () => {
     let postAttempts = 0;
 
     server.use(
-      http.head(`${BASE_URL}/`, () => {
+      http.get(`${BASE_URL}/`, () => {
         csrfFetches++;
         const token = csrfFetches === 1 ? "expired_csrf_token" : "fresh_csrf_token_2";
         const headers = new Headers();

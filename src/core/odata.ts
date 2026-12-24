@@ -151,30 +151,32 @@ function serializeLiteral(token: LiteralToken): string {
   return token.kind === "string" ? odataKeyLiteral(token.value) : token.text;
 }
 
-function parsePredicate(text: string): string | undefined {
+/** A key as the caller wrote it: one value, or values by property name. */
+type KeyInput = { readonly single: LiteralToken } | { readonly named: ReadonlyArray<readonly [string, LiteralToken]> };
+
+function serializeKey(key: KeyInput): string {
+  if ("single" in key) return `(${serializeLiteral(key.single)})`;
+  return `(${key.named.map(([name, value]) => `${name}=${serializeLiteral(value)}`).join(",")})`;
+}
+
+function parsePredicate(text: string): KeyInput | undefined {
   const scanner = new PredicateScanner(text);
   const single = scanner.literal();
-  if (single && scanner.done()) return `(${serializeLiteral(single)})`;
+  if (single && scanner.done()) return { single };
 
   const scan = new PredicateScanner(text);
-  const parts: string[] = [];
+  const named: Array<readonly [string, LiteralToken]> = [];
   do {
     const name = scan.identifier();
     if (!name || !scan.consume("=")) return undefined;
     const value = scan.literal();
     if (!value) return undefined;
-    parts.push(`${name}=${serializeLiteral(value)}`);
+    named.push([name, value]);
   } while (scan.consume(","));
-  return scan.done() && parts.length > 0 ? `(${parts.join(",")})` : undefined;
+  return scan.done() && named.length > 0 ? { named } : undefined;
 }
 
-/**
- * Builds a key segment from caller input, which may be a plain id (`MyPackage`),
- * a parenthesised literal (`('1001')`) or a key predicate
- * (`Id='Flow1',Version='active'`, with or without parentheses). Predicates are
- * parsed and re-serialized; anything malformed is rejected.
- */
-export function odataKeyFromInput(input: string): string {
+function parseKeyInput(input: string): KeyInput {
   const trimmed = input.trim();
   const wrapped = trimmed.startsWith("(") && trimmed.endsWith(")");
   if (wrapped || trimmed.includes("=")) {
@@ -187,7 +189,61 @@ export function odataKeyFromInput(input: string): string {
     return predicate;
   }
   if (input.length === 0) throw new ODataInputError("Key values must not be empty");
-  return odataKey(input);
+  return { single: { kind: "string", value: input } };
+}
+
+/**
+ * Builds a key segment from caller input, which may be a plain id (`MyPackage`),
+ * a parenthesised literal (`('1001')`) or a key predicate
+ * (`Id='Flow1',Version='active'`, with or without parentheses). Predicates are
+ * parsed and re-serialized; anything malformed is rejected.
+ */
+export function odataKeyFromInput(input: string): string {
+  return serializeKey(parseKeyInput(input));
+}
+
+/** SAP names key properties that carry hex-encoded text `Hex…` (Hexalias, Hexagency). */
+const HEX_PROPERTY = /^Hex[a-z]/;
+const HEX_TEXT = /^([0-9A-Fa-f]{2})+$/;
+
+/** Hex form of a text's UTF-8 bytes, as SAP expects it in `Hex…` keys: `id_rsa` -> `69645F727361`. */
+export function hexText(value: string): string {
+  return Buffer.from(value, "utf8").toString("hex").toUpperCase();
+}
+
+/** Checks a value for a `Hex…` key; anything but hex digits in pairs is refused. */
+export function hexKeyValue(name: string, value: string): string {
+  if (HEX_TEXT.test(value)) return value;
+  throw new ODataInputError(`${name} takes the hex form of the text, e.g. '${hexText("id_rsa")}' for id_rsa`);
+}
+
+/**
+ * Key segment from caller input for an entity whose key properties are known. With one property a
+ * plain id is enough; with several the input has to name all of them. The error says which are missing.
+ */
+export function odataEntityKey(properties: readonly string[], input: string): string {
+  const key = parseKeyInput(input);
+  const needed = properties.map((name) => `${name}='…'`).join(",");
+  if ("single" in key) {
+    if (properties.length > 1) throw new ODataInputError(`A plain id is not enough, SAP needs the key ${needed}`);
+    return serializeKey(key);
+  }
+  const given = new Map(key.named);
+  const missing = properties.filter((name) => !given.has(name));
+  const unknown = [...given.keys()].filter((name) => !properties.includes(name));
+  if (missing.length > 0 || unknown.length > 0) {
+    const problems = [
+      missing.length > 0 && `missing: ${missing.join(", ")}`,
+      unknown.length > 0 && `not a key: ${unknown.join(", ")}`,
+    ];
+    throw new ODataInputError(`SAP needs the key ${needed} (${problems.filter(Boolean).join("; ")})`);
+  }
+  const named = properties.map((name) => [name, given.get(name) as LiteralToken] as const);
+  for (const [name, value] of named) {
+    if (HEX_PROPERTY.test(name)) hexKeyValue(name, value.kind === "string" ? value.value : "");
+  }
+  const [first, ...others] = named;
+  return first && others.length === 0 ? serializeKey({ single: first[1] }) : serializeKey({ named });
 }
 
 // ---------------------------------------------------------------------------
@@ -224,23 +280,6 @@ export function odataDateCompare(property: string, op: "ge" | "gt" | "le" | "lt"
 export function odataAnd(...clauses: Array<string | undefined | false | null>): string | undefined {
   const present = clauses.filter((c): c is string => typeof c === "string" && c.length > 0);
   return present.length > 0 ? present.join(" and ") : undefined;
-}
-
-const NAVIGATION_PATH = /^[A-Za-z0-9_$-]+(\/[A-Za-z0-9_$-]+)*$/;
-
-/**
- * A navigation-property path such as `Vendor`, `RequestLineItems/Decisions` or
- * `RequestLineItems/$count`. Dots, quotes, parentheses and empty segments are
- * rejected, so the path cannot traverse to another resource.
- */
-export function odataNavigationPath(path: string): string {
-  const clean = path.replace(/^\/+/, "");
-  if (!NAVIGATION_PATH.test(clean)) {
-    throw new ODataInputError(
-      `Invalid navigation property ${JSON.stringify(path)}: use property names separated by '/'`,
-    );
-  }
-  return clean;
 }
 
 /** One percent-encoded REST path segment; empty, `.` and `..` are rejected. */

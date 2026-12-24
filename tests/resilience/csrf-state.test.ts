@@ -2,8 +2,9 @@
  * tests/resilience/csrf-state.test.ts
  *
  * R6: CSRF invalidation is scoped to the failing token, failed
- * handshakes are never cached, the GET fallback after a HEAD timeout gets a
- * fresh deadline, and bodies that are not needed are cancelled.
+ * handshakes are never cached, and bodies that are not needed are cancelled.
+ * ADR 0015: the token is fetched with GET at the root of the service a write
+ * goes to, and only on demand where SAP's definition doesn't mention one.
  */
 
 import { describe, it, expect } from "vitest";
@@ -88,25 +89,42 @@ describe("R6: CSRF state handling", () => {
     expect(calls).toBe(1);
   });
 
-  it("falls back to GET with a fresh deadline when HEAD times out, and cancels the probe body", async () => {
+  it("asks with GET, as SAP documents, and cancels the body it does not need", async () => {
     const calls: FakeCall[] = [];
     const cancelled = { count: 0 };
     const manager = new CsrfManager({
-      url: "https://sap.example.test/",
-      timeoutMs: 150,
+      url: "https://sap.example.test/api/v1/",
+      timeoutMs: 1_000,
       authorization: () => Promise.resolve(undefined),
       fetchImpl: (url, init) => {
-        calls.push({ method: String(init.method), url });
-        if (init.method === "HEAD") return abortable(init.signal ?? undefined, 1_000, () => new Response(null));
-        return abortable(init.signal ?? undefined, 50, () =>
-          trackedResponse(200, { "x-csrf-token": "via-get" }, cancelled),
-        );
+        calls.push({
+          method: String(init.method),
+          url,
+          csrf: (init.headers as Record<string, string>)["X-CSRF-Token"],
+        });
+        return Promise.resolve(trackedResponse(200, { "x-csrf-token": "via-get" }, cancelled));
       },
     });
-    const state = await manager.get();
-    expect(state.token).toBe("via-get");
-    expect(calls.map((c) => c.method)).toEqual(["HEAD", "GET"]);
+    expect((await manager.get()).token).toBe("via-get");
+    expect(calls).toEqual([{ method: "GET", url: "https://sap.example.test/api/v1/", csrf: "Fetch" }]);
     expect(cancelled.count).toBe(1);
+  });
+
+  it("reports a handshake that exceeds its deadline as a timeout and tries again on the next write", async () => {
+    let n = 0;
+    const manager = new CsrfManager({
+      url: "https://sap.example.test/",
+      timeoutMs: 50,
+      authorization: () => Promise.resolve(undefined),
+      fetchImpl: (_url, init) =>
+        abortable(
+          init.signal ?? undefined,
+          ++n === 1 ? 1_000 : 0,
+          () => new Response(null, { headers: { "x-csrf-token": "later" } }),
+        ),
+    });
+    await expect(manager.get()).rejects.toMatchObject({ code: "UPSTREAM_TIMEOUT", method: "GET" });
+    expect((await manager.get()).token).toBe("later");
   });
 
   it("consumes the body of a 403 before retrying with a fresh token", async () => {
@@ -135,5 +153,87 @@ describe("R6: CSRF state handling", () => {
     expect(handshakes).toBe(2);
     // The discarded 403 body was consumed, so the connection can be reused.
     expect(forbidden?.bodyUsed).toBe(true);
+  });
+});
+
+describe("ADR 0015: one CSRF token per published service", () => {
+  /** SAP stub: hands out one token per service root and refuses writes without it, as the service demands. */
+  function service(answer: (call: FakeCall) => Response | undefined) {
+    const calls: FakeCall[] = [];
+    const fetch = (url: string, init: RequestInit): Promise<Response> => {
+      const headers = init.headers as Record<string, string>;
+      const call = { method: String(init.method), url, csrf: headers["X-CSRF-Token"] };
+      calls.push(call);
+      if (call.csrf === "Fetch") {
+        return Promise.resolve(new Response(null, { headers: { "x-csrf-token": `token of ${url}` } }));
+      }
+      return Promise.resolve(answer(call) ?? Response.json({ d: { ok: true } }));
+    };
+    return { calls, fetch };
+  }
+
+  it("fetches the token at the root of the service a write goes to", async () => {
+    const sap = service(() => undefined);
+    const client = createApiClient({
+      baseUrl: "https://edge.example.test",
+      services: [
+        { root: "/local/api/v1", csrf: "fetch" },
+        { root: "/local/api/eic/v1", csrf: "fetch" },
+      ],
+      fetch: sap.fetch,
+    });
+    await client.post("/local/api/eic/v1/Jobs", {});
+    await client.delete("/local/api/v1/MessagingQueues('Q1')");
+    await client.post("/local/api/eic/v1/Jobs", {});
+    expect(sap.calls).toEqual([
+      { method: "GET", url: "https://edge.example.test/local/api/eic/v1/", csrf: "Fetch" },
+      {
+        method: "POST",
+        url: "https://edge.example.test/local/api/eic/v1/Jobs",
+        csrf: "token of https://edge.example.test/local/api/eic/v1/",
+      },
+      { method: "GET", url: "https://edge.example.test/local/api/v1/", csrf: "Fetch" },
+      {
+        method: "DELETE",
+        url: "https://edge.example.test/local/api/v1/MessagingQueues('Q1')",
+        csrf: "token of https://edge.example.test/local/api/v1/",
+      },
+      {
+        method: "POST",
+        url: "https://edge.example.test/local/api/eic/v1/Jobs",
+        csrf: "token of https://edge.example.test/local/api/eic/v1/",
+      },
+    ]);
+  });
+
+  const onDemand = [{ root: "/intas/entities/v1", csrf: "on-demand" }] as const;
+
+  it("sends an on-demand service no handshake while SAP accepts writes without a token", async () => {
+    const sap = service(() => undefined);
+    const client = createApiClient({ baseUrl: "https://ia.example.test", services: onDemand, fetch: sap.fetch });
+    await client.post("/intas/entities/v1/Vendor", {});
+    expect(sap.calls.map((c) => [c.method, c.csrf])).toEqual([["POST", undefined]]);
+  });
+
+  it("fetches a token once SAP asks for one, and sends it from then on", async () => {
+    const required = { status: 403, headers: { "x-csrf-token": "Required" } };
+    const sap = service((call) => (call.csrf ? undefined : new Response("CSRF token required", required)));
+    const client = createApiClient({ baseUrl: "https://ia.example.test", services: onDemand, fetch: sap.fetch });
+    await client.post("/intas/entities/v1/Vendor", {});
+    await client.post("/intas/entities/v1/Vendor", {});
+    const token = "token of https://ia.example.test/intas/entities/v1/";
+    expect(sap.calls.map((c) => [c.method, c.csrf])).toEqual([
+      ["POST", undefined],
+      ["GET", "Fetch"],
+      ["POST", token],
+      ["POST", token],
+    ]);
+  });
+
+  it("reports a 403 that does not ask for a token without sending the write again", async () => {
+    const sap = service(() => new Response("missing role", { status: 403 }));
+    const client = createApiClient({ baseUrl: "https://ia.example.test", services: onDemand, fetch: sap.fetch });
+    await expect(client.post("/intas/entities/v1/Vendor", {})).rejects.toMatchObject({ code: "UPSTREAM_FORBIDDEN" });
+    expect(sap.calls).toHaveLength(1);
   });
 });

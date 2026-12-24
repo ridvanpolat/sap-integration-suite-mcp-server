@@ -1,17 +1,21 @@
 /**
  * src/core/http/csrf.ts
  *
- * SAP CSRF handshake (`X-CSRF-Token: Fetch` via HEAD, falling back to GET)
- * with its session cookie jar. Refresh is single-flight and never caches a
- * failure; invalidation only clears the token that actually failed (R6);
- * the GET fallback runs under a fresh deadline and probe bodies are always
- * cancelled.
+ * SAP CSRF handshake: a GET of the service root with `X-CSRF-Token: Fetch`, as
+ * SAP documents it, with its session cookie jar. Refresh is single-flight and
+ * never caches a failure; invalidation only clears the token that actually
+ * failed (R6); the body of the handshake response is always cancelled.
+ *
+ * A domain can have several services, each with its own token (docs/adr/0015):
+ * `CsrfTokens` picks the one a write goes to.
  */
 
+import type { SapService } from "../domains.js";
 import { SapApiError } from "../errors.js";
 import { redactUrl } from "../redaction.js";
 import { DeadlineExceededError, NetworkError, fetchAttempt, type FetchLike } from "./transport.js";
 import { raceSignal } from "./resilience.js";
+import { buildRequestUrl } from "./url.js";
 
 export interface CsrfState {
   readonly token: string;
@@ -63,13 +67,13 @@ export class CsrfManager {
     if (token === undefined || this.cached?.token === token) this.cached = undefined;
   }
 
-  private async probe(method: "HEAD" | "GET"): Promise<Response> {
+  private async fetchToken(): Promise<Response> {
     const headers: Record<string, string> = { Accept: "application/json", "X-CSRF-Token": "Fetch" };
     const authorization = await this.deps.authorization();
     if (authorization) headers["Authorization"] = authorization;
     const { response } = await fetchAttempt({
       url: this.deps.url,
-      init: { method, headers },
+      init: { method: "GET", headers },
       timeoutMs: this.deps.timeoutMs,
       read: "headers",
       maxBytes: 0,
@@ -80,17 +84,9 @@ export class CsrfManager {
 
   private async handshake(): Promise<CsrfState> {
     this.deps.log?.("debug", `Fetching CSRF token from ${redactUrl(this.deps.url)}`);
-    let response: Response | undefined;
+    let response: Response;
     try {
-      response = await this.probe("HEAD");
-    } catch (err) {
-      this.deps.log?.(
-        "debug",
-        `CSRF HEAD probe failed (${err instanceof Error ? err.message : String(err)}), falling back to GET`,
-      );
-    }
-    try {
-      if (!response || response.status === 405) response = await this.probe("GET");
+      response = await this.fetchToken();
     } catch (err) {
       this.deps.onRefresh?.("failure");
       const timedOut = err instanceof DeadlineExceededError;
@@ -99,21 +95,21 @@ export class CsrfManager {
         status: timedOut ? 504 : 0,
         statusText: timedOut ? "Gateway Timeout" : "Network Error",
         url: this.deps.url,
-        method: "HEAD/GET",
+        method: "GET",
         code: timedOut ? "UPSTREAM_TIMEOUT" : err instanceof NetworkError ? "UPSTREAM_NETWORK_ERROR" : "UPSTREAM_ERROR",
         cause: err,
       });
     }
 
     const token = response.headers.get("x-csrf-token");
-    if (!token || token.toLowerCase() === "required") {
+    if (!token || isTokenRequired(token)) {
       this.deps.onRefresh?.("failure");
       throw new SapApiError({
         message: `SAP service did not return an X-CSRF-Token header (Status: ${response.status} ${response.statusText})`,
         status: response.status,
         statusText: response.statusText,
         url: this.deps.url,
-        method: "HEAD/GET",
+        method: "GET",
       });
     }
     const state: CsrfState = { token, cookies: parseCookies(response) };
@@ -121,5 +117,52 @@ export class CsrfManager {
     this.deps.onRefresh?.("success");
     this.deps.log?.("debug", `CSRF token acquired with ${state.cookies.length} session cookie(s)`);
     return state;
+  }
+}
+
+/** SAP answers a write without a valid token with 403 and `X-CSRF-Token: Required`. */
+function isTokenRequired(header: string | null): boolean {
+  return header?.toLowerCase() === "required";
+}
+
+/** The token of one service, and whether its writes need one. */
+export class ServiceCsrf {
+  constructor(
+    readonly tokens: CsrfManager,
+    /** False for an "on-demand" service until SAP asks for a token. */
+    public needed: boolean,
+  ) {}
+
+  /**
+   * Decides whether a write that SAP refused with 403 is sent again with a fresh token: when it
+   * carried a token, or when SAP asks for one that the service's definition doesn't mention.
+   */
+  retryAfterRefusal(response: Response, sentToken: string | undefined): boolean {
+    if (sentToken !== undefined) {
+      this.tokens.invalidate(sentToken);
+      return true;
+    }
+    if (!isTokenRequired(response.headers.get("x-csrf-token"))) return false;
+    this.needed = true;
+    return true;
+  }
+}
+
+/** The CSRF tokens of a domain, one per published service that hands them out. */
+export class CsrfTokens {
+  private readonly services: ReadonlyArray<{ readonly url: string; readonly csrf: ServiceCsrf }>;
+
+  constructor(baseUrl: string, services: readonly SapService[], deps: Omit<CsrfManagerDeps, "url">) {
+    this.services = services
+      .filter((service) => service.csrf !== "none")
+      .map((service) => {
+        const url = buildRequestUrl(baseUrl, `${service.root}/`);
+        return { url, csrf: new ServiceCsrf(new CsrfManager({ ...deps, url }), service.csrf === "fetch") };
+      });
+  }
+
+  /** The service a request goes to; undefined when it has no token. */
+  forUrl(url: string): ServiceCsrf | undefined {
+    return this.services.find((service) => url.startsWith(service.url))?.csrf;
   }
 }

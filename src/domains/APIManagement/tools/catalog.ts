@@ -6,7 +6,7 @@
 
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
-import { APIM_PATHS, resolvePath, ApimQueryableEntities } from "../shared.js";
+import { resolvePath, ApimQueryableEntities } from "../shared.js";
 
 export const catalogTools = [
   defineTool({
@@ -39,6 +39,12 @@ export const catalogTools = [
         .describe("OData $expand navigation property (e.g. proxyEndPoints, apiProxies, keyMapEntryValues)"),
     },
     handler: async (args, ctx) => {
+      if (args.entity === "Subscriptions" || args.entity === "RatePlans") {
+        return ctx.fail(
+          "NOT_AVAILABLE",
+          `SAP offers no request that lists ${args.entity}. Subscriptions show up as the products of an application (sap_apim_manage_application, action list_products).`,
+        );
+      }
       const client = ctx.client;
       const query: Record<string, string | number | undefined> = {};
 
@@ -49,11 +55,7 @@ export const catalogTools = [
       if (args.skip !== undefined) query["$skip"] = args.skip;
       if (args.expand) query["$expand"] = args.expand;
 
-      const basePath =
-        args.entity === "Subscriptions" || args.entity === "RatePlans" ? APIM_PATHS.DEV_PORTAL : APIM_PATHS.MGMT;
-
-      const path = resolvePath(args.entity, basePath);
-      const res = await client.get(path, query);
+      const res = await client.get(resolvePath(args.entity), query);
       return ctx.ok(res.data, res.hasMore);
     },
   }),

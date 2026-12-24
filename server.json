@@ -44,7 +44,7 @@
           "name": "SAP_APIM_URL",
           "description": "API Management API base URL; setting it activates the domain (https)",
           "isRequired": false,
-          "placeholder": "https://<tenant>.apimanagement.<region>.hana.ondemand.com/apiportal/api/1.0"
+          "placeholder": "https://<region>apiportal.cfapps.<region>.hana.ondemand.com"
         },
         {
           "name": "SAP_APIM_TOKEN_URL",
@@ -88,7 +88,7 @@
           "name": "SAP_IA_URL",
           "description": "Integration Assessment API base URL; setting it activates the domain (https)",
           "isRequired": false,
-          "placeholder": "https://<tenant>.integrationsuite.<region>.hana.ondemand.com/api/v1"
+          "placeholder": "https://intas-api.cfapps.<region>.hana.ondemand.com"
         },
         {
           "name": "SAP_IA_TOKEN_URL",
@@ -128,7 +128,7 @@
           "name": "SAP_EIC_URL",
           "description": "Edge Integration Cell API base URL; setting it activates the domain (https)",
           "isRequired": false,
-          "placeholder": "https://<host>"
+          "placeholder": "https://<api-virtual-host>"
         },
         {
           "name": "SAP_EIC_TOKEN_URL",

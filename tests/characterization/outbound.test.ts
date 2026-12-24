@@ -12,11 +12,25 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { connectHarness, freezeNondeterminism, textOf, type ConnectedHarness } from "./harness.js";
 import { generateCases, MANUAL_CASES, type ListedTool } from "./cases.js";
-import { ADDED_TOOLS, compareWithGolden, type CaseRecord } from "./normalize.js";
+import {
+  ADDED_TOOLS,
+  compareWithGolden,
+  EXPECTED_RECORD_CHANGES,
+  type CaseRecord,
+  type GoldenComparison,
+} from "./normalize.js";
 import { readGolden } from "./golden.js";
 
 describe("Characterization: outbound requests per tool", () => {
   let h: ConnectedHarness;
+  const usedPatterns = new Set<string>();
+
+  /** Nothing differs unexpectedly, and everything that is expected to differ does. */
+  function expectGolden({ mismatches, unchanged, used }: GoldenComparison): void {
+    for (const pattern of used) usedPatterns.add(pattern);
+    expect(mismatches).toEqual([]);
+    expect(unchanged).toEqual([]);
+  }
 
   beforeAll(async () => {
     h = await connectHarness();
@@ -59,9 +73,7 @@ describe("Characterization: outbound requests per tool", () => {
       records.push(record);
     }
 
-    const { mismatches, skipped } = compareWithGolden(records, readGolden<CaseRecord[]>("tool-outbound.json"));
-    expect(skipped).toEqual(["sap_em_consume_message[]#required"]);
-    expect(mismatches).toEqual([]);
+    expectGolden(compareWithGolden(records, readGolden<CaseRecord[]>("tool-outbound.json")));
   });
 
   it("resource reads match the Phase 0 golden", async () => {
@@ -80,8 +92,9 @@ describe("Characterization: outbound requests per tool", () => {
       record.requests = drainApiRequests();
       records.push(record);
     }
-    const { mismatches } = compareWithGolden(records, readGolden<CaseRecord[]>("resource-outbound.json"));
-    expect(mismatches).toEqual([]);
+    const comparison = compareWithGolden(records, readGolden<CaseRecord[]>("resource-outbound.json"));
+    expectGolden(comparison);
+    expect(comparison.changed).toEqual([]);
   });
 
   it("prompt rendering matches the Phase 0 golden", async () => {
@@ -104,8 +117,12 @@ describe("Characterization: outbound requests per tool", () => {
       record.requests = drainApiRequests();
       records.push(record);
     }
-    const { mismatches, skipped } = compareWithGolden(records, readGolden<CaseRecord[]>("prompt-render.json"));
-    expect(mismatches).toEqual([]);
-    expect(skipped).toEqual(["oc-troubleshoot-instance"]);
+    const comparison = compareWithGolden(records, readGolden<CaseRecord[]>("prompt-render.json"));
+    expectGolden(comparison);
+    expect(comparison.changed).toEqual(["oc-troubleshoot-instance"]);
+  });
+
+  it("every expected change matches a record", () => {
+    expect(Object.keys(EXPECTED_RECORD_CHANGES).filter((pattern) => !usedPatterns.has(pattern))).toEqual([]);
   });
 });

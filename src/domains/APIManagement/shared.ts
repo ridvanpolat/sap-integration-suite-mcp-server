@@ -4,14 +4,16 @@
  * Paths, enums and helpers shared by the APIManagement tool groups.
  */
 
+import type { McpToolResult } from "../../core/errors.js";
+import type { ToolContext } from "../../core/tools.js";
+
 // ---------------------------------------------------------------------------
 // Base Paths & Path Resolution
 // ---------------------------------------------------------------------------
 
 export const APIM_PATHS = {
   MGMT: "/apiportal/api/1.0/Management.svc",
-  DEV_PORTAL: "/odata/1.0/data.svc",
-  ANALYTICS: "/apiportal/analytics/api/1.0/AnalyticsService",
+  ANALYTICS: "/api/1.0/AnalyticsService",
 } as const;
 
 export function resolvePath(endpoint: string, basePath: string = APIM_PATHS.MGMT): string {
@@ -25,6 +27,21 @@ export function resolvePath(endpoint: string, basePath: string = APIM_PATHS.MGMT
     return endpoint;
   }
   return `${basePath}/${endpoint.replace(/^\/+/, "")}`;
+}
+
+/**
+ * The entities linked to one entity, e.g. the policies of a proxy. SAP publishes no request for the
+ * list itself, but offers `$expand` on the entity (docs/adr/0015).
+ */
+export async function listLinked(ctx: ToolContext, entity: string, property: string): Promise<McpToolResult> {
+  const res = await ctx.client.get<Record<string, unknown> | null>(resolvePath(entity), { $expand: property });
+  const linked = res.data?.[property];
+  const items = Array.isArray(linked) ? linked : (linked as { results?: unknown } | null | undefined)?.results;
+  if (!Array.isArray(items)) {
+    return ctx.fail("UPSTREAM_INVALID_RESPONSE", `SAP's answer for ${entity} holds no ${property}, although requested`);
+  }
+  const limit = ctx.config?.maxResults ?? 50;
+  return ctx.ok(items.slice(0, limit), items.length > limit);
 }
 
 // ---------------------------------------------------------------------------

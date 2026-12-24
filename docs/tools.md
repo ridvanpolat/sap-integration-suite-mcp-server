@@ -43,7 +43,7 @@ Retrieve a single specific SAP Cloud Integration entity by technical ID or key p
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `entity` | `IntegrationPackages` \| `IntegrationDesigntimeArtifacts` \| `IntegrationRuntimeArtifacts` \| `MessageProcessingLogs` \| `DataStores` \| `DataStoreEntries` \| `Variables` \| `KeystoreEntries` \| `UserCredentials` \| `CertificateUserMappings` \| `Partners` \| `AuthorizedUsers` \| `AlternativePartners` | yes | The Cloud Integration entity type |
-| `id` | string | yes | Entity technical ID (e.g. 'MyPackage') or composite predicate (e.g. "Id='Flow1',Version='active'") |
+| `id` | string | yes | Entity technical ID (e.g. 'MyPackage'), or a composite predicate where SAP uses several keys (e.g. "Id='Flow1',Version='active'"). KeystoreEntries: the alias, or "Hexalias='…'" |
 | `select` | string | no | OData $select comma-separated property names |
 | `expand` | string | no | OData $expand navigation properties |
 
@@ -73,7 +73,7 @@ Inspect, deploy, or view configurations of designtime integration artifacts (iFl
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `action` | `list` \| `get` \| `deploy` \| `configurations` | yes | Operation to perform on the designtime artifact |
-| `packageId` | string | no | Package ID containing the artifact (optional for global queries) |
+| `packageId` | string | no | Package ID containing the artifacts (required for list) |
 | `artifactId` | string | no | Technical ID of the artifact (required for get, deploy, configurations) |
 | `version` | string | no | Artifact version (defaults to 'active') (default `"active"`) |
 
@@ -116,9 +116,10 @@ Inspect and manage Data Stores, Data Store Entries, and runtime Variables stored
 |---|---|---|---|
 | `storeType` | `data_store` \| `variable` | yes | Type of storage component |
 | `action` | `list_stores` \| `list_entries` \| `get_entry` \| `delete_entry` | yes | Operation to execute |
-| `dataStoreName` | string | no | Name of the Data Store (required for list_entries, get_entry, delete_entry when storeType is data_store) |
-| `integrationFlow` | string | no | Name of the associated Integration Flow (optional for variables or scoped entries) |
-| `entryId` | string | no | Entry ID (required for get_entry or delete_entry) |
+| `dataStoreName` | string | no | Name of the Data Store (required for get_entry and delete_entry when storeType is data_store; narrows list_entries) |
+| `integrationFlow` | string | no | ID of the Integration Flow the store or variable belongs to (required for get_entry and delete_entry, empty string for global visibility; narrows list_entries) |
+| `entryId` | string | no | Entry ID, or name of the variable (required for get_entry and delete_entry) |
+| `type` | string | no | Type of the Data Store as the lists show it. Leave it out except for stores created by adapters or flow steps such as the Aggregator |
 
 ### `sap_cpi_manage_security_material`
 
@@ -144,8 +145,11 @@ Manage the B2B Partner Directory: inspect Partners, Authorized Users, Parameters
 |---|---|---|---|
 | `category` | `partners` \| `parameters` \| `authorized_users` \| `alternative_partners` | yes | Partner directory component |
 | `action` | `list` \| `get` | yes | Action to perform |
-| `pid` | string | no | Partner ID (PID) — required for get or filtering |
-| `id` | string | no | Parameter ID, User Name, or Scheme |
+| `pid` | string | no | Partner ID (PID): narrows a list; required for get on partners and parameters |
+| `id` | string | no | Parameter ID, user name, or ID of the alternative partner (required for get on parameters, authorized_users and alternative_partners) |
+| `parameterType` | `string` \| `binary` | no | Kind of parameters to read (defaults to string; SAP keeps string and binary parameters apart) |
+| `agency` | string | no | Agency of the alternative partner (required for its get) |
+| `scheme` | string | no | Scheme of the alternative partner (required for its get) |
 
 ### `sap_cpi_find_messages_by_business_key`
 
@@ -326,6 +330,7 @@ Retrieve API traffic analytics, call volume metrics, error rates, and response l
 | `metric` | `traffic_summary` \| `error_rates` \| `latency_analysis` \| `proxy_performance` | yes | Type of analytics metric report to retrieve |
 | `apiProxy` | string | no | Filter analytics by specific API Proxy name |
 | `top` | integer | no | Max number of analytic records to return (default `20`) |
+| `timeZone` | string | no | Time zone of the year, month, day and hour in the records (defaults to UTC) |
 
 ### `sap_apim_manage_certificate_store`
 
@@ -337,7 +342,7 @@ Inspect Keystores, Truststores, and Certificates in SAP API Management.
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `action` | `list_stores` \| `get_store` \| `list_certificates` | yes | Action to perform on Certificate Stores |
-| `storeName` | string | no | Name of the Certificate Store (required for get_store and list_certificates) |
+| `storeName` | string | no | Name of the Certificate Store (required for get_store) |
 | `storeType` | `KeyStore` \| `TrustStore` | no | Filter stores by type (KeyStore or TrustStore) |
 
 ## Event Mesh
@@ -690,8 +695,8 @@ Query usage records, execution latency, error counts, and security audit logs in
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `category` | `usage` \| `activity` \| `statuses` \| `times` \| `audit_logs` | yes | Analytics category to retrieve |
-| `from` | string | no | Start date/time (ISO 8601 or YYYY-MM-DD) |
-| `to` | string | no | End date/time (ISO 8601 or YYYY-MM-DD) |
+| `from` | string | no | Start date/time (ISO 8601 or YYYY-MM-DD); required for activity, statuses and times |
+| `to` | string | no | End date/time (ISO 8601 or YYYY-MM-DD); required for activity, statuses and times |
 | `status` | `SUCCESS` \| `FAILED` | no | Filter usage logs by status (SUCCESS or FAILED) |
 | `hub` | string | no | Filter usage logs by hub key (e.g. 'crm') |
 | `interval` | `minute` \| `hour` \| `day` \| `week` \| `month` \| `year` | no | Aggregation interval for activity, statuses, or times |
@@ -836,7 +841,7 @@ Inspect edge Data Stores, Data Store Entries, Variables, and download stored pay
 | `action` | `list_data_stores` \| `get_data_store` \| `list_entries` \| `get_entry` \| `get_entry_payload` \| `list_variables` \| `get_variable` \| `get_variable_payload` | yes | Action on data stores or variables |
 | `dataStoreName` | string | no | Data store name |
 | `integrationFlow` | string | no | Integration Flow ID |
-| `type` | string | no | Data store type (defaults to 'default') (default `"default"`) |
+| `type` | string | no | Data store type as the lists show it (defaults to 'default'); pass an empty string for a store without a type (default `"default"`) |
 | `entryId` | string | no | Data store entry ID |
 | `variableName` | string | no | Variable name |
 | `overdueOnly` | boolean | no | Filter for overdue messages/entries only |
@@ -857,9 +862,9 @@ Manage B2B Partner Directory entities (Partners, Alternative Partners, Authorize
 | `agency` | string | no | Agency for alternative partner |
 | `scheme` | string | no | Scheme for alternative partner |
 | `id` | string | no | Identification / Parameter ID |
-| `hexagency` | string | no | Hexagency key |
-| `hexscheme` | string | no | Hexscheme key |
-| `hexid` | string | no | Hexid key |
+| `hexagency` | string | no | Hexagency key, as list_alternative_partners shows it |
+| `hexscheme` | string | no | Hexscheme key, as list_alternative_partners shows it |
+| `hexid` | string | no | Hexid key, as list_alternative_partners shows it |
 | `value` | string | no | Parameter value |
 | `contentType` | string | no | Content type for binary parameter |
 | `filter` | string | no | OData $filter expression |

@@ -9,8 +9,9 @@
  *     with an absolute, validated `nextLink` for OData pagination;
  *   - can return binary bodies (e.g. iFlow / script collection ZIPs via
  *     `$value`) as base64 MCP resource blobs;
- *   - is strictly GET-only and confined to the configured base URL of each
- *     domain (no traversal, no foreign hosts, no embedded query strings).
+ *   - is strictly GET-only and confined to the services SAP publishes for each
+ *     domain, on the configured host (no traversal, no foreign hosts, no
+ *     embedded query strings).
  *
  * It is registered only when `MCP_ENABLE_EXPORT_TOOL=true`, so interactive LLM
  * clients keep the curated semantic tool surface by default.
@@ -30,6 +31,7 @@ import {
 } from "./apiClient.js";
 import { DEFAULT_TOOL_POLICY, registerTool, type ToolPolicy, type ToolTelemetry } from "./tools.js";
 import { redactSensitive } from "./redaction.js";
+import { buildRequestUrl, isPublished, locateServices } from "./http/url.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -48,6 +50,7 @@ export const EXPORT_ERROR_MARKERS = {
   invalidRequest: "[INVALID_REQUEST]",
   payloadTooLarge: "[PAYLOAD_TOO_LARGE]",
   payloadAccessDisabled: "[PAYLOAD_ACCESS_DISABLED]",
+  notAvailable: "[NOT_AVAILABLE]",
 } as const;
 
 const MAX_PATH_LENGTH = 2048;
@@ -104,6 +107,18 @@ function decodeSegment(segment: string | undefined): string {
 /** Returns the configured base URL for a domain, if any. */
 export function getDomainBaseUrl(domain: ExportDomain, config: EnvConfig): string | undefined {
   return domainConfig(config, manifestEntry(domain)).url;
+}
+
+/**
+ * Absolute URL of an export path or pagination link, or `undefined` when it leaves the services SAP
+ * publishes for the domain (docs/adr/0015). A path may start at the host (`/api/v1/…`) or continue
+ * the configured base URL when that names a service (`…/api/v1` + `/MessageProcessingLogs`).
+ */
+export function publishedExportUrl(domain: ExportDomain, baseUrl: string, target: string): string | undefined {
+  const published = locateServices(baseUrl, manifestEntry(domain).services);
+  return [published.base, baseUrl]
+    .map((from) => buildRequestUrl(from, target))
+    .find((url) => isPublished(url, published));
 }
 
 /**
@@ -320,27 +335,34 @@ export function registerExportTool(
             return errorResult(`${M.invalidRequest} Provide exactly one of 'path' or 'nextLink'.`);
           }
 
-          let target: string;
+          const baseUrl = getDomainBaseUrl(args.domain, config) ?? "";
+          let requested: string;
           let query: Record<string, string | number | boolean> | undefined;
           if (hasNext) {
             if (args.query && Object.keys(args.query).length > 0) {
               return errorResult(`${M.invalidRequest} 'query' cannot be combined with 'nextLink'.`);
             }
-            const baseUrl = getDomainBaseUrl(args.domain, config);
             const problem = baseUrl
               ? validateNextLink(args.nextLink as string, baseUrl)
               : "domain base URL is not configured";
             if (problem) {
               return errorResult(`${M.invalidRequest} ${problem}`);
             }
-            target = args.nextLink as string;
+            requested = args.nextLink as string;
           } else {
             const problem = validateExportPath(args.path as string);
             if (problem) {
               return errorResult(`${M.invalidRequest} ${problem}`);
             }
-            target = args.path as string;
+            requested = args.path as string;
             query = args.query;
+          }
+          const target = publishedExportUrl(args.domain, baseUrl, requested);
+          if (!target) {
+            const roots = locateServices(baseUrl, manifestEntry(args.domain).services).services.map((s) => s.root);
+            return errorResult(
+              `${M.notAvailable} SAP publishes no API at this path. Published services of "${args.domain}": ${roots.join(", ")}.`,
+            );
           }
 
           if (!policy.payloadAccess && isPayloadPath(target)) {

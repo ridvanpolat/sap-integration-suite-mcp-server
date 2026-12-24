@@ -7,7 +7,24 @@
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
-import { resolvePath } from "../shared.js";
+import { putInBatch } from "../batch.js";
+import { listLinked, resolvePath } from "../shared.js";
+
+/** Properties an update of an API product carries, as in SAP's example of the batch request. */
+const PRODUCT_FIELDS = [
+  "name",
+  "title",
+  "shortText",
+  "scope",
+  "description",
+  "version",
+  "status_code",
+  "isRestricted",
+  "isPublished",
+  "quotaCount",
+  "quotaInterval",
+  "quotaTimeUnit",
+] as const;
 
 export const apisTools = [
   defineTool({
@@ -38,16 +55,10 @@ export const apisTools = [
           const res = await client.get(path);
           return ctx.ok(res.data);
         }
-        case "list_endpoints": {
-          const path = resolvePath(`APIProxies${proxyKey}/proxyEndPoints`);
-          const res = await client.get(path);
-          return ctx.ok(res.data, res.hasMore);
-        }
-        case "list_policies": {
-          const path = resolvePath(`APIProxies${proxyKey}/policies`);
-          const res = await client.get(path);
-          return ctx.ok(res.data, res.hasMore);
-        }
+        case "list_endpoints":
+          return listLinked(ctx, `APIProxies${proxyKey}`, "proxyEndPoints");
+        case "list_policies":
+          return listLinked(ctx, `APIProxies${proxyKey}`, "policies");
         case "create": {
           const payload = {
             name: args.name,
@@ -115,11 +126,8 @@ export const apisTools = [
           const res = await client.get(path);
           return ctx.ok(res.data);
         }
-        case "list_proxies": {
-          const path = resolvePath(`APIProducts${prodKey}/apiProxies`);
-          const res = await client.get(path);
-          return ctx.ok(res.data, res.hasMore);
-        }
+        case "list_proxies":
+          return listLinked(ctx, `APIProducts${prodKey}`, "apiProxies");
         case "create": {
           const payload = {
             name: args.name,
@@ -136,9 +144,16 @@ export const apisTools = [
           return ctx.ok(res.data);
         }
         case "publish": {
-          const path = resolvePath(`APIProducts${prodKey}`);
-          const res = await client.put(path, { isPublished: true, life_cycle: "published" });
-          return ctx.ok(res.data || { success: true, publishedProduct: args.name });
+          // The update replaces the product, so it carries the properties the product has now.
+          const { data } = await client.get<Record<string, unknown> | null>(resolvePath(`APIProducts${prodKey}`));
+          const product: Record<string, unknown> = {
+            ...Object.fromEntries(PRODUCT_FIELDS.map((field) => [field, data?.[field]])),
+            name: args.name,
+            status_code: "PUBLISHED",
+            isPublished: true,
+          };
+          await putInBatch(client, `APIProducts${odataKey({ name: args.name })}`, product);
+          return ctx.ok({ success: true, publishedProduct: args.name });
         }
         case "delete": {
           const path = resolvePath(`APIProducts${prodKey}`);

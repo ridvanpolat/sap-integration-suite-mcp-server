@@ -5,9 +5,9 @@
  */
 
 import { z } from "zod";
-import { odataKey } from "../../core/odata.js";
+import { hexKeyValue, odataKey } from "../../core/odata.js";
 import type { ToolContext } from "../../core/tools.js";
-import type { McpToolResult } from "../../core/errors.js";
+import { ToolInputError, type McpToolResult } from "../../core/errors.js";
 
 // ---------------------------------------------------------------------------
 // Base Paths & Path Resolution
@@ -16,8 +16,20 @@ import type { McpToolResult } from "../../core/errors.js";
 export const EIC_PATHS = {
   COMPONENTS_JOBS: "/local/api/eic/v1",
   LOCAL_CORE: "/local/api/v1",
-  PARTNER_DIRECTORY: "/api/v1",
 } as const;
+
+/**
+ * Root of the partner directory. SAP publishes it twice (docs/adr/0015): at the edge host for
+ * reading, and through its cloud access, where SAP_EIC_URL names a runtime location, with changes.
+ */
+export function partnerDirectoryRoot(ctx: ToolContext, change = false): string {
+  if (/\/location\/[^/]+/.test(ctx.config?.eic.url ?? "")) return "/api/v1";
+  if (!change) return EIC_PATHS.LOCAL_CORE;
+  throw new ToolInputError(
+    "SAP offers the partner directory at the edge host for reading only. Changes go through SAP's cloud access: SAP_EIC_URL=https://<API host>/location/<runtime location>, which serves the partner directory alone.",
+    "NOT_AVAILABLE",
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Enums & Constants from Generated Metadata
@@ -87,9 +99,9 @@ export const PartnerDirectorySchema = {
   agency: z.string().optional().describe("Agency for alternative partner"),
   scheme: z.string().optional().describe("Scheme for alternative partner"),
   id: z.string().optional().describe("Identification / Parameter ID"),
-  hexagency: z.string().optional().describe("Hexagency key"),
-  hexscheme: z.string().optional().describe("Hexscheme key"),
-  hexid: z.string().optional().describe("Hexid key"),
+  hexagency: z.string().optional().describe("Hexagency key, as list_alternative_partners shows it"),
+  hexscheme: z.string().optional().describe("Hexscheme key, as list_alternative_partners shows it"),
+  hexid: z.string().optional().describe("Hexid key, as list_alternative_partners shows it"),
   value: z.string().optional().describe("Parameter value"),
   contentType: z.string().optional().describe("Content type for binary parameter"),
   filter: z.string().optional().describe("OData $filter expression"),
@@ -121,7 +133,11 @@ export type PartnerDirArgs = {
 type Query = Record<string, string | number | undefined>;
 
 function alternativePartnerKey(args: PartnerDirArgs): string {
-  return odataKey({ Hexagency: args.hexagency ?? "", Hexscheme: args.hexscheme ?? "", Hexid: args.hexid ?? "" });
+  return odataKey({
+    Hexagency: hexKeyValue("hexagency", args.hexagency ?? ""),
+    Hexscheme: hexKeyValue("hexscheme", args.hexscheme ?? ""),
+    Hexid: hexKeyValue("hexid", args.hexid ?? ""),
+  });
 }
 
 async function handlePartnerUsersAndAlt(
@@ -266,7 +282,7 @@ async function handleParameters(
 }
 
 export async function handlePartnerDirectoryAction(ctx: ToolContext, args: PartnerDirArgs): Promise<McpToolResult> {
-  const base = EIC_PATHS.PARTNER_DIRECTORY;
+  const base = partnerDirectoryRoot(ctx, !/^(list|get)_/.test(args.action));
   const q: Query = {};
   if (args.filter) q["$filter"] = args.filter;
   if (args.select) q["$select"] = args.select;

@@ -31,6 +31,8 @@ import { DEFAULT_TOOL_POLICY } from "../../src/core/tools.js";
 import { requestTo } from "../support/request-to.js";
 
 const BASE_URL = "https://eic-runtime.edge.internal.corp:8443";
+/** SAP's cloud access to the same runtime: the only place where the partner directory can be changed (ADR 0015). */
+const CLOUD_URL = "https://acme-tmn.hana.ondemand.com/location/edge01";
 
 const server = setupServer();
 
@@ -85,8 +87,19 @@ describe("Edge Integration Cell Tools Execution", () => {
     EdgeIntegrationCellDomain.registerPrompts(mcpServer);
   });
 
-  function callTool(name: string, args: Record<string, unknown>) {
-    const registeredTools = (mcpServer as unknown as { _registeredTools: Record<string, { handler: Function }> })
+  /** The same tools, configured with SAP's cloud access. */
+  function cloudAccessServer(): McpServer {
+    const cloud = new McpServer({ name: "test-eic-cloud", version: "1.0.0" });
+    const ctx = createDomainContext({
+      client: createApiClient({ baseUrl: CLOUD_URL, csrfEnabled: false }),
+      config: parseEnvConfig({ SAP_EIC_URL: CLOUD_URL }),
+    });
+    EdgeIntegrationCellDomain.registerTools(cloud, ctx);
+    return cloud;
+  }
+
+  function callTool(name: string, args: Record<string, unknown>, on: McpServer = mcpServer) {
+    const registeredTools = (on as unknown as { _registeredTools: Record<string, { handler: Function }> })
       ._registeredTools;
     const tool = registeredTools[name];
     if (!tool) {
@@ -148,9 +161,9 @@ describe("Edge Integration Cell Tools Execution", () => {
       expect(res.content[0].text).toContain("OrderFlow");
     });
 
-    it("queries Partner Directory collections via /api/v1 path", async () => {
+    it("queries Partner Directory collections at the root of the local access", async () => {
       server.use(
-        http.get(`${BASE_URL}${EIC_PATHS.PARTNER_DIRECTORY}/AlternativePartners`, () => {
+        http.get(`${BASE_URL}/local/api/v1/AlternativePartners`, () => {
           return HttpResponse.json({
             d: {
               results: [{ Agency: "AG1", Scheme: "SC1", Id: "ID1", Pid: "PID1" }],
@@ -567,64 +580,130 @@ describe("Edge Integration Cell Tools Execution", () => {
   // 8. sap_eic_manage_partner_directory
   // -------------------------------------------------------------------------
   describe("sap_eic_manage_partner_directory", () => {
-    it("performs CRUD operations for partners, users, and parameters", async () => {
+    const changes: Array<[string, Record<string, string>]> = [
+      ["delete_partner", { pid: "PARTNER_A" }],
+      ["create_alternative_partner", { agency: "AG", scheme: "SC", id: "1", pid: "PARTNER_A" }],
+      ["update_alternative_partner", { hexagency: "41", hexscheme: "53", hexid: "31", pid: "PARTNER_A" }],
+      ["delete_alternative_partner", { hexagency: "41", hexscheme: "53", hexid: "31" }],
+      ["create_authorized_user", { user: "eic_user_1", pid: "PARTNER_A" }],
+      ["update_authorized_user", { user: "eic_user_1", pid: "PARTNER_A" }],
+      ["delete_authorized_user", { user: "eic_user_1" }],
+      ["create_string_parameter", { pid: "PARTNER_A", id: "TargetURL", value: "x" }],
+      ["update_string_parameter", { pid: "PARTNER_A", id: "TargetURL", value: "x" }],
+      ["delete_string_parameter", { pid: "PARTNER_A", id: "TargetURL" }],
+      ["create_binary_parameter", { pid: "PARTNER_A", id: "Cert", contentType: "text/plain", value: "eA==" }],
+      ["update_binary_parameter", { pid: "PARTNER_A", id: "Cert", value: "eA==" }],
+      ["delete_binary_parameter", { pid: "PARTNER_A", id: "Cert" }],
+    ];
+    it.each(changes)(
+      "%s answers NOT_AVAILABLE at the edge host, where SAP offers reading only",
+      async (action, args) => {
+        // No handler: a request would fail the test as unhandled.
+        const res = await callTool("sap_eic_manage_partner_directory", { action, ...args });
+        expect(res.isError).toBe(true);
+        expect(res.content[0].text).toMatch(/^\[NOT_AVAILABLE\] .*cloud access/);
+      },
+    );
+
+    it("reads partners at the root of the local access", async () => {
       server.use(
-        http.get(`${BASE_URL}${EIC_PATHS.PARTNER_DIRECTORY}/Partners`, () => {
+        http.get(`${BASE_URL}/local/api/v1/Partners`, () =>
+          HttpResponse.json({ d: { results: [{ Pid: "PARTNER_A" }] } }),
+        ),
+      );
+      const res = await callTool("sap_eic_manage_partner_directory", { action: "list_partners" });
+      expect(res.isError).toBe(false);
+      expect(res.content[0].text).toContain("PARTNER_A");
+    });
+
+    it("performs CRUD operations for partners, users, and parameters through SAP's cloud access", async () => {
+      const cloud = cloudAccessServer();
+      server.use(
+        http.get(`${CLOUD_URL}/api/v1/Partners`, () => {
           return HttpResponse.json({ d: { results: [{ Pid: "PARTNER_A" }] } });
         }),
-        http.delete(requestTo(BASE_URL, `${EIC_PATHS.PARTNER_DIRECTORY}/Partners\\('PARTNER_A'\\)$`), () => {
+        http.delete(requestTo(CLOUD_URL, `/location/edge01/api/v1/Partners\\('PARTNER_A'\\)$`), () => {
           return new HttpResponse(null, { status: 204 });
         }),
-        http.post(`${BASE_URL}${EIC_PATHS.PARTNER_DIRECTORY}/AuthorizedUsers`, () => {
+        http.post(`${CLOUD_URL}/api/v1/AuthorizedUsers`, () => {
           return HttpResponse.json({ d: { User: "eic_user_1", Pid: "PARTNER_A" } });
         }),
-        http.post(`${BASE_URL}${EIC_PATHS.PARTNER_DIRECTORY}/StringParameters`, () => {
+        http.post(`${CLOUD_URL}/api/v1/StringParameters`, () => {
           return HttpResponse.json({ d: { Pid: "PARTNER_A", Id: "TargetURL", Value: "https://partner.com" } });
         }),
-        http.post(`${BASE_URL}${EIC_PATHS.PARTNER_DIRECTORY}/BinaryParameters`, () => {
+        http.post(`${CLOUD_URL}/api/v1/BinaryParameters`, () => {
           return HttpResponse.json({ d: { Pid: "PARTNER_A", Id: "ClientCert", ContentType: "application/pkix-cert" } });
         }),
       );
 
-      const listPartnersRes = await callTool("sap_eic_manage_partner_directory", {
-        action: "list_partners",
-      });
+      const listPartnersRes = await callTool(
+        "sap_eic_manage_partner_directory",
+        {
+          action: "list_partners",
+        },
+        cloud,
+      );
       expect(listPartnersRes.isError).toBe(false);
       expect(listPartnersRes.content[0].text).toContain("PARTNER_A");
 
-      const delPartnerRes = await callTool("sap_eic_manage_partner_directory", {
-        action: "delete_partner",
-        pid: "PARTNER_A",
-      });
+      const delPartnerRes = await callTool(
+        "sap_eic_manage_partner_directory",
+        {
+          action: "delete_partner",
+          pid: "PARTNER_A",
+        },
+        cloud,
+      );
       expect(delPartnerRes.isError).toBe(false);
       expect(delPartnerRes.content[0].text).toContain("deletedPartner");
 
-      const createUserRes = await callTool("sap_eic_manage_partner_directory", {
-        action: "create_authorized_user",
-        user: "eic_user_1",
-        pid: "PARTNER_A",
-      });
+      const createUserRes = await callTool(
+        "sap_eic_manage_partner_directory",
+        {
+          action: "create_authorized_user",
+          user: "eic_user_1",
+          pid: "PARTNER_A",
+        },
+        cloud,
+      );
       expect(createUserRes.isError).toBe(false);
       expect(createUserRes.content[0].text).toContain("eic_user_1");
 
-      const createStringRes = await callTool("sap_eic_manage_partner_directory", {
-        action: "create_string_parameter",
-        pid: "PARTNER_A",
-        id: "TargetURL",
-        value: "https://partner.com",
-      });
+      const createStringRes = await callTool(
+        "sap_eic_manage_partner_directory",
+        {
+          action: "create_string_parameter",
+          pid: "PARTNER_A",
+          id: "TargetURL",
+          value: "https://partner.com",
+        },
+        cloud,
+      );
       expect(createStringRes.isError).toBe(false);
       expect(createStringRes.content[0].text).toContain("https://partner.com");
 
-      const createBinRes = await callTool("sap_eic_manage_partner_directory", {
-        action: "create_binary_parameter",
-        pid: "PARTNER_A",
-        id: "ClientCert",
-        contentType: "application/pkix-cert",
-        value: "MIIBIjANBgkq...",
-      });
+      const createBinRes = await callTool(
+        "sap_eic_manage_partner_directory",
+        {
+          action: "create_binary_parameter",
+          pid: "PARTNER_A",
+          id: "ClientCert",
+          contentType: "application/pkix-cert",
+          value: "MIIBIjANBgkq...",
+        },
+        cloud,
+      );
       expect(createBinRes.isError).toBe(false);
       expect(createBinRes.content[0].text).toContain("ClientCert");
+
+      // The hexid traversal of the security review: refused, nothing is sent (no handler would match).
+      const crafted = await callTool(
+        "sap_eic_manage_partner_directory",
+        { action: "delete_alternative_partner", hexagency: "41", hexscheme: "53", hexid: "1')/../Partners('V" },
+        cloud,
+      );
+      expect(crafted.isError).toBe(true);
+      expect(crafted.content[0].text).toContain("[INVALID_REQUEST] hexid takes the hex form");
     });
   });
 

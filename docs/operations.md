@@ -46,10 +46,12 @@ rule applies to the SAP and token URLs the server calls.
    leave `MCP_ALLOW_PAYLOAD_ACCESS=false` unless message bodies and stored entries may enter the
    model's context.
 6. Turn on metrics (`MCP_METRICS_PORT`) and keep the listener on a private interface.
-7. Set `SAP_RATE_LIMIT_PER_MINUTE` from the request limits of your SAP tenant, divided by the
-   number of replicas.
+7. Set `SAP_RATE_LIMIT_PER_MINUTE` and `SAP_RATE_LIMIT_BURST` from SAP's request limits
+   ([sap-api-policy.md](sap-api-policy.md#2-saps-rate-limits)), divided by the number of replicas.
 8. With Microsoft Entra ID as the issuer, or behind an API gateway, follow
    [gateways.md](gateways.md). Who is responsible for what is in section 11.
+9. SAP's API Policy: settle the points of
+   [sap-api-policy.md, section 5](sap-api-policy.md#5-what-you-have-to-settle).
 
 ## 3. Probes
 
@@ -284,6 +286,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Tool result `[FORBIDDEN_BY_PROFILE]` | `MCP_TOOL_PROFILE=read-only` | intended; use a full-profile deployment for changes |
 | A tool or an action is missing from the list; a call answers "tool not found" or "invalid arguments" | the caller may not use it: read-only profile, token scopes, or payload access off | intended ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)); grant the scope and open a new session, or set `MCP_TOOL_VISIBILITY=all` to list everything |
 | Tool result `[PAYLOAD_ACCESS_DISABLED]` | the call returns message bodies or stored content | set `MCP_ALLOW_PAYLOAD_ACCESS=true` if that data may reach the model |
+| Tool result `[NOT_AVAILABLE]` | SAP publishes no such request, in general or at the configured address; nothing was sent | use the alternative the message names. If the address is wrong, compare the `SAP_*_URL` with `.env.example` ([ADR 0015](adr/0015-published-requests-only.md)) |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
 | Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier and its `Retry-After` has not passed | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |
 | 401 `The token's client application is not allowed` | the token's `azp`/`appid`/`client_id` is not in `MCP_AUTH_ALLOWED_CLIENTS` | add the application, or use the intended client |
@@ -308,7 +311,8 @@ sanitized headers. Debug logs still never contain tokens, secrets or bodies.
 ## 11. Responsibilities
 
 This server is community software that you deploy and operate yourself. It is not an SAP product
-and SAP does not support it. SAP's reference architecture for third-party MCP servers puts it this
+and SAP does not support it. What SAP's API Policy asks of software that calls its APIs, and what you have
+to settle before production use, is in [sap-api-policy.md](sap-api-policy.md). SAP's reference architecture for third-party MCP servers puts it this
 way: "The operational responsibility for third-party MCP servers, including their security posture,
 availability, upgrade compatibility and compliance, rests entirely with the customer or partner
 deploying it" ([Third-Party MCP Access to SAP Solutions](https://architecture.learning.sap.com/docs/ref-arch/137800),
@@ -318,7 +322,7 @@ read on 2026-12-19).
 |---|---|---|
 | Server code, tests, release notes, security fixes for supported versions ([SECURITY.md](../SECURITY.md)) | yes | install the fixes |
 | Container image without known high or critical findings at release time | yes | rescan and redeploy; pin by digest |
-| Compatibility with SAP's public APIs | tested against SAP's published API definitions with a stubbed SAP, not against a tenant | test against your tenant before production, and again after SAP updates |
+| Compatibility with SAP's public APIs | every request is compared with SAP's published API definitions ([ADR 0015](adr/0015-published-requests-only.md)); SAP itself is a stub in the tests, not a tenant | test against your tenant before production, and again after SAP updates |
 | Identity provider, tokens, scopes, client allowlist | documented options | choose, configure and review |
 | SAP service keys and their roles | documented needs | least privilege, rotation, a secret store |
 | TLS, network exposure, gateway, rate limits of your tenant | documented options | deploy and monitor |
@@ -336,7 +340,7 @@ What the reference architecture asks of an MCP server, and where this server sta
 | TLS 1.2 or later | outbound to SAP: yes. Inbound: terminate TLS at your gateway or ingress |
 | Secrets in a secret store | read from environment variables; fill them from your secret store |
 | Validate input | yes: schemas for every tool, OData values encoded |
-| Rate limits within SAP's API limits, timeouts, circuit breaker | yes (ADR 0005); set the rate from your tenant's limits |
+| Rate limits within SAP's API limits, timeouts, circuit breaker | yes (ADR 0005); the default rate is above SAP's limits for some APIs, so set it from [SAP's figures](sap-api-policy.md#2-saps-rate-limits) |
 | Log every tool invocation, with tracing | yes (ADR 0006) |
 
 Where SAP offers a managed alternative for your scenario, such as SAP's own MCP servers or the MCP

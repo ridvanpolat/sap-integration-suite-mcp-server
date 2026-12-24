@@ -14,7 +14,6 @@ import {
   odataKey,
   odataKeyFromInput,
   odataKeyLiteral,
-  odataNavigationPath,
   odataString,
   pathSegment,
 } from "../../src/core/odata.js";
@@ -150,12 +149,6 @@ describe("filters and path segments", () => {
     expect(odataAnd(odataEq("A", "1"), undefined, false, odataEq("B", "2"))).toBe("A eq '1' and B eq '2'");
     expect(odataAnd(undefined, "")).toBeUndefined();
     expect(() => odataEq("Name) or (1 eq 1", "x")).toThrow(ODataInputError);
-  });
-
-  it("validates navigation paths", () => {
-    expect(odataNavigationPath("/RequestLineItems/$count")).toBe("RequestLineItems/$count");
-    expect(() => odataNavigationPath("../../management/v1/ExportContent")).toThrow(ODataInputError);
-    expect(() => odataNavigationPath("Items('1')")).toThrow(ODataInputError);
   });
 
   it("encodes path segments and rejects dot segments", () => {
