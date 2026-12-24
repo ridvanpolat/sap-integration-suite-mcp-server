@@ -618,7 +618,7 @@ describe("createDomainApiClient", () => {
 
   it("throws descriptive error when domain URL is not configured", () => {
     const emptyEnv = { ...dummyEnv, cpi: {} };
-    expect(() => createDomainApiClient("cloud-integration", emptyEnv as EnvConfig)).toThrow(
+    expect(() => createDomainApiClient("cloud-integration", emptyEnv)).toThrow(
       'Cannot create API client for domain "cloud-integration": base URL is not configured',
     );
   });
