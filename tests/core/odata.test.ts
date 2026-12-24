@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   ODataInputError,
   odataAnd,
@@ -44,8 +44,8 @@ describe("odataString", () => {
     expect(odataString("O'Brien Flow")).toBe("'O''Brien Flow'");
   });
 
-  it("round-trips any string as exactly one literal (property)", () => {
-    fc.assert(
+  it("round-trips any string as exactly one literal (property)", async () => {
+    await fc.assert(
       fc.property(fc.string(), (value) => {
         const [parsed, rest] = readQuoted(odataString(value));
         expect(parsed).toBe(value);
@@ -69,8 +69,8 @@ describe("odataKey", () => {
     expect(() => odataKey(Number.NaN)).toThrow(ODataInputError);
   });
 
-  it("never emits a path separator, query or fragment, and decodes to the original value (property)", () => {
-    fc.assert(
+  it("never emits a path separator, query or fragment, and decodes to the original value (property)", async () => {
+    await fc.assert(
       fc.property(fc.string(), (value) => {
         const literal = odataKeyLiteral(value);
         expect(literal).not.toMatch(/[/?#\\]/);
@@ -81,8 +81,8 @@ describe("odataKey", () => {
     );
   });
 
-  it("keeps composite keys at exactly the declared properties (property)", () => {
-    fc.assert(
+  it("keeps composite keys at exactly the declared properties (property)", async () => {
+    await fc.assert(
       fc.property(fc.string(), fc.string(), (id, version) => {
         const key = decodeURIComponent(odataKey({ Id: id, Version: version }));
         expect(key.startsWith("(Id=")).toBe(true);
@@ -124,8 +124,8 @@ describe("odataKeyFromInput", () => {
     expect(() => odataKeyFromInput(input)).toThrow(ODataInputError);
   });
 
-  it("never produces a path separator for arbitrary input (property)", () => {
-    fc.assert(
+  it("never produces a path separator for arbitrary input (property)", async () => {
+    await fc.assert(
       fc.property(fc.string(), (input) => {
         try {
           const key = odataKeyFromInput(input);
@@ -157,8 +157,8 @@ describe("filters and path segments", () => {
     for (const bad of ["", ".", ".."]) expect(() => pathSegment(bad)).toThrow(ODataInputError);
   });
 
-  it("keeps every encoded segment inside one path segment (property)", () => {
-    fc.assert(
+  it("keeps every encoded segment inside one path segment (property)", async () => {
+    await fc.assert(
       fc.property(fc.string({ minLength: 1 }), (value) => {
         fc.pre(value !== "." && value !== "..");
         const url = new URL(`https://sap.example.test/base/${pathSegment(value)}/tail`);
