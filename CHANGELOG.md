@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Development: TypeScript 7.1, the native compiler, type-checks and builds (`@typescript/native`),
+  and typescript-eslint keeps the TypeScript 6 API through the `typescript` alias, as Microsoft
+  recommends until typescript-eslint supports TypeScript 7. The emitted JavaScript is byte-identical
+  to TypeScript 5.9's ([ADR 0014](docs/adr/0014-typescript-7.md)).
+
 ## [3.1.0] - 2026-12-24
 
 Right requests, honest answers. Everything the server sends to SAP is something SAP publishes, and a
