@@ -12,6 +12,9 @@ data:
   MCP_AUTH_AUDIENCE: https://mcp.example.com/mcp
   # The host names clients use: the public one and the Service name inside the cluster.
   MCP_ALLOWED_HOSTS: mcp.example.com,sap-integration-suite-mcp-server.sap-mcp.svc.cluster.local
+  # Names that tell this deployment from others. The tenant's name is the host in SAP_CPI_URL.
+  # MCP_CUSTOMER: acme
+  # MCP_LANDSCAPE: prod
   # Any replica answers any request, so the Service needs no session affinity (ADR 0004).
   MCP_STATELESS: "true"
   # Only tools that change nothing. Set "full" to allow writes, which still need their scopes.

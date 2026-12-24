@@ -215,6 +215,7 @@ npx -y sap-integration-suite-mcp-server --check
 | `SAP_EIC_CLIENT_ID` | OAuth2 Client ID | `sb-clone-eic!b1234...` |
 | `SAP_EIC_CLIENT_SECRET`| OAuth2 Client Secret | `secret...` |
 | **Global Settings** | | |
+| `MCP_CUSTOMER` / `MCP_TENANT` / `MCP_LANDSCAPE` | Names of this deployment: customer, tenant (Default: the host in `SAP_CPI_URL`) and `dev`, `test` or `prod` | `acme`, `acme-test`, `test` |
 | `SAP_MAX_RESULTS` | Maximum records returned per array query (Default: `50`) | `50` |
 | `LOG_LEVEL` | Logging verbosity: `debug`, `info`, `warn`, `error` (Default: `info`) | `info` |
 | `MCP_ENABLE_EXPORT_TOOL` | Registers the read-only `sap_export_get` tool for automated pipelines (Default: `false`) | `true` |

@@ -27,6 +27,7 @@ import { readiness, startMetricsServer } from "../../src/transports/metrics-serv
 import { createLogger, sdkDiagnostics } from "../../src/core/logger.js";
 import { registerActiveDomains } from "../../src/core/registry.js";
 import { DEFAULT_TOOL_POLICY } from "../../src/core/tools.js";
+import { packageVersion } from "../../src/version.js";
 
 let h: ConnectedHarness | undefined;
 
@@ -292,6 +293,22 @@ describe("metrics", () => {
     } finally {
       server?.close();
     }
+  });
+
+  it("names the server's version and its deployment in one info metric", () => {
+    const info = (env: Record<string, string>) =>
+      createRuntime(parseEnvConfig({ ...env, MCP_METRICS_PORT: "0" }))
+        .metrics.render()
+        .split("\n")
+        .filter((line) => line.startsWith("mcp_server_info"));
+    const version = packageVersion();
+    expect(
+      info({ SAP_CPI_URL: "https://acme-test.example.test/api/v1", MCP_CUSTOMER: "acme", MCP_LANDSCAPE: "test" }),
+    ).toEqual([
+      `mcp_server_info{version="${version}",customer="acme",tenant="acme-test.example.test",landscape="test"} 1`,
+    ]);
+    // Prometheus reads an empty label as one that isn't there.
+    expect(info({})).toEqual([`mcp_server_info{version="${version}",customer="",tenant="",landscape=""} 1`]);
   });
 
   it("is a no-op unless configured", () => {

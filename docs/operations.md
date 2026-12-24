@@ -23,6 +23,10 @@ rule applies to the SAP and token URLs the server calls.
 
 - A domain is active only when its URL is set (`SAP_CPI_URL`, `SAP_APIM_URL`, `SAP_EM_URL`,
   `SAP_IA_URL`, `SAP_OC_URL`, `SAP_EIC_URL`); the export tool only with `MCP_ENABLE_EXPORT_TOOL=true`.
+- `MCP_CUSTOMER`, `MCP_TENANT` and `MCP_LANDSCAPE` (`dev`, `test` or `prod`) name the deployment, for
+  operators who run several. All three are optional; the tenant's name is the host in `SAP_CPI_URL`
+  unless you set one. They appear in the metric `mcp_server_info` and change nothing about what the
+  server may do.
 - The configuration is validated once at start-up. Invalid values stop the process with exit code 1
   and a `server.fatal` log line listing each problem (`Environment validation failed: • …`).
 - `.env` is read from the working directory by the entry points with Node.js's built-in parser
@@ -236,6 +240,7 @@ format on `/metrics`. Metrics are not collected when the port is not set.
 
 | Metric | Type | Labels |
 |---|---|---|
+| `mcp_server_info` | gauge, always 1 | `version`, `customer`, `tenant`, `landscape` ([names of the deployment](#2-configuration)). Join it to get the names on any other metric: `rate(mcp_tool_calls_total[5m]) * on (instance) group_left (customer, tenant, landscape) mcp_server_info` |
 | `mcp_tool_calls_total` | counter | `tool`, `domain`, `outcome` (`success`, `error`, `denied`) |
 | `mcp_tool_errors_total` | counter | `tool`, `domain`, `code` (error code, see below) |
 | `mcp_tool_call_duration_seconds` | histogram | `tool`, `domain` |

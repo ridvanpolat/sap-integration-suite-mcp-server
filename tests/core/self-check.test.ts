@@ -291,6 +291,17 @@ describe("the settings", () => {
     ]);
   });
 
+  it("that name the deployment are never repeated, right or wrong", async () => {
+    const wrong = await run({ ...CPI, MCP_CUSTOMER: "Globex Ltd.", MCP_LANDSCAPE: "globex-live" });
+    expect(reasons(wrong.report)).toEqual([
+      expect.stringMatching(/^Configuration: deployment\.customer: MCP_CUSTOMER /),
+      expect.stringMatching(/^Configuration: deployment\.landscape: /),
+    ]);
+    const right = await run({ ...CPI, MCP_CUSTOMER: "globex", MCP_TENANT: "globex-live", MCP_LANDSCAPE: "prod" });
+    expect(right.report.ok).toBe(true);
+    for (const { report } of [wrong, right]) expect(formatReport(report)).not.toMatch(/globex/i);
+  });
+
   it("without a service: nothing is offered", async () => {
     const { report } = await run({});
     expect(reasons(report)).toEqual([
