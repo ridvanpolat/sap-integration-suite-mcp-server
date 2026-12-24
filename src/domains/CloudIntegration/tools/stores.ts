@@ -6,7 +6,21 @@
 
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
-import { odataEq, odataKey } from "../../../core/odata.js";
+import { hexText, odataEq, odataKey } from "../../../core/odata.js";
+import { pickFromCollection, readCollection } from "../../../core/odata-pages.js";
+import { TENANT_KEYSTORE, resultLimit } from "../shared.js";
+
+interface StoreEntry {
+  readonly DataStoreName?: string | null;
+  readonly IntegrationFlow?: string | null;
+}
+
+/** Names of the arguments a call left out. An empty string is a value: SAP uses it for global visibility. */
+const missingOf = (args: Readonly<Record<string, string | undefined>>): string[] =>
+  Object.keys(args).filter((name) => args[name] === undefined);
+
+const REQUIRED_HINT =
+  "SAP identifies an entry by all of them. Take them from list_entries; integrationFlow is an empty string for global visibility.";
 
 export const storesTools = [
   defineTool({
@@ -25,76 +39,88 @@ export const storesTools = [
         .string()
         .optional()
         .describe(
-          "Name of the Data Store (required for list_entries, get_entry, delete_entry when storeType is data_store)",
+          "Name of the Data Store (required for get_entry and delete_entry when storeType is data_store; narrows list_entries)",
         ),
       integrationFlow: z
         .string()
         .optional()
-        .describe("Name of the associated Integration Flow (optional for variables or scoped entries)"),
-      entryId: z.string().optional().describe("Entry ID (required for get_entry or delete_entry)"),
+        .describe(
+          "ID of the Integration Flow the store or variable belongs to (required for get_entry and delete_entry, empty string for global visibility; narrows list_entries)",
+        ),
+      entryId: z
+        .string()
+        .optional()
+        .describe("Entry ID, or name of the variable (required for get_entry and delete_entry)"),
+      type: z
+        .string()
+        .optional()
+        .describe(
+          "Type of the Data Store as the lists show it. Leave it out except for stores created by adapters or flow steps such as the Aggregator",
+        ),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
+      const { storeType, action, dataStoreName, integrationFlow, entryId, type = "" } = args;
 
-      if (args.storeType === "variable") {
-        if (args.action === "list_stores" || args.action === "list_entries") {
-          const query: Record<string, string | undefined> = {};
-          if (args.integrationFlow) {
-            query["$filter"] = odataEq("IntegrationFlow", args.integrationFlow);
-          }
-          const res = await client.get("/api/v1/Variables", query);
-          return ctx.ok(res.data, res.hasMore);
-        }
-        if (!args.entryId) {
-          return ctx.fail("INVALID_REQUEST", `entryId is required for variable: ${String(args.action)}`);
-        }
-        const varKey = odataKey(args.entryId);
-        if (args.action === "get_entry") {
-          const res = await client.get(`/api/v1/Variables${varKey}`);
-          return ctx.ok(res.data);
-        }
-        if (args.action === "delete_entry") {
-          await client.delete(`/api/v1/Variables${varKey}`);
-          return ctx.ok({ success: true, deletedVariable: args.entryId });
-        }
-      }
-
-      // data_store handling
-      if (args.action === "list_stores") {
+      if (action === "list_stores" && storeType === "data_store") {
         const res = await client.get("/api/v1/DataStores");
         return ctx.ok(res.data, res.hasMore);
       }
 
-      if (args.action === "list_entries") {
-        const query: Record<string, string | undefined> = {};
-        if (args.dataStoreName) {
-          query["$filter"] = odataEq("DataStoreName", args.dataStoreName);
+      if (action === "list_stores" || action === "list_entries") {
+        if (storeType === "data_store" && dataStoreName && integrationFlow) {
+          const store = odataKey({ DataStoreName: dataStoreName, IntegrationFlow: integrationFlow, Type: type });
+          const res = await client.get(`/api/v1/DataStores${store}/Entries`);
+          return ctx.ok(res.data, res.hasMore);
         }
-        const res = await client.get("/api/v1/DataStoreEntries", query);
-        return ctx.ok(res.data, res.hasMore);
+        // SAP supports no $filter on these lists.
+        const page = await pickFromCollection<StoreEntry>(
+          client,
+          storeType === "variable" ? "/api/v1/Variables" : "/api/v1/DataStoreEntries",
+          (entry) =>
+            (!integrationFlow || entry.IntegrationFlow === integrationFlow) &&
+            (storeType === "variable" || !dataStoreName || entry.DataStoreName === dataStoreName),
+          resultLimit(ctx),
+        );
+        return ctx.ok(page.data, page.hasMore);
       }
 
-      if (!args.dataStoreName || !args.entryId) {
-        return ctx.fail("INVALID_REQUEST", "dataStoreName and entryId are required for get_entry / delete_entry");
+      if (storeType === "variable") {
+        const missing = missingOf({ entryId, integrationFlow });
+        if (missing.length > 0 || !entryId || integrationFlow === undefined) {
+          return ctx.fail(
+            "INVALID_REQUEST",
+            `${missing.join(" and ") || "entryId"} required for ${action}: ${REQUIRED_HINT}`,
+          );
+        }
+        const variable = `/api/v1/Variables${odataKey({ VariableName: entryId, IntegrationFlow: integrationFlow })}`;
+        if (action === "get_entry") {
+          const res = await client.get(variable);
+          return ctx.ok(res.data);
+        }
+        await client.delete(variable);
+        return ctx.ok({ success: true, deletedVariable: entryId });
       }
 
-      const entryKey = odataKey({ DataStoreName: args.dataStoreName, Id: args.entryId });
-
-      if (args.action === "get_entry") {
-        const res = await client.get(`/api/v1/DataStoreEntries${entryKey}`);
+      const missing = missingOf({ dataStoreName, entryId, integrationFlow });
+      if (missing.length > 0 || !dataStoreName || !entryId || integrationFlow === undefined) {
+        return ctx.fail(
+          "INVALID_REQUEST",
+          `${missing.join(" and ") || "dataStoreName and entryId"} required for ${action}: ${REQUIRED_HINT}`,
+        );
+      }
+      const entry = `/api/v1/DataStoreEntries${odataKey({
+        Id: entryId,
+        DataStoreName: dataStoreName,
+        IntegrationFlow: integrationFlow,
+        Type: type,
+      })}`;
+      if (action === "get_entry") {
+        const res = await client.get(entry);
         return ctx.ok(res.data);
       }
-
-      if (args.action === "delete_entry") {
-        await client.delete(`/api/v1/DataStoreEntries${entryKey}`);
-        return ctx.ok({
-          success: true,
-          deletedEntry: args.entryId,
-          dataStore: args.dataStoreName,
-        });
-      }
-
-      return ctx.fail("INVALID_REQUEST", `Invalid store action: ${String(args.action)}`);
+      await client.delete(entry);
+      return ctx.ok({ success: true, deletedEntry: entryId, dataStore: dataStoreName });
     },
   }),
   defineTool({
@@ -118,9 +144,11 @@ export const storesTools = [
         certificate_mappings: "CertificateUserMappings",
       };
       const endpoint = endpointMap[args.category];
+      const keystore = args.category === "keystore";
+      const query = keystore ? TENANT_KEYSTORE : undefined;
 
       if (args.action === "list") {
-        const res = await client.get(`/api/v1/${endpoint}`);
+        const res = await client.get(`/api/v1/${endpoint}`, query);
         return ctx.ok(res.data, res.hasMore);
       }
 
@@ -128,7 +156,9 @@ export const storesTools = [
         return ctx.fail("INVALID_REQUEST", "alias is required for get action");
       }
 
-      const res = await client.get(`/api/v1/${endpoint}${odataKey(args.alias)}`);
+      // SAP takes the alias of a keystore entry in hex form.
+      const key = odataKey(keystore ? hexText(args.alias) : args.alias);
+      const res = await client.get(`/api/v1/${endpoint}${key}`, query);
       return ctx.ok(res.data);
     },
   }),
@@ -142,34 +172,77 @@ export const storesTools = [
         .enum(["partners", "parameters", "authorized_users", "alternative_partners"])
         .describe("Partner directory component"),
       action: z.enum(["list", "get"]).describe("Action to perform"),
-      pid: z.string().optional().describe("Partner ID (PID) — required for get or filtering"),
-      id: z.string().optional().describe("Parameter ID, User Name, or Scheme"),
+      pid: z
+        .string()
+        .optional()
+        .describe("Partner ID (PID): narrows a list; required for get on partners and parameters"),
+      id: z
+        .string()
+        .optional()
+        .describe(
+          "Parameter ID, user name, or ID of the alternative partner (required for get on parameters, authorized_users and alternative_partners)",
+        ),
+      parameterType: z
+        .enum(["string", "binary"])
+        .optional()
+        .describe("Kind of parameters to read (defaults to string; SAP keeps string and binary parameters apart)"),
+      agency: z.string().optional().describe("Agency of the alternative partner (required for its get)"),
+      scheme: z.string().optional().describe("Scheme of the alternative partner (required for its get)"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
+      const { category, pid, id, agency, scheme } = args;
       const endpointMap = {
         partners: "Partners",
-        parameters: "Parameters",
+        parameters: args.parameterType === "binary" ? "BinaryParameters" : "StringParameters",
         authorized_users: "AuthorizedUsers",
         alternative_partners: "AlternativePartners",
       };
-      const endpoint = endpointMap[args.category];
+      const path = `/api/v1/${endpointMap[category]}`;
+
+      if (category === "partners") {
+        // SAP publishes the list of partners only, without a filter and without a read of one partner.
+        const isPartner = (partner: { Pid?: string | null }) => !pid || partner.Pid === pid;
+        if (args.action === "list") {
+          const page = await pickFromCollection(client, path, isPartner, resultLimit(ctx));
+          return ctx.ok(page.data, page.hasMore);
+        }
+        if (!pid) return ctx.fail("INVALID_REQUEST", "pid is required for get action");
+        const { items, complete } = await readCollection<{ Pid?: string | null }>(client, path);
+        const partner = items.find(isPartner);
+        if (partner) return ctx.ok(partner);
+        return ctx.fail(
+          "UPSTREAM_NOT_FOUND",
+          complete
+            ? `SAP lists no partner with the ID ${JSON.stringify(pid)}`
+            : `The partner ${JSON.stringify(pid)} is not among the first ${items.length} that SAP lists, and there are more`,
+        );
+      }
 
       if (args.action === "list") {
-        const query: Record<string, string | undefined> = {};
-        if (args.pid) query["$filter"] = odataEq("Pid", args.pid);
-        const res = await client.get(`/api/v1/${endpoint}`, query);
+        const res = await client.get(path, pid ? { $filter: odataEq("Pid", pid) } : {});
         return ctx.ok(res.data, res.hasMore);
       }
 
-      if (!args.pid) {
-        return ctx.fail("INVALID_REQUEST", "pid is required for get action");
+      const needed = {
+        parameters: { pid, id },
+        authorized_users: { id },
+        alternative_partners: { agency, scheme, id },
+      }[category];
+      const missing = Object.entries(needed).filter(([, value]) => !value);
+      if (missing.length > 0) {
+        return ctx.fail(
+          "INVALID_REQUEST",
+          `${missing.map(([name]) => name).join(" and ")} required for get on ${category}: SAP identifies the entry by ${Object.keys(needed).join(", ")}`,
+        );
       }
-
-      const keySegment =
-        args.id && args.category === "parameters" ? odataKey({ Pid: args.pid, Id: args.id }) : odataKey(args.pid);
-
-      const res = await client.get(`/api/v1/${endpoint}${keySegment}`);
+      const key = {
+        parameters: () => odataKey({ Pid: pid ?? "", Id: id ?? "" }),
+        authorized_users: () => odataKey(id ?? ""),
+        alternative_partners: () =>
+          odataKey({ Hexagency: hexText(agency ?? ""), Hexscheme: hexText(scheme ?? ""), Hexid: hexText(id ?? "") }),
+      }[category]();
+      const res = await client.get(`${path}${key}`);
       return ctx.ok(res.data);
     },
   }),

@@ -1,0 +1,258 @@
+/**
+ * tests/conformance/definitions.ts
+ *
+ * SAP's API definitions in specs/ as an index of published operations, and the match of a request
+ * against that index (ADR 0015): service, path, key names, method and query options.
+ */
+
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
+
+const SPECS_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "specs");
+
+const METHODS = ["get", "head", "post", "put", "patch", "delete"] as const;
+
+interface KeyPart {
+  /** Empty for a key that is written without its name, such as `('Flow1')`. */
+  readonly name: string;
+  readonly value: string;
+}
+
+interface Segment {
+  readonly name: string;
+  readonly key?: readonly KeyPart[];
+}
+
+export interface Operation {
+  /** Folder under specs/, the same name as the domain module. */
+  readonly domain: string;
+  readonly file: string;
+  readonly method: string;
+  /** The path as SAP writes it, below the service root. */
+  readonly template: string;
+  /** Path of every tenant server the definition names. */
+  readonly servers: readonly string[];
+  /** Query options, with whether SAP requires them. */
+  readonly query: ReadonlyMap<string, boolean>;
+  readonly segments: readonly Segment[];
+  /** True when the definition tells callers to fetch a CSRF token for writes. */
+  readonly csrf: boolean;
+  /** For `/$batch`: the requests SAP shows inside the batch. */
+  readonly batch: readonly BatchPart[];
+}
+
+export interface BatchPart {
+  readonly method: string;
+  readonly segments: readonly Segment[];
+}
+
+interface RawParameter {
+  $ref?: string;
+  name?: string;
+  in?: string;
+  required?: boolean;
+  schema?: { example?: unknown };
+}
+
+interface RawDefinition {
+  basePath?: string;
+  servers?: Array<{ url: string }>;
+  "x-servers"?: Array<{ url: string }>;
+  paths?: Record<string, Record<string, { parameters?: RawParameter[] }> & { parameters?: RawParameter[] }>;
+}
+
+/** Splits at `separator` outside of quotes and parentheses. */
+function splitOutside(text: string, separator: string): string[] {
+  const parts: string[] = [];
+  let quoted = false;
+  let depth = 0;
+  let current = "";
+  for (const char of text) {
+    if (char === "'") quoted = !quoted;
+    else if (!quoted && char === "(") depth++;
+    else if (!quoted && char === ")") depth--;
+    if (char === separator && !quoted && depth === 0) {
+      parts.push(current);
+      current = "";
+    } else current += char;
+  }
+  parts.push(current);
+  return parts;
+}
+
+/** `Entity(A='x',B='y')` as name and key; any other segment as a plain name. */
+function parseSegment(text: string): Segment {
+  const match = /^([^(]+)\((.*)\)$/s.exec(text);
+  if (!match) return { name: text };
+  const key = splitOutside(match[2] as string, ",").map((part): KeyPart => {
+    const named = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(part.trim());
+    return named ? { name: named[1] as string, value: named[2] as string } : { name: "", value: part.trim() };
+  });
+  return { name: match[1] as string, key };
+}
+
+export function parsePath(text: string): Segment[] {
+  return splitOutside(text.replace(/^\/+|\/+$/g, ""), "/").map(parseSegment);
+}
+
+/** Template defects in SAP's files that would hide an operation: file, text as written, text as meant. */
+const TEMPLATE_CORRECTIONS: ReadonlyArray<readonly [file: string, written: string, meant: string]> = [
+  // The quote after {application_id} is missing.
+  ["APIManagement/DevPortal_Application_CF.yaml", "entityId='{application_id},", "entityId='{application_id}',"],
+];
+
+function correctTemplate(file: string, template: string): string {
+  return TEMPLATE_CORRECTIONS.filter(([f]) => f === file).reduce(
+    (text, [, written, meant]) => text.replace(written, meant),
+    template,
+  );
+}
+
+/** Service roots on a tenant. The public sandbox has roots of its own and is left out. */
+function serverPaths(definition: RawDefinition): string[] {
+  const urls = [...(definition["x-servers"] ?? []), ...(definition.servers ?? [])].map((s) => s.url);
+  const paths = urls
+    .filter((url) => !url.startsWith("https://sandbox.api.sap.com/"))
+    .map((url) => url.replace(/^https?:\/\/[^/]+/, "").replace(/\/+$/, ""));
+  return [...new Set(paths.length > 0 ? paths : [definition.basePath ?? ""])];
+}
+
+function resolveParameter(definition: RawDefinition, parameter: RawParameter): RawParameter {
+  if (!parameter.$ref) return parameter;
+  let node: unknown = definition;
+  for (const step of parameter.$ref.replace(/^#\//, "").split("/")) node = (node as Record<string, unknown>)[step];
+  return node as RawParameter;
+}
+
+const REQUEST_LINE = /^(GET|POST|PUT|PATCH|MERGE|DELETE) (\S+) HTTP\/1\.1\s*$/gm;
+
+/** Request lines inside a multipart batch body. */
+export function batchParts(body: string): BatchPart[] {
+  return [...body.matchAll(REQUEST_LINE)].map((m) => ({
+    method: m[1] as string,
+    segments: parsePath(decodeURIComponent(m[2] as string)),
+  }));
+}
+
+/** The requests in SAP's example of a batch, with the example's key values as variables. */
+function examplesOf(parameters: readonly RawParameter[]): BatchPart[] {
+  const example = parameters.find((p) => p.in === "body")?.schema?.example;
+  if (typeof example !== "string") return [];
+  return batchParts(example).map((part) => ({
+    ...part,
+    segments: part.segments.map((segment) => ({
+      ...segment,
+      key: segment.key?.map((key) => ({ ...key, value: key.value.startsWith("'") ? "'{value}'" : "{value}" })),
+    })),
+  }));
+}
+
+function readDefinition(domain: string, name: string): Operation[] {
+  const text = readFileSync(path.join(SPECS_ROOT, domain, name), "utf8");
+  const definition = parse(text) as RawDefinition;
+  const csrf = /x-csrf-token/i.test(text);
+  const file = `${domain}/${name}`;
+  const servers = serverPaths(definition);
+  const operations: Operation[] = [];
+  for (const [written, item] of Object.entries(definition.paths ?? {})) {
+    const template = correctTemplate(file, written);
+    for (const method of METHODS) {
+      const operation = item[method];
+      if (!operation) continue;
+      const parameters = [...(item.parameters ?? []), ...(operation.parameters ?? [])].map((p) =>
+        resolveParameter(definition, p),
+      );
+      operations.push({
+        domain,
+        file,
+        method: method.toUpperCase(),
+        template,
+        servers,
+        query: new Map(parameters.filter((p) => p.in === "query").map((p) => [p.name ?? "", p.required === true])),
+        segments: parsePath(template),
+        csrf,
+        batch: template === "/$batch" ? examplesOf(parameters) : [],
+      });
+    }
+  }
+  return operations;
+}
+
+/** Every operation of every definition file. */
+export function loadOperations(): Operation[] {
+  return readdirSync(SPECS_ROOT, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .flatMap(({ name: domain }) =>
+      readdirSync(path.join(SPECS_ROOT, domain))
+        .filter((name) => name.endsWith(".yaml"))
+        .sort()
+        .flatMap((name) => readDefinition(domain, name)),
+    );
+}
+
+export interface SentRequest {
+  readonly domain: string;
+  readonly method: string;
+  readonly url: string;
+}
+
+/** One value against SAP's template: a variable in quotes takes a string literal, a bare one any other literal. */
+function matchesValue(template: string, value: string): boolean {
+  const variable = /^('?)\{([^}]+)\}'?$/.exec(template);
+  if (!variable) return template === value;
+  const quoted = /^'.*'$/s.test(value);
+  if (quoted !== (variable[1] === "'")) return false;
+  // SAP's names for hex-encoded key parts all start with "Hex".
+  return !/^hex/i.test(variable[2] as string) || /^'(?:[0-9a-f]{2})*'$/i.test(value);
+}
+
+function matchesKey(template: readonly KeyPart[] | undefined, key: readonly KeyPart[] | undefined): boolean {
+  if (!template || !key) return template === key;
+  if (template.length !== key.length) return false;
+  return template.every((part) => {
+    // A single key may be written without its name.
+    const sent =
+      key.find((k) => k.name === part.name) ?? (key.length === 1 && key[0]?.name === "" ? key[0] : undefined);
+    return sent !== undefined && matchesValue(part.value, sent.value);
+  });
+}
+
+function matchesName(template: string, name: string): boolean {
+  if (!template.includes("{")) return template === name;
+  const pattern = template.split(/\{[^}]+\}/).map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`^${pattern.join(".+")}$`, "s").test(name);
+}
+
+export function matchesSegments(template: readonly Segment[], sent: readonly Segment[]): boolean {
+  return (
+    template.length === sent.length &&
+    template.every((segment, i) => {
+      const other = sent[i] as Segment;
+      return matchesName(segment.name, other.name) && matchesKey(segment.key, other.key);
+    })
+  );
+}
+
+/** The path below the service root `server`, or undefined when the request goes to another service. */
+function belowServer(server: string, pathname: string): string | undefined {
+  const root = server.split("/").filter(Boolean);
+  const sent = pathname.split("/").filter(Boolean);
+  if (sent.length < root.length || !root.every((step, i) => matchesName(step, sent[i] as string))) return undefined;
+  return sent.slice(root.length).join("/");
+}
+
+/** The published operations a request is an instance of: same service, path, key names and method. */
+export function findOperations(operations: readonly Operation[], request: SentRequest): Operation[] {
+  const pathname = decodeURIComponent(new URL(request.url).pathname);
+  return operations.filter(
+    (operation) =>
+      operation.domain === request.domain &&
+      operation.method === request.method &&
+      operation.servers.some((server) => {
+        const below = belowServer(server, pathname);
+        return below !== undefined && matchesSegments(operation.segments, parsePath(below));
+      }),
+  );
+}

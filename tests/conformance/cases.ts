@@ -1,0 +1,112 @@
+/**
+ * tests/conformance/cases.ts
+ *
+ * Calls that the generated cases don't cover: keys SAP combines, and requests that depend on what
+ * SAP answered before. `answer` stands in for SAP; without it the harness answers with an empty list.
+ */
+
+import type { StubResponder } from "../characterization/harness.js";
+import { CPI_ENTITY_KEYS } from "../../src/domains/CloudIntegration/shared.js";
+import { IA_NAVIGATION } from "../../src/domains/IntegrationAssessment/shared.js";
+
+export interface ConformanceCase {
+  readonly id: string;
+  readonly tool: string;
+  readonly args: Record<string, unknown>;
+  readonly answer?: StubResponder;
+}
+
+const list = (...results: unknown[]) => Response.json({ d: { results, __count: String(results.length) } });
+const entity = (d: unknown) => Response.json({ d });
+const text = (body: string) => new Response(body, { headers: { "content-type": "text/plain" } });
+
+const FAILED_MESSAGE = {
+  MessageGuid: "AGabc",
+  Status: "FAILED",
+  IntegrationFlowName: "acme_orders",
+  LogEnd: "/Date(1767225600000)/",
+};
+
+/** A tenant with one failed message and a deployment in error. */
+const failingTenant: StubResponder = ({ url }) => {
+  if (url.pathname.endsWith("/$count")) return text("1");
+  if (url.pathname.endsWith("/ErrorInformation/$value")) return text("HTTP operation failed with statusCode: 500");
+  if (url.pathname.endsWith("/MessageProcessingLogs")) return list(FAILED_MESSAGE);
+  if (/IntegrationRuntimeArtifacts\(/.test(decodeURIComponent(url.pathname))) return entity({ Status: "ERROR" });
+  return undefined;
+};
+
+/** The predicate a caller writes for an entity, with hex digits where SAP asks for them. */
+const predicate = (keys: readonly string[]) =>
+  keys.map((name) => `${name}='${name.startsWith("Hex") ? "41636D65" : "acme"}'`).join(",");
+
+const call = (tool: string, args: Record<string, unknown>, answer?: StubResponder): ConformanceCase => ({
+  id: `${tool} ${JSON.stringify(args)}`,
+  tool,
+  args,
+  answer,
+});
+
+export const EXTRA_CASES: readonly ConformanceCase[] = [
+  // Every entity with the keys SAP names for it.
+  ...Object.entries(CPI_ENTITY_KEYS)
+    .filter(([, keys]) => keys.length > 0)
+    .map(([name, keys]) => call("sap_cpi_get_entity", { entity: name, id: predicate(keys) })),
+  call("sap_cpi_get_entity", { entity: "KeystoreEntries", id: "acme_backend" }),
+  ...Object.entries(IA_NAVIGATION).flatMap(([name, properties]) =>
+    (properties ?? []).map((navigationProperty) =>
+      call("sap_ia_get_entity", { entity: name, id: "1001", navigationProperty }),
+    ),
+  ),
+
+  // Entities without query options, read page by page.
+  call("sap_cpi_query_entities", { entity: "DataStores", top: 5, skip: 5 }),
+  call("sap_cpi_query_entities", { entity: "DataStoreEntries", skiptoken: "1000" }),
+  call("sap_cpi_query_entities", { entity: "Variables" }),
+  call("sap_cpi_manage_partner_directory", {
+    category: "parameters",
+    action: "list",
+    parameterType: "binary",
+    pid: "acme",
+  }),
+  call("sap_cpi_manage_partner_directory", {
+    category: "parameters",
+    action: "get",
+    parameterType: "binary",
+    pid: "acme",
+    id: "logo",
+  }),
+
+  // Diagnostic tools: what they read next depends on the answer.
+  call(
+    "sap_cpi_find_messages_by_business_key",
+    { key: "4711", searchIn: "custom_header", headerName: "order_number" },
+    ({ url }) => (url.pathname.endsWith("CustomHeaderProperties") ? list({ Log: FAILED_MESSAGE }) : undefined),
+  ),
+  call("sap_cpi_find_messages_by_business_key", { key: "4711", sinceHours: 24 }, failingTenant),
+  call("sap_cpi_summarize_failures", { sinceHours: 24 }, failingTenant),
+  call("sap_cpi_get_process_health", { integrationFlowId: "acme_orders" }, failingTenant),
+  call(
+    "sap_cpi_get_inbound_access_log",
+    { fileName: "http_access_1_2026-12-19.log", application: "acmetmn" },
+    ({ url }) => {
+      const pathname = decodeURIComponent(url.pathname);
+      if (pathname.endsWith("/$value")) return text('10.0.0.1 - - [19/Dec/2026:10:00:00 +0000] "GET / HTTP/1.1" 200 1');
+      return pathname.includes("LogFiles(") ? entity({ LogFileType: "http" }) : undefined;
+    },
+  ),
+
+  // Edge Integration Cell takes the hex keys as its lists show them.
+  ...["get", "update", "delete"].map((verb) =>
+    call("sap_eic_manage_partner_directory", {
+      action: `${verb}_alternative_partner`,
+      hexagency: "41636D65",
+      hexscheme: "41",
+      hexid: "31",
+      pid: "acme",
+    }),
+  ),
+
+  // Both directions of a switch that is no action of its own.
+  call("sap_oc_manage_formula", { action: "set_active", formulaId: 1, instanceId: 2, active: false }),
+];

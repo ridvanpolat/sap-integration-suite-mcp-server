@@ -76,7 +76,7 @@ export const designTools = [
       action: z
         .enum(["list", "get", "deploy", "configurations"])
         .describe("Operation to perform on the designtime artifact"),
-      packageId: z.string().optional().describe("Package ID containing the artifact (optional for global queries)"),
+      packageId: z.string().optional().describe("Package ID containing the artifacts (required for list)"),
       artifactId: z
         .string()
         .optional()
@@ -87,10 +87,12 @@ export const designTools = [
       const client = ctx.client;
 
       if (args.action === "list") {
-        const path = args.packageId
-          ? `/api/v1/IntegrationPackages${odataKey(args.packageId)}/IntegrationDesigntimeArtifacts`
-          : "/api/v1/IntegrationDesigntimeArtifacts";
-        const res = await client.get(path);
+        if (!args.packageId) {
+          return ctx.fail("INVALID_REQUEST", "packageId is required for list: SAP lists artifacts per package only");
+        }
+        const res = await client.get(
+          `/api/v1/IntegrationPackages${odataKey(args.packageId)}/IntegrationDesigntimeArtifacts`,
+        );
         return ctx.ok(res.data, res.hasMore);
       }
 

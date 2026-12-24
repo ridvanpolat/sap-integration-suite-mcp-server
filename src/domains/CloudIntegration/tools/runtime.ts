@@ -7,6 +7,17 @@
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataAnd, odataEq, odataKey } from "../../../core/odata.js";
+import { TEXT_ACCEPT } from "./diagnostics-support.js";
+
+/** SAP sends the deployment error as JSON text; anything else is returned as it came. */
+function parsedText(data: unknown): unknown {
+  if (typeof data !== "string") return data;
+  try {
+    return JSON.parse(data) as unknown;
+  } catch {
+    return data;
+  }
+}
 
 export const runtimeTools = [
   defineTool({
@@ -47,8 +58,12 @@ export const runtimeTools = [
           return ctx.ok(res.data);
         }
         case "get_error_info": {
-          const res = await client.get(`/api/v1/IntegrationRuntimeArtifacts${artKey}/ErrorInformation`);
-          return ctx.ok(res.data);
+          const res = await client.get(
+            `/api/v1/IntegrationRuntimeArtifacts${artKey}/ErrorInformation/$value`,
+            undefined,
+            TEXT_ACCEPT,
+          );
+          return ctx.ok(parsedText(res.data));
         }
         case "undeploy": {
           await client.delete(`/api/v1/IntegrationRuntimeArtifacts${artKey}`);

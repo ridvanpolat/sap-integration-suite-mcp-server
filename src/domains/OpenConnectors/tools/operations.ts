@@ -150,8 +150,14 @@ export const operationsTools = [
       category: z
         .enum(["usage", "activity", "statuses", "times", "audit_logs"])
         .describe("Analytics category to retrieve"),
-      from: z.string().optional().describe("Start date/time (ISO 8601 or YYYY-MM-DD)"),
-      to: z.string().optional().describe("End date/time (ISO 8601 or YYYY-MM-DD)"),
+      from: z
+        .string()
+        .optional()
+        .describe("Start date/time (ISO 8601 or YYYY-MM-DD); required for activity, statuses and times"),
+      to: z
+        .string()
+        .optional()
+        .describe("End date/time (ISO 8601 or YYYY-MM-DD); required for activity, statuses and times"),
       status: z.enum(["SUCCESS", "FAILED"]).optional().describe("Filter usage logs by status (SUCCESS or FAILED)"),
       hub: z.string().optional().describe("Filter usage logs by hub key (e.g. 'crm')"),
       interval: z
@@ -162,6 +168,12 @@ export const operationsTools = [
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
     handler: async (args, ctx) => {
+      if (["activity", "statuses", "times"].includes(args.category) && !(args.from && args.to)) {
+        return ctx.fail(
+          "INVALID_REQUEST",
+          `from and to are required for ${args.category}: SAP reports a time range only`,
+        );
+      }
       const client = ctx.client;
       const query: Record<string, string | number | undefined> = {};
       if (args.from) query["from"] = args.from;

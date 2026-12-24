@@ -11,6 +11,20 @@
 
 export type DomainAuthKind = "oauth2" | "open-connectors";
 
+/** One API of a domain, as SAP publishes it (docs/adr/0015). */
+export interface SapService {
+  /** Path of the service on a tenant, from the server entries of SAP's definitions in specs/. */
+  readonly root: string;
+  /**
+   * How writes get their CSRF token: "fetch" reads it at the service root, as SAP documents;
+   * "on-demand" does so once SAP refuses a write with `X-CSRF-Token: Required`, for services whose
+   * definition doesn't mention a token; "none" for services without writes or without a token.
+   */
+  readonly csrf: "fetch" | "on-demand" | "none";
+  /** Base URLs at which SAP offers this service, and no other of the domain. Unset: any other base URL. */
+  readonly onlyAt?: RegExp;
+}
+
 export interface DomainManifestEntry {
   /** Stable machine key (tool routing, export tool, logs, metrics). */
   readonly key: string;
@@ -20,7 +34,8 @@ export interface DomainManifestEntry {
   /** Prefix of the environment variables, e.g. SAP_CPI -> SAP_CPI_URL. */
   readonly envPrefix: string;
   readonly auth: DomainAuthKind;
-  readonly csrf: { readonly enabled: boolean; readonly fetchPath: string };
+  /** Published services of the domain. A request outside of them is not sent. */
+  readonly services: readonly SapService[];
   /** Folder under src/domains/ whose index module exports the domain module. */
   readonly module: string;
 }
@@ -32,7 +47,7 @@ export const DOMAIN_MANIFEST = [
     configKey: "cpi",
     envPrefix: "SAP_CPI",
     auth: "oauth2",
-    csrf: { enabled: true, fetchPath: "/api/v1/" },
+    services: [{ root: "/api/v1", csrf: "fetch" }],
     module: "CloudIntegration",
   },
   {
@@ -41,7 +56,15 @@ export const DOMAIN_MANIFEST = [
     configKey: "apim",
     envPrefix: "SAP_APIM",
     auth: "oauth2",
-    csrf: { enabled: true, fetchPath: "/apiportal/api/1.0/Management.svc/" },
+    services: [
+      { root: "/apiportal/api/1.0/Management.svc", csrf: "fetch" },
+      { root: "/apiportal/api/1.0/AccessControl.svc", csrf: "none" },
+      { root: "/apiportal/operations/1.0/Configuration.svc", csrf: "none" },
+      { root: "/api/1.0/AnalyticsService", csrf: "none" },
+      { root: "/odata/1.0/data.svc", csrf: "none" },
+      { root: "/apidiscovery/v1", csrf: "none" },
+      { root: "/configuration/v1/sap.graph", csrf: "none" },
+    ],
     module: "APIManagement",
   },
   {
@@ -50,7 +73,11 @@ export const DOMAIN_MANIFEST = [
     configKey: "em",
     envPrefix: "SAP_EM",
     auth: "oauth2",
-    csrf: { enabled: false, fetchPath: "/" },
+    services: [
+      { root: "/sap-event-mesh/rest/api/v1", csrf: "none" },
+      { root: "/sap-event-mesh/sap/ems/v1", csrf: "none" },
+      { root: "/messagingrest/v1", csrf: "none" },
+    ],
     module: "EventMesh",
   },
   {
@@ -59,7 +86,10 @@ export const DOMAIN_MANIFEST = [
     configKey: "ia",
     envPrefix: "SAP_IA",
     auth: "oauth2",
-    csrf: { enabled: true, fetchPath: "/intas/entities/v1/" },
+    services: [
+      { root: "/intas/entities/v1", csrf: "on-demand" },
+      { root: "/intas/management/v1", csrf: "on-demand" },
+    ],
     module: "IntegrationAssessment",
   },
   {
@@ -68,7 +98,7 @@ export const DOMAIN_MANIFEST = [
     configKey: "oc",
     envPrefix: "SAP_OC",
     auth: "open-connectors",
-    csrf: { enabled: false, fetchPath: "/" },
+    services: [{ root: "/elements/api-v2", csrf: "none" }],
     module: "OpenConnectors",
   },
   {
@@ -77,7 +107,12 @@ export const DOMAIN_MANIFEST = [
     configKey: "eic",
     envPrefix: "SAP_EIC",
     auth: "oauth2",
-    csrf: { enabled: true, fetchPath: "/api/v1/" },
+    services: [
+      { root: "/local/api/v1", csrf: "fetch" },
+      { root: "/local/api/eic/v1", csrf: "fetch" },
+      // Partner directory through SAP's cloud access instead of the edge host.
+      { root: "/api/v1", csrf: "fetch", onlyAt: /\/location\/[^/]+$/ },
+    ],
     module: "EdgeIntegrationCell",
   },
 ] as const satisfies readonly DomainManifestEntry[];

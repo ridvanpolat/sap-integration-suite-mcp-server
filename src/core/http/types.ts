@@ -4,6 +4,7 @@
  * Public types of the SAP API client.
  */
 
+import type { SapService } from "../domains.js";
 import type { DomainAuthConfig } from "./auth.js";
 import type { CircuitState, RetryPolicy } from "./resilience.js";
 import type { FetchLike } from "./transport.js";
@@ -43,8 +44,12 @@ export interface ApiClientOptions {
   auth?: DomainAuthConfig;
   /** CSRF handshake for mutating requests (default true). */
   csrfEnabled?: boolean;
-  /** Path for the CSRF handshake (default "/"). */
-  csrfFetchPath?: string;
+  /**
+   * Published services behind the base URL, each with its own CSRF token. The part of the base URL
+   * that belongs to one of them is removed, so every service is reached from the same configuration.
+   * Default: one service at the base URL.
+   */
+  services?: readonly SapService[];
   /** Collection items returned before truncation (context window guard). */
   maxResults?: number;
   /** Deadline per attempt covering headers and body (default 30 000 ms). */

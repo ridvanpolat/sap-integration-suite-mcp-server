@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
-import { resolvePath } from "../shared.js";
+import { listLinked, resolvePath } from "../shared.js";
 
 export const keysTools = [
   defineTool({
@@ -58,8 +58,7 @@ export const keysTools = [
             name: args.keyName,
             value: args.value,
           };
-          const path = resolvePath(`KeyMapEntries${mapKey}/keyMapEntryValues`);
-          const res = await client.post(path, payload);
+          const res = await client.post(resolvePath("KeyMapEntryValues"), payload);
           return ctx.ok(res.data);
         }
         case "delete_entry": {
@@ -99,11 +98,8 @@ export const keysTools = [
           const res = await client.get(path);
           return ctx.ok(res.data);
         }
-        case "list_products": {
-          const path = resolvePath(`Applications${appKey}/apiProducts`);
-          const res = await client.get(path);
-          return ctx.ok(res.data, res.hasMore);
-        }
+        case "list_products":
+          return listLinked(ctx, `Applications${appKey}`, "apiProducts");
         case "get_api_key": {
           const path = resolvePath(`Applications${appKey}`);
           const res = await client.get(path, { $select: "id,title,app_key,status_code,valid_to" });

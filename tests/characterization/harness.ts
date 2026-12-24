@@ -62,6 +62,8 @@ export interface RecordedRequest {
   traceparent?: string;
   /** Value of Accept (content negotiation, not a secret). */
   accept?: string;
+  /** Body of a `$batch`, which holds the requests SAP carries out. Other bodies are not recorded. */
+  body?: string;
 }
 
 function headerNames(init: RequestInit | undefined): { names: string[]; get: (n: string) => string | undefined } {
@@ -101,6 +103,7 @@ export function createFetchRecorder() {
       correlationId: headers.get("x-correlation-id"),
       traceparent: headers.get("traceparent"),
       accept: headers.get("accept"),
+      ...(url.endsWith("/$batch") && typeof init?.body === "string" ? { body: init.body } : {}),
     });
 
     if (isToken) {

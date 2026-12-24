@@ -129,22 +129,22 @@ describe("API Management Tools & Resources Execution", () => {
   describe("sap_apim_manage_proxy", () => {
     it("inspects proxy details, endpoints, and policies", async () => {
       server.use(
-        http.get(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProxies\\('Order_API_v1'\\)$`), () => {
+        http.get(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProxies\\('Order_API_v1'\\)(\\?.*)?$`), ({ request }) => {
+          // SAP publishes the policies of a proxy as an expansion of the proxy only (ADR 0015).
+          const expand = new URL(request.url).searchParams.get("$expand");
           return HttpResponse.json({
             d: {
               name: "Order_API_v1",
               title: "Order Management API",
               life_cycle: "published",
-            },
-          });
-        }),
-        http.get(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProxies\\('Order_API_v1'\\)/policies`), () => {
-          return HttpResponse.json({
-            d: {
-              results: [
-                { name: "VerifyAPIKey", type: "Security" },
-                { name: "SpikeArrest", type: "TrafficManagement" },
-              ],
+              ...(expand === "policies" && {
+                policies: {
+                  results: [
+                    { name: "VerifyAPIKey", type: "Security" },
+                    { name: "SpikeArrest", type: "TrafficManagement" },
+                  ],
+                },
+              }),
             },
           });
         }),
@@ -208,9 +208,20 @@ describe("API Management Tools & Resources Execution", () => {
           expect(body.name).toBe("Enterprise_Orders");
           return HttpResponse.json({ d: body }, { status: 201 });
         }),
-        http.put(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProducts\\('Enterprise_Orders'\\)$`), () => {
+        http.get(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/APIProducts\\('Enterprise_Orders'\\)$`), () => {
           return HttpResponse.json({
-            d: { name: "Enterprise_Orders", isPublished: true, life_cycle: "published" },
+            d: { name: "Enterprise_Orders", title: "Enterprise Orders Product", quotaCount: 5000, isPublished: false },
+          });
+        }),
+        // SAP publishes the update of a product inside a batch only (ADR 0015).
+        http.post(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/\\$batch$`), async ({ request }) => {
+          const body = await request.text();
+          expect(body).toContain("PUT APIProducts(name='Enterprise_Orders') HTTP/1.1");
+          expect(body).toContain('"quotaCount":5000');
+          expect(body).toContain('"isPublished":true');
+          return new HttpResponse("--r\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n--r--", {
+            status: 202,
+            headers: { "Content-Type": "multipart/mixed; boundary=r" },
           });
         }),
       );
@@ -231,7 +242,7 @@ describe("API Management Tools & Resources Execution", () => {
         name: "Enterprise_Orders",
       });
       expect(pubRes.isError).toBe(false);
-      expect(pubRes.content[0].text).toContain("published");
+      expect(pubRes.content[0].text).toContain('"publishedProduct": "Enterprise_Orders"');
     });
   });
 
@@ -292,14 +303,11 @@ describe("API Management Tools & Resources Execution", () => {
             },
           });
         }),
-        http.post(
-          requestTo(BASE_URL, `${APIM_PATHS.MGMT}/KeyMapEntries\\('GatewayConfig'\\)/keyMapEntryValues`),
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            sentBodies.push(body);
-            return HttpResponse.json({ d: body }, { status: 201 });
-          },
-        ),
+        http.post(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/KeyMapEntryValues$`), async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          sentBodies.push(body);
+          return HttpResponse.json({ d: body }, { status: 201 });
+        }),
       );
 
       const listRes = await callTool("sap_apim_manage_key_value_map", {
@@ -394,19 +402,12 @@ describe("API Management Tools & Resources Execution", () => {
   // 8. sap_apim_manage_certificate_store
   // -------------------------------------------------------------------------
   describe("sap_apim_manage_certificate_store", () => {
-    it("lists certificate stores and certificates", async () => {
+    it("lists certificate stores, and says that SAP offers no list of their certificates", async () => {
       server.use(
         http.get(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/CertificateStores(\\?.*)?$`), () => {
           return HttpResponse.json({
             d: {
               results: [{ name: "SAP_TrustStore", storeType: "TrustStore" }],
-            },
-          });
-        }),
-        http.get(requestTo(BASE_URL, `${APIM_PATHS.MGMT}/CertificateStores\\('SAP_TrustStore'\\)/certificates`), () => {
-          return HttpResponse.json({
-            d: {
-              results: [{ name: "RootCA", validNotAfter: "2030-01-01" }],
             },
           });
         }),
@@ -423,8 +424,9 @@ describe("API Management Tools & Resources Execution", () => {
         action: "list_certificates",
         storeName: "SAP_TrustStore",
       });
-      expect(certsRes.isError).toBe(false);
-      expect(certsRes.content[0].text).toContain("RootCA");
+      // No handler: a request would fail the test as unhandled.
+      expect(certsRes.isError).toBe(true);
+      expect(certsRes.content[0].text).toContain("[NOT_AVAILABLE]");
     });
   });
 

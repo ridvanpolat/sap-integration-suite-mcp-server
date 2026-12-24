@@ -85,16 +85,24 @@ export async function executeFormulaAction(ctx: ToolContext, args: FormulaArgs):
       return ctx.ok(res.data);
     }
     case "set_active": {
-      if (!args.instanceId || args.active === undefined) {
-        return ctx.fail("INVALID_REQUEST", "instanceId and active boolean are required for set_active");
+      if (!args.formulaId || !args.instanceId || args.active === undefined) {
+        return ctx.fail(
+          "INVALID_REQUEST",
+          "formulaId, instanceId and active boolean are required for set_active: SAP addresses an instance through its formula",
+        );
       }
-      const p = resolveOcPath(`formulas/instances/${args.instanceId}/active`);
+      const p = resolveOcPath(`formulas/${args.formulaId}/instances/${args.instanceId}/active`);
       const res = args.active ? await client.put(p) : (await client.delete(p), null);
       return ctx.ok(res?.data || { success: true, instanceId: args.instanceId, active: args.active });
     }
     case "delete_instance": {
-      if (!args.instanceId) return ctx.fail("INVALID_REQUEST", "instanceId is required for delete_instance");
-      await client.delete(resolveOcPath(`formulas/instances/${args.instanceId}`));
+      if (!args.formulaId || !args.instanceId) {
+        return ctx.fail(
+          "INVALID_REQUEST",
+          "formulaId and instanceId are required for delete_instance: SAP addresses an instance through its formula",
+        );
+      }
+      await client.delete(resolveOcPath(`formulas/${args.formulaId}/instances/${args.instanceId}`));
       return ctx.ok({ success: true, deletedInstanceId: args.instanceId });
     }
     case "get": {

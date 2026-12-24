@@ -6,7 +6,84 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
-Repository maintenance: the published package and image do not change.
+Right requests: everything the server sends to SAP is something SAP publishes, and a call that SAP
+doesn't offer says so. Most of the calls listed under Changed failed at SAP before. `tools/list`
+changes; read the *Migrate* notes. Nothing here has run against an SAP tenant.
+
+### Added
+
+- **A conformance test** compares every request the tools and resources can send with SAP's API
+  definitions in `specs/`: service, path, key names, method and required options
+  ([ADR 0015](docs/adr/0015-published-requests-only.md)). It is part of `npm run verify`.
+- **Error code `NOT_AVAILABLE`**: SAP offers no such request, in general or at the configured address.
+  Nothing was sent, and the message names the alternative if there is one. The server gives the same
+  answer for every request outside the services SAP publishes for a domain, also in `sap_export_get`.
+  *Migrate*: clients that branch on error codes add this one. A pipeline that exports from a path
+  outside SAP's published services now gets this error.
+- **Optional parameters for keys that SAP asks for**: `type` in `sap_cpi_manage_data_store`;
+  `parameterType`, `agency` and `scheme` in `sap_cpi_manage_partner_directory`; `timeZone` in
+  `sap_apim_get_analytics`.
+- **The partner directory of an edge runtime through SAP's cloud access**:
+  `SAP_EIC_URL=https://<API host>/location/<runtime location>`.
+- **[SAP's API Policy and this server](docs/sap-api-policy.md)**: SAP's rules, what the server does
+  about each one, SAP's rate limits, when a use of the export tool counts as large-scale extraction,
+  and what an operator has to settle. The [gateway guide](docs/gateways.md) now has the facts SAP
+  documents about its MCP Gateway, among them the limit of 50 tools per MCP server.
+
+### Changed
+
+- **Requests that SAP doesn't publish are replaced by the published ones.** No tool, parameter or
+  action was removed or renamed, and no parameter became required in a schema. Where SAP needs a key
+  that a call leaves out, the call answers `[INVALID_REQUEST]` and names it.
+
+  | Tool | Change | *Migrate* |
+  |---|---|---|
+  | `sap_cpi_manage_designtime_artifact`, `list` | needs `packageId`: SAP lists artifacts per package | pass `packageId` |
+  | `sap_cpi_manage_data_store`, `get_entry` and `delete_entry` | need `integrationFlow` (an empty string for global visibility), and `type` for stores that adapters and some flow steps create | take the keys from `list_entries` |
+  | `sap_cpi_manage_data_store`, lists | the server filters them, because SAP can't | nothing; a note says when SAP has more entries than were read (5,000) |
+  | `sap_cpi_query_entities` on `DataStores`, `DataStoreEntries` and `Variables` | the server applies `top` and `skip`; `filter`, `select`, `orderBy`, `expand` and `inlinecount` are refused, because SAP supports none of them | leave them out, or narrow the list with `sap_cpi_manage_data_store` |
+  | `sap_cpi_get_entity` | refuses a plain ID where SAP combines several keys, and unknown key names | pass the predicate, for example `Id='Flow1',Version='active'` |
+  | `sap_cpi_manage_security_material` and `sap_cpi_get_entity`, keystore entries | take the alias as text and send it in hex; every read names the keystore `system` | a caller that passed the hex form itself uses `Hexalias='…'` in `sap_cpi_get_entity` |
+  | `sap_cpi_manage_partner_directory`, `parameters` | reads string parameters, or binary ones with `parameterType: "binary"`; `get` needs `pid` and `id` | pass `id` |
+  | the same, `authorized_users` | `get` needs the user name in `id` | pass `id` instead of `pid` |
+  | the same, `alternative_partners` | `get` needs `agency`, `scheme` and `id` | pass all three as text |
+  | the same, `partners` | `get` picks the partner from SAP's list; an unknown one answers `[UPSTREAM_NOT_FOUND]` | nothing |
+  | `sap_cpi_manage_runtime_artifact`, `get_error_info` | returns the error itself, not the metadata of the error | read SAP's JSON error |
+  | `sap_apim_get_analytics` | asks SAP's analytics service at its published address, in UTC unless `timeZone` is set | nothing |
+  | `sap_apim_manage_product`, `publish` | reads the product and updates it in a batch, the form SAP publishes; answers `{ success, publishedProduct }` | the service key also needs to read products |
+  | `sap_apim_manage_proxy`, `sap_apim_manage_product` and `sap_apim_manage_application`, lists of linked objects | read together with their parent; same result | nothing |
+  | `sap_oc_manage_formula`, `set_active` and `delete_instance` | need `formulaId` | pass it |
+  | `sap_oc_get_usage_analytics`, `activity`, `statuses` and `times` | need `from` and `to` | pass both |
+  | `sap_ia_get_entity` | `navigationProperty` must be one SAP publishes for the entity; the error lists them | use one of them |
+  | `sap_eic_query_entities` and `sap_eic_manage_partner_directory` | read the partner directory at the local API access. SAP offers no changes there, so they answer `[NOT_AVAILABLE]` | to change it, run a deployment with SAP's cloud access in `SAP_EIC_URL` |
+
+- **`tools/list` changes** for `sap_cpi_get_entity`, `sap_cpi_manage_designtime_artifact`,
+  `sap_cpi_manage_data_store`, `sap_cpi_manage_partner_directory`, `sap_apim_get_analytics`,
+  `sap_apim_manage_certificate_store`, `sap_oc_get_usage_analytics`, `sap_eic_manage_data_stores` and
+  `sap_eic_manage_partner_directory`: the added parameters, and parameter descriptions.
+  *Migrate*: a client that compares the list with a stored copy takes a new copy.
+- **CSRF tokens** are fetched with `GET`, not `HEAD`, from the root of the service that a change goes
+  to, one per service. Integration Assessment is asked for one only after it refuses a change for
+  lack of a token.
+  *Migrate*: nothing at SAP. A stub of SAP in your own tests has to answer that `GET`.
+- **Example base URLs** of API Management and Integration Assessment in `.env.example`, the README and
+  the registry entry were wrong.
+  *Migrate*: use the `url` of the service key. An `SAP_APIM_URL` that ends in `/apiportal/api/1.0`
+  keeps working; remove `/api/v1` from the end of an `SAP_IA_URL`.
+- [ADR 0011](docs/adr/0011-per-user-identity-toward-sap.md) is decided: a deployment calls each SAP
+  service with one technical identity. Deployments for a wide audience run read-only, write access
+  goes to a separate deployment whose service keys carry only the roles its callers may use, and
+  token exchange toward SAP is evaluated per service when a requirement appears.
+
+### Deprecated
+
+- Calls for which SAP publishes no request. They answer `[NOT_AVAILABLE]`, stay in the schemas for now
+  and may be removed in the next major version:
+  - `sap_cpi_query_entities` with `IntegrationDesigntimeArtifacts`. Use `sap_cpi_manage_package` with
+    `list_artifacts`.
+  - `sap_cpi_get_entity` with `Partners`. Use `sap_cpi_manage_partner_directory`.
+  - `sap_apim_query_entities` with `Subscriptions` and `RatePlans`.
+  - `sap_apim_manage_certificate_store` with `list_certificates`.
 
 ### Removed
 
@@ -15,13 +92,6 @@ Repository maintenance: the published package and image do not change.
   `@types/swagger2openapi`). Nothing imported the generated types, and since 2.0.0 they were neither
   compiled nor shipped ([ADR 0010](docs/adr/0010-generated-code-and-sse.md)). `specs/` stays as the
   reference for the requests the tools send.
-
-### Changed
-
-- [ADR 0011](docs/adr/0011-per-user-identity-toward-sap.md) is decided: a deployment calls each SAP
-  service with one technical identity. Deployments for a wide audience run read-only, write access
-  goes to a separate deployment whose service keys carry only the roles its callers may use, and
-  token exchange toward SAP is evaluated per service when a requirement appears.
 
 ## [3.0.0] - 2026-12-19
 
