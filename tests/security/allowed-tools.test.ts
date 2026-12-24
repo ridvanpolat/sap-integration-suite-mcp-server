@@ -203,6 +203,7 @@ describe("a call outside the list", () => {
       description: "Manage a thing",
       access: { field: "action", actions: { get: "read", delete: "destructive" } },
       inputSchema: { action: z.enum(["get", "delete"]) },
+      identifiers: {},
       handler: (_args, ctx) => {
         handled++;
         return Promise.resolve(ctx.ok({}));

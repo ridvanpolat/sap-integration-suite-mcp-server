@@ -128,6 +128,22 @@ export function redactSensitive<T>(value: T, options: RedactOptions = {}): T {
   return walk(value, 0) as T;
 }
 
+const PAYLOAD_KEYS =
+  /^(payload|body|content|data|value|configuration|config|fields|steps|triggers?|parameters|schedule|transformationPayload|contentZipBase64|cloudEventOptions|description|filter|where|select|expand|orderBy|query)$/i;
+
+/** Target identifiers for `audit` events: primitive identifiers only, never payloads or secrets. */
+export function auditTargets(args: Readonly<Record<string, unknown>>, dispatchField?: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(args)) {
+    if (key === dispatchField || PAYLOAD_KEYS.test(key) || isSensitiveKey(key)) continue;
+    if (typeof value === "string") out[key] = value.length > 200 ? `${value.slice(0, 200)}…` : value;
+    else if (typeof value === "number" || typeof value === "boolean") out[key] = value;
+    else if (Array.isArray(value) && value.every((v) => typeof v === "string" || typeof v === "number"))
+      out[key] = value.slice(0, 10);
+  }
+  return out;
+}
+
 /** Truncates text to `max` characters, marking the cut. */
 export function truncateText(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}… [truncated ${text.length - max} characters]`;

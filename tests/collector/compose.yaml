@@ -1,0 +1,5 @@
+# For run.ts: the SIEM of the test listens on this machine and reads JSON.
+services:
+  collector:
+    network_mode: host
+    command: ["--config=/etc/otelcol/config.yaml", "--config=yaml:exporters::otlp_http::encoding: json"]

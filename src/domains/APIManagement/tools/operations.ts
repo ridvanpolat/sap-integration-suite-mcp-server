@@ -28,6 +28,7 @@ export const operationsTools = [
         .optional()
         .describe("Time zone of the year, month, day and hour in the records (defaults to UTC)"),
     },
+    identifiers: { apiProxy: "targets.api_proxy_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const query: Record<string, string | number | undefined> = {
@@ -74,6 +75,7 @@ export const operationsTools = [
         .optional()
         .describe("Filter stores by type (KeyStore or TrustStore)"),
     },
+    identifiers: { storeName: "targets.certificate_store_name", storeType: "targets.store_type" },
     handler: async (args, ctx) => {
       if (args.action === "list_certificates") {
         return ctx.fail(

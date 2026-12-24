@@ -100,6 +100,7 @@ export const tenantDiagnosticsTools = [
         .describe("Report entries that expire within this many days (1-730, defaults to 30)"),
     },
     outputSchema: expiryListOutput,
+    identifiers: {},
     handler: async (args, ctx) => {
       const now = Date.now();
       const horizon = now + args.withinDays * DAY_MS;
@@ -191,6 +192,7 @@ export const tenantDiagnosticsTools = [
       lines: z.number().int().min(1).max(500).optional().default(100).describe("Maximum entries to return (1-500)"),
     },
     outputSchema: accessLogOutput,
+    identifiers: { fileName: "targets.file_name", application: "targets.application" },
     handler: async (args, ctx) => {
       const client = ctx.client;
 

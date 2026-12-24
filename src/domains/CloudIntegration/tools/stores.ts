@@ -4,6 +4,7 @@
  * sap_cpi_manage_data_store, sap_cpi_manage_security_material, sap_cpi_manage_partner_directory.
  */
 
+import { sapObject } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { hexText, odataEq, odataKey } from "../../../core/odata.js";
@@ -57,6 +58,13 @@ export const storesTools = [
         .describe(
           "Type of the Data Store as the lists show it. Leave it out except for stores created by adapters or flow steps such as the Aggregator",
         ),
+    },
+    identifiers: {
+      storeType: "targets.store_type",
+      dataStoreName: "targets.data_store_name",
+      integrationFlow: sapObject.flow,
+      entryId: "targets.entry_id",
+      type: "targets.data_store_type",
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
@@ -136,6 +144,7 @@ export const storesTools = [
         .optional()
         .describe("Alias or Name of the Keystore entry, Credential, or Mapping (required for get)"),
     },
+    identifiers: { category: "targets.category", alias: "targets.alias" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const endpointMap = {
@@ -188,6 +197,14 @@ export const storesTools = [
         .describe("Kind of parameters to read (defaults to string; SAP keeps string and binary parameters apart)"),
       agency: z.string().optional().describe("Agency of the alternative partner (required for its get)"),
       scheme: z.string().optional().describe("Scheme of the alternative partner (required for its get)"),
+    },
+    identifiers: {
+      category: "targets.category",
+      pid: "targets.partner_id",
+      id: "targets.id",
+      parameterType: "targets.parameter_type",
+      agency: "targets.agency",
+      scheme: "targets.scheme",
     },
     handler: async (args, ctx) => {
       const client = ctx.client;

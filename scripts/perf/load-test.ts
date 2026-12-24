@@ -10,6 +10,7 @@
  * Run: node --expose-gc --import tsx scripts/perf/load-test.ts [--seconds 10] [--clients 16]
  *      [--protocol 2026-07-28]  (HTTP part: clients of MCP 2026-07-28, one server per request,
  *      instead of clients of the earlier revisions with a session each)
+ *      [--audit <absolute path>]  (with audit records in this file, docs/adr/0017)
  * Output: one JSON document on stdout.
  */
 
@@ -30,6 +31,7 @@ for (let i = 2; i < process.argv.length; i += 2)
 const SECONDS = Number(args.get("seconds") ?? 10);
 const CLIENTS = Number(args.get("clients") ?? 16);
 const MODERN = args.get("protocol") === "2026-07-28";
+const AUDIT = args.get("audit");
 
 const gc = (globalThis as { gc?: () => void }).gc;
 
@@ -75,6 +77,7 @@ async function main(): Promise<void> {
     SAP_MAX_CONCURRENCY: "64",
     SAP_MAX_QUEUE: "1024",
     SAP_RATE_LIMIT_PER_MINUTE: "0",
+    ...(AUDIT && { MCP_AUDIT_OUTPUT: AUDIT, MCP_CUSTOMER: "acme", MCP_TENANT: "acme-test" }),
   };
   for (const prefix of ["SAP_CPI", "SAP_APIM", "SAP_EM", "SAP_IA", "SAP_EIC"]) {
     env[`${prefix}_URL`] = stub.url;

@@ -48,6 +48,7 @@ export const queuesTools = [
       deadMsgQueue: z.string().optional().describe("Optional dead-letter queue name for failed messages"),
       respectTtl: z.boolean().optional().describe("Whether the queue respects message time-to-live"),
     },
+    identifiers: { queueName: "targets.queue_name", deadMsgQueue: "targets.dead_message_queue_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
 
@@ -113,6 +114,7 @@ export const queuesTools = [
         .optional()
         .describe("Topic pattern to bind or unbind (e.g. 'sap/s4/ce/sales/orders/*' or 'notifications/alerts')"),
     },
+    identifiers: { queueName: "targets.queue_name", topicPattern: "targets.topic_pattern" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const encodedQueue = pathSegment(args.queueName);

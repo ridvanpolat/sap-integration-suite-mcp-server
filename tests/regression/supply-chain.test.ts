@@ -43,9 +43,10 @@ describe("Dependabot", () => {
   const cooldown = (ecosystem: string) =>
     config.updates.find((update) => update["package-ecosystem"] === ecosystem)?.cooldown?.["default-days"];
 
-  it("proposes npm packages and actions only once a release is at least 7 days old", () => {
+  it("proposes npm packages, actions and the Collector only once a release is at least 7 days old", () => {
     expect(cooldown("npm")).toBeGreaterThanOrEqual(7);
     expect(cooldown("github-actions")).toBeGreaterThanOrEqual(7);
+    expect(cooldown("docker-compose")).toBeGreaterThanOrEqual(7);
   });
 
   it("keeps the platform default for the base image, whose digests carry security fixes", () => {

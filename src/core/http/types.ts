@@ -88,13 +88,20 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** Identifiers for the request log; never sent to SAP. */
   log?: Readonly<Record<string, unknown>>;
-  changes?: ChangeCounter;
+  requests?: RequestCounter;
 }
 
-/** Counts the changing requests that SAP may have carried out: sent, and not refused with 429. */
-export interface ChangeCounter {
+/** Counts the requests of one tool call or resource read. Tokens are not among them. */
+export interface RequestCounter {
+  /** Sent, of any kind. */
   sent: number;
+  /** Sent to change something, and not refused with 429. */
+  changes: number;
+  /** Of these changes, the ones that SAP refused with another 4xx. */
+  refused: number;
 }
+
+export const noRequests = (): RequestCounter => ({ sent: 0, changes: 0, refused: 0 });
 
 export interface ApiResponse<T = unknown> {
   status: number;
@@ -146,5 +153,7 @@ export interface RequestContext {
   /** Identifiers of the tool call for the request log; never sent to SAP. */
   readonly log?: Readonly<Record<string, unknown>>;
   /** Shared by all requests of the tool call. */
-  readonly changes?: ChangeCounter;
+  readonly requests?: RequestCounter;
+  /** The call is classed as reading, so nothing but GET leaves the server. */
+  readonly readOnly?: boolean;
 }

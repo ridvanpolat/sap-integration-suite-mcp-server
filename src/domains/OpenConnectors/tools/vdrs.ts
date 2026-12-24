@@ -68,6 +68,12 @@ export const vdrsTools = [
       pageSize: z.number().int().min(1).max(50).optional().describe("Max number of records to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
+    identifiers: {
+      vdrId: "targets.vdr_id",
+      vdrName: "targets.vdr_name",
+      transformationId: "targets.transformation_id",
+      targetVdrName: "targets.target_vdr_name",
+    },
     handler: async (args, ctx) => {
       const client = ctx.client;
 

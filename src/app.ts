@@ -12,9 +12,11 @@ import { registerActiveDomains } from "./core/registry.js";
 import { EXPORT_TOOL_NAME, registerExportTool } from "./core/export.js";
 import { DEFAULT_SCOPES, type ScopeNames } from "./core/access.js";
 import { assertToolsExist } from "./core/allowed-tools.js";
-import { auditUnofferedCalls, type ToolPolicy } from "./core/tools.js";
+import type { AgentAudit } from "./core/agent-audit/agent-audit.js";
+import { auditUnofferedCalls, recordUnreachableCalls } from "./core/refused-calls.js";
+import type { ToolPolicy } from "./core/tools.js";
 import { Bulkhead } from "./core/http/resilience.js";
-import { createRuntime, type Runtime } from "./runtime.js";
+import { createRuntime, toolTelemetry, type Runtime } from "./runtime.js";
 import {
   createLogger as createStructuredLogger,
   legacyLogFunction,
@@ -93,6 +95,9 @@ export function createLogger(
 class SapMcpServer extends McpServer {
   /** Called once the server is attached to a transport. */
   onConnected?: () => void;
+  agentAudit?: AgentAudit;
+  /** Names the calls of a transport without a session. */
+  fallbackSessionId?: string;
 
   override async connect(transport: Transport): Promise<void> {
     // A handler set before connect() is called by the protocol layer for every incoming message.
@@ -100,7 +105,13 @@ class SapMcpServer extends McpServer {
     transport.onmessage = (message, extra) => {
       previous?.(message, extra);
       try {
-        auditUnofferedCalls(this, message, extra?.authInfo, transport.sessionId);
+        const { authInfo } = extra ?? {};
+        const { sessionId } = transport;
+        auditUnofferedCalls(this, message, authInfo, sessionId);
+        if (this.agentAudit) {
+          const caller = { authInfo, sessionId, fallbackSessionId: this.fallbackSessionId };
+          recordUnreachableCalls(this, this.agentAudit, message, caller);
+        }
       } catch {
         // Observation only: it must never affect how the message is handled.
       }
@@ -171,6 +182,8 @@ export async function createServer(options: CreateServerOptions = {}): Promise<M
   );
   const onConnected = options.onConnected;
   if (onConnected) server.onConnected = () => onConnected(server);
+  server.agentAudit = runtime.agentAudit;
+  server.fallbackSessionId = options.sessionId;
   const lifecycle = legacyLogFunction(createSessionLogger(server, runtime.logger), "server.lifecycle");
   // A server built for a single request (stateless and 2026-07-28 HTTP) would repeat its
   // registration lines with every request: they are written at debug level instead.
@@ -196,12 +209,7 @@ export async function createServer(options: CreateServerOptions = {}): Promise<M
       log,
       {
         policy,
-        telemetry: {
-          logger: runtime.logger,
-          metrics: runtime.instruments,
-          audit: runtime.audit,
-          lifecycle: runtime.lifecycle,
-        },
+        telemetry: toolTelemetry(runtime),
         clientFactory: (key) => {
           const domain = runtime.domain(key);
           if (!domain) throw new Error(`Domain "${key}" is not configured`);

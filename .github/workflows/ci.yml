@@ -106,6 +106,28 @@ jobs:
       - name: Call the server over HTTP and STDIO
         run: PYTHON="$RUNNER_TEMP/python/bin/python" npx tsx tests/python/run.ts
 
+  # The example that sends audit records to a SIEM (deploy/opentelemetry-collector), with the Collector's
+  # image that it names.
+  collector:
+    name: Collector example
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install (lockfile only)
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Every record reaches the SIEM of the test
+        run: npx tsx tests/collector/run.ts
+
   secret-scan:
     name: Secret scanning
     # gitleaks-action exits with an error on `release` events, which would block the publish
@@ -264,6 +286,11 @@ jobs:
           if grep -qi '^mcp-session-id:' headers.txt; then echo "unexpected session id"; exit 1; fi
           mcp '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' > tools.txt
           grep -q '"name":"sap_em_' tools.txt
+      - name: Find the audit records on the node, where the Collector example looks for them
+        run: |
+          files="$(grep -o '/var/log/pods/[^]]*' deploy/opentelemetry-collector/containers.yaml)"
+          docker exec example-control-plane sh -c "cat $files" > pods.txt
+          grep '^[^ ]* stderr F {"schema":"agent-audit/v1","type":"server_started",' pods.txt
       - name: Diagnostics
         if: failure()
         run: |
@@ -271,3 +298,4 @@ jobs:
           kubectl -n sap-mcp describe pods || true
           kubectl -n sap-mcp logs -l app.kubernetes.io/name=sap-integration-suite-mcp-server --tail=100 || true
           cat port-forward.log || true
+          docker exec example-control-plane find /var/log/pods -path '*sap-mcp*' || true

@@ -4,6 +4,7 @@
  * sap_eic_get_message_processing_logs, sap_eic_manage_message_store, sap_eic_manage_messaging_queues.
  */
 
+import { sapObject } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
@@ -38,6 +39,7 @@ export const messagesTools = [
       inlinecount: z.enum(["allpages", "none"]).optional().describe("Include total count in inlinecount"),
       rawValue: z.boolean().optional().describe("Retrieve raw error text via $value endpoint"),
     },
+    identifiers: { messageGuid: sapObject.message },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const q: Record<string, string | number | undefined> = {};
@@ -112,6 +114,7 @@ export const messagesTools = [
       attachmentId: z.string().optional().describe("Message Store Attachment ID"),
       propertyName: z.string().optional().describe("Property name for entry or attachment"),
     },
+    identifiers: { entryId: "targets.entry_id", attachmentId: "targets.attachment_id" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const base = EIC_PATHS.LOCAL_CORE;
@@ -205,6 +208,15 @@ export const messagesTools = [
       mplId: z.string().optional().describe("MPL GUID filter"),
       pageSize: z.number().int().min(1).max(50).optional().describe("Capped page size"),
       expand: z.string().optional().describe("OData expand property"),
+    },
+    identifiers: {
+      queueName: "targets.queue_name",
+      jmsMessageId: "targets.jms_message_id",
+      sourceQueue: "targets.source_queue_name",
+      targetQueue: "targets.target_queue_name",
+      messageIds: "targets.jms_message_ids",
+      mplId: sapObject.message,
+      correlationId: sapObject.correlation,
     },
     handler: async (args, ctx) => {
       const client = ctx.client;

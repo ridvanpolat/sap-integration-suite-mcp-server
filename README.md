@@ -157,6 +157,7 @@ The server covers six components of SAP Integration Suite. A component is active
 - **Stable error codes**: every error result starts with a code such as `[UPSTREAM_NOT_FOUND]` or `[FORBIDDEN_BY_PROFILE]` ([ADR 0007](docs/adr/0007-error-model.md)).
 - **Structured results**: the diagnostic tools publish an output schema and return their result as `structuredContent` next to the text, and every error says in it whether the same call can be sent again. Text that other people wrote stands only in objects named `untrusted`, and `source` names the deployment that answered. `MCP_STRUCTURED_RESULTS=all` does the same for every tool ([operations runbook](docs/operations.md#results-for-programs), [ADR 0016](docs/adr/0016-structured-results.md)).
 - **Observability**: structured JSON logs on stderr with redaction, audit records for every write, destructive and refused call, one log record per SAP request that names the caller and the tool call, optional Prometheus metrics (`MCP_METRICS_PORT`) and OpenTelemetry tracing. Every SAP request carries `X-Correlation-ID` and a W3C `traceparent`, so a call can be followed from the client to SAP ([ADR 0006](docs/adr/0006-observability.md)).
+- **Audit records for a SIEM**: with `MCP_AUDIT_OUTPUT` every tool call and resource read leaves a record of who called, for which person, what, on which object and with which outcome, in a [published format](schemas/agent-audit/v1.json). A change is recorded before SAP is called and refused if that isn't possible. Arguments that name no object appear only as a hash ([operations runbook](docs/operations.md#audit-records-of-agent-calls), [ADR 0017](docs/adr/0017-agent-audit-records.md)).
 
 
 ---
@@ -228,6 +229,7 @@ npx -y sap-integration-suite-mcp-server --check
 | `MCP_TOOL_VISIBILITY` | `permitted` (default) lists only the tools and actions the caller may use; `all` lists everything | `permitted` |
 | `MCP_ALLOWED_TOOLS` | The only tools this deployment offers, as `<tool>` or `<tool>:<action>`, separated by commas (Default: all). An unknown name stops the start | `sap_cpi_get_process_health,sap_cpi_manage_runtime_artifact:list` |
 | `MCP_STRUCTURED_RESULTS` | Results that also have a structured form: `declared` (Default: the tools with an output schema, and every error), `all` or `off` | `all` |
+| `MCP_AUDIT_OUTPUT` | Where audit records of agent calls go: `stderr` or the absolute path of a file (Default: off). Needs `MCP_CUSTOMER` and a tenant | `stderr` |
 | `SAP_RATE_LIMIT_PER_MINUTE` / `SAP_RATE_LIMIT_BURST` | Requests per minute to each SAP service (Default: `600`, `0` disables) and the burst before the rate applies (Default: `50`) | `300`, `20` |
 | `SAP_EM_WEBHOOK_ALLOWED_HOSTS` | Optional allowlist for Event Mesh webhook endpoints (`*.example.com` allowed); HTTPS only when set | `hooks.example.com` |
 | **HTTP transport** | | |
@@ -769,7 +771,7 @@ You can also run the containerized server directly through any MCP client suppor
 
 - **Who is responsible**: this is community software that you deploy and operate yourself; it is not an SAP product. The split between this project and the operator, and where the server stands on SAP's requirements for third-party MCP servers, is in [section 11 of the operations runbook](docs/operations.md#11-responsibilities).
 - **SAP's API Policy**: which rules SAP sets for calling its APIs, what the server does about each one, and what you have to settle before production use is in [SAP's API Policy and this server](docs/sap-api-policy.md).
-- **Identity model**: each SAP domain uses one technical identity per process (OAuth2 client credentials or Open Connectors secrets). Every authenticated MCP user acts in SAP with that identity; per-user identity toward SAP is not implemented ([ADR 0011](docs/adr/0011-per-user-identity-toward-sap.md)). The caller is named in this server's logs and audit records, with the correlation and trace ids sent to SAP. Grant the SAP service keys only the [roles you need](docs/operations.md#roles-at-sap), and use `MCP_TOOL_PROFILE=read-only` for monitoring deployments.
+- **Identity model**: each SAP domain uses one technical identity per process (OAuth2 client credentials or Open Connectors secrets). Every authenticated MCP user acts in SAP with that identity; per-user identity toward SAP is not implemented ([ADR 0011](docs/adr/0011-per-user-identity-toward-sap.md)). The caller is named in this server's logs and [audit records](docs/operations.md#audit-records-of-agent-calls), with the correlation and trace ids sent to SAP. Grant the SAP service keys only the [roles you need](docs/operations.md#roles-at-sap), and use `MCP_TOOL_PROFILE=read-only` for monitoring deployments.
 - **Inbound authentication**: the HTTP transport requires OAuth 2.0 bearer tokens issued for this server, or the explicit `MCP_ALLOW_UNAUTHENTICATED=true` opt-out; STDIO relies on the local process boundary. Keep it on behind a gateway and inside a private network ([gateways](docs/gateways.md)).
 - **Least exposure to the model**: a caller is offered only the tools and actions its token allows, and message bodies and stored entries are returned only with `MCP_ALLOW_PAYLOAD_ACCESS=true` ([ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md)).
 - **No credential storage**: tokens and CSRF state live in process memory only.
@@ -782,7 +784,7 @@ You can also run the containerized server directly through any MCP client suppor
 
 ## Further Documentation
 
-- [Operations runbook](docs/operations.md): ports, environment variables, self-check, roles at SAP, probes, metrics, logs, tracing, scaling and shutdown
+- [Operations runbook](docs/operations.md): ports, environment variables, self-check, roles at SAP, probes, metrics, logs, audit records, tracing, scaling and shutdown
 - [SAP's API Policy and this server](docs/sap-api-policy.md): SAP's rules, rate limits, the route for agents, bulk reads
 - [Identity providers and gateways](docs/gateways.md): Microsoft Entra ID, Azure API Management, the MCP Gateway of SAP Integration Suite
 - [Tool reference](docs/tools.md): every tool with access level, annotations and parameters (generated)

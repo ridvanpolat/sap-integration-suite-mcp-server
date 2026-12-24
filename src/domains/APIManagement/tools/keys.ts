@@ -30,6 +30,7 @@ export const keysTools = [
         .describe("Specific key name within the map (required for get_entry, create_entry, delete_entry)"),
       value: z.string().optional().describe("Value to store for the key (required for create_entry)"),
     },
+    identifiers: { mapName: "targets.key_value_map_name", keyName: "targets.key_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const mapKey = odataKey(args.mapName);
@@ -88,6 +89,7 @@ export const keysTools = [
       action: z.enum(["get", "list_products", "get_api_key"]).describe("Action to perform on the Application"),
       appName: z.string().describe("Technical Name or ID of the Application (e.g. 'Portal_Web_App')"),
     },
+    identifiers: { appName: "targets.application_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const appKey = odataKey(args.appName);

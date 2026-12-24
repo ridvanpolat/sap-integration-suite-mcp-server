@@ -27,6 +27,10 @@ describe("access classification", () => {
     expect(classifyAccess(actionSpec, { action: "delete" })).toBe("destructive");
     expect(classifyAccess(actionSpec, { action: "unknown" })).toBe("destructive");
     expect(classifyAccess(actionSpec, {})).toBe("destructive");
+    // Names that every object has are no actions of the tool.
+    for (const action of ["constructor", "toString", "__proto__"]) {
+      expect(classifyAccess(actionSpec, { action }), action).toBe("destructive");
+    }
   });
 
   it("derives annotations", () => {
@@ -81,6 +85,7 @@ describe("per-call authorization", () => {
       name: "t",
       description: "d",
       inputSchema: { action: z.string() },
+      identifiers: {},
       access: actionSpec,
       handler: () => {
         called++;
@@ -110,6 +115,7 @@ describe("the structured form of a result", () => {
     name: "t",
     description: "d",
     inputSchema: {},
+    identifiers: {},
     access: { level: "read" },
     redactKeys: ["pin"],
     handler: (_args, ctx) => {

@@ -34,13 +34,18 @@ export class ScopedClient extends RequestVerbs {
   ) {
     super();
   }
-  request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
+  async request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
+    const method = (options.method ?? "GET").toUpperCase();
+    // A wrong classification must not end in a change that nobody was asked about or recorded.
+    if (this.context.readOnly && method !== "GET") {
+      throw new Error(`This call is classed as reading, so it can't send ${method}. Nothing was sent.`);
+    }
     return this.base.request<T>({
       ...options,
       signal: options.signal ?? this.context.signal,
       headers: { ...this.context.headers, ...options.headers },
       log: options.log ?? this.context.log,
-      changes: options.changes ?? this.context.changes,
+      requests: options.requests ?? this.context.requests,
     });
   }
 }

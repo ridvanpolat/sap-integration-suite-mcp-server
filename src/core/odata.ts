@@ -202,6 +202,18 @@ export function odataKeyFromInput(input: string): string {
   return serializeKey(parseKeyInput(input));
 }
 
+/** What caller input gives a text property of a key: the plain id itself, or its part of a predicate. */
+export function odataKeyValue(input: string, property: string): string | undefined {
+  let key: KeyInput;
+  try {
+    key = parseKeyInput(input);
+  } catch {
+    return undefined;
+  }
+  const token = "single" in key ? key.single : key.named.find(([name]) => name === property)?.[1];
+  return token?.kind === "string" ? token.value : token?.text;
+}
+
 /** SAP names key properties that carry hex-encoded text `Hex…` (Hexalias, Hexagency). */
 const HEX_PROPERTY = /^Hex[a-z]/;
 const HEX_TEXT = /^([0-9A-Fa-f]{2})+$/;

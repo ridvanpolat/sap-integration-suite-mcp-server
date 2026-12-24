@@ -15,6 +15,9 @@ data:
   # Names that tell this deployment from others. The tenant's name is the host in SAP_CPI_URL.
   # MCP_CUSTOMER: acme
   # MCP_LANDSCAPE: prod
+  # Audit records of agent calls in the container's output, for a SIEM. They need MCP_CUSTOMER, and
+  # MCP_TENANT if SAP_CPI_URL isn't set (deploy/opentelemetry-collector).
+  # MCP_AUDIT_OUTPUT: stderr
   # Any replica answers any request, so the Service needs no session affinity (ADR 0004).
   MCP_STATELESS: "true"
   # Only tools that change nothing. Set "full" to allow writes, which still need their scopes.

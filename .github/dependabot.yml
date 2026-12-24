@@ -1,7 +1,8 @@
 # Weekly dependency updates: npm (minor and patch grouped), GitHub Actions (SHA pins, one pull
-# request), the Python SDK of one test and the digest of the container base image.
-# Packages and actions are proposed only once a release is 7 days old, which leaves time for a
-# compromised release to be found and withdrawn. The base image keeps Dependabot's default of 3
+# request), the Python SDK of one test, the Collector of one example and the digest of the container
+# base image.
+# Packages, actions and the Collector are proposed only once a release is 7 days old, which leaves time
+# for a compromised release to be found and withdrawn. The base image keeps Dependabot's default of 3
 # days, because its new digests carry Node.js and Alpine security fixes. Security updates are never
 # delayed.
 version: 2
@@ -50,6 +51,13 @@ updates:
   # requirements.in names the SDK; pip-compile makes requirements.txt from it, with all hashes.
   - package-ecosystem: pip
     directory: /tests/python
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  # The OpenTelemetry Collector of the example. CI runs it (job "Collector example").
+  - package-ecosystem: docker-compose
+    directory: /deploy/opentelemetry-collector
     schedule:
       interval: weekly
     cooldown:

@@ -123,6 +123,33 @@ describe("names of a deployment", () => {
   });
 });
 
+describe("the output of audit records", () => {
+  const names = { MCP_CUSTOMER: "acme", MCP_TENANT: "acme-test" };
+  const file = path.resolve("audit.ndjson");
+
+  it("is off by default, and is stderr or the absolute path of a file", () => {
+    expect(parseEnvConfig({}).auditOutput).toBeUndefined();
+    expect(parseEnvConfig({ MCP_AUDIT_OUTPUT: "" }).auditOutput).toBeUndefined();
+    for (const target of ["stderr", file]) {
+      expect(parseEnvConfig({ ...names, MCP_AUDIT_OUTPUT: target }).auditOutput).toBe(target);
+    }
+    for (const target of ["audit.ndjson", "./audit.ndjson", "true", "stdout", "STDERR"]) {
+      expect(() => parseEnvConfig({ ...names, MCP_AUDIT_OUTPUT: target }), target).toThrow(
+        'auditOutput: MCP_AUDIT_OUTPUT is "stderr" or the absolute path of a file',
+      );
+    }
+  });
+
+  it("needs a customer and a tenant, which every record names", () => {
+    const output = { MCP_AUDIT_OUTPUT: "stderr" };
+    expect(() => parseEnvConfig(output)).toThrow(/MCP_CUSTOMER as well(.|\n)*MCP_TENANT as well/);
+    expect(() => parseEnvConfig({ ...output, MCP_CUSTOMER: "acme" })).toThrow("MCP_TENANT as well");
+    // The host of the tenant is its default name, as everywhere else.
+    const config = { ...output, MCP_CUSTOMER: "acme", SAP_CPI_URL: "https://acme-test.example.test" };
+    expect(parseEnvConfig(config).deployment.tenant).toBe("acme-test.example.test");
+  });
+});
+
 describe("HTTP transport configuration", () => {
   it("defaults to loopback, no CORS, no authentication", () => {
     const h = parseHttpConfig({}, 3001);

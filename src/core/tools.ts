@@ -15,23 +15,20 @@
  *      result helpers that apply the redaction policy,
  *   5. maps every thrown error through the single error path,
  *   6. records a span, a `tool.call` log record, metrics and — for write and
- *      destructive calls — an audit record.
+ *      destructive calls — an `audit` event,
+ *   7. writes the call's audit records, if the deployment keeps them (docs/adr/0017):
+ *      a change is recorded before the handler runs, or it doesn't run.
  */
 
-import type {
-  AuthInfo,
-  CallToolResult,
-  McpServer,
-  ServerContext,
-  StandardSchemaWithJSON,
-} from "@modelcontextprotocol/server";
+import type { CallToolResult, McpServer, ServerContext, StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 import type { z } from "zod";
-import { InvalidArguments, reportInvalid, toolInputSchema } from "./schema.js";
+import { InvalidArguments, reportInvalid, sentArguments, toolInputSchema } from "./schema.js";
 import {
   DEFAULT_SCOPES,
   classifyAccess,
   deriveAnnotations,
   describeAction,
+  dispatchField,
   grantedLevel,
   UNLIMITED_ACCESS,
   type AccessLevel,
@@ -41,26 +38,31 @@ import {
   type ScopeNames,
 } from "./access.js";
 import { authorizeCall, authorizePayload, authorizeTool } from "./authorize.js";
-import { offersCall, removedNote, restrictTool, type ToolShape, type ToolView } from "./visibility.js";
-import { errorResult, toErrorResult, type ErrorCode, type ErrorDetails, type McpToolResult } from "./errors.js";
+import { addToCatalogue, recordRefusal } from "./refused-calls.js";
+import { removedNote, restrictTool, type ToolShape, type ToolView } from "./visibility.js";
+import {
+  errorCodeOf,
+  errorResult,
+  toErrorResult,
+  type ErrorCode,
+  type ErrorDetails,
+  type McpToolResult,
+} from "./errors.js";
+import type { AgentAudit, AuditedCall } from "./agent-audit/agent-audit.js";
+import type { Identifiers } from "./agent-audit/identifiers.js";
 import type { ResultSource, StructuredData, StructuredMode } from "./results.js";
 import { invalidArguments, success, withStructuredError } from "./tool-results.js";
-import { isSensitiveKey } from "./redaction.js";
+import { auditTargets } from "./redaction.js";
 import type { RequestContext, SapApiClient, SapClient } from "./apiClient.js";
+import { noRequests } from "./http/types.js";
 import { BulkheadRejectedError, type Bulkhead } from "./http/resilience.js";
 import { recordToolOutcome, withToolSpan } from "./tracing.js";
-import {
-  callerClient,
-  callerSubject,
-  identifyCall,
-  requestOf,
-  sessionReference,
-  type IdentifiedRequest,
-} from "./caller.js";
+import { identifyCall, requestIds, requestOf, type IdentifiedRequest } from "./caller.js";
 
 // Kept as exports of this module for existing importers.
 export { sessionReference } from "./caller.js";
 export { authorizeCall, authorizePayload, authorizeTool } from "./authorize.js";
+export { auditUnofferedCalls } from "./refused-calls.js";
 import type { EnvConfig } from "../config/env.js";
 import type { LogFields, Logger } from "./logger.js";
 import type { ServerMetrics } from "./metrics.js";
@@ -129,6 +131,8 @@ export interface ToolTelemetry {
   readonly logger?: Logger;
   readonly metrics?: ServerMetrics;
   readonly audit?: (fields: LogFields) => void;
+  /** The records of MCP_AUDIT_OUTPUT (ADR 0017). */
+  readonly agentAudit?: AgentAudit;
   /** Process lifecycle: in-flight calls are tracked for graceful shutdown. */
   readonly lifecycle?: { inFlight: number };
 }
@@ -147,6 +151,8 @@ export interface ToolContext {
   readonly config?: EnvConfig;
   /** Wraps data into a success result, applying the redaction policy. */
   ok(data: unknown, more?: boolean | ResultOptions): McpToolResult;
+  /** Says what SAP returned, for a result that is not built with `ok`. The audit record counts a list. */
+  found(data: unknown): void;
   /** Builds an error result with a stable code. */
   fail(code: ErrorCode, message: string, details?: ErrorDetails): McpToolResult;
 }
@@ -169,6 +175,13 @@ export interface ToolDefinition<S extends ToolShape = ToolShape> {
   /** Declares `structuredContent` (see `toolOutputSchema`); every success then passes `structured`. */
   readonly outputSchema?: StandardSchemaWithJSON;
   readonly access: AccessSpec;
+  /**
+   * The arguments that name an object in SAP, with their place in an audit record (ADR 0017). The
+   * record shows them and no other argument, so leave out free text, search values and secrets.
+   */
+  readonly identifiers: Identifiers<S>;
+  /** The service that a call goes to, for a tool that isn't part of one. */
+  readonly serviceOf?: (args: Readonly<Record<string, unknown>>) => unknown;
   /** All mutating actions can be repeated without additional effect. */
   readonly idempotent?: boolean;
   /** The tool reaches third parties beyond the configured SAP tenant. */
@@ -195,34 +208,13 @@ export function defineTool<S extends ToolShape>(definition: ToolDefinition<S>): 
 
 const NEVER_ABORTED = new AbortController().signal;
 
-const PAYLOAD_KEYS =
-  /^(payload|body|content|data|value|configuration|config|fields|steps|triggers?|parameters|schedule|transformationPayload|contentZipBase64|cloudEventOptions|description|filter|where|select|expand|orderBy|query)$/i;
-
-/** Target identifiers for audit records: primitive identifiers only, never payloads or secrets. */
-export function auditTargets(args: Readonly<Record<string, unknown>>, dispatchField?: string): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(args)) {
-    if (key === dispatchField || PAYLOAD_KEYS.test(key) || isSensitiveKey(key)) continue;
-    if (typeof value === "string") out[key] = value.length > 200 ? `${value.slice(0, 200)}…` : value;
-    else if (typeof value === "number" || typeof value === "boolean") out[key] = value;
-    else if (Array.isArray(value) && value.every((v) => typeof v === "string" || typeof v === "number"))
-      out[key] = value.slice(0, 10);
-  }
-  return out;
-}
-
-function errorCodeOf(result: CallToolResult): string | undefined {
-  const first = result.content[0];
-  const text = first && first.type === "text" ? first.text : "";
-  return /^\[([A-Z_]+)\]/.exec(text)?.[1];
-}
-
 async function execute<S extends ToolShape>(
   definition: ToolDefinition<S>,
   args: ToolArgs<S>,
   context: RequestContext & { readonly signal: AbortSignal },
   policy: ToolPolicy,
   deps: ToolDeps,
+  audited: AuditedCall | undefined,
 ): Promise<CallToolResult> {
   const { signal } = context;
   let release: (() => void) | undefined;
@@ -238,6 +230,13 @@ async function execute<S extends ToolShape>(
     return toErrorResult(err);
   }
   try {
+    // Nothing has been sent to SAP yet, not even the request for a token.
+    if (audited && !(await audited.announce())) {
+      return errorResult(
+        "AUDIT_UNAVAILABLE",
+        "This server records every change before it starts, and it can't write that record now. Nothing was changed.",
+      );
+    }
     let client: SapClient | undefined;
     const ctx: ToolContext = {
       // Resolved on first use: a call rejected during validation never builds a client.
@@ -248,7 +247,12 @@ async function execute<S extends ToolShape>(
       signal,
       request: context,
       config: deps.config,
-      ok: (data, more) => success(definition, args, policy, data, typeof more === "object" ? more : { hasMore: more }),
+      ok: (data, more) => {
+        const options = typeof more === "object" ? more : { hasMore: more };
+        audited?.found(data, options.structured?.items);
+        return success(definition, args, policy, data, options);
+      },
+      found: (data) => audited?.found(data),
       fail: errorResult,
     };
     return await definition.handler(args, ctx);
@@ -259,16 +263,13 @@ async function execute<S extends ToolShape>(
   }
 }
 
-function dispatchField(spec: AccessSpec): string | undefined {
-  return "field" in spec ? spec.field : undefined;
-}
-
-/** Runs one tool call through the pipeline. Exported for unit tests. */
+/** Runs one tool call through the pipeline. `sent`: the arguments before validation. Exported for unit tests. */
 export async function runToolCall<S extends ToolShape>(
   definition: ToolDefinition<S>,
   args: ToolArgs<S>,
   extra: ToolExtra | undefined,
   deps: ToolDeps,
+  sent: unknown = args,
 ): Promise<CallToolResult> {
   const policy = deps.policy ?? DEFAULT_TOOL_POLICY;
   const telemetry = deps.telemetry ?? {};
@@ -276,8 +277,7 @@ export async function runToolCall<S extends ToolShape>(
   const level = classifyAccess(definition.access, record);
   const action = describeAction(definition.access, record);
   const domain = deps.domain ?? "unknown";
-  const sessionId = sessionReference(extra?.sessionId ?? policy.sessionId);
-  const requestId = extra?.requestId !== undefined ? String(extra.requestId) : undefined;
+  const { sessionId, requestId } = requestIds(extra, policy.sessionId);
   const started = performance.now();
   const lifecycle = telemetry.lifecycle;
   if (lifecycle) lifecycle.inFlight++;
@@ -297,21 +297,33 @@ export async function runToolCall<S extends ToolShape>(
         // Every SAP request of this call carries the identifiers, and its log record names the caller.
         const call = identifyCall(span, extra, policy.sessionId);
         const identity = call.fields;
+        const audited = telemetry.agentAudit?.toolCall({
+          tool: definition,
+          sent,
+          args: record,
+          service: deps.domain,
+          auth: extra?.authInfo,
+          ids: identity,
+        });
         const denial =
           authorizeTool(definition.name, record, policy) ??
           authorizeCall(definition.name, level, action, policy, extra?.authInfo?.scopes) ??
-          authorizePayload(definition.name, action, definition.access, record, policy);
+          authorizePayload(definition.name, action, definition.access, record, policy) ??
+          audited?.refusal;
         const context = {
           signal: extra?.signal ?? NEVER_ABORTED,
           headers: call.headers,
           log: { ...identity, toolName: definition.name, sessionId, requestId },
-          changes: { sent: 0 },
+          requests: noRequests(),
+          readOnly: level === "read",
         };
-        const answer = denial ?? (await execute(definition, args, context, policy, deps));
-        const result = withStructuredError(answer, policy, context.changes.sent > 0);
+        const answer = denial ?? (await execute(definition, args, context, policy, deps, audited));
+        const result = withStructuredError(answer, policy, context.requests.changes > 0);
         const errorCode = result.isError ? errorCodeOf(result) : undefined;
+        await audited?.end({ failed: result.isError === true, errorCode, requests: context.requests });
         // A handler can refuse by policy as well: the export tool decides from the requested path.
-        const refused = denial !== undefined || errorCode === "PAYLOAD_ACCESS_DISABLED";
+        const refused =
+          denial !== undefined || errorCode === "PAYLOAD_ACCESS_DISABLED" || errorCode === "AUDIT_UNAVAILABLE";
         const outcome = refused ? "denied" : result.isError ? "error" : "success";
         const durationMs = Math.round((performance.now() - started) * 100) / 100;
         recordToolOutcome(span, outcome, errorCode);
@@ -372,10 +384,10 @@ export function registerTool<S extends ToolShape>(
     definition,
     policy.visibility === "all" ? { ...UNLIMITED_ACCESS, tools: policy.allowedTools } : accessLimits(policy),
   );
-  const catalogue = CATALOGUES.get(server) ?? new Map<string, CatalogueEntry>();
-  catalogue.set(definition.name, { definition: definition, view, deps });
-  CATALOGUES.set(server, catalogue);
+  const entry = { definition, view, deps, policy };
+  addToCatalogue(server, entry);
   if (!view) return false;
+  const { agentAudit } = deps.telemetry ?? {};
   server.registerTool(
     definition.name,
     {
@@ -387,78 +399,14 @@ export function registerTool<S extends ToolShape>(
         openWorld: definition.openWorld,
       }),
     },
-    (args: unknown, ctx: ServerContext) =>
-      args instanceof InvalidArguments
-        ? invalidArguments(definition.name, args, policy)
-        : runToolCall(definition, args as ToolArgs<S>, requestOf(ctx), deps),
+    async (args: unknown, ctx: ServerContext) => {
+      const request = requestOf(ctx);
+      if (!(args instanceof InvalidArguments)) {
+        return runToolCall(definition, args as ToolArgs<S>, request, deps, sentArguments(args as ToolArgs<S>));
+      }
+      if (agentAudit) await recordRefusal(agentAudit, entry, args.sent, request, policy.sessionId);
+      return invalidArguments(definition.name, args, policy);
+    },
   );
   return true;
-}
-
-// ---------------------------------------------------------------------------
-// Calls to tools and actions that are not offered
-// ---------------------------------------------------------------------------
-
-interface CatalogueEntry {
-  readonly definition: ToolDefinition;
-  /** The tool as registered for the caller; undefined when it is not offered at all. */
-  readonly view: ToolView | undefined;
-  readonly deps: ToolDeps;
-}
-
-/** Every tool definition of a server, offered or not. */
-const CATALOGUES = new WeakMap<McpServer, Map<string, CatalogueEntry>>();
-
-/**
- * Writes the audit record for `tools/call` requests that name a tool or an action the server does
- * not offer to the caller. Such a request never reaches the pipeline (the answer is "tool not
- * found" or "invalid arguments"), so it is recorded here, from the incoming message.
- * It changes nothing about how the request is answered.
- */
-export function auditUnofferedCalls(
-  server: McpServer,
-  message: unknown,
-  authInfo?: AuthInfo,
-  transportSessionId?: string,
-): void {
-  const catalogue = CATALOGUES.get(server);
-  if (!catalogue) return;
-  for (const item of Array.isArray(message) ? message : [message]) {
-    const request = item as { method?: unknown; id?: unknown; params?: { name?: unknown; arguments?: unknown } };
-    if (!request || typeof request !== "object" || request.method !== "tools/call") continue;
-    const entry = typeof request.params?.name === "string" ? catalogue.get(request.params.name) : undefined;
-    if (!entry) continue;
-    const raw = request.params?.arguments;
-    const args = (raw && typeof raw === "object" ? raw : {}) as Readonly<Record<string, unknown>>;
-    if (entry.view && offersCall(entry.view, args)) continue;
-
-    const { definition, deps } = entry;
-    const policy = deps.policy ?? DEFAULT_TOOL_POLICY;
-    const level = classifyAccess(definition.access, args);
-    const action = describeAction(definition.access, args);
-    const denial =
-      authorizeTool(definition.name, args, policy) ??
-      authorizeCall(definition.name, level, action, policy, authInfo?.scopes) ??
-      authorizePayload(definition.name, action, definition.access, args, policy);
-    const domain = deps.domain ?? "unknown";
-    const sessionId = sessionReference(transportSessionId ?? policy.sessionId);
-    const requestId = typeof request.id === "string" || typeof request.id === "number" ? String(request.id) : undefined;
-    deps.telemetry?.audit?.({
-      subject: callerSubject(authInfo),
-      clientId: callerClient(authInfo),
-      toolName: definition.name,
-      action,
-      access: level,
-      targets: auditTargets(args, dispatchField(definition.access)),
-      outcome: "denied",
-      // NOT_OFFERED: the tool list was built for a caller with fewer rights than this request has.
-      errorCode: (denial && errorCodeOf(denial)) ?? "NOT_OFFERED",
-      domain,
-      sessionId,
-      requestId,
-      correlationId: `${sessionId}.${requestId ?? "0"}`,
-      offered: false,
-    });
-    deps.telemetry?.metrics?.toolCalls.inc({ tool: definition.name, domain, outcome: "denied" });
-  }
 }

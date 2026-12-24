@@ -4,6 +4,7 @@
  * sap_cpi_manage_package, sap_cpi_manage_designtime_artifact.
  */
 
+import { sapObject } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey, odataString } from "../../../core/odata.js";
@@ -26,6 +27,7 @@ export const designTools = [
       shortText: z.string().optional().describe("Short text summary"),
       version: z.string().optional().describe("Package version (defaults to '1.0.0')"),
     },
+    identifiers: { packageId: sapObject.package, version: "targets.version" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const pkgKey = odataKey(args.packageId);
@@ -83,6 +85,7 @@ export const designTools = [
         .describe("Technical ID of the artifact (required for get, deploy, configurations)"),
       version: z.string().optional().default("active").describe("Artifact version (defaults to 'active')"),
     },
+    identifiers: { packageId: sapObject.package, artifactId: sapObject.flow, version: "targets.version" },
     handler: async (args, ctx) => {
       const client = ctx.client;
 

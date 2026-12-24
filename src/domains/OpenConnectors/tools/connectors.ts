@@ -43,6 +43,7 @@ export const connectorsTools = [
         .describe("Max number of records to return (1-50, defaults to 20)"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
+    identifiers: { keyOrId: "targets.connector", objectName: "targets.object_name", hub: "targets.hub" },
     handler: async (args, ctx) => {
       const client = ctx.client;
 
@@ -135,6 +136,7 @@ export const connectorsTools = [
       pageSize: z.number().int().min(1).max(50).optional().describe("Max number of instances to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
+    identifiers: { instanceId: "targets.instance_id", elementKey: "targets.connector" },
     handler: async (args, ctx) => {
       const client = ctx.client;
 

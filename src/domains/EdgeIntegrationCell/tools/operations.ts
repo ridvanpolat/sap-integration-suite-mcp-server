@@ -62,6 +62,7 @@ export const operationsTools = [
       skip: z.number().int().min(0).optional().describe("Items to skip"),
       count: z.boolean().optional().describe("Include count flag"),
     },
+    identifiers: { componentId: "targets.component_id", podName: "targets.pod_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const q: Record<string, string | number | boolean | undefined> = {};
@@ -182,6 +183,7 @@ export const operationsTools = [
       skip: z.number().int().min(0).optional().describe("Items to skip"),
       count: z.boolean().optional().describe("Include count flag"),
     },
+    identifiers: { jobId: "targets.job_id", actionId: "targets.job_action_id" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const q: Record<string, string | number | boolean | undefined> = {};

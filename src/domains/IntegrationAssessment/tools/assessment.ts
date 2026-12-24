@@ -48,6 +48,13 @@ export const assessmentTools = [
         .optional()
         .describe("Custom JSON payload override for advanced request properties"),
     },
+    identifiers: {
+      requestId: "targets.assessment_request_id",
+      lineItemId: "targets.line_item_id",
+      styleId: "targets.style_id",
+      sourceApplicationInstanceIds: "targets.source_application_instance_ids",
+      targetApplicationInstanceIds: "targets.target_application_instance_ids",
+    },
     handler: async (args, ctx) => {
       const client = ctx.client;
 
@@ -141,6 +148,12 @@ export const assessmentTools = [
         .optional()
         .describe("Custom JSON payload override for advanced properties"),
     },
+    identifiers: {
+      entityType: "targets.entity_type",
+      id: "targets.id",
+      groupId: "targets.group_id",
+      characteristicId: "targets.characteristic_id",
+    },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const endpointMap = {
@@ -201,6 +214,7 @@ export const assessmentTools = [
         .describe("Content management action: export complete content or import content package"),
       contentZipBase64: z.string().optional().describe("Base64-encoded ZIP file string (required for import)"),
     },
+    identifiers: {},
     handler: async (args, ctx) => {
       const client = ctx.client;
 

@@ -45,6 +45,7 @@ export const apisTools = [
       basePath: z.string().optional().describe("Virtual host entry base path (e.g. '/customer/v1')"),
       targetUrl: z.string().optional().describe("Target backend URL for the proxy"),
     },
+    identifiers: { name: "targets.api_proxy_name", apiProvider: "targets.api_provider_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const proxyKey = odataKey(args.name);
@@ -116,6 +117,7 @@ export const apisTools = [
       quotaTimeUnit: z.enum(["minute", "hour", "day", "month"]).optional().default("month").describe("Quota time unit"),
       scope: z.enum(["public", "internal", "restricted"]).optional().default("public").describe("Access scope"),
     },
+    identifiers: { name: "targets.api_product_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const prodKey = odataKey(args.name);
@@ -184,6 +186,7 @@ export const apisTools = [
       useSSL: z.boolean().optional().default(true).describe("Whether to enforce SSL/TLS encryption"),
       description: z.string().optional().describe("Description of the API provider destination"),
     },
+    identifiers: { name: "targets.api_provider_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const provKey = odataKey(args.name);

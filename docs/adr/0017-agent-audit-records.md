@@ -1,7 +1,6 @@
 # ADR 0017 — One audit record for every agent call
 
-- Status: **Proposed**. Nothing of it is built yet. The owner decides on the points in section 9 first, and
-  the code gets a review by somebody who didn't write it before it is merged.
+- Status: Accepted (owner decision of 2026-12-24, with the answers in section 9)
 - Related: ADR 0006 (observability), ADR 0011 (technical identity), ADR 0016 (structured results)
 
 ## Context
@@ -36,14 +35,16 @@ record has to say where it comes from. Without them the server doesn't start.
 |---|---|
 | `server_started`, `server_stopped` | once each, with the settings that matter for security |
 | `heartbeat` | every five minutes |
-| `tool_call` | after a call that reads, and once for every call that this server refuses |
-| `resource_read` | after a resource read |
+| `tool_call` | after a call that reads; once for a call that this server refuses, and for a change that ended before it could start |
+| `resource_read` | after a resource read, a refused one included |
 | `change_requested` | before a call that can change something reaches SAP |
 | `change_completed` | after that call, with its outcome |
 
 "Can change something" is the access level `write` or `destructive` of ADR 0003. A call with invalid
-arguments, to a tool that isn't offered or to one that doesn't exist gets a `tool_call` record too. The name
-of a tool that doesn't exist isn't repeated, because it is any text the caller likes.
+arguments, to a tool that isn't offered or to one that doesn't exist gets a `tool_call` record too, and an
+attempt to read a resource of that kind a `resource_read`. The name of a tool or a resource that doesn't exist
+isn't repeated, because it is any text the caller likes. A message that the protocol itself rejects, for example
+for a malformed `_meta`, is no call and gets no record.
 
 ```json
 {
@@ -85,9 +86,11 @@ of a tool that doesn't exist isn't repeated, because it is any text the caller l
 | `outcome` | Meaning |
 |---|---|
 | `success` | the call ended without an error |
-| `denied` | this server refused it; nothing was sent to SAP |
+| `denied` | this server refused it and sent no request of it to SAP. At most a token was fetched |
 | `error` | it failed and changed nothing: no changing request left the server, or SAP refused it |
 | `unknown` | it failed after a changing request was sent, and SAP didn't clearly refuse it, or an earlier part of the call had worked. Look in SAP |
+
+SAP answers a batch request with 202 even when it refuses the change inside. Such a failure counts as `unknown`.
 
 ### 3. A change is recorded before SAP is called
 
@@ -97,7 +100,9 @@ of a tool that doesn't exist isn't repeated, because it is any text the caller l
 4. `change_completed` is written.
 
 If step 2 fails, the answer is the error `AUDIT_UNAVAILABLE` and SAP isn't called. The error is retryable in
-the sense of ADR 0016, because nothing was sent.
+the sense of ADR 0016, because nothing was sent. The call then ends with a `tool_call` record and the outcome
+`denied`, if the output works again by then. When only the flush failed, the `change_requested` can be in the
+stream all the same; both have the same `call_id`.
 
 There is a second barrier in the client that calls SAP: a call that is classed as reading can send `GET`
 only, with the stream on or off. No such call sends anything else today. The barrier makes sure that a wrong
@@ -134,8 +139,8 @@ as `null`. A test makes sure that every tool that can change something declares 
 
 **Everything else is a hash.** `arguments_sha256` is the SHA-256 of the arguments as the caller sent them, in
 the canonical form of [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785). A caller that keeps its own log
-computes the same value, and the two can be compared. Text that isn't valid Unicode has no canonical form; a
-call with it is refused as `INVALID_REQUEST` while the stream is on.
+computes the same value, and the two can be compared. A call without arguments counts as `{}`. Text that isn't
+valid Unicode has no canonical form; a call with it is refused as `INVALID_REQUEST` while the stream is on.
 
 Payloads, results, error texts, search values, filters and business keys are never written. **The stream is
 confidential all the same**: whoever can guess a short argument can check the guess against the hash.
@@ -154,7 +159,11 @@ as an instruction.
 
 - **File.** Opened at the start, with mode `0600` when it is created. The server appends and never deletes or
   rotates. Before each record it checks whether the path still leads to the open file and opens it again after
-  a rotation. A path that isn't a regular file, a symbolic link included, stops the start.
+  a rotation. When it opens a file, it flushes the directory as well, so that a power failure can't take a new
+  file away; Windows doesn't allow that. After a line that a full disk or a crash cut off, the next record starts
+  on a new line. What another server is writing shows in parts for a moment, so a line counts as cut off only
+  after a quarter of a second without a change. A path that isn't a regular file, a symbolic link included, stops
+  the start.
 - **`stderr`.** Log lines and records share the stream. Only records have the field `schema`. On STDIO, the
   client that started the server receives `stderr` and may keep it, so use a file there.
 - Records are written in the order of `seq`. A write that takes longer than five seconds has failed. That is
@@ -186,22 +195,22 @@ rules:
 
 ### 8. The format
 
-- `schemas/agent-audit/v1.json` will describe every record (JSON Schema 2020-12). `product` and `channel` say
-  where a record comes from when several programs write in this format.
+- [`schemas/agent-audit/v1.json`](../../schemas/agent-audit/v1.json) describes every record (JSON Schema
+  2020-12). `product` and `channel` say where a record comes from when several programs write in this format.
 - New optional fields and new types can appear in a minor version, so a reader ignores what it doesn't know.
   Removing or renaming a field, or changing its meaning, makes a `v2`.
 - `server_started` and `server_stopped` have a `settings` object: transport, authentication, issuer, tool
   profile, allowed tools, tool visibility, payload access, redaction, export tool, and per service the host and
   the client ID. A later setting that matters for security gets its field here.
-- The server sends the stream nowhere. An example for the OpenTelemetry Collector under `deploy/` shows how a
-  log shipper picks it up from a file and from a container's output; CI runs the Collector against it.
-  Shippers can deliver twice, and `instance_id` with `seq` identifies a record.
+- The server sends the stream nowhere. An [example](../../deploy/opentelemetry-collector/README.md) shows how the
+  OpenTelemetry Collector picks it up from a file and from a container's output, and CI runs it. Shippers can
+  deliver twice, and `instance_id` with `seq` identifies a record.
 
-### 9. What the owner decides
+### 9. Decisions of the owner
 
-| Question | Recommended | Otherwise |
+| Question | Decision | Not chosen |
 |---|---|---|
-| What are the names in `sap`? | Open. They should fit the event model of the SIEMs that read the stream; `integration_flow_id` above stands in | The names of ADR 0016 |
+| What are the names in `sap`? | Open until the first release with this stream, and fixed from then on. They should fit the event model of the SIEMs that read it. Until then the names of ADR 0016 stand in | |
 | What happens to reads while the output fails? | They go on, and the gap is visible. In an incident, a full disk shouldn't also take the diagnosis away | They are refused like changes |
 | Are customer and tenant required? | Yes, see section 1 | The start only warns |
 | What is hashed? | The arguments as sent, without a key | A hash with a secret key: it can't be guessed, and callers can't compare it either |
@@ -222,7 +231,7 @@ rules:
 - **Extending the `audit` event.** Programs read it today, it comes after the call, and it shares its place
   with the log. It stays as it is.
 - **Refusing every call when a record can't be written.** Safer for the record, and it stops the diagnosis when
-  it is needed most. It is one of the decisions above.
+  it is needed most (section 9).
 - **Sending the records from the server** (syslog, HTTP, OTLP). That needs credentials, buffers and repeats in
   the server. A log shipper has them.
 - **A general event format** such as OCSF. The SAP objects would still be extensions of it, and every reader
@@ -233,7 +242,6 @@ rules:
 
 - With the stream off, nothing changes: no new error, no new line, no cost.
 - With it on, a change waits for its first record. On a test machine (ext4 on a virtual disk) writing and
-  flushing one took 12 ms in the median and 18 ms at the 95th percentile. A read costs one more write, below
-  0.2 ms.
+  flushing one took 12 ms in the median and 18 ms at the 95th percentile. A read takes about 0.4 ms longer.
 - An operator has one more thing to watch, because changes stop when the output fails. That is intended.
 - The error code `AUDIT_UNAVAILABLE` is new and can appear only with the stream on.

@@ -14,6 +14,7 @@ import { parseEnvConfig, type EnvConfig } from "./config/env.js";
 import { assertAuthenticationConfigured, parseHttpConfig, type AuthConfig } from "./config/http.js";
 import { unsafeHttpSettings, unsafeSettings } from "./config/unsafe.js";
 import { isAllowed } from "./core/access.js";
+import { assertWritable } from "./core/agent-audit/output.js";
 import { findUnknownTools } from "./core/allowed-tools.js";
 import { SapApiError, ToolInputError, type ErrorCode } from "./core/errors.js";
 import { EXPORT_TOOL_NAME } from "./core/export.js";
@@ -209,6 +210,12 @@ export async function check(env: Env, options: CheckOptions = {}): Promise<Check
       wrongSetting("No SAP service is configured, so no tool is offered. Set a SAP_*_URL.");
     for (const unknown of config.allowedTools ? await findUnknownTools(config.allowedTools, config) : [])
       wrongSetting(`MCP_ALLOWED_TOOLS: ${unknown}`);
+    if (config.auditOutput) {
+      await assertWritable(config.auditOutput).catch((error: unknown) => {
+        logger.warn("check.failed", { setting: "MCP_AUDIT_OUTPUT", message: messageOf(error) });
+        wrongSetting("MCP_AUDIT_OUTPUT: this user can't write to that file, so the server doesn't start.");
+      });
+    }
     for (const domain of runtime.domains) parts.push(checkService(domain, config, env, logger));
     const exports = config.exportTool.enabled && isAllowed(config.allowedTools, EXPORT_TOOL_NAME);
     if (exports && runtime.domains.length > 0) {

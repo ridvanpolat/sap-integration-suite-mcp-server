@@ -5,6 +5,9 @@
  * or are set unsafely. SAP is a stubbed fetch; tests/integration/self-check.test.ts runs the commands.
  */
 
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { check, formatReport, type CheckItem, type CheckOptions, type CheckReport } from "../../src/check.js";
 import { DOMAIN_MANIFEST } from "../../src/core/domains.js";
@@ -319,6 +322,26 @@ describe("the settings", () => {
     const { report } = await run({ ...CPI, MCP_ALLOWED_TOOLS: "sap_cpi_get_entty,sap_cpi_get_entity" });
     expect(reasons(report)).toEqual(['Configuration: MCP_ALLOWED_TOOLS: "sap_cpi_get_entty" is not a tool']);
     expect(report.works.length).toBeGreaterThan(0);
+  });
+
+  it("that send audit records where this user can't write are named, without the path", async () => {
+    const names = { MCP_CUSTOMER: "acme", MCP_TENANT: "acme-test" };
+    const folder = mkdtempSync(join(tmpdir(), "self-check-"));
+    try {
+      // A directory is no file.
+      const { report, logged } = await run({ ...CPI, ...names, MCP_AUDIT_OUTPUT: folder });
+      expect(reasons(report)).toEqual([
+        "Configuration: MCP_AUDIT_OUTPUT: this user can't write to that file, so the server doesn't start.",
+      ]);
+      expect(formatReport(report)).not.toContain("self-check-");
+      expect(logged).toContainEqual({ setting: "MCP_AUDIT_OUTPUT", message: `${folder} is not a regular file` });
+
+      const file = join(folder, "audit.ndjson");
+      expect((await run({ ...CPI, ...names, MCP_AUDIT_OUTPUT: file })).report.ok).toBe(true);
+      expect(readdirSync(folder)).toEqual([]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("without a service: nothing is offered", async () => {

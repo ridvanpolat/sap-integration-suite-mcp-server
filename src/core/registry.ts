@@ -11,7 +11,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import type { DomainEntry } from "./domains.js";
 import type { DomainContext, SAPDomainModule } from "./domain.js";
 import type { ToolPolicy } from "./tools.js";
-import type { Runtime } from "../runtime.js";
+import { toolTelemetry, type Runtime } from "../runtime.js";
 
 export type { SAPDomainModule } from "./domain.js";
 
@@ -57,12 +57,7 @@ export async function registerActiveDomains(
         client: domain.client,
         config: runtime.config,
         policy,
-        telemetry: {
-          logger: runtime.logger,
-          metrics: runtime.instruments,
-          audit: runtime.audit,
-          lifecycle: runtime.lifecycle,
-        },
+        telemetry: toolTelemetry(runtime),
       };
       mod.registerTools(server, ctx);
       mod.registerResources(server, ctx);

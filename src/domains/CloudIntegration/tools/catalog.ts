@@ -5,8 +5,9 @@
  */
 
 import { z } from "zod";
+import { sapObject, type Identifier, type IdentifierName } from "../../../core/agent-audit/identifiers.js";
 import { defineTool } from "../../../core/tools.js";
-import { hexText, odataEntityKey, odataKey } from "../../../core/odata.js";
+import { hexText, odataEntityKey, odataKey, odataKeyValue } from "../../../core/odata.js";
 import { pickFromCollection } from "../../../core/odata-pages.js";
 import {
   CPI_ENTITY_KEYS,
@@ -15,6 +16,19 @@ import {
   WITHOUT_QUERY_OPTIONS,
   resultLimit,
 } from "../shared.js";
+
+/** The entities whose key names one of SAP's main objects, with the property that does. */
+const NAMED_BY_KEY: ReadonlyMap<unknown, readonly [IdentifierName, property: string]> = new Map([
+  ["IntegrationPackages", [sapObject.package, "Id"]],
+  ["IntegrationDesigntimeArtifacts", [sapObject.flow, "Id"]],
+  ["IntegrationRuntimeArtifacts", [sapObject.flow, "Id"]],
+  ["MessageProcessingLogs", [sapObject.message, "MessageGuid"]],
+]);
+
+const entityKey: Identifier = (id, { entity }) => {
+  const [name, property] = NAMED_BY_KEY.get(entity) ?? [];
+  return name && property ? [name, odataKeyValue(id, property) ?? ""] : ["targets.id", id];
+};
 
 export const catalogTools = [
   defineTool({
@@ -42,6 +56,7 @@ export const catalogTools = [
       inlinecount: z.enum(["allpages", "none"]).optional().describe("Include total count in OData inlinecount"),
       skiptoken: z.string().optional().describe("OData $skiptoken pagination cursor"),
     },
+    identifiers: { entity: "targets.entity" },
     handler: async (args, ctx) => {
       if (args.entity === "IntegrationDesigntimeArtifacts") {
         return ctx.fail(
@@ -100,6 +115,7 @@ export const catalogTools = [
       select: z.string().optional().describe("OData $select comma-separated property names"),
       expand: z.string().optional().describe("OData $expand navigation properties"),
     },
+    identifiers: { entity: "targets.entity", id: entityKey },
     handler: async (args, ctx) => {
       if (args.entity === "Partners") {
         return ctx.fail(

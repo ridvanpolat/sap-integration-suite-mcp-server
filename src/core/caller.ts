@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import type { Span } from "@opentelemetry/api";
 import type { AuthInfo, ServerContext } from "@modelcontextprotocol/server";
 import type { RequestContext } from "./apiClient.js";
+import { noRequests, type RequestCounter } from "./http/types.js";
 import { traceContextOf } from "./tracing.js";
 
 /** Non-reversible reference to a transport session id (logs and correlation headers never carry the raw id). */
@@ -53,6 +54,13 @@ export function requestOf(ctx: Partial<ServerContext> | undefined): IdentifiedRe
   };
 }
 
+/** What a request is called in logs, records and `X-Correlation-ID`: its session and its JSON-RPC id. */
+export function requestIds(request: IdentifiedRequest | undefined, fallbackSessionId: string | undefined) {
+  const sessionId = sessionReference(request?.sessionId ?? fallbackSessionId);
+  const requestId = request?.requestId !== undefined ? String(request.requestId) : undefined;
+  return { sessionId, requestId, correlationId: `${sessionId}.${requestId ?? "0"}` };
+}
+
 export interface CallIdentity {
   /** Session reference and JSON-RPC request id. */
   readonly sessionId: string;
@@ -77,9 +85,7 @@ export function identifyCall(
   request: IdentifiedRequest | undefined,
   fallbackSessionId: string | undefined,
 ): CallIdentity {
-  const sessionId = sessionReference(request?.sessionId ?? fallbackSessionId);
-  const requestId = request?.requestId !== undefined ? String(request.requestId) : undefined;
-  const correlationId = `${sessionId}.${requestId ?? "0"}`;
+  const { sessionId, requestId, correlationId } = requestIds(request, fallbackSessionId);
   const trace = traceContextOf(span, request?._meta);
   const clientId = callerClient(request?.authInfo);
   return {
@@ -97,18 +103,18 @@ export function identifyCall(
 
 /**
  * Request context of a resource read: the caller and the correlation and trace ids, as for a tool
- * call, so that its SAP requests carry the headers and are logged with the caller.
+ * call, so that its SAP requests carry the headers and are logged with the caller. It only reads.
  */
 export function resourceRequestContext(
-  span: Span,
-  request: IdentifiedRequest | undefined,
-  fallbackSessionId: string | undefined,
+  call: CallIdentity,
+  signal: AbortSignal | undefined,
   resource: string,
-): RequestContext {
-  const call = identifyCall(span, request, fallbackSessionId);
+): RequestContext & { readonly requests: RequestCounter } {
   return {
-    signal: request?.signal,
+    signal,
     headers: call.headers,
     log: { ...call.fields, resource, sessionId: call.sessionId, requestId: call.requestId },
+    requests: noRequests(),
+    readOnly: true,
   };
 }

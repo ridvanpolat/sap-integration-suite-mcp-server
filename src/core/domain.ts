@@ -14,9 +14,11 @@ import { isAllowed, type AllowedTools } from "./access.js";
 import { manifestEntry, type DomainKey } from "./domains.js";
 import type { SapApiClient, SapClient } from "./apiClient.js";
 import type { SapPermission } from "./permissions.js";
+import { toErrorResult, errorCodeOf } from "./errors.js";
 import { redactSensitive } from "./redaction.js";
+import { addResourceToCatalogue } from "./refused-calls.js";
 import { withResourceSpan } from "./tracing.js";
-import { requestOf, resourceRequestContext } from "./caller.js";
+import { identifyCall, requestOf, resourceRequestContext } from "./caller.js";
 import {
   DEFAULT_TOOL_POLICY,
   registerTool,
@@ -108,16 +110,29 @@ export function defineDomain(definition: {
     registerResources(server, ctx) {
       const policy = ctx.policy ?? DEFAULT_TOOL_POLICY;
       for (const resource of definition.resources) {
-        if (!isResourceAllowed(resource, policy.allowedTools)) continue;
+        const offered = isResourceAllowed(resource, policy.allowedTools);
+        const entry = { uri: resource.uri, service: definition.domainKey, offered };
+        addResourceToCatalogue(server, entry);
+        if (!offered) continue;
         server.registerResource(resource.name, resource.uri, {}, (uri, handlerContext) => {
           const caller = requestOf(handlerContext);
           return withResourceSpan(resource.uri, { "sap.domain": definition.domainKey }, caller?._meta, async (span) => {
+            const call = identifyCall(span, caller, policy.sessionId);
+            const request = resourceRequestContext(call, caller?.signal, resource.uri);
+            const audited = ctx.telemetry?.agentAudit?.resourceRead({
+              resource: entry,
+              auth: caller?.authInfo,
+              ids: call.fields,
+            });
             try {
-              const request = resourceRequestContext(span, caller, policy.sessionId, resource.uri);
               const data = await resource.load(ctx.client.withContext(request));
               const text = JSON.stringify(redactSensitive(data, { enabled: policy.redactSecrets }), null, 2);
+              audited?.found(data);
+              await audited?.end({ failed: false });
               return { contents: [{ uri: uri.href, mimeType: "application/json", text }] };
             } catch (err) {
+              const errorCode = errorCodeOf(toErrorResult(err));
+              await audited?.end({ failed: true, errorCode, requests: request.requests });
               const message = err instanceof Error ? err.message : String(err);
               return {
                 contents: [

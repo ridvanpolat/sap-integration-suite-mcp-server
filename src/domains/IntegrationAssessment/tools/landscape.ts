@@ -29,6 +29,13 @@ export const landscapeTools = [
         .optional()
         .describe("Custom JSON payload override for advanced properties"),
     },
+    identifiers: {
+      entityType: "targets.entity_type",
+      id: "targets.id",
+      vendorId: "targets.vendor_id",
+      applicationId: "targets.application_id",
+      deploymentModelId: "targets.deployment_model_id",
+    },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const endpointMap = {
@@ -117,6 +124,17 @@ export const landscapeTools = [
         .record(z.string(), z.unknown())
         .optional()
         .describe("Custom JSON payload override for advanced properties"),
+    },
+    identifiers: {
+      entityType: "targets.entity_type",
+      id: "targets.id",
+      technologyId: "targets.technology_id",
+      vendorId: "targets.vendor_id",
+      domainId: "targets.domain_id",
+      styleId: "targets.style_id",
+      deploymentModelId: "targets.deployment_model_id",
+      keyCharacteristicValueId: "targets.key_characteristic_value_id",
+      recommendationDegreeId: "targets.recommendation_degree_id",
     },
     handler: async (args, ctx) => {
       const client = ctx.client;

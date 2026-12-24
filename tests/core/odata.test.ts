@@ -14,6 +14,7 @@ import {
   odataKey,
   odataKeyFromInput,
   odataKeyLiteral,
+  odataKeyValue,
   odataString,
   pathSegment,
 } from "../../src/core/odata.js";
@@ -94,6 +95,22 @@ describe("odataKey", () => {
         expect(end).toBe(")");
       }),
     );
+  });
+});
+
+describe("odataKeyValue", () => {
+  it("reads a property of the key that odataKeyFromInput builds", () => {
+    expect(odataKeyValue("Flow1", "Id")).toBe("Flow1");
+    expect(odataKeyValue("('It''s')", "Id")).toBe("It's");
+    // Without parentheses it is a plain id, quotes included, and SAP gets it like that too.
+    expect(odataKeyValue("'Flow1'", "Id")).toBe("'Flow1'");
+    expect(odataKeyValue("(Id='Flow1',Version='active')", "Version")).toBe("active");
+    expect(odataKeyValue("Id='Flow1',Number=7L", "Number")).toBe("7L");
+    expect(odataKeyValue("Id='Flow1',Version='active'", "Name")).toBeUndefined();
+  });
+
+  it("has no value for input that is no key", () => {
+    for (const input of ["Id='a' or Id='b'", "Id='a", ""]) expect(odataKeyValue(input, "Id"), input).toBeUndefined();
   });
 });
 

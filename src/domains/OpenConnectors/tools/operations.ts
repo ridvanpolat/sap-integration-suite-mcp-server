@@ -24,6 +24,7 @@ export const operationsTools = [
       pageSize: z.number().int().min(1).max(50).optional().describe("Max number of records to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
+    identifiers: { hubKey: "targets.hub" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const query: Record<string, string | number | undefined> = {};
@@ -88,6 +89,7 @@ export const operationsTools = [
       pageSize: z.number().int().min(1).max(50).optional().describe("Max number of records to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
+    identifiers: { jobId: "targets.job_id" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const query: Record<string, string | number | undefined> = {};
@@ -167,6 +169,7 @@ export const operationsTools = [
       pageSize: z.number().int().min(1).max(50).optional().describe("Max number of records to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
+    identifiers: { hub: "targets.hub" },
     handler: async (args, ctx) => {
       if (["activity", "statuses", "times"].includes(args.category) && !(args.from && args.to)) {
         return ctx.fail(

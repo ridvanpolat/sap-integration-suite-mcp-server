@@ -78,6 +78,9 @@ cluster (not included). The NetworkPolicy takes effect only with a network plugi
 - **Metrics** are off. To scrape them, set `MCP_METRICS_PORT` (for example `9464`) and
   `MCP_METRICS_HOST=0.0.0.0`, add the container port, and allow it in the NetworkPolicy for your
   Prometheus only.
+- **Audit records** are off. `MCP_AUDIT_OUTPUT: stderr` writes them to the container's output, because the root
+  filesystem is read-only and a file in `/tmp` ends with the pod. Something has to pick them up on the node:
+  [deploy/opentelemetry-collector](../opentelemetry-collector/README.md).
 - **NetworkPolicy.** Outbound rules cover IPv4. On IPv6 or dual-stack clusters add an `::/0` rule
   for port 443, and add a rule for an OpenTelemetry collector if tracing is on.
 

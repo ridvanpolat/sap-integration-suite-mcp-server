@@ -14,9 +14,9 @@
 import { randomBytes } from "node:crypto";
 import { SpanKind, SpanStatusCode, context, propagation, trace, type Attributes, type Span } from "@opentelemetry/api";
 import { redactQuery } from "./redaction.js";
-import { packageVersion } from "../version.js";
+import { packageVersion, PRODUCT_NAME } from "../version.js";
 
-const tracer = () => trace.getTracer("sap-integration-suite-mcp-server", packageVersion());
+const tracer = () => trace.getTracer(PRODUCT_NAME, packageVersion());
 
 function carrierFrom(meta: unknown): Record<string, string> {
   const carrier: Record<string, string> = {};
@@ -38,6 +38,13 @@ export interface CallTrace {
   readonly traceparent?: string;
 }
 
+/** The trace that the caller names in the request `_meta`; undefined without a valid one. */
+export function callerTrace(meta: unknown): CallTrace | undefined {
+  const traceparent = carrierFrom(meta)["traceparent"];
+  const traceId = traceparent ? TRACEPARENT.exec(traceparent)?.[1] : undefined;
+  return traceId && !/^0+$/.test(traceId) ? { traceId, traceparent } : undefined;
+}
+
 /**
  * The trace a tool call belongs to. With a registered tracing SDK it is the span's trace, and the
  * SDK injects `traceparent` into each SAP request. Without one, the caller's `traceparent` from the
@@ -47,9 +54,8 @@ export interface CallTrace {
 export function traceContextOf(span: Span, meta: unknown): CallTrace {
   const spanContext = span.spanContext();
   if (trace.isSpanContextValid(spanContext)) return { traceId: spanContext.traceId };
-  const incoming = carrierFrom(meta)["traceparent"];
-  const traceId = incoming ? TRACEPARENT.exec(incoming)?.[1] : undefined;
-  if (incoming && traceId && !/^0+$/.test(traceId)) return { traceId, traceparent: incoming };
+  const incoming = callerTrace(meta);
+  if (incoming) return incoming;
   const started = randomBytes(16).toString("hex");
   return { traceId: started, traceparent: `00-${started}-${randomBytes(8).toString("hex")}-01` };
 }

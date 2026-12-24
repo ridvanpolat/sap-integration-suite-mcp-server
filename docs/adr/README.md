@@ -23,4 +23,4 @@ fixes are described in the [CHANGELOG](../../CHANGELOG.md).
 | [0014](0014-typescript-7.md) | TypeScript 7, with the TypeScript 6 API for linting | Accepted after spike: identical build output |
 | [0015](0015-published-requests-only.md) | Published requests only | Accepted |
 | [0016](0016-structured-results.md) | Structured results | Accepted |
-| [0017](0017-agent-audit-records.md) | One audit record for every agent call | **Proposed**: waits for the owner's decision |
+| [0017](0017-agent-audit-records.md) | One audit record for every agent call | Accepted |

@@ -4,6 +4,7 @@
  * sap_eic_manage_data_stores.
  */
 
+import { sapObject } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
@@ -43,6 +44,13 @@ export const storesTools = [
       variableName: z.string().optional().describe("Variable name"),
       overdueOnly: z.boolean().optional().describe("Filter for overdue messages/entries only"),
       messageId: z.string().optional().describe("Filter data store entries by message ID"),
+    },
+    identifiers: {
+      dataStoreName: "targets.data_store_name",
+      integrationFlow: sapObject.flow,
+      type: "targets.data_store_type",
+      entryId: "targets.entry_id",
+      variableName: "targets.variable_name",
     },
     handler: async (args, ctx) => {
       const client = ctx.client;

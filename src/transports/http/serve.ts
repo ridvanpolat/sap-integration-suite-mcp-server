@@ -10,7 +10,7 @@ import type { Server } from "node:http";
 import { createServer as createMcpServer } from "../../app.js";
 import { loadEnvConfig } from "../../config/env.js";
 import { assertAuthenticationConfigured, parseHttpConfig, type HttpConfig } from "../../config/http.js";
-import { createRuntime } from "../../runtime.js";
+import { createRuntime, startAudit } from "../../runtime.js";
 import { checkRequested, installShutdown, runEntry } from "../lifecycle.js";
 import { readiness, startMetricsServer } from "../metrics-server.js";
 import { sleep } from "../../core/http/resilience.js";
@@ -67,10 +67,14 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
   // Warm-up: load and register every configured domain once before accepting traffic, so the
   // first session does not pay the module-loading cost and a broken domain is reported at start.
   await (await createMcpServer({ runtime })).close();
+  await startAudit(runtime, { transport: HTTP_TRANSPORT, issuer: http.auth?.issuer });
 
   const server = await new Promise<Server>((resolve, reject) => {
     const s = created.app.listen(http.port, http.host, () => resolve(s));
     s.once("error", reject);
+  }).catch(async (error: unknown) => {
+    await runtime.agentAudit?.stop();
+    throw error;
   });
   // Shutdown handling is in place before readiness is announced (no SIGTERM race).
   const ops: { metricsServer?: Server } = {};
@@ -83,6 +87,7 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
     while (runtime.lifecycle.inFlight > 0 && Date.now() < deadline) await sleep(50);
     log.info("server.draining", { inFlight: runtime.lifecycle.inFlight });
     await created.close();
+    await runtime.agentAudit?.stop();
     server.closeAllConnections();
     ops.metricsServer?.close();
     ops.metricsServer?.closeAllConnections();

@@ -31,6 +31,7 @@ import {
 } from "./apiClient.js";
 import { DEFAULT_TOOL_POLICY, registerTool, type ToolPolicy, type ToolTelemetry } from "./tools.js";
 import { redactSensitive } from "./redaction.js";
+import { unwrapODataResponse } from "./http/codec.js";
 import { buildRequestUrl, isPublished, locateServices } from "./http/url.js";
 
 // ---------------------------------------------------------------------------
@@ -220,6 +221,10 @@ function resourceUri(domain: ExportDomain, requestUrl: string | undefined, fallb
   return `sap-export://${domain}${fallbackPath}`;
 }
 
+/** Where a call reads, for its audit record: the path alone, because a query can hold search values. */
+const auditedPath = (target: string) =>
+  ["targets.path", URL.canParse(target) ? new URL(target).pathname : target.replace(/[?#].*$/s, "")] as const;
+
 // ---------------------------------------------------------------------------
 // Tool registration
 // ---------------------------------------------------------------------------
@@ -308,6 +313,8 @@ export function registerExportTool(
         "Paths are relative to the configured domain base URL.",
       access: { level: "read" },
       inputSchema: exportShape,
+      identifiers: { path: auditedPath, nextLink: auditedPath },
+      serviceOf: (args) => args["domain"],
       handler: async (args, ctx): Promise<CallToolResult> => {
         try {
           if (!activeDomains.includes(args.domain)) {
@@ -403,6 +410,7 @@ export function registerExportTool(
             skipUnwrap: true,
             maxResponseBytes: limit,
           });
+          ctx.found(unwrapODataResponse(res.raw, Infinity).data);
           const nextLink = extractNextLink(res.raw, res.url) ?? null;
           const data = redactSensitive(res.data, { enabled: policy.redactSecrets });
           const text = JSON.stringify({ status: res.status, data, nextLink });

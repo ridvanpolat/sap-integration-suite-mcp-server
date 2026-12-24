@@ -55,6 +55,7 @@ export const webhooksTools = [
         .default(false)
         .describe("Exempt webhook endpoint from handshake validation"),
     },
+    identifiers: { subscriptionName: "targets.subscription_name", queueName: "targets.queue_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
 
@@ -134,6 +135,7 @@ export const webhooksTools = [
         .optional()
         .describe("Name of the credential reference (required for get, get_status, delete)"),
     },
+    identifiers: { credentialName: "targets.credential_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
 

@@ -40,6 +40,16 @@ export const partnerDirectoryTools = [
       },
     },
     inputSchema: PartnerDirectorySchema,
+    identifiers: {
+      pid: "targets.partner_id",
+      id: "targets.id",
+      user: "targets.user_name",
+      agency: "targets.agency",
+      scheme: "targets.scheme",
+      hexagency: "targets.hexagency",
+      hexscheme: "targets.hexscheme",
+      hexid: "targets.hexid",
+    },
     handler: async (args, ctx) => {
       return await handlePartnerDirectoryAction(ctx, args);
     },

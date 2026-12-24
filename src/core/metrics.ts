@@ -212,6 +212,11 @@ export function serverMetrics(registry: MetricsRegistry) {
       "transport",
       "reason",
     ]),
+    auditRecords: registry.counter(
+      "mcp_audit_records_total",
+      "Audit records of agent calls (MCP_AUDIT_OUTPUT) by result: written or lost.",
+      ["result"],
+    ),
     httpRejections: registry.counter("mcp_http_rejections_total", "HTTP requests rejected before reaching MCP.", [
       "reason",
     ]),
