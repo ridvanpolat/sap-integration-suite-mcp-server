@@ -235,6 +235,13 @@ export function matchesSegments(template: readonly Segment[], sent: readonly Seg
   );
 }
 
+/** True when `pathname` is the service root `server` itself, with or without a slash at its end. */
+export function isServiceRoot(server: string, pathname: string): boolean {
+  const root = server.split("/");
+  const sent = pathname.replace(/\/$/, "").split("/");
+  return root.length === sent.length && root.every((step, i) => matchesName(step, sent[i] as string));
+}
+
 /** The path below the service root `server`, or undefined when the request goes to another service. */
 function belowServer(server: string, pathname: string): string | undefined {
   const root = server.split("/").filter(Boolean);

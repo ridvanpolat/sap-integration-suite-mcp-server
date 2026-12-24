@@ -5,7 +5,14 @@
  */
 
 import type { RecordedRequest } from "../characterization/harness.js";
-import { batchParts, findOperations, matchesSegments, parsePath, type Operation } from "./definitions.js";
+import {
+  batchParts,
+  findOperations,
+  isServiceRoot,
+  matchesSegments,
+  parsePath,
+  type Operation,
+} from "./definitions.js";
 import { GENERAL_QUERY_OPTIONS, REQUEST_EXCEPTIONS, type RequestException } from "./exceptions.js";
 
 export interface Finding {
@@ -72,12 +79,11 @@ function batchProblems(operation: Operation, request: RecordedRequest): string[]
 
 /** The CSRF token comes from a GET of a service root whose definition tells callers to fetch it. */
 function checkHandshake(operations: readonly Operation[], domain: string, request: RecordedRequest): Finding {
-  const pathname = new URL(request.url).pathname.replace(/\/$/, "");
+  const { pathname } = new URL(request.url);
   if (request.method !== "GET") return { problem: `CSRF handshake with ${request.method}, SAP documents GET` };
-  const documented = operations.some((o) => {
-    const pattern = o.servers.map((server) => server.replace(/\{[^}]+\}/g, "[^/]+").replace(/\./g, "\\."));
-    return o.domain === domain && o.csrf && pattern.some((server) => new RegExp(`^${server}$`).test(pathname));
-  });
+  const documented = operations.some(
+    (o) => o.domain === domain && o.csrf && o.servers.some((server) => isServiceRoot(server, pathname)),
+  );
   return documented ? {} : { problem: `no definition publishes a CSRF token at ${pathname}` };
 }
 

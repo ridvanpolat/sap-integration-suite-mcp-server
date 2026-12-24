@@ -179,4 +179,14 @@ describe("the check notices requests that SAP does not publish", () => {
     expect(check("EdgeIntegrationCell", "GET /api/v1/", {}, csrf)).toContain("no definition publishes a CSRF token");
     expect(check("IntegrationAssessment", "GET /intas/entities/v1/", {}, csrf)).toBeDefined();
   });
+
+  it("a CSRF handshake at a root that only resembles the published one", () => {
+    const published = operations.find((o) => o.csrf)!;
+    const problem = (server: string, line: string) =>
+      checkRequest([{ ...published, servers: [server] }], published.domain, request(line, { kind: "csrf" })).problem;
+    expect(problem("/api/v1+", "GET /api/v1+/")).toBeUndefined();
+    expect(problem("/api/v1+", "GET /api/v11/")).toBeDefined();
+    expect(problem("/location/{id}/api/v1", "GET /location/acme/api/v1/")).toBeUndefined();
+    expect(problem("/location/{id}/api/v1", "GET /location/acme/more/api/v1/")).toBeDefined();
+  });
 });
