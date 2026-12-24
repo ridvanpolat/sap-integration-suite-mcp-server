@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.1.0] - 2026-12-24
 
 Right requests, honest answers. Everything the server sends to SAP is something SAP publishes, and a
 call that SAP doesn't offer says so; most of the calls replaced below failed at SAP before. The message
@@ -163,6 +163,9 @@ read the *Migrate* notes. Nothing here has run against an SAP tenant.
   when `sap_em_consume_message` then acknowledged and so removed it. A body that looks like an OData
   answer (`d`, or a list named `value`) lost that envelope and everything after 50 entries.
   *Migrate*: a client that expects the shortened body gets the whole one.
+- `hono` 4.13.27 in the lockfile and so in the image, for
+  [GHSA-fchq-xxfc-3c5m](https://github.com/advisories/GHSA-fchq-xxfc-3c5m) (low). The server doesn't use
+  the AWS Lambda adapters that the advisory is about.
 
 ## [3.0.0] - 2026-12-19
 
