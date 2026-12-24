@@ -5,6 +5,7 @@
  */
 
 import { z } from "zod";
+import type { EnvConfig } from "../../config/env.js";
 import { hexKeyValue, odataKey } from "../../core/odata.js";
 import type { ToolContext } from "../../core/tools.js";
 import { ToolInputError, type McpToolResult } from "../../core/errors.js";
@@ -22,8 +23,8 @@ export const EIC_PATHS = {
  * Root of the partner directory. SAP publishes it twice (docs/adr/0015): at the edge host for
  * reading, and through its cloud access, where SAP_EIC_URL names a runtime location, with changes.
  */
-export function partnerDirectoryRoot(ctx: ToolContext, change = false): string {
-  if (/\/location\/[^/]+/.test(ctx.config?.eic.url ?? "")) return "/api/v1";
+export function partnerDirectoryRoot(config: EnvConfig | undefined, change = false): string {
+  if (/\/location\/[^/]+/.test(config?.eic.url ?? "")) return "/api/v1";
   if (!change) return EIC_PATHS.LOCAL_CORE;
   throw new ToolInputError(
     "SAP offers the partner directory at the edge host for reading only. Changes go through SAP's cloud access: SAP_EIC_URL=https://<API host>/location/<runtime location>, which serves the partner directory alone.",
@@ -282,7 +283,7 @@ async function handleParameters(
 }
 
 export async function handlePartnerDirectoryAction(ctx: ToolContext, args: PartnerDirArgs): Promise<McpToolResult> {
-  const base = partnerDirectoryRoot(ctx, !/^(list|get)_/.test(args.action));
+  const base = partnerDirectoryRoot(ctx.config, !/^(list|get)_/.test(args.action));
   const q: Query = {};
   if (args.filter) q["$filter"] = args.filter;
   if (args.select) q["$select"] = args.select;

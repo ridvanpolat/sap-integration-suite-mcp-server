@@ -8,6 +8,7 @@
  *   https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/external-logging-ad719c1.md
  */
 
+import type { EnvConfig } from "../../../config/env.js";
 import { SapApiError } from "../../../core/apiClient.js";
 import { odataKey } from "../../../core/odata.js";
 import type { ToolContext } from "../../../core/tools.js";
@@ -26,6 +27,12 @@ function stateOf(data: unknown): ExternalLoggingState {
   return active === "true" ? "active" : active === "false" ? "inactive" : "unknown";
 }
 
+/** SAP takes the tenant from the token and ignores the name in the key. */
+export function externalLoggingPath(config: EnvConfig | undefined): string {
+  const host = config?.cpi.url && new URL(config.cpi.url).hostname;
+  return `/api/v1/ExternalLoggingActivationStatus${odataKey(host?.split(".")[0] || "tenant")}`;
+}
+
 /** Asks SAP whether messages are logged outside SAP, at most every ten minutes. Never fails a diagnosis. */
 export async function externalLogging(ctx: ToolContext): Promise<ExternalLoggingState> {
   const known = ctx.config && states.get(ctx.config);
@@ -33,10 +40,7 @@ export async function externalLogging(ctx: ToolContext): Promise<ExternalLogging
 
   let state: ExternalLoggingState;
   try {
-    // SAP takes the tenant from the token and ignores the name in the key.
-    const url = ctx.config?.cpi.url;
-    const tenant = url ? new URL(url).hostname.split(".")[0] : "tenant";
-    const res = await ctx.client.get<unknown>(`/api/v1/ExternalLoggingActivationStatus${odataKey(tenant ?? "tenant")}`);
+    const res = await ctx.client.get<unknown>(externalLoggingPath(ctx.config));
     state = stateOf(res.data);
   } catch (err) {
     if (ctx.signal.aborted) throw err;

@@ -13,7 +13,7 @@
 
 import type { RequestHandler } from "express";
 import type * as JoseModule from "jose";
-import type { JWTPayload, JWTVerifyGetKey } from "jose";
+import type { JWTPayload } from "jose";
 import { requireBearerAuth } from "@modelcontextprotocol/express";
 import { OAuthError, OAuthErrorCode, type AuthInfo, type OAuthTokenVerifier } from "@modelcontextprotocol/server";
 import { expandScopes } from "../../core/access.js";
@@ -29,6 +29,7 @@ export const verifierUnavailable = (message: string): OAuthError => new OAuthErr
 
 /** `jose` is loaded on first use, so processes without inbound authentication never pay for it. */
 type Jose = typeof JoseModule;
+type KeySet = ReturnType<Jose["createRemoteJWKSet"]>;
 let josePromise: Promise<Jose> | undefined;
 function loadJose(): Promise<Jose> {
   josePromise ??= import("jose");
@@ -110,13 +111,13 @@ async function discoverJwksUri(issuer: string): Promise<string> {
 }
 
 export class JwtAccessTokenVerifier implements OAuthTokenVerifier {
-  private keySet?: JWTVerifyGetKey;
-  private pending?: Promise<JWTVerifyGetKey>;
+  private keySet?: KeySet;
+  private pending?: Promise<KeySet>;
 
   constructor(private readonly config: AuthConfig) {}
 
   /** Single-flight key set resolution; a failed discovery is retried on the next request. */
-  private async keys(): Promise<JWTVerifyGetKey> {
+  private async keys(): Promise<KeySet> {
     if (this.keySet) return this.keySet;
     this.pending ??= (async () => {
       try {
@@ -134,8 +135,13 @@ export class JwtAccessTokenVerifier implements OAuthTokenVerifier {
     return this.pending;
   }
 
+  /** Fetches the issuer's signing keys; rejects when they can't be had (`--check`). */
+  async fetchKeys(): Promise<void> {
+    await (await this.keys()).reload();
+  }
+
   async verifyAccessToken(token: string): Promise<AuthInfo> {
-    let keys: JWTVerifyGetKey;
+    let keys: KeySet;
     try {
       keys = await this.keys();
     } catch {

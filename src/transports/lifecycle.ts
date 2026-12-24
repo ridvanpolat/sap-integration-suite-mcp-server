@@ -44,6 +44,11 @@ export function installShutdown(label: string, graceMs: number, handler: Shutdow
   return shutdown;
 }
 
+/** True with `--check` on the command line: report on the configured services instead of serving. */
+export function checkRequested(args: readonly string[] = process.argv.slice(2)): boolean {
+  return args.includes("--check");
+}
+
 /** Entry-point wrapper: a start-up failure is fatal (exit 1) and reported on stderr. */
 export function runEntry(label: string, main: () => Promise<unknown>): void {
   main().catch((err: unknown) => {

@@ -21,6 +21,7 @@ import { operationsTools } from "./tools/operations.js";
 import { messagesTools } from "./tools/messages.js";
 import { storesTools } from "./tools/stores.js";
 import { partnerDirectoryTools } from "./tools/partner-directory.js";
+import { permissions } from "./permissions.js";
 import { resources } from "./resources.js";
 import { prompts } from "./prompts.js";
 
@@ -29,6 +30,7 @@ export * from "./shared.js";
 const EdgeIntegrationCellDomain = defineDomain({
   domainKey: "edge-integration-cell",
   tools: [...catalogTools, ...operationsTools, ...messagesTools, ...storesTools, ...partnerDirectoryTools],
+  permissions,
   resources,
   prompts,
 });

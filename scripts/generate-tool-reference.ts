@@ -3,12 +3,13 @@
  *
  * Generates docs/tools.md from the registered tools: the JSON schema each MCP
  * client sees (converted from the Zod schemas by the SDK), the MCP annotations,
- * and the access level of every action. No SAP endpoint is contacted.
+ * and the access level of every action. Also writes the role tables of
+ * docs/operations.md. No SAP endpoint is contacted.
  *
  * Run: npm run docs:tools
  */
 
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { createServer } from "../src/app.js";
@@ -17,6 +18,7 @@ import { DOMAIN_MANIFEST } from "../src/core/domains.js";
 import type { SAPDomainModule } from "../src/core/domain.js";
 import type { AccessSpec } from "../src/core/access.js";
 import { escapeTableCell } from "./markdown.js";
+import { withRoleTables } from "./role-table.js";
 
 interface JsonSchemaProperty {
   type?: string | string[];
@@ -99,6 +101,8 @@ async function main(): Promise<void> {
     "content and need `MCP_ALLOW_PAYLOAD_ACCESS=true`. See",
     "[ADR 0013](adr/0013-tool-visibility-and-payload-access.md).",
     "",
+    "The role at SAP that each tool needs is in the [operations runbook](operations.md#roles-at-sap).",
+    "",
   ];
   let currentDomain = "";
   for (const tool of tools) {
@@ -136,6 +140,10 @@ async function main(): Promise<void> {
   }
   writeFileSync(new URL("../docs/tools.md", import.meta.url), `${lines.join("\n")}\n`);
   process.stderr.write(`docs/tools.md: ${tools.length} tools\n`);
+
+  const runbook = new URL("../docs/operations.md", import.meta.url);
+  writeFileSync(runbook, await withRoleTables(readFileSync(runbook, "utf8")));
+  process.stderr.write("docs/operations.md: role tables\n");
 }
 
 main().catch((err: unknown) => {

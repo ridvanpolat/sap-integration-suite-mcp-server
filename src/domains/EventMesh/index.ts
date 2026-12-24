@@ -18,6 +18,7 @@ import { defineDomain } from "../../core/domain.js";
 import { queuesTools } from "./tools/queues.js";
 import { messagingTools } from "./tools/messaging.js";
 import { webhooksTools } from "./tools/webhooks.js";
+import { permissions } from "./permissions.js";
 import { resources } from "./resources.js";
 import { prompts } from "./prompts.js";
 
@@ -26,6 +27,7 @@ export * from "./shared.js";
 const EventMeshDomain = defineDomain({
   domainKey: "event-mesh",
   tools: [...queuesTools, ...messagingTools, ...webhooksTools],
+  permissions,
   resources,
   prompts,
 });

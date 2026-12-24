@@ -12,6 +12,8 @@ level are left out of the `action` values, and tools with nothing left are not l
 content and need `MCP_ALLOW_PAYLOAD_ACCESS=true`. See
 [ADR 0013](adr/0013-tool-visibility-and-payload-access.md).
 
+The role at SAP that each tool needs is in the [operations runbook](operations.md#roles-at-sap).
+
 ## Cloud Integration
 
 ### `sap_cpi_query_entities`

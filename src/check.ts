@@ -1,0 +1,257 @@
+/**
+ * src/check.ts
+ *
+ * The self-check behind `--check`: can the tools this deployment offers work with the configured SAP
+ * services? It gets a token per service and sends one small published read per permission the tools
+ * need (src/domains/<module>/permissions.ts). It changes nothing and reads no message.
+ *
+ * The report names settings, roles, tools and error codes. It never contains a configured value, an
+ * address, SAP's texts or data; what SAP said about a failure goes to the log on stderr.
+ */
+
+import { buildToolPolicy } from "./app.js";
+import { parseEnvConfig, type EnvConfig } from "./config/env.js";
+import { assertAuthenticationConfigured, parseHttpConfig, type AuthConfig } from "./config/http.js";
+import { unsafeHttpSettings, unsafeSettings } from "./config/unsafe.js";
+import { SapApiError, ToolInputError, type ErrorCode } from "./core/errors.js";
+import { EXPORT_TOOL_NAME } from "./core/export.js";
+import type { FetchLike } from "./core/http/transport.js";
+import { createLogger, type Logger } from "./core/logger.js";
+import { offeredCalls, type PermissionCalls, type SapPermission } from "./core/permissions.js";
+import { loadDomainModule } from "./core/registry.js";
+import { accessLimits } from "./core/tools.js";
+import { createRuntime, type DomainRuntime } from "./runtime.js";
+import { packageVersion } from "./version.js";
+
+export interface CheckItem {
+  readonly service: string;
+  /** As in the role table of docs/operations.md. */
+  readonly permission?: string;
+  readonly opens?: string;
+  /** The tools that need it, with the dispatch values this deployment offers, or "all". */
+  readonly tools?: PermissionCalls;
+  /** The tools work without it and say what they lack. */
+  readonly optional?: true;
+  readonly code?: ErrorCode;
+  readonly reason?: string;
+}
+
+interface Findings {
+  /** Wrong settings, and services that gave no usable answer. */
+  readonly failed: CheckItem[];
+  /** SAP refused the read that this permission opens. */
+  readonly missingRoles: CheckItem[];
+  /** SAP doesn't offer it on this tenant, so the tools answer that it isn't there. */
+  readonly notOnTenant: CheckItem[];
+  readonly notChecked: CheckItem[];
+  readonly works: CheckItem[];
+}
+
+export interface CheckReport extends Findings {
+  /** False when a setting is wrong, a service fails or a required role is missing. */
+  readonly ok: boolean;
+  readonly version: string;
+  readonly checkedAt: string;
+  /** Settings that reduce protection. They don't affect `ok`. */
+  readonly unsafe: readonly string[];
+}
+
+export interface CheckOptions {
+  /** Include the settings of the HTTP transport and the signing keys of its token issuer. */
+  readonly http?: boolean;
+  readonly fetch?: FetchLike;
+  readonly logger?: Logger;
+}
+
+type Env = Record<string, string | undefined>;
+
+const CREDENTIALS = {
+  oauth2: ["TOKEN_URL", "CLIENT_ID", "CLIENT_SECRET"],
+  "open-connectors": ["USER_SECRET", "ORG_SECRET"],
+} as const;
+
+/** What to look at for the errors that a whole service has: address, network, load. `URL` is its setting. */
+const SERVICE_FAILURES: Partial<Record<ErrorCode, string>> = {
+  UPSTREAM_TIMEOUT: "No answer in time. Check URL, the network and SAP_TIMEOUT_MS.",
+  UPSTREAM_NETWORK_ERROR: "The host can't be reached. Check URL and the network.",
+  UPSTREAM_INVALID_RESPONSE: "The answer isn't one of this API. Check URL.",
+  UPSTREAM_UNAVAILABLE: "SAP is overloaded or down. Check again later.",
+  UPSTREAM_RATE_LIMITED: "SAP limits the requests of this tenant. Check again later.",
+  RATE_LIMITED: "SAP_RATE_LIMIT_PER_MINUTE leaves no room for this check.",
+};
+
+const findings = (): Findings => ({ failed: [], missingRoles: [], notOnTenant: [], notChecked: [], works: [] });
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const codeOf = (error: unknown): ErrorCode =>
+  error instanceof SapApiError || error instanceof ToolInputError ? error.code : "INTERNAL_ERROR";
+
+/** Where a permission belongs after its read failed. `answered`: this address is one of the service. */
+function sectionFor(error: unknown, permission: SapPermission, answered: boolean): keyof Findings {
+  const code = codeOf(error);
+  // SAP can't shorten every list. One that is too long for this server is still an answer.
+  if (code === "PAYLOAD_TOO_LARGE") return "works";
+  if (code === "UPSTREAM_FORBIDDEN") return "missingRoles";
+  if (code === "NOT_AVAILABLE") return "notOnTenant";
+  const absent = error instanceof SapApiError && (error.status === 404 || error.status === 501);
+  return absent && permission.onSomeTenants && answered ? "notOnTenant" : "failed";
+}
+
+async function checkService(domain: DomainRuntime, config: EnvConfig, env: Env, logger: Logger): Promise<Findings> {
+  const { entry, client } = domain;
+  const service = entry.displayName;
+  const found = findings();
+  const credentials = CREDENTIALS[entry.auth].map((name) => `${entry.envPrefix}_${name}`);
+  const unset = credentials.filter((name) => !env[name]);
+  /** Set when the other reads would fail the same way. */
+  let failed = false;
+  const answered = () => found.works.length + found.missingRoles.length > 0;
+
+  const fail = (error: unknown, reason: string, item: CheckItem = { service }) => {
+    const code = codeOf(error);
+    found.failed.push({ ...item, code, reason });
+    logger.warn("check.failed", { domain: entry.key, permission: item.permission, code, message: messageOf(error) });
+    if (!item.permission || code === "UPSTREAM_UNAUTHORIZED") failed = true;
+    else if (code in SERVICE_FAILURES && !answered()) failed = true;
+  };
+  const reasonFor = (code: ErrorCode) => {
+    if (code === "UPSTREAM_UNAUTHORIZED") {
+      return unset.length > 0
+        ? `SAP refused the request, and no credentials are set: ${unset.join(", ")}.`
+        : `SAP refused the credentials. Check that ${credentials.join(", ")} belong to this service.`;
+    }
+    if (code === "UPSTREAM_NOT_FOUND") return `SAP has nothing at this address. Check ${entry.envPrefix}_URL.`;
+    const reason = SERVICE_FAILURES[code] ?? "SAP answered with an error; its text is in the log on stderr.";
+    return reason.replace("URL", `${entry.envPrefix}_URL`);
+  };
+
+  const module = await loadDomainModule(entry).catch((error: unknown) => {
+    fail(error, "Its tools can't be loaded, so the server doesn't offer them.");
+  });
+  if (!module) return found;
+  const { tools, permissions } = module;
+  if (unset.length > 0 && unset.length < credentials.length) {
+    found.failed.push({ service, reason: `Requests carry no credentials. Not set: ${unset.join(", ")}.` });
+    failed = true;
+  } else if (unset.length === 0 && entry.auth === "oauth2") {
+    await client.getAccessToken().catch((error: unknown) => {
+      fail(error, `No access token. Check ${credentials.join(", ")}.`);
+    });
+  }
+
+  const limits = accessLimits(buildToolPolicy(config));
+  for (const permission of permissions) {
+    const { name, opens, probe, optional } = permission;
+    const calls = offeredCalls(permission.calls, tools, limits);
+    if (!calls) continue;
+    const item: CheckItem = { service, permission: name, opens, tools: calls, ...(optional && { optional }) };
+    if (!probe) {
+      found.notChecked.push({ ...item, reason: "Only the call itself would show it." });
+    } else if (failed) {
+      found.notChecked.push({ ...item, reason: "Not asked, because the service failed." });
+    } else {
+      const { path, query } = typeof probe === "function" ? probe(config) : probe;
+      try {
+        // One after the other: SAP limits the requests of a tenant.
+        await client.get(path, query);
+        found.works.push(item);
+      } catch (error) {
+        const section = sectionFor(error, permission, answered());
+        if (section === "failed") fail(error, reasonFor(codeOf(error)), item);
+        else found[section].push(item);
+      }
+    }
+  }
+  return found;
+}
+
+/** Without the issuer's signing keys the server refuses every caller. */
+async function checkIssuer(auth: AuthConfig, logger: Logger): Promise<Findings> {
+  const found = findings();
+  const item = { service: "Inbound authentication", opens: "signing keys of the token issuer" };
+  const { JwtAccessTokenVerifier } = await import("./transports/http/auth.js");
+  try {
+    await new JwtAccessTokenVerifier(auth).fetchKeys();
+    found.works.push(item);
+  } catch (error) {
+    logger.warn("check.failed", { transport: "http", message: messageOf(error) });
+    const reason = "They can't be fetched, so every caller is refused. Check MCP_AUTH_ISSUER and MCP_AUTH_JWKS_URI.";
+    found.failed.push({ ...item, reason });
+  }
+  return found;
+}
+
+/** Checks a deployment from its environment. Never rejects because of a setting or a service. */
+export async function check(env: Env, options: CheckOptions = {}): Promise<CheckReport> {
+  const settings = findings();
+  const unsafe: string[] = [];
+  const parts: Array<Promise<Findings>> = [];
+  const wrongSetting = (reason: string) => settings.failed.push({ service: "Configuration", reason });
+  /** The start-up errors name each setting on a line of its own, without its value. */
+  const read = <T>(parse: () => T): T | undefined => {
+    try {
+      return parse();
+    } catch (error) {
+      const message = messageOf(error);
+      const problems = message.split("\n").filter((line) => line.startsWith("  • "));
+      for (const problem of problems.length > 0 ? problems : [message]) wrongSetting(problem.replace("  • ", ""));
+      return undefined;
+    }
+  };
+
+  const config = read(() => parseEnvConfig(env));
+  const logger = options.logger ?? createLogger({ level: config?.logLevel ?? "info" });
+  if (config) {
+    const runtime = createRuntime(config, { logger, metrics: false, ...(options.fetch && { fetch: options.fetch }) });
+    unsafe.push(...unsafeSettings(config, env));
+    if (runtime.domains.length === 0)
+      wrongSetting("No SAP service is configured, so no tool is offered. Set a SAP_*_URL.");
+    for (const domain of runtime.domains) parts.push(checkService(domain, config, env, logger));
+    if (config.exportTool.enabled && runtime.domains.length > 0) {
+      const reason = "It needs the permission of whatever its path reads.";
+      settings.notChecked.push({ service: "Export", tools: { [EXPORT_TOOL_NAME]: "all" }, reason });
+    }
+  }
+  if (options.http) {
+    const http = read(() => {
+      const parsed = parseHttpConfig(env, 0);
+      assertAuthenticationConfigured(parsed);
+      return parsed;
+    });
+    if (http) unsafe.push(...unsafeHttpSettings(http));
+    if (http?.auth) parts.push(checkIssuer(http.auth, logger));
+  }
+
+  const all = [settings, ...(await Promise.all(parts))];
+  const section = (name: keyof Findings) => all.flatMap((part) => part[name]);
+  const failed = section("failed");
+  const missingRoles = section("missingRoles");
+  return {
+    ok: failed.length === 0 && missingRoles.every((item) => item.optional),
+    version: packageVersion(),
+    checkedAt: new Date().toISOString(),
+    failed,
+    missingRoles,
+    unsafe,
+    notOnTenant: section("notOnTenant"),
+    notChecked: section("notChecked"),
+    works: section("works"),
+  };
+}
+
+/** JSON with each list of names on one line, so that the report stays readable in a terminal. */
+export function formatReport(report: CheckReport): string {
+  const names = /\[\s+("[\w$-]+"(?:,\s+"[\w$-]+")*)\s+\]/g;
+  return JSON.stringify(report, null, 2).replace(names, (_list, items: string) => `[${items.replace(/\s+/g, " ")}]`);
+}
+
+/**
+ * `--check`: prints the report and ends the process with 0 or 1. This mode serves no client, so it is
+ * the only one that writes something else than MCP frames to stdout.
+ */
+export async function runCheck(options: CheckOptions = {}): Promise<void> {
+  const report = await check(process.env, options);
+  await new Promise<void>((resolve) => {
+    process.stdout.write(`${formatReport(report)}\n`, () => resolve());
+  });
+  process.exit(report.ok ? 0 : 1);
+}

@@ -1,0 +1,378 @@
+/**
+ * tests/core/self-check.test.ts
+ *
+ * The report of `--check` (src/check.ts) for deployments that work, lack a role, name a wrong address
+ * or are set unsafely. SAP is a stubbed fetch; tests/integration/self-check.test.ts runs the commands.
+ */
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { check, formatReport, type CheckItem, type CheckOptions, type CheckReport } from "../../src/check.js";
+import { DOMAIN_MANIFEST } from "../../src/core/domains.js";
+import type { LogFields, Logger } from "../../src/core/logger.js";
+import { loadDomainModule } from "../../src/core/registry.js";
+import { CHARACTERIZATION_ENV } from "../characterization/harness.js";
+import { startTestIssuer, type TestIssuer } from "../support/oidc-issuer.js";
+
+type Env = Record<string, string>;
+type Answer = (url: URL) => Response | undefined;
+
+const CPI: Env = {
+  SAP_CPI_URL: "https://acme.it-cpi001.cfapps.eu10.hana.example.test",
+  SAP_CPI_TOKEN_URL: "https://acme.authentication.eu10.hana.example.test/oauth/token",
+  SAP_CPI_CLIENT_ID: "sb-acme-client",
+  SAP_CPI_CLIENT_SECRET: "acme-secret-value",
+  SAP_RETRY_MAX_ATTEMPTS: "1",
+};
+/** SAP's own words, which the report must not repeat. */
+const SAP_TEXT = "Access denied for sb-acme-client on tenant globex";
+
+const refuse = (status: number) => Response.json({ error: { message: { value: SAP_TEXT } } }, { status });
+/** Answers `status` for the paths that match and the usual empty list for all others. */
+const only =
+  (path: RegExp, answer: () => Response): Answer =>
+  (url) =>
+    path.test(url.pathname) ? answer() : undefined;
+
+async function run(env: Env, answer: Answer = () => undefined, options: CheckOptions = {}) {
+  const requests: string[] = [];
+  const authorized: boolean[] = [];
+  const logged: LogFields[] = [];
+  const log = (_event: string, fields?: LogFields) => void logged.push(fields ?? {});
+  const logger: Logger = {
+    debug: () => undefined,
+    info: () => undefined,
+    warn: log,
+    error: log,
+    child: () => logger,
+    isEnabled: () => true,
+  };
+  const report = await check(env, {
+    logger,
+    fetch: (input, init) => {
+      const url = new URL(String(input));
+      requests.push(`${init?.method ?? "GET"} ${url.pathname}`);
+      authorized.push(new Headers(init?.headers).has("authorization"));
+      const token = url.pathname.endsWith("/oauth/token") && Response.json({ access_token: "stub-token" });
+      return Promise.resolve(answer(url) ?? (token || Response.json({ d: { results: [] } })));
+    },
+    ...options,
+  });
+  // Whatever happened: no address, no credential and none of SAP's words.
+  const text = JSON.stringify(report);
+  const names = /^SAP_\w+_(URL|CLIENT_ID|SECRET)$|^MCP_AUTH_/;
+  const configured = Object.entries(env).filter(([name, value]) => names.test(name) && value !== "");
+  for (const [name, value] of configured) expect(text, name).not.toContain(value);
+  for (const word of ["sb-acme-client", "globex", "example.test", "stub-token"]) expect(text).not.toContain(word);
+  return { report, requests, authorized, logged };
+}
+
+const names = (items: readonly CheckItem[]) => items.map(({ permission }) => permission);
+const cpiReads = async () => (await loadDomainModule(DOMAIN_MANIFEST[0])).permissions.filter(({ probe }) => probe);
+
+describe("a deployment that works", () => {
+  it("is ok, with every permission that a read shows, and names the others", async () => {
+    const { report, requests } = await run(CHARACTERIZATION_ENV);
+    const modules = await Promise.all(DOMAIN_MANIFEST.map((entry) => loadDomainModule(entry)));
+    const permissions = modules.flatMap((module) => module.permissions);
+    expect(report).toMatchObject({ ok: true, failed: [], missingRoles: [], notOnTenant: [] });
+    expect(names(report.works)).toEqual(permissions.filter(({ probe }) => probe).map(({ name }) => name));
+    const unseen = permissions.filter(({ probe }) => !probe).map(({ name }) => name);
+    expect(names(report.notChecked)).toEqual([undefined, ...unseen]);
+    expect(report.notChecked[0]).toMatchObject({ service: "Export", tools: { sap_export_get: "all" } });
+    expect(new Date(report.checkedAt).getTime()).toBeGreaterThan(Date.now() - 60_000);
+    expect(report.version).toMatch(/^\d+\.\d+\.\d+/);
+
+    // One token per OAuth service, one read per permission, no change and no content.
+    const [tokens, reads] = [
+      requests.filter((r) => r.startsWith("POST ")),
+      requests.filter((r) => r.startsWith("GET ")),
+    ];
+    expect(tokens.every((request) => request.endsWith("/oauth/token"))).toBe(true);
+    expect([tokens.length, reads.length]).toEqual([5, report.works.length]);
+    expect(tokens.length + reads.length).toBe(requests.length);
+    expect(reads.join()).not.toMatch(/\$value|consumption/);
+  });
+
+  it("is asked only for what it offers", async () => {
+    const readOnly = (await run({ ...CPI, MCP_TOOL_PROFILE: "read-only" })).report;
+    expect(readOnly.notChecked).toEqual([]);
+    expect(names((await run(CPI)).report.notChecked)).toEqual([
+      "WorkspacePackagesEdit",
+      "WorkspaceArtifactsDeploy",
+      "MonitoringArtifactsDeploy",
+      "DataStoresAndQueuesDelete",
+    ]);
+    const edge = { SAP_EIC_URL: "https://edge.example.test", MCP_TOOL_PROFILE: "read-only" };
+    expect(names((await run(edge)).report.notChecked)).toEqual([]);
+    const withContent = (await run({ ...edge, MCP_ALLOW_PAYLOAD_ACCESS: "true" })).report.notChecked;
+    expect(names(withContent)).toEqual(["MessagePayloadsRead"]);
+    expect(withContent[0]?.tools).toEqual({
+      sap_eic_manage_message_store: ["get_entry_payload", "get_attachment_payload"],
+      sap_eic_manage_messaging_queues: ["get_message_payload"],
+    });
+  });
+
+  it("may answer with a list that is too long for this server", async () => {
+    const long = () => Response.json({ d: { results: ["x".repeat(4_000)] } });
+    const { report } = await run({ ...CPI, SAP_MAX_RESPONSE_BYTES: "1024" }, only(/DataStores$/, long));
+    expect(report.ok).toBe(true);
+    expect(names(report.works)).toContain("DataStoresAndQueuesRead");
+  });
+});
+
+describe("a service key", () => {
+  it("without a role: names it and the tools that need it", async () => {
+    const { report } = await run(
+      CPI,
+      only(/\/(DataStores|Variables)$/, () => refuse(403)),
+    );
+    expect(report.ok).toBe(false);
+    expect(report.failed).toEqual([]);
+    expect(names(report.missingRoles)).toEqual(["DataStoresAndQueuesRead", "DataStorePayloadsRead"]);
+    expect(report.missingRoles[1]).toEqual({
+      service: "Cloud Integration",
+      permission: "DataStorePayloadsRead",
+      opens: "variables",
+      tools: {
+        sap_cpi_query_entities: ["Variables"],
+        sap_cpi_get_entity: ["Variables"],
+        sap_cpi_manage_data_store: ["variable"],
+      },
+    });
+  });
+
+  it("without a role that the tools can do without: stays ok", async () => {
+    const { report } = await run(
+      CPI,
+      only(/ExternalLogging/, () => refuse(403)),
+    );
+    expect(report.ok).toBe(true);
+    expect(report.missingRoles).toMatchObject([{ permission: "ExternalLoggingActivationRead", optional: true }]);
+  });
+
+  it.each([
+    [
+      "the token server",
+      /\/oauth\/token$/,
+      "No access token. Check SAP_CPI_TOKEN_URL, SAP_CPI_CLIENT_ID, SAP_CPI_CLIENT_SECRET.",
+    ],
+    [
+      "the API",
+      /\/api\/v1\//,
+      "SAP refused the credentials. Check that SAP_CPI_TOKEN_URL, SAP_CPI_CLIENT_ID, SAP_CPI_CLIENT_SECRET belong to this service.",
+    ],
+  ])("that %s refuses: names the settings and asks nothing else", async (_where, path, reason) => {
+    const { report, requests, logged } = await run(
+      CPI,
+      only(path, () => refuse(401)),
+    );
+    expect(report).toMatchObject({ ok: false, works: [], failed: [{ code: "UPSTREAM_UNAUTHORIZED", reason }] });
+    // The client asks for a second token before it gives up on the API.
+    expect(requests.filter((request) => request.startsWith("GET ")).length).toBeLessThanOrEqual(2);
+    const read = await cpiReads();
+    const left = report.notChecked.filter((item) => item.reason === "Not asked, because the service failed.");
+    expect(left).toHaveLength(path.test("/oauth/token") ? read.length : read.length - 1);
+    // What the report leaves out is in the log.
+    expect(logged).toContainEqual(
+      expect.objectContaining({ domain: "cloud-integration", code: "UPSTREAM_UNAUTHORIZED" }),
+    );
+  });
+
+  it("with a part missing: names the part and sends nothing", async () => {
+    const { SAP_CPI_TOKEN_URL: _unset, ...rest } = CPI;
+    const { report, requests } = await run({ ...rest, SAP_CPI_CLIENT_SECRET: "" });
+    expect(requests).toEqual([]);
+    expect(report.failed).toEqual([
+      {
+        service: "Cloud Integration",
+        reason: "Requests carry no credentials. Not set: SAP_CPI_TOKEN_URL, SAP_CPI_CLIENT_SECRET.",
+      },
+    ]);
+  });
+
+  it("that isn't set at all: fine where something else authenticates, named where SAP refuses", async () => {
+    const env = { SAP_OC_URL: "https://connectors.example.test" };
+    const behindProxy = await run(env);
+    expect([behindProxy.report.ok, behindProxy.authorized]).toEqual([true, [false]]);
+    const { report } = await run(env, () => refuse(401));
+    expect(report.failed).toMatchObject([
+      { reason: "SAP refused the request, and no credentials are set: SAP_OC_USER_SECRET, SAP_OC_ORG_SECRET." },
+    ]);
+  });
+});
+
+describe("a tenant", () => {
+  it.each([404, 501])("that has no log files (%i): says so and stays ok", async (status) => {
+    const { report } = await run(
+      CPI,
+      only(/LogFiles$/, () => refuse(status)),
+    );
+    expect(report.ok).toBe(true);
+    expect(report.notOnTenant).toEqual([
+      {
+        service: "Cloud Integration",
+        permission: "MonitoringDataRead",
+        opens: "HTTP access log",
+        tools: { sap_cpi_get_inbound_access_log: "all" },
+      },
+    ]);
+    expect(report.works).toHaveLength((await cpiReads()).length - 1);
+  });
+
+  it("in Neo isn't asked for what SAP offers on Cloud Foundry only", async () => {
+    const env = { ...CPI, SAP_CPI_URL: "https://acme-tmn.hci.eu1.hana.ondemand.com" };
+    const { report, requests } = await run(env);
+    expect(report.notOnTenant).toMatchObject([{ permission: "ExternalLoggingActivationRead" }]);
+    expect(requests.join()).not.toContain("ExternalLogging");
+    expect(report.ok).toBe(true);
+  });
+});
+
+describe("an address", () => {
+  const page = () => new Response("<!DOCTYPE html><html><title>Log On</title></html>", { status: 200 });
+  const unreachable = () => {
+    throw new TypeError("fetch failed");
+  };
+
+  it("where SAP has nothing: every read fails, and none counts as missing on the tenant", async () => {
+    const { report } = await run(
+      CPI,
+      only(/\/api\/v1\//, () => refuse(404)),
+    );
+    expect(report.ok).toBe(false);
+    expect(new Set(report.failed.map(({ reason }) => reason))).toEqual(
+      new Set(["SAP has nothing at this address. Check SAP_CPI_URL."]),
+    );
+    expect(report).toMatchObject({ works: [], notOnTenant: [] });
+    expect(report.failed).toHaveLength((await cpiReads()).length);
+  });
+
+  it.each([
+    ["of a web page", page, "UPSTREAM_INVALID_RESPONSE", "The answer isn't one of this API. Check SAP_CPI_URL."],
+    [
+      "that can't be reached",
+      unreachable,
+      "UPSTREAM_NETWORK_ERROR",
+      "The host can't be reached. Check SAP_CPI_URL and the network.",
+    ],
+    ["that is overloaded", () => refuse(503), "UPSTREAM_UNAVAILABLE", "SAP is overloaded or down. Check again later."],
+  ])("%s: is asked once", async (_what, answer, code, reason) => {
+    const { report, requests } = await run(CPI, only(/\/api\/v1\//, answer));
+    expect(report.failed).toEqual([expect.objectContaining({ code, reason })]);
+    expect(requests.filter((request) => request.startsWith("GET "))).toHaveLength(1);
+  });
+
+  it("that answers in general: one failing resource doesn't end the check", async () => {
+    const { report } = await run(CPI, only(/LogFiles$/, unreachable));
+    expect(report.failed).toMatchObject([{ opens: "HTTP access log", code: "UPSTREAM_NETWORK_ERROR" }]);
+    expect(report.works).toHaveLength((await cpiReads()).length - 1);
+    const broken = (
+      await run(
+        CPI,
+        only(/IntegrationPackages$/, () => refuse(500)),
+      )
+    ).report;
+    expect(broken.failed).toMatchObject([
+      { permission: "WorkspacePackagesRead", reason: "SAP answered with an error; its text is in the log on stderr." },
+    ]);
+  });
+});
+
+describe("the settings", () => {
+  const reasons = ({ failed }: CheckReport) => failed.map(({ service, reason }) => `${service}: ${reason}`);
+
+  it("that can't be read are listed one by one, without their values", async () => {
+    const { report, requests } = await run({ ...CPI, SAP_CPI_URL: "http://plain.globex.test", LOG_LEVEL: "loud" });
+    expect(requests).toEqual([]);
+    expect(report.ok).toBe(false);
+    expect(reasons(report)).toEqual([
+      expect.stringMatching(/^Configuration: logLevel: /),
+      expect.stringMatching(/^Configuration: cpi\.url: .*must use https/),
+    ]);
+  });
+
+  it("without a service: nothing is offered", async () => {
+    const { report } = await run({});
+    expect(reasons(report)).toEqual([
+      "Configuration: No SAP service is configured, so no tool is offered. Set a SAP_*_URL.",
+    ]);
+  });
+
+  it("that reduce protection are listed and don't change the outcome", async () => {
+    const { report } = await run({
+      ...CPI,
+      NODE_TLS_REJECT_UNAUTHORIZED: "0",
+      MCP_REDACT_SECRETS: "false",
+      MCP_ALLOW_PAYLOAD_ACCESS: "true",
+      MCP_ENABLE_EXPORT_TOOL: "true",
+      SAP_RATE_LIMIT_PER_MINUTE: "0",
+      MCP_METRICS_PORT: "9464",
+      MCP_METRICS_HOST: "0.0.0.0",
+    });
+    expect(report.ok).toBe(true);
+    expect(report.unsafe.map((sentence) => sentence.split(/[= ]/)[0])).toEqual([
+      "NODE_TLS_REJECT_UNAUTHORIZED",
+      "MCP_REDACT_SECRETS",
+      "MCP_ALLOW_PAYLOAD_ACCESS",
+      "MCP_ENABLE_EXPORT_TOOL",
+      "SAP_RATE_LIMIT_PER_MINUTE",
+      "MCP_METRICS_HOST",
+    ]);
+    expect((await run({ ...CPI, MCP_METRICS_PORT: "9464" })).report.unsafe).toEqual([]);
+  });
+
+  describe("of the HTTP transport", () => {
+    let issuer: TestIssuer;
+    const audience = "https://mcp.example.test/mcp";
+    beforeAll(async () => {
+      issuer = await startTestIssuer({ audience });
+    });
+    afterAll(() => issuer.close());
+    const auth = () => ({ MCP_AUTH_ISSUER: issuer.issuer, MCP_AUTH_AUDIENCE: audience });
+    const http = async (env: Env) => (await run({ ...CPI, ...env }, undefined, { http: true })).report;
+
+    it("need an issuer whose signing keys can be fetched", async () => {
+      const fine = await http(auth());
+      expect(fine).toMatchObject({ ok: true, unsafe: [] });
+      expect(fine.works.at(-1)).toEqual({
+        service: "Inbound authentication",
+        opens: "signing keys of the token issuer",
+      });
+
+      const wrong = await http({ ...auth(), MCP_AUTH_JWKS_URI: `${issuer.issuer}/nowhere` });
+      expect(wrong.ok).toBe(false);
+      expect(reasons(wrong)).toEqual([
+        "Inbound authentication: They can't be fetched, so every caller is refused. Check MCP_AUTH_ISSUER and MCP_AUTH_JWKS_URI.",
+      ]);
+    });
+
+    it("are refused as at the start, and the SAP services are checked all the same", async () => {
+      const open = await http({});
+      expect(reasons(open)).toEqual([expect.stringMatching(/^Configuration: Refusing to start .*MCP_AUTH_ISSUER/)]);
+      expect(open.works).toHaveLength((await cpiReads()).length);
+      expect(reasons(await http({ ...auth(), MCP_AUTH_AUDIENCE: "" }))).toEqual([
+        "Configuration: audience: MCP_AUTH_AUDIENCE is required with MCP_AUTH_ISSUER",
+        expect.stringMatching(/^Configuration: publicUrl: MCP_PUBLIC_URL is required/),
+      ]);
+    });
+
+    it("that reduce protection are listed", async () => {
+      const starts = async (env: Env) => (await http(env)).unsafe.map((sentence) => sentence.split(/[= ]/)[0]);
+      expect(await starts({ MCP_ALLOW_UNAUTHENTICATED: "true", HOST: "0.0.0.0", MCP_TRUST_PROXY: "true" })).toEqual([
+        "MCP_ALLOW_UNAUTHENTICATED",
+        "MCP_ALLOWED_HOSTS",
+        "MCP_TRUST_PROXY",
+      ]);
+      expect(await starts({ ...auth(), HOST: "0.0.0.0", MCP_ALLOWED_HOSTS: "mcp.example.test" })).toEqual([]);
+    });
+  });
+});
+
+it("prints valid JSON with each list of names on one line", async () => {
+  const { report } = await run({ ...CPI, MCP_REDACT_SECRETS: "false", MCP_ALLOW_PAYLOAD_ACCESS: "true" });
+  const text = formatReport(report);
+  expect(JSON.parse(text)).toEqual(report);
+  expect(text).toContain('"sap_cpi_manage_package": ["get", "list_artifacts"]');
+  expect(report.unsafe).toHaveLength(2);
+  for (const sentence of report.unsafe) expect(text).toContain(`\n    ${JSON.stringify(sentence)}`);
+});

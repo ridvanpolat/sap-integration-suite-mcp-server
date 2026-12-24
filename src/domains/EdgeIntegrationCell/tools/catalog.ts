@@ -64,7 +64,7 @@ export const catalogTools = [
         case "BinaryParameters":
         case "StringParameters":
         case "Partners":
-          basePath = partnerDirectoryRoot(ctx);
+          basePath = partnerDirectoryRoot(ctx.config);
           break;
         default:
           basePath = EIC_PATHS.LOCAL_CORE;
