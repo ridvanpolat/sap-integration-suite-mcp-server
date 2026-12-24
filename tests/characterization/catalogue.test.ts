@@ -45,9 +45,7 @@ describe("Characterization: MCP catalogue", () => {
     expect(tools.length).toBe(52);
     const golden = readGolden<Array<Record<string, unknown>>>("tools-list.json");
     const phase0 = tools.filter((t) => !(t.name in ADDED_TOOLS));
-    expect(phase0.map((t) => normalizeTool(t as unknown as Record<string, unknown>))).toEqual(
-      golden.map(normalizeTool),
-    );
+    expect(phase0.map((t) => normalizeTool(t))).toEqual(golden.map(normalizeTool));
   });
 
   it("adds only the tools listed as justified additions", async () => {

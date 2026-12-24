@@ -39,7 +39,7 @@ describe("R5: result byte cap", () => {
       name: "sap_cpi_manage_package",
       arguments: { action: "get", packageId: "P1" },
     });
-    expect(textOf(result as { content?: unknown })).toBe(JSON.stringify({ Id: "P1" }, null, 2));
+    expect(textOf(result)).toBe(JSON.stringify({ Id: "P1" }, null, 2));
   });
 });
 
