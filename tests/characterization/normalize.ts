@@ -225,6 +225,27 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
       "ADR 0015: SAP's definitions of Integration Assessment mention no CSRF token, so a write carries one only after SAP has asked for it.",
     assertedBy: "tests/resilience/csrf-state.test.ts",
   },
+  {
+    id: "message-log-filters",
+    phase: 10,
+    justification:
+      "sap_cpi_get_message_processing_logs lists a time window (from, to) and messages in SAP's four remaining statuses. Both are optional; calls without them are unchanged.",
+    assertedBy: "tests/domains/MessageDiagnostics.test.ts",
+  },
+  {
+    id: "message-error-text",
+    phase: 10,
+    justification:
+      "sap_cpi_get_message_processing_logs with detail error_info returned SAP's metadata without the error. It reads the text as well and adds it as errorText.",
+    assertedBy: "tests/domains/MessageDiagnostics.test.ts",
+  },
+  {
+    id: "troubleshoot-prompt",
+    phase: 10,
+    justification:
+      "cpi-troubleshoot-failed-messages knew only the raw log tool. It starts from the diagnostic tools now.",
+    assertedBy: "tests/domains/MessageDiagnostics.test.ts",
+  },
 ];
 
 /** Tools added after Phase 0: left out of the golden comparison and asserted by their own tests. */
@@ -246,6 +267,16 @@ export const ADDED_PARAMETERS: Readonly<Record<string, Readonly<Record<string, s
     scheme: "published-partner-directory",
   },
   sap_apim_get_analytics: { timeZone: "published-apim-analytics" },
+  sap_cpi_get_message_processing_logs: { from: "message-log-filters", to: "message-log-filters" },
+};
+
+/** Values appended to the enum of a parameter since Phase 0. Every other part of the parameter still counts. */
+export const EXTENDED_ENUMS: Readonly<
+  Record<string, Readonly<Record<string, { difference: string; values: readonly string[] }>>>
+> = {
+  sap_cpi_get_message_processing_logs: {
+    status: { difference: "message-log-filters", values: ["RETRY", "CANCELLED", "DISCARDED", "ABANDONED"] },
+  },
 };
 
 /** Parameters described in other words since Phase 0. Only the description is left out of the comparison. */
@@ -298,6 +329,8 @@ export const EXPECTED_RECORD_CHANGES: Readonly<Record<string, string>> = {
   "sap_cpi_manage_partner_directory[category=partners,action=*]#full": "published-partner-directory",
   "sap_cpi_manage_partner_directory[category=parameters,action=*]#*": "published-partner-directory",
   "sap_cpi_manage_partner_directory[category=authorized_users,action=get]#*": "published-partner-directory",
+  "sap_cpi_get_message_processing_logs[detail=error_info]#full": "message-error-text",
+  "cpi-troubleshoot-failed-messages": "troubleshoot-prompt",
   "sap_cpi_manage_partner_directory[category=alternative_partners,action=get]#*": "published-partner-directory",
   "sap_apim_query_entities[entity=Subscriptions]#*": "not-available-apim",
   "sap_apim_query_entities[entity=RatePlans]#*": "not-available-apim",
@@ -344,8 +377,8 @@ export function withoutDialect(schema: unknown): Record<string, unknown> {
 /**
  * tools/list entry without the fields added or dropped after Phase 0 ("tool-annotations",
  * "tool-execution-field"), without the dialect declaration ("json-schema-dialect"), without the
- * parameter changed by "event-mesh-consume-default", without ADDED_PARAMETERS and without the
- * descriptions of REWORDED_PARAMETERS.
+ * parameter changed by "event-mesh-consume-default", without ADDED_PARAMETERS, the values of
+ * EXTENDED_ENUMS and the descriptions of REWORDED_PARAMETERS.
  */
 export function normalizeTool(tool: Record<string, unknown>): Record<string, unknown> {
   const rest = structuredClone(tool);
@@ -367,6 +400,10 @@ export function comparableSchema(tool: string, inputSchema: unknown): Record<str
   };
   for (const name of Object.keys(ADDED_PARAMETERS[tool] ?? {})) delete schema.properties?.[name];
   for (const name of Object.keys(REWORDED_PARAMETERS[tool] ?? {})) delete schema.properties?.[name]?.["description"];
+  for (const [name, { values }] of Object.entries(EXTENDED_ENUMS[tool] ?? {})) {
+    const parameter = schema.properties?.[name];
+    if (parameter) parameter["enum"] = (parameter["enum"] as string[]).filter((value) => !values.includes(value));
+  }
   return schema;
 }
 
@@ -396,12 +433,8 @@ export interface CaseRecord {
 
 /** Applies the normalizations to one recorded case (used for golden and current records). */
 function normalizeRecord(record: CaseRecord): CaseRecord {
-  const added = ADDED_PARAMETERS[record.id.split("[")[0] ?? ""] ?? {};
   return {
     ...record,
-    ...(record.args && {
-      args: Object.fromEntries(Object.entries(record.args).filter(([name]) => !(name in added))),
-    }),
     requests: record.requests.map((r) => ({ ...r, headers: normalizeHeaderNames(r.headers, r.url) })),
     ...(record.text !== undefined ? { text: normalizeResultText(record.text) } : {}),
   };

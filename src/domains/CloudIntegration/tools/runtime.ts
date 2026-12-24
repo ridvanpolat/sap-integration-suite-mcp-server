@@ -7,7 +7,13 @@
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataAnd, odataEq, odataKey } from "../../../core/odata.js";
-import { TEXT_ACCEPT } from "./diagnostics-support.js";
+import { MPL, TEXT_ACCEPT } from "./diagnostics-support.js";
+import { errorExcerpt, errorInformation } from "./message-errors.js";
+import { fromSchema, timeWindow, toSchema } from "./time-window.js";
+
+/** The raw log tool shows more of an error text than a diagnosis does. */
+const ERROR_HEAD_CHARS = 2_000;
+const ERROR_TAIL_CHARS = 4_000;
 
 /** SAP sends the deployment error as JSON text; anything else is returned as it came. */
 function parsedText(data: unknown): unknown {
@@ -88,8 +94,13 @@ export const runtimeTools = [
         .string()
         .optional()
         .describe("Message GUID (required for summary, error_info, runs, attachments, custom_headers)"),
-      status: z.enum(["FAILED", "COMPLETED", "PROCESSING", "ESCALATED"]).optional().describe("Filter logs by status"),
+      status: z
+        .enum(["FAILED", "COMPLETED", "PROCESSING", "ESCALATED", "RETRY", "CANCELLED", "DISCARDED", "ABANDONED"])
+        .optional()
+        .describe("Filter logs by status"),
       integrationFlowName: z.string().optional().describe("Filter logs by specific Integration Flow name"),
+      from: fromSchema.describe("list: messages that started at or after this time, ISO 8601 with a zone"),
+      to: toSchema.describe("list: messages that started before this time, ISO 8601 with a zone"),
       top: z
         .number()
         .int()
@@ -107,6 +118,7 @@ export const runtimeTools = [
         const filter = odataAnd(
           args.status && odataEq("Status", args.status),
           args.integrationFlowName && odataEq("IntegrationFlowName", args.integrationFlowName),
+          timeWindow({ from: args.from, to: args.to }).filter,
         );
 
         const query: Record<string, string | number | undefined> = {
@@ -136,8 +148,13 @@ export const runtimeTools = [
           return ctx.ok(res.data);
         }
         case "error_info": {
-          const res = await client.get(`/api/v1/MessageProcessingLogs${guidKey}/ErrorInformation`);
-          return ctx.ok(res.data);
+          // SAP keeps the text apart from the metadata.
+          const [res, text] = await Promise.all([
+            client.get<Record<string, unknown>>(`${MPL}${guidKey}/ErrorInformation`),
+            errorInformation(client, args.messageGuid),
+          ]);
+          const errorText = text === undefined ? null : errorExcerpt(text, ERROR_HEAD_CHARS, ERROR_TAIL_CHARS);
+          return ctx.ok({ ...res.data, errorText });
         }
         case "runs": {
           const res = await client.get(`/api/v1/MessageProcessingLogs${guidKey}/Runs?$expand=RunSteps`);

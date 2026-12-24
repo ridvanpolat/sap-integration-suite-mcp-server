@@ -19,7 +19,7 @@ What the server does to make that safe to run is described in [Security & Compli
 - [Architectural Overview](#architectural-overview)
 - [Supported SAP Domains](#supported-sap-domains)
 - [Multi-Transport Architecture (STDIO, Streamable HTTP)](#multi-transport-architecture-stdio-streamable-http)
-- [Enterprise Resilience & Security Core](#enterprise-resilience--security-core)
+- [Resilience & Security Core](#resilience--security-core)
 - [Environment Configuration & Strict Namespacing](#environment-configuration--strict-namespacing)
   - [Domain Activation Mechanism](#domain-activation-mechanism)
   - [Environment Variables Reference](#environment-variables-reference)
@@ -37,7 +37,7 @@ What the server does to make that safe to run is described in [Security & Compli
   - [Local Development & Typecheck](#local-development--typecheck)
   - [Running the Test Suite](#running-the-test-suite)
   - [Building for Production](#building-for-production)
-  - [Generating Types & Metadata from OpenAPI Specs](#generating-types--metadata-from-openapi-specs)
+  - [SAP API definitions](#sap-api-definitions)
 - [Docker & Containerization](#docker--containerization)
 - [MCP Client Configuration Guide](#mcp-client-configuration-guide)
   - [Claude Desktop](#claude-desktop)
@@ -131,14 +131,14 @@ The HTTP transport validates OAuth 2.0 bearer tokens (JWT, signature checked aga
 
 ## Supported SAP Domains
 
-The server unifies access across six major SAP Integration Suite components:
+The server covers six components of SAP Integration Suite. A component is active once its URL is configured. This is what the tools do; with `MCP_TOOL_PROFILE=read-only` they only read:
 
-1. **Cloud Integration (CPI)**: Full lifecycle management for Cloud Integration tenants. Query integration packages, explore designtime artifacts (iFlows, value mappings, script collections), deploy/undeploy runtime artifacts, monitor Message Processing Logs (MPL) and error runs, query runtime data stores and variables, audit keystores and security material, and manage B2B Partner Directory entries.
-2. **API Management (APIM)**: Complete API governance across API Portal and Developer Portal. Inspect, configure, and manage API Proxies, routing targets, policies, and virtual hosts; package APIs into published API Products; configure backend API Provider destinations and SSL certificates; manage Key-Value Maps (KVM) for environment configurations; track developer applications and subscriptions; and analyze traffic metrics and error rates.
-3. **Event Mesh (SAP Event Mesh / Enterprise Messaging)**: High-performance asynchronous event-driven architecture. Provision, monitor, purge, and manage message queues; bind and subscribe queues to topic filters; publish synchronous messages and CloudEvents; consume queue payloads with auto-acknowledgment; and manage webhook push subscriptions and handshake validations.
-4. **Integration Assessment (IA)**: Architectural governance based on the SAP Integration Solution Advisory Methodology (ISA-M). Discover and document landscape business applications, technology instances, and architectural domains; evaluate integration patterns, styles, and recommendation degrees; initiate and track interface requests; and export/import tenant architecture content.
-5. **Open Connectors (OC)**: Out-of-the-box connectivity to over 170 third-party SaaS systems (CRM, ERP, Helpdesk, Cloud Storage, Finance). Discover connectors in the catalog; manage authenticated connector instances and validate live connectivity; design Virtual Data Resources (VDR / Common Resources) and map vendor field transformations; manage workflow formulas and triggers; and inspect background polling jobs and audit logs.
-6. **Edge Integration Cell (EIC)**: Hybrid on-premise and private cloud runtime deployed within customer-managed Kubernetes environments. Monitor microservice components and pod health statuses, restart counts, events, and metrics; configure diagnostic and maintenance jobs; inspect local Message Processing Logs (MPLs) and persisted message stores; manage the local Solace/JMS message broker, queues, retry, and move operations; manage edge data stores and variables; and govern local Partner Directory entities.
+1. **Cloud Integration (CPI)**: Reads integration packages and their artifacts, deployed artifacts, message processing logs, data stores, variables, keystore entries, credentials (never their secrets) and the B2B Partner Directory. Creates, updates and deletes packages, deploys and undeploys integration flows, and deletes data store entries. Diagnostic tools summarize failures, judge the health of an integration flow, find messages by business key and report expiring certificates. It doesn't edit integration flows, security material or the Partner Directory.
+2. **API Management (APIM)**: Reads API proxies with their endpoints and policies, products, providers, applications, developers, key-value maps, certificate stores, virtual hosts and traffic analytics. Creates and deletes proxies, products, providers and key-value map entries, updates providers, and publishes products.
+3. **Event Mesh**: Creates, updates, purges and deletes queues, manages their topic subscriptions and the webhook subscriptions, publishes messages and CloudEvents, and consumes and acknowledges messages.
+4. **Integration Assessment (IA)**: Reads the catalog of the Integration Solution Advisory Methodology (ISA-M): applications, technologies, domains, styles, patterns and requests. Maintains applications, technologies, characteristics and requests, and exports and imports the content.
+5. **Open Connectors (OC)**: Reads the connector catalog, hubs, jobs and usage analytics. Manages connector instances, virtual data resources with their transformations, and workflow formulas.
+6. **Edge Integration Cell (EIC)**: Reads the components, pods, events and metrics of an edge runtime, its message processing logs, message store, data stores, queues and Partner Directory. Restarts components, manages jobs, and moves, retries and deletes queued messages.
 
 ---
 
@@ -279,7 +279,7 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 - `sap_cpi_manage_package`: Inspect, create, update, or delete Integration Packages.
 - `sap_cpi_manage_designtime_artifact`: Manage iFlows, value mappings, and script collections (get details, list configurations, deploy artifact).
 - `sap_cpi_manage_runtime_artifact`: Query worker node deployment status, inspect runtime errors, or undeploy artifacts.
-- `sap_cpi_get_message_processing_logs`: Query MPLs with filtering by status (`COMPLETED`, `FAILED`, `PROCESSING`), time range, or fetch error information, run steps, and attachments.
+- `sap_cpi_get_message_processing_logs`: List message processing logs (MPL) by status, integration flow and time window, or read one message: summary, error with its text, run steps, attachments and custom header properties.
 - `sap_cpi_manage_data_store`: Query data stores, inspect and delete entries, and manage variables.
 - `sap_cpi_manage_security_material`: Inspect keystore entries, view certificate expiration dates, and list deployed credentials.
 - `sap_cpi_manage_partner_directory`: Read B2B Partners, string and binary Parameters, Authorized Users, and Alternative Partners.
@@ -287,10 +287,12 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 Diagnostic tools answer an operations question in one call with a short, structured result. They only read, and they never return message bodies:
 
 - `sap_cpi_find_messages_by_business_key`: Find messages by application message ID, correlation ID, message GUID, or the value of a custom header property such as an order number.
-- `sap_cpi_summarize_failures`: Failed messages of a time window, grouped by integration flow, with counts, failure rate, first and last failure and the latest error text.
-- `sap_cpi_get_process_health`: Deployment status, message counts by status, failure rate, latest failure and a verdict (`healthy`, `degraded`, `failing`, `not_deployed`) for one integration flow.
+- `sap_cpi_summarize_failures`: Messages of a time window that failed, were escalated or are being retried, grouped by integration flow, with counts, failure rate, first and last failure and the distinct errors, each with a fingerprint.
+- `sap_cpi_get_process_health`: Deployment status, message counts by status, failure rate, latest error and a verdict (`healthy`, `degraded`, `failing`, `no_messages`, `not_deployed`) for one integration flow.
 - `sap_cpi_check_expiring_security_material`: Keystore entries and certificate-to-user mappings that have expired or expire within a number of days.
 - `sap_cpi_get_inbound_access_log`: The HTTP access log of the runtime node: inbound calls with client, user, path and status, for example every call that was refused.
+
+SAP's log doesn't hold every message on every tenant. The field `basis` says what a result rests on, and why there is no failure rate when the log can't carry one ([What the message diagnostics rest on](docs/operations.md#what-the-message-diagnostics-rest-on)).
 
 #### Resources
 - `sap://cpi/packages`: Summary catalog of all Integration Packages.
@@ -298,7 +300,7 @@ Diagnostic tools answer an operations question in one call with a short, structu
 - `sap://cpi/failed-messages`: Recent failed message processing logs.
 
 #### Prompts
-- `cpi-troubleshoot-failed-messages`: Root-cause diagnosis workflow for failed executions and stack traces.
+- `cpi-troubleshoot-failed-messages`: Diagnosis of one message or of the recent failures, from the summary down to the single error.
 - `cpi-audit-security-artifacts`: Audit keystore certificates, credentials, and user mappings.
 - `cpi-inspect-package`: Inspect package contents and cross-reference active runtime deployments.
 
@@ -308,11 +310,11 @@ Diagnostic tools answer an operations question in one call with a short, structu
 
 #### Tools
 - `sap_apim_query_entities`: Query collections: `APIProxies`, `APIProducts`, `APIProviders`, `Applications`, `Developers`, `KeyMapEntries`, `CertificateStores`, `VirtualHosts`. SAP offers no request for `Subscriptions` and `RatePlans`; they answer `[NOT_AVAILABLE]`.
-- `sap_apim_manage_proxy`: Inspect, configure, list policies, or delete API Proxies.
+- `sap_apim_manage_proxy`: Inspect API Proxies with their endpoints and policies, create, or delete them.
 - `sap_apim_manage_product`: Manage API Products, bundle proxies, set rate limits and quotas, publish, or delete.
 - `sap_apim_manage_provider`: Manage backend API Provider connectivity destinations, hosts, ports, and SSL settings.
 - `sap_apim_manage_key_value_map`: Inspect and manage Key-Value Maps (KVM) for configurations and environment parameters.
-- `sap_apim_manage_application`: Inspect developer apps, retrieve API keys/credentials, and list subscriptions.
+- `sap_apim_manage_application`: Inspect developer apps, their API Products and their API key.
 - `sap_apim_get_analytics`: Retrieve API traffic volumes, response latency, and HTTP error rate metrics.
 - `sap_apim_manage_certificate_store`: Inspect Keystores and Truststores. SAP offers no request for the certificates in them.
 
@@ -409,7 +411,7 @@ Diagnostic tools answer an operations question in one call with a short, structu
 - `sap_eic_manage_data_stores`: Inspect edge data stores, entries, variables, and download stored payloads.
 
 The payload actions of these three tools (`get_entry_payload`, `get_attachment_payload`, `get_message_payload`, `get_variable_payload`) need `MCP_ALLOW_PAYLOAD_ACCESS=true`.
-- `sap_eic_manage_partner_directory`: Manage B2B Partner Directory entities and string/binary parameters.
+- `sap_eic_manage_partner_directory`: Read B2B Partner Directory entities and string/binary parameters. SAP offers changes only through its cloud access (`https://<API host>/location/<runtime location>` in `SAP_EIC_URL`).
 
 #### Resources
 - `sap://eic/components`: Overview of Edge microservice components and pods.

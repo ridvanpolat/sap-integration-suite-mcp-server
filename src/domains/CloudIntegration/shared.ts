@@ -9,6 +9,17 @@ import type { ToolContext } from "../../core/tools.js";
 /** Entries a list returns at most (SAP_MAX_RESULTS), for lists the server filters itself. */
 export const resultLimit = (ctx: ToolContext): number => ctx.config?.maxResults ?? 50;
 
+/**
+ * Where the tenant runs, as far as its host name shows it. SAP offers some requests on one platform
+ * only. A gateway or a custom host hides the platform.
+ */
+export function platformOf(url: string | undefined): "cloud-foundry" | "neo" | "unknown" {
+  const host = url ? new URL(url).hostname : "";
+  if (/\.cfapps\./.test(host)) return "cloud-foundry";
+  // <tenant>-tmn.hci.<region>.hana.ondemand.com
+  return /-tmn\.hci\./.test(host) ? "neo" : "unknown";
+}
+
 // ---------------------------------------------------------------------------
 // Queryable Entities Enum (OData v2)
 // ---------------------------------------------------------------------------
