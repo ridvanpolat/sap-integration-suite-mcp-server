@@ -50,6 +50,21 @@ describe("the manifest names SAP's services", () => {
   });
 });
 
+describe("requests that SAP offers in one environment only", () => {
+  it.each(domains.map((d) => [d.module, d] as const))("%s: the resources of the definitions", (module, domain) => {
+    const documented: Record<string, string[]> = {};
+    // The server changes none of these resources, so the readable ones are enough.
+    for (const o of operations.filter((op) => op.domain === module && op.method === "GET" && op.onlyIn)) {
+      const names = (documented[o.onlyIn ?? ""] ??= []);
+      const name = o.segments[0]?.name ?? "";
+      if (!names.includes(name)) names.push(name);
+    }
+    const sorted = (map: Readonly<Record<string, readonly string[]>>) =>
+      Object.fromEntries(Object.entries(map).map(([environment, names]) => [environment, [...names].sort()]));
+    expect(sorted(domain.services.find((service) => service.onlyIn)?.onlyIn ?? {})).toEqual(sorted(documented));
+  });
+});
+
 describe("documented base URLs", () => {
   /** `SAP_<X>_URL` with its example value, from every file that shows one. */
   const examples = [".env.example", "README.md", "server.json"].flatMap((file) => {

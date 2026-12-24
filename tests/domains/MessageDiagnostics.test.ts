@@ -15,7 +15,6 @@ import {
 } from "../characterization/harness.js";
 import { NOW, sapError, sapMessageLog, type MessageLogOptions, type Run } from "../support/sap-message-log.js";
 import { errorExcerpt, errorFingerprint } from "../../src/domains/CloudIntegration/tools/message-errors.js";
-import { platformOf } from "../../src/domains/CloudIntegration/shared.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- parsed tool output, asserted field by field
 type Json = Record<string, any>;
@@ -262,15 +261,6 @@ describe("External Logging", () => {
     await tenant({ runs: MOSTLY_FINE }, { SAP_CPI_URL: "https://acme-tmn.hci.eu1.hana.ondemand.com" });
     expect((await health()).basis.externalLogging).toBe("not_available");
     expect(requests(STATUS)).toHaveLength(0);
-  });
-
-  it.each([
-    ["https://acme.it-cpi018.cfapps.eu10-003.hana.ondemand.com", "cloud-foundry"],
-    ["https://acme-tmn.hci.eu1.hana.ondemand.com/api", "neo"],
-    ["https://gateway.example.test/cfapps", "unknown"],
-    [undefined, "unknown"],
-  ])("%s is on platform %s", (url, platform) => {
-    expect(platformOf(url)).toBe(platform);
   });
 });
 

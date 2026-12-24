@@ -8,8 +8,9 @@
  * service roots of a domain, `gatewayBase` removes that path from the base URL.
  */
 
-import type { SapService } from "../domains.js";
+import { ENVIRONMENT_HOSTS, type BtpEnvironment, type SapService } from "../domains.js";
 import { SapApiError } from "../errors.js";
+import { redactUrl } from "../redaction.js";
 
 export type QueryParams = Record<string, string | number | boolean | undefined>;
 
@@ -49,10 +50,31 @@ export function locateServices(baseUrl: string, services: readonly SapService[])
   return { base, services: tied.length > 0 ? tied : services.filter((service) => !service.onlyAt) };
 }
 
-/** True when `url` is the root of a published service or a resource below it. */
-export function isPublished(url: string, { base, services }: ServiceMap): boolean {
+function serviceOf(url: string, { base, services }: ServiceMap): { service: SapService; resource: string } | undefined {
   const target = url.split(/[?#]/)[0] ?? "";
-  return services.some(({ root }) => target === `${base}${root}` || target.startsWith(`${base}${root}/`));
+  const service = services.find(({ root }) => target === `${base}${root}` || target.startsWith(`${base}${root}/`));
+  return service && { service, resource: target.slice(base.length + service.root.length + 1).split(/[/(]/)[0] ?? "" };
+}
+
+/** True when `url` is the root of a published service or a resource below it. */
+export function isPublished(url: string, published: ServiceMap): boolean {
+  return serviceOf(url, published) !== undefined;
+}
+
+/** Why SAP doesn't offer the request at the configured address; undefined when it does. */
+export function whyNotOffered(url: string, published: ServiceMap): string | undefined {
+  const found = serviceOf(url, published);
+  if (!found) {
+    const offered = published.services.map((service) => service.root).join(", ");
+    return `SAP publishes no API at ${redactUrl(url)}, so nothing was sent. Published at this address: ${offered}.`;
+  }
+  const host = new URL(url).hostname;
+  const here = (Object.keys(ENVIRONMENT_HOSTS) as BtpEnvironment[]).find((name) => ENVIRONMENT_HOSTS[name].test(host));
+  const elsewhere = Object.entries(found.service.onlyIn ?? {}).find(
+    ([environment, resources]) => environment !== here && resources.includes(found.resource),
+  );
+  if (!here || !elsewhere) return undefined;
+  return `SAP offers ${found.resource} in the ${elsewhere[0]} environment only. This tenant runs in ${here}, so nothing was sent.`;
 }
 
 /**

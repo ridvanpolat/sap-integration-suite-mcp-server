@@ -23,6 +23,14 @@ agreement with SAP decides. Read on 2026-12-24:
 | **No scraping, no systematic or large-scale extraction** (2.2.2 b) | Returns small pages by default and keeps the export tool off | How much is read, and why ([section 4](#4-reading-in-bulk-and-the-export-tool)) |
 | **No way round SAP's controls** (3), for example through a proxy, a gateway or impersonation | Calls SAP with the service key you configured, so the roles of that key are the limit. It doesn't pose as another product | Don't add replicas, service keys or tenants to get past a limit |
 
+**One API needs a look on Cloud Foundry.** `sap_cpi_get_inbound_access_log` reads SAP's Log Files API.
+The Hub lists it without naming an environment, and SAP's documentation describes it
+[for Neo only](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ci/Development/log-files-neo-environment-93bc372.md).
+For Cloud Foundry SAP documents a page of the monitor instead, in the data centers where its Cloud
+Logging Service is enabled ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-logs-c1649cd.md)).
+Whether the API answers on Cloud Foundry has not been tested. If your agents use this tool there, put
+it into your question to SAP ([section 3](#3-agents-which-route)).
+
 SAP may monitor API use, and throttle or suspend it (3). To explain your use you need the audit and
 request records of this server ([operations.md, section 5](operations.md#5-logs)).
 

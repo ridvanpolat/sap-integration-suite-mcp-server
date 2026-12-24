@@ -19,7 +19,7 @@ redacted, the URL is reduced to method and path with query values masked.
 | `INSUFFICIENT_SCOPE` | caller's token lacks the scope for the action |
 | `PAYLOAD_ACCESS_DISABLED` | the call returns message bodies or stored content, and `MCP_ALLOW_PAYLOAD_ACCESS` is off (since 3.0.0, [ADR 0013](0013-tool-visibility-and-payload-access.md)) |
 | `PAYLOAD_TOO_LARGE` | upstream body or result exceeds a byte limit |
-| `NOT_AVAILABLE` | SAP offers no such request, in general or on this kind of tenant; nothing was sent (since 3.1.0, [ADR 0015](0015-published-requests-only.md)) |
+| `NOT_AVAILABLE` | SAP doesn't offer the request, in general or on this tenant (since 3.1.0, [ADR 0015](0015-published-requests-only.md)) |
 | `UPSTREAM_BAD_REQUEST` | SAP returned 400 |
 | `UPSTREAM_UNAUTHORIZED` | SAP returned 401 after one token refresh |
 | `UPSTREAM_FORBIDDEN` | SAP returned 403 (after CSRF retry for mutations) |

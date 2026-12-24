@@ -290,7 +290,7 @@ Diagnostic tools answer an operations question in one call with a short, structu
 - `sap_cpi_summarize_failures`: Messages of a time window that failed, were escalated or are being retried, grouped by integration flow, with counts, failure rate, first and last failure and the distinct errors, each with a fingerprint.
 - `sap_cpi_get_process_health`: Deployment status, message counts by status, failure rate, latest error and a verdict (`healthy`, `degraded`, `failing`, `no_messages`, `not_deployed`) for one integration flow.
 - `sap_cpi_check_expiring_security_material`: Keystore entries and certificate-to-user mappings that have expired or expire within a number of days.
-- `sap_cpi_get_inbound_access_log`: The HTTP access log of the runtime node: inbound calls with client, user, path and status, for example every call that was refused.
+- `sap_cpi_get_inbound_access_log`: The HTTP access log of the runtime node: inbound calls with client, user, path and status, for example every call that was refused. SAP documents this API for Neo; on Cloud Foundry it has not been tested, and a tenant without it gets an answer that says what to check instead.
 
 SAP's log doesn't hold every message on every tenant. The field `basis` says what a result rests on, and why there is no failure rate when the log can't carry one ([What the message diagnostics rest on](docs/operations.md#what-the-message-diagnostics-rest-on)).
 

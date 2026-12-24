@@ -41,6 +41,8 @@ export interface Operation {
   readonly csrf: boolean;
   /** For `/$batch`: the requests SAP shows inside the batch. */
   readonly batch: readonly BatchPart[];
+  /** The environment of SAP BTP, when SAP offers the operation in one only. */
+  readonly onlyIn?: "Cloud Foundry" | "Neo";
 }
 
 export interface BatchPart {
@@ -60,7 +62,19 @@ interface RawDefinition {
   basePath?: string;
   servers?: Array<{ url: string }>;
   "x-servers"?: Array<{ url: string }>;
-  paths?: Record<string, Record<string, { parameters?: RawParameter[] }> & { parameters?: RawParameter[] }>;
+  paths?: Record<string, Record<string, RawOperation> & { parameters?: RawParameter[] }>;
+}
+
+interface RawOperation {
+  description?: string;
+  parameters?: RawParameter[];
+}
+
+/** "This resource is only available in the Neo environment", with SAP's variations. */
+function environmentOf({ description = "" }: RawOperation): Operation["onlyIn"] {
+  const text = description.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  const mark = /only (?:available |present )?in (?:the )?(Neo|Cloud Foundry) environment/.exec(text);
+  return mark?.[1] as Operation["onlyIn"];
 }
 
 /** Splits at `separator` outside of quotes and parentheses. */
@@ -174,6 +188,7 @@ function readDefinition(domain: string, name: string): Operation[] {
         segments: parsePath(template),
         csrf,
         batch: template === "/$batch" ? examplesOf(parameters) : [],
+        onlyIn: environmentOf(operation),
       });
     }
   }

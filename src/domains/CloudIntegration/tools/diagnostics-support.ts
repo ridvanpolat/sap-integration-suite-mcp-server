@@ -6,6 +6,7 @@
  */
 
 import { SapApiError, type SapClient } from "../../../core/apiClient.js";
+import { ToolInputError } from "../../../core/errors.js";
 import { readCollection, type Collection } from "../../../core/odata-pages.js";
 import { truncateText } from "../../../core/redaction.js";
 
@@ -161,7 +162,8 @@ export async function countMessages(client: SapClient, filter: string | undefine
   return Number(text);
 }
 
-/** True for the answers SAP gives when a resource or a whole API does not exist on the tenant. */
+/** True when a resource or a whole API does not exist on the tenant: SAP says so, or its definition does. */
 export function isMissing(err: unknown): boolean {
+  if (err instanceof ToolInputError) return err.code === "NOT_AVAILABLE";
   return err instanceof SapApiError && (err.status === 404 || err.status === 501);
 }
