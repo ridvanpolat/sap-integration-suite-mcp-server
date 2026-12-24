@@ -68,8 +68,11 @@ changes; read the *Migrate* notes. Nothing here has run against an SAP tenant.
   *Migrate*: nothing at SAP. A stub of SAP in your own tests has to answer that `GET`.
 - **Example base URLs** of API Management and Integration Assessment in `.env.example`, the README and
   the registry entry were wrong.
-  *Migrate*: use the `url` of the service key. An `SAP_APIM_URL` that ends in `/apiportal/api/1.0`
-  keeps working; remove `/api/v1` from the end of an `SAP_IA_URL`.
+  *Migrate*: take the address from the service key: `url` for API Management, `entities` for Integration
+  Assessment, whose `url` is the token server
+  ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integration_Assessment/creating-service-instance-and-service-key-to-enable-api-calling-749897f.md)).
+  An `SAP_APIM_URL` that ends in `/apiportal/api/1.0` keeps working; remove `/api/v1` from the end of an
+  `SAP_IA_URL`.
 - [ADR 0011](docs/adr/0011-per-user-identity-toward-sap.md) is decided: a deployment calls each SAP
   service with one technical identity. Deployments for a wide audience run read-only, write access
   goes to a separate deployment whose service keys carry only the roles its callers may use, and

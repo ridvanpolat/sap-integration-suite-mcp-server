@@ -195,7 +195,7 @@ cp .env.example .env
 | `SAP_EM_CLIENT_ID` | OAuth2 Client ID | `sb-clone-em!b1234...` |
 | `SAP_EM_CLIENT_SECRET` | OAuth2 Client Secret | `secret...` |
 | **Integration Assessment (IA)** | | |
-| `SAP_IA_URL` | Integration Assessment base API URL | `https://intas-api.cfapps.<region>.hana.ondemand.com` |
+| `SAP_IA_URL` | Integration Assessment base API URL: the host in `entities` of the service key | `https://intas-api.cfapps.<region>.hana.ondemand.com` |
 | `SAP_IA_TOKEN_URL` | OAuth2 Token Endpoint | `https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token` |
 | `SAP_IA_CLIENT_ID` | OAuth2 Client ID | `sb-clone-ia!b1234...` |
 | `SAP_IA_CLIENT_SECRET` | OAuth2 Client Secret | `secret...` |
