@@ -11,6 +11,7 @@ import { loadEnvConfig, type EnvConfig } from "./config/env.js";
 import { registerActiveDomains } from "./core/registry.js";
 import { EXPORT_TOOL_NAME, registerExportTool } from "./core/export.js";
 import { DEFAULT_SCOPES, type ScopeNames } from "./core/access.js";
+import { assertToolsExist } from "./core/allowed-tools.js";
 import { auditUnofferedCalls, type ToolPolicy } from "./core/tools.js";
 import { Bulkhead } from "./core/http/resilience.js";
 import { createRuntime, type Runtime } from "./runtime.js";
@@ -140,6 +141,7 @@ export function buildToolPolicy(
     redactSecrets: config.redactSecrets,
     payloadAccess: config.payloadAccess,
     visibility: config.toolVisibility,
+    allowedTools: config.allowedTools,
     grantedScopes: options.grantedScopes,
     maxResultBytes: config.maxResultBytes,
     // One limiter per server instance, i.e. per MCP session.
@@ -154,10 +156,12 @@ export function buildToolPolicy(
 /**
  * Creates a configured, un-connected McpServer for one session. Domains are
  * registered from the runtime; a domain that fails to register is skipped.
+ * Rejects when MCP_ALLOWED_TOOLS names a tool that doesn't exist.
  */
 export async function createServer(options: CreateServerOptions = {}): Promise<McpServer> {
   const runtime = options.runtime ?? createRuntime(options.config ?? loadEnvConfig());
   const config = runtime.config;
+  await assertToolsExist(config);
 
   const server = new SapMcpServer(
     { name: options.name ?? "sap-integration-suite", version: options.version ?? packageVersion() },
@@ -180,9 +184,10 @@ export async function createServer(options: CreateServerOptions = {}): Promise<M
   if (config.toolProfile === "read-only") {
     log("info", "Tool profile: read-only (write and destructive tool calls are rejected)");
   }
+  if (config.allowedTools) log("info", `Tools: only the ${config.allowedTools.size} in MCP_ALLOWED_TOOLS`);
 
   if (config.exportTool.enabled && runtime.domains.length > 0) {
-    registerExportTool(
+    const registered = registerExportTool(
       server,
       config,
       runtime.domains.map((d) => d.entry.key),
@@ -202,7 +207,7 @@ export async function createServer(options: CreateServerOptions = {}): Promise<M
         },
       },
     );
-    log("info", `Registered ${EXPORT_TOOL_NAME} (read-only export tool for automated pipelines)`);
+    if (registered) log("info", `Registered ${EXPORT_TOOL_NAME} (read-only export tool for automated pipelines)`);
   }
 
   return server;

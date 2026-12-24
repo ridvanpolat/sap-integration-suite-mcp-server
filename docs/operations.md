@@ -35,6 +35,24 @@ rule applies to the SAP and token URLs the server calls.
   containers and orchestrators pass variables from the secret store instead; never bake secrets
   into images.
 
+### Offering only some tools
+
+`MCP_ALLOWED_TOOLS` narrows a deployment to the tools it is for: a comma-separated list of `<tool>` (with
+all its actions) and `<tool>:<action>`. For an agent that watches integration flows:
+
+```bash
+MCP_ALLOWED_TOOLS=sap_cpi_summarize_failures,sap_cpi_get_process_health,sap_cpi_find_messages_by_business_key,sap_cpi_manage_runtime_artifact:list
+```
+
+- The names are in [tools.md](tools.md). An unknown tool or action stops the start, and the message names it.
+- The list only takes away. The configured services, the tool profile, the caller's scopes and the payload
+  switch apply to what it names, as they do without it.
+- [Resources](../README.md#semantic-tools-resources--prompts-matrix) are offered when the list has a tool call that returns the same rows, for example
+  `sap://cpi/runtime-artifacts` with `sap_cpi_manage_runtime_artifact:list`. Prompts stay.
+- Calls outside the list are refused and audited as `FORBIDDEN_BY_PROFILE`.
+- [`--check`](#checking-a-deployment) then asks only for the [roles](#roles-at-sap) that these tools need, so
+  you can take the others from the service key.
+
 ### Checking a deployment
 
 `--check` tells you whether the tools can work with these settings and service keys, before a client
@@ -76,7 +94,8 @@ The check hasn't run against an SAP tenant yet.
 3. Behind a proxy: set `MCP_TRUST_PROXY` (hop count or address list) so rate limits and session
    quotas key on the client address, not the proxy.
 4. Least privilege: give each SAP service key only the roles the deployment needs
-   ([roles at SAP](#roles-at-sap)); use `MCP_TOOL_PROFILE=read-only` for monitoring deployments.
+   ([roles at SAP](#roles-at-sap)); use `MCP_TOOL_PROFILE=read-only` for monitoring deployments, and
+   [`MCP_ALLOWED_TOOLS`](#offering-only-some-tools) for a deployment with one purpose.
    Callers are offered only the tools and actions their token allows
    ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)).
 5. Keep `MCP_REDACT_SECRETS=true` unless the model deployment is approved for credentials, and
@@ -439,12 +458,13 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Start-up fails: `Refusing to start an HTTP transport without inbound authentication` | fail-closed default | configure `MCP_AUTH_ISSUER`/`MCP_AUTH_AUDIENCE`, or opt out explicitly |
 | Start-up fails: `… must use https://` | `http://` SAP or token URL | use `https://` (plain http only for loopback) |
 | Start-up fails: `Environment validation failed` | invalid variable | fix the listed variables; see `.env.example` |
+| Start-up fails: `MCP_ALLOWED_TOOLS names what this server doesn't have` | a typing error, or a tool of a newer version | compare the names with [tools.md](tools.md) |
 | `No SAP domains are configured` warning, no tools | no `SAP_*_URL` set | set at least one domain URL |
 | 401 with `WWW-Authenticate: Bearer …` | missing, expired or invalid token; wrong `aud` or `iss`; algorithm not in `MCP_AUTH_ALGORITHMS` | check the token claims against the configuration |
 | 403 `insufficient_scope` on connect | token lacks the read scope | grant `sap.read` (or the configured name) |
 | Tool result `[INSUFFICIENT_SCOPE]` | token lacks `sap.write` / `sap.destructive` for that action | grant the scope, or use a read-only workflow |
-| Tool result `[FORBIDDEN_BY_PROFILE]` | `MCP_TOOL_PROFILE=read-only` | intended; use a full-profile deployment for changes |
-| A tool or an action is missing from the list; a call answers "tool not found" or "invalid arguments" | the caller may not use it: read-only profile, token scopes, or payload access off | intended ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)); grant the scope and open a new session, or set `MCP_TOOL_VISIBILITY=all` to list everything |
+| Tool result `[FORBIDDEN_BY_PROFILE]` | `MCP_TOOL_PROFILE=read-only`, or a tool or action outside `MCP_ALLOWED_TOOLS` | intended; use a full-profile deployment for changes, or add the tool to the list |
+| A tool, an action or a resource is missing from the list; a call answers "tool not found" or "invalid arguments" | the deployment leaves it out (`MCP_ALLOWED_TOOLS`), or the caller may not use it: read-only profile, token scopes, or payload access off | intended ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)); add it to `MCP_ALLOWED_TOOLS`, grant the scope and open a new session, or set `MCP_TOOL_VISIBILITY=all` to list what the caller may not use |
 | Tool result `[PAYLOAD_ACCESS_DISABLED]` | the call returns message bodies or stored content | set `MCP_ALLOW_PAYLOAD_ACCESS=true` if that data may reach the model |
 | Tool result `[NOT_AVAILABLE]` | SAP publishes no such request, or none at the configured address, in the tenant's environment (Cloud Foundry or Neo) or on this tenant | use the alternative the message names. If the address is wrong, compare the `SAP_*_URL` with `.env.example` ([ADR 0015](adr/0015-published-requests-only.md)) |
 | Inbound calls to an integration flow are refused, and `sap_cpi_get_inbound_access_log` finds no log | SAP documents its API for these logs for Neo only; on Cloud Foundry it hasn't been tested with this server | open *System Log Files* under *Access Logs* in the monitor, where [SAP has enabled it](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-logs-c1649cd.md). Check the authentication and authorization settings of the sender adapter, and the caller's role: `ESBMessaging.send` unless the adapter names another |

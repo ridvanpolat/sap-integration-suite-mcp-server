@@ -138,6 +138,23 @@ describe("ADR 0015: the server sends published requests only", () => {
   });
 });
 
+describe("ADR 0013: each resource names the tool calls that return the same rows", () => {
+  it("and each of those calls sends the same request", async () => {
+    const pathOf = ({ request }: Sent) => request.split("?")[0];
+    for (const entry of DOMAIN_MANIFEST) {
+      for (const { uri, sameAs } of (await loadDomainModule(entry)).resources) {
+        const own = new Set(everything.filter(({ from }) => from === uri).map(pathOf));
+        expect([own.size, sameAs.length > 0], uri).toEqual([1, true]);
+        for (const call of sameAs) {
+          const [name, action] = call.split(":");
+          const sent = everything.filter(({ tool, args }) => tool === name && (!action || args["action"] === action));
+          expect(sent.map(pathOf), `${uri}: ${call}`).toEqual(expect.arrayContaining([...own]));
+        }
+      }
+    }
+  });
+});
+
 describe("the permission lists name what SAP asks for", () => {
   let sent: Sent[] = [];
   beforeAll(() => {

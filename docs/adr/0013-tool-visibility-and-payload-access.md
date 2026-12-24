@@ -1,6 +1,7 @@
 # ADR 0013 — Tool visibility, payload access and diagnostic tools
 
-- Status: Accepted (owner decision of 2026-12-19, after an external review of the server)
+- Status: Accepted (owner decision of 2026-12-19, after an external review of the server; section 6
+  added on 2026-12-24)
 - Related: ADR 0002 (scopes), ADR 0003 (access classification), ADR 0008 (redaction)
 
 ## Context
@@ -97,15 +98,40 @@ structured result ([`src/domains/CloudIntegration/tools`](../../src/domains/Clou
 | `sap_cpi_check_expiring_security_material` | Which certificates and key pairs expire soon? | names and dates only |
 | `sap_cpi_get_inbound_access_log` | Who called the tenant, and which calls were refused? | 500 lines, 8 MiB per file |
 
-They read metadata only. Error texts are cut to 400 characters and access log lines to 500, and
-query strings in both are masked. The access log names client addresses and user names, which is
+They read metadata only. Error texts are cut to their first 300 and last 500 characters and access
+log lines to 500, and query strings in both are masked. The access log names client addresses and user names, which is
 what it is for; give the read scope only to callers who may see them. The access log tool reads a file only after SAP confirmed its type
 is `http`; trace logs, which contain message payloads, are refused. None of them needs payload
 access. They page through SAP's collections themselves, so `SAP_MAX_RESULTS` does not cut their
 input.
 
+### 6. A deployment can be narrowed to the tools it is for
+
+Sections 1 to 3 limit what a caller may do. A deployment often needs far less than that: an agent that
+watches integration flows calls a handful of the tools. Every other tool takes room in the model's
+context, and it is one more thing that a text in SAP data can ask the model to do.
+
+`MCP_ALLOWED_TOOLS=<tool>[:<action>],…` names what a deployment offers. A tool on its own stands for all
+its actions; an action is a value of the tool's `action` parameter.
+
+- **What the list leaves out is not offered**, with `MCP_TOOL_VISIBILITY=all` too: that setting is about
+  the caller's rights, the list is about the deployment. Section 2 applies to what is left: the `action`
+  values shrink, and the annotations describe what remains.
+- **The list only takes away.** It turns on no service, no payload access and no export tool, and the
+  profile and the caller's scopes still apply to what it names.
+- **Resources follow the tools.** Each resource names the tool calls that return the same rows
+  (`sameAs`, compared with the requests in the conformance test) and is offered only when the list has one
+  of them. Otherwise it would hand out what the list was meant to leave out. Prompts are texts that call
+  nothing, so they stay.
+- **The check per call comes first**: a call outside the list is refused as `FORBIDDEN_BY_PROFILE`, before
+  scopes are looked at, and audited as in section 4.
+- **An unknown tool or action stops the start**, and `--check` names it. A typing error would otherwise
+  take away a tool without a word. A tool of a service that isn't configured is known and no error.
+
 ## Alternatives considered
 
+- **A list of tools that are not offered.** A tool that a later version adds would then be offered by
+  itself. The same goes for patterns such as `sap_cpi_*`.
 - **Split each `manage_*` tool into a read tool and a write tool.** It gives the same separation,
   but renames or removes tools, and tool names and schemas are the public contract of this server.
   Narrowing the published schema per caller separates reads from writes without a breaking rename.

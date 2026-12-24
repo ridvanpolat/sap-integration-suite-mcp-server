@@ -5,6 +5,7 @@
  */
 
 import { z } from "zod";
+import type { AllowedTools } from "../core/access.js";
 
 const LOOPBACK_HOSTNAMES = new Set(["localhost", "[::1]", "::1"]);
 
@@ -73,6 +74,32 @@ export const envList = () =>
         : val,
     z.array(z.string()).default([]),
   );
+
+const ALLOWED_TOOL = /^(sap_[a-z0-9_]+)(?::([a-z0-9_]+))?$/;
+
+/** `<tool>[:<action>],…` from an environment string. Messages name an entry by its position, never its text. */
+export const envAllowedTools = (variable: string) =>
+  z
+    .string()
+    .transform((value, ctx): AllowedTools => {
+      const entries = value.split(",").map((entry) => entry.trim());
+      const named = entries.filter((entry) => entry.length > 0);
+      if (named.length === 0) ctx.addIssue({ code: "custom", message: `${variable} names no tool` });
+      const tools = new Map<string, "all" | Set<string>>();
+      for (const [index, entry] of named.entries()) {
+        const [, tool, action] = ALLOWED_TOOL.exec(entry) ?? [];
+        if (tool === undefined) {
+          const message = `${variable}: entry ${index + 1} is neither "<tool>" nor "<tool>:<action>"`;
+          ctx.addIssue({ code: "custom", message });
+          continue;
+        }
+        const actions = tools.get(tool) ?? new Set<string>();
+        if (action === undefined || actions === "all") tools.set(tool, "all");
+        else tools.set(tool, actions.add(action));
+      }
+      return tools;
+    })
+    .optional();
 
 /** Formats Zod issues for a start-up error message. */
 export function formatIssues(error: z.ZodError, source = "Environment"): Error {

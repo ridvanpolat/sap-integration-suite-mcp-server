@@ -9,7 +9,7 @@
 
 import { z } from "zod";
 import { DOMAIN_MANIFEST, type DomainEntry, type DomainKey } from "../core/domains.js";
-import { envBoolean, envInt, envList, formatIssues, secureUrl } from "./shared.js";
+import { envAllowedTools, envBoolean, envInt, envList, formatIssues, secureUrl } from "./shared.js";
 
 // ---------------------------------------------------------------------------
 // Domain blocks — all fields optional; a domain is active when its URL is set
@@ -117,6 +117,8 @@ const GlobalSchema = z.object({
   payloadAccess: envBoolean(false),
   /** "permitted" (default): a caller is offered only the tools and actions it may use; "all": every tool. */
   toolVisibility: z.enum(["permitted", "all"]).default("permitted"),
+  /** The tools and actions this deployment offers; undefined: all that the other settings allow. */
+  allowedTools: envAllowedTools("MCP_ALLOWED_TOOLS"),
   /**
    * Clients of the MCP revisions before 2026-07-28 (the `initialize` handshake): "serve" (default)
    * or "reject", which answers them with the unsupported-protocol-version error.
@@ -191,6 +193,7 @@ function mapEnv(e: Record<string, string | undefined>): Record<string, unknown> 
     redactSecrets: e["MCP_REDACT_SECRETS"],
     payloadAccess: e["MCP_ALLOW_PAYLOAD_ACCESS"],
     toolVisibility: e["MCP_TOOL_VISIBILITY"] || undefined,
+    allowedTools: e["MCP_ALLOWED_TOOLS"] || undefined,
     legacyProtocol: e["MCP_LEGACY_PROTOCOL"] || undefined,
     emWebhookAllowedHosts: e["SAP_EM_WEBHOOK_ALLOWED_HOSTS"],
     resilience: {

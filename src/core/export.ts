@@ -254,6 +254,7 @@ export interface ExportToolDependencies {
  * @param activeDomains - Domain keys with a configured base URL.
  * @param log           - Optional server-safe logger.
  * @param deps          - Optional dependency overrides (tests).
+ * @returns false when the deployment's list of tools (MCP_ALLOWED_TOOLS) leaves it out.
  */
 export function registerExportTool(
   server: McpServer,
@@ -261,7 +262,7 @@ export function registerExportTool(
   activeDomains: readonly string[],
   log?: Logger,
   deps: ExportToolDependencies = {},
-): void {
+): boolean {
   const ceiling = config.exportTool?.maxBytes ?? DEFAULT_EXPORT_MAX_BYTES;
   const clients = new Map<ExportDomain, SapApiClient>();
 
@@ -309,7 +310,7 @@ export function registerExportTool(
   const resolveClient = (): SapApiClient => {
     throw new Error("export tool resolves clients per domain");
   };
-  registerTool(
+  return registerTool(
     server,
     { resolveClient, policy, domain: "export", telemetry: deps.telemetry },
     {

@@ -38,7 +38,8 @@ Rules that hold behind any gateway:
   **`MCP_TRUST_PROXY`** to the number of proxies in front, so that the per-client rate limit and
   session quota see the caller's address and not the gateway's.
 - **Per-tool rules belong in the server.** Gateways apply their policies to the MCP endpoint as a
-  whole. Which tools a caller may use is decided here, from the scopes of its token.
+  whole. Which tools a caller may use is decided here, from the scopes of its token, and which tools
+  a deployment offers at all from `MCP_ALLOWED_TOOLS`.
 - **Do not share a cached tool list between callers.** `tools/list` differs with the caller's
   scopes. Either do not cache it in the gateway, key the cache by caller, or set
   `MCP_TOOL_VISIBILITY=all` so that every caller gets the same list (each call is still checked).
@@ -147,7 +148,7 @@ From SAP's documentation, read on 2026-12-24
 | MCP revisions | 2025-11-25 and 2026-07-28 | the server speaks both |
 | Connection | Streamable HTTP, and only destinations of proxy type `Internet` | `https://<public host>/mcp` must be reachable from SAP's cloud, so leave the server's authentication on |
 | Identity | the gateway signs in with the credentials of a destination: `OAuth2ClientCredentials`, `OAuth2JWTBearer`, a client certificate and others | with `OAuth2ClientCredentials` every agent arrives as the same client. Its scopes decide what all of them may do, and the audit records here name that client; look for the person in the gateway's logs. Give it `sap.read` only, unless every caller may make changes |
-| Size | up to 50 tools and 30 resources per MCP server | this server offers 50 tools with all six domains and default settings, 51 with payload access and one more with the export tool. Configure fewer domains, or create two artifacts with a part of the tools each |
+| Size | up to 50 tools and 30 resources per MCP server | this server offers 50 tools with all six domains and default settings, 51 with payload access and one more with the export tool. Configure fewer domains, name the tools you need in [`MCP_ALLOWED_TOOLS`](operations.md#offering-only-some-tools), or create two artifacts with a part of the tools each |
 | Updates | tools and resources are copied when the artifact is created, and compared again with *Synchronize*; prompts are not synchronised | synchronise after every update of this server that changes `tools/list` (see the CHANGELOG) |
 
 Nothing here was run against an SAP MCP Gateway. The rules of section 1 apply, except that the gateway
