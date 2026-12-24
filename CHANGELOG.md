@@ -16,9 +16,10 @@ read the *Migrate* notes. Nothing here has run against an SAP tenant.
 - **A conformance test** compares every request the tools and resources can send with SAP's API
   definitions in `specs/`: service, path, key names, method and required options
   ([ADR 0015](docs/adr/0015-published-requests-only.md)). It is part of `npm run verify`.
-- **Error code `NOT_AVAILABLE`**: SAP offers no such request, in general or at the configured address.
-  Nothing was sent, and the message names the alternative if there is one. The server gives the same
-  answer for every request outside the services SAP publishes for a domain, also in `sap_export_get`.
+- **Error code `NOT_AVAILABLE`**: SAP offers no such request, in general, at the configured address or
+  in the environment the tenant runs in (Cloud Foundry or Neo). The message names the alternative if
+  there is one. The server gives the same answer for every request outside the services SAP publishes
+  for a domain, also in `sap_export_get`.
   *Migrate*: clients that branch on error codes add this one. A pipeline that exports from a path
   outside SAP's published services now gets this error.
 - **Optional parameters for keys that SAP asks for**: `type` in `sap_cpi_manage_data_store`;
@@ -87,10 +88,18 @@ read the *Migrate* notes. Nothing here has run against an SAP tenant.
   | `sap_cpi_check_expiring_security_material`, `sap_cpi_get_inbound_access_log` and the tools above | follow SAP's link where SAP cuts a long list (up to 5,000 entries) | nothing |
   | `sap_cpi_get_process_health` and `sap_cpi_summarize_failures` | a count from SAP that isn't a number is an `[UPSTREAM_INVALID_RESPONSE]`; before, it counted as 0 | nothing |
 
+- **What a tenant doesn't have is no longer an SAP error or an empty list.**
+
+  | Tool | Change | *Migrate* |
+  |---|---|---|
+  | `sap_cpi_query_entities`, `sap_cpi_get_entity`, `sap_cpi_manage_security_material` and `sap_export_get` on certificate-to-user mappings, with a Cloud Foundry host in `SAP_CPI_URL` | answer `[NOT_AVAILABLE]` without a request, because SAP offers them on Neo only. `sap_export_get` does the same for every resource that SAP marks for the other environment | leave the call out on Cloud Foundry |
+  | `sap_cpi_check_expiring_security_material` | doesn't ask a Cloud Foundry tenant for these mappings; the result is the same | nothing |
+  | `sap_cpi_get_inbound_access_log` | where SAP has no log files to offer, answers `[NOT_AVAILABLE]` and says what to check instead; before, `[UPSTREAM_NOT_FOUND]` or `[UPSTREAM_ERROR]`. An empty list comes with the same advice in `basis.notes` | handle the code |
+  | the same | a log file in a format the tool can't read is an `[UPSTREAM_INVALID_RESPONSE]`, not lines of garbage | nothing |
+
 - **A web page is no answer from SAP.** With a wrong address or behind a logon page, SAP answers with
   HTML and status 200. Tools reported that as success; now it is an `[UPSTREAM_INVALID_RESPONSE]`.
   *Migrate*: nothing, unless a tool "worked" with such an address: correct the address.
-
 - **The prompt `cpi-troubleshoot-failed-messages`** starts from the diagnostic tools.
 - **The README** promises what the tools do.
 - **`tools/list` changes** for `sap_cpi_get_entity`, `sap_cpi_manage_designtime_artifact`,

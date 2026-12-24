@@ -38,7 +38,7 @@ import {
   type AttemptResult,
   type FetchLike,
 } from "./transport.js";
-import { buildRequestUrl, isPublished, locateServices, type ServiceMap } from "./url.js";
+import { buildRequestUrl, locateServices, whyNotOffered, type ServiceMap } from "./url.js";
 import { upstreamAttributes, withUpstreamSpan } from "../tracing.js";
 import type {
   ApiClientOptions,
@@ -186,13 +186,8 @@ export class SapApiClient extends RequestVerbs {
   async request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
     const method = (options.method ?? "GET").toUpperCase() as HttpMethod;
     const url = buildRequestUrl(this.baseUrl, options.path, options.query, method);
-    if (this.published && !isPublished(url, this.published)) {
-      const offered = this.published.services.map((service) => service.root).join(", ");
-      throw new ToolInputError(
-        `SAP publishes no API at ${redactUrl(url)}, so nothing was sent. Published at this address: ${offered}.`,
-        "NOT_AVAILABLE",
-      );
-    }
+    const notOffered = this.published && whyNotOffered(url, this.published);
+    if (notOffered) throw new ToolInputError(notOffered, "NOT_AVAILABLE");
     let release: () => void;
     try {
       release = await this.bulkhead.acquire(options.signal);

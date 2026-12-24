@@ -394,3 +394,39 @@ describe("publishing an API product", () => {
     expect((await publish("")).text).toMatch(/^\[UPSTREAM_INVALID_RESPONSE\] /);
   });
 });
+
+describe("a tenant in Cloud Foundry", () => {
+  let cf: ConnectedHarness;
+
+  beforeAll(async () => {
+    const host = "https://acme.it-cpi018.cfapps.eu10-003.hana.ondemand.com";
+    cf = await connectHarness({ ...CHARACTERIZATION_ENV, SAP_CPI_URL: `${host}/api/v1` });
+  });
+  afterAll(async () => {
+    await cf.close();
+  });
+
+  it.each([
+    ["sap_cpi_query_entities", { entity: "CertificateUserMappings" }],
+    ["sap_cpi_get_entity", { entity: "CertificateUserMappings", id: "map1" }],
+    ["sap_cpi_manage_security_material", { category: "certificate_mappings", action: "list" }],
+    ["sap_cpi_manage_security_material", { category: "certificate_mappings", action: "get", alias: "map1" }],
+    ["sap_export_get", { domain: "cloud-integration", path: "/api/v1/CertificateUserMappings" }],
+  ])("%s %j: SAP offers certificate-to-user mappings in Neo only", async (name, args) => {
+    cf.recorder.calls.length = 0;
+    const result = await cf.client.callTool({ name, arguments: args });
+    expect(textOf(result)).toMatch(/^\[NOT_AVAILABLE\] SAP offers CertificateUserMappings in the Neo environment only/);
+    expect(cf.recorder.calls).toEqual([]);
+  });
+
+  it("the check of expiring security material reads the keystore alone and says so", async () => {
+    cf.recorder.calls.length = 0;
+    const result = await cf.client.callTool({ name: "sap_cpi_check_expiring_security_material", arguments: {} });
+    expect(JSON.parse(textOf(result))).toMatchObject({
+      summary: { keystoreEntries: 0, certificateUserMappings: "not available on this tenant" },
+      complete: true,
+    });
+    const api = cf.recorder.calls.filter((c) => c.kind === "api").map((c) => new URL(c.url).pathname);
+    expect(api).toEqual(["/api/v1/KeystoreEntries"]);
+  });
+});

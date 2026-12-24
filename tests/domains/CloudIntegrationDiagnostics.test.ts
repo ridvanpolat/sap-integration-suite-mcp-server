@@ -686,6 +686,36 @@ describe("sap_cpi_get_inbound_access_log", () => {
     expect(apiCalls()).toHaveLength(0);
   });
 
+  it.each([404, 501])("says what to check instead when SAP answers %i to the list", async (status) => {
+    await start(() => Response.json({ error: { message: { value: "Resource not found" } } }, { status }));
+    const res = await call("sap_cpi_get_inbound_access_log", {});
+    expect(res.isError).toBe(true);
+    expect(res.body).toMatch(/^\[NOT_AVAILABLE\] This tenant offers no log files/);
+    for (const hint of ["System Log Files", "sender adapter", "ESBMessaging.send"]) expect(res.body).toContain(hint);
+  });
+
+  it("doesn't take an empty list for an empty log", async () => {
+    await start(({ url }) => (url.pathname.endsWith("/LogFiles") ? collection([]) : undefined));
+    const res = await call("sap_cpi_get_inbound_access_log", {});
+    expect(res.isError).toBe(false);
+    expect(res.json()).toMatchObject({ logFiles: 0, files: [], complete: true });
+    expect(res.json().basis.notes).toEqual([expect.stringContaining("System Log Files")]);
+  });
+
+  it("reports a log file that doesn't exist as not found", async () => {
+    await start(() => notFound());
+    const res = await call("sap_cpi_get_inbound_access_log", { fileName: "gone.log", application: "it-rt" });
+    expect(res.body).toMatch(/^\[UPSTREAM_NOT_FOUND\] /);
+  });
+
+  it("refuses an archive it can't read instead of returning garbage", async () => {
+    const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x08, 0x00, 0x08, 0x00, 0x41, 0x42]);
+    await start(tenant("http", zip));
+    const res = await call("sap_cpi_get_inbound_access_log", { fileName: FILE, application: "it-rt" });
+    expect(res.isError).toBe(true);
+    expect(res.body).toMatch(/^\[UPSTREAM_INVALID_RESPONSE\] SAP sent the log file in a format/);
+  });
+
   it("is available while payload access is off", async () => {
     await start(tenant(), { MCP_ALLOW_PAYLOAD_ACCESS: "false" });
     const res = await call("sap_cpi_get_inbound_access_log", { fileName: FILE, application: "it-rt", minStatus: 403 });

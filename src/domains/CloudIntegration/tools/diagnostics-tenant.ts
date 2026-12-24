@@ -60,6 +60,14 @@ export function parseAccessLogLine(line: string): AccessLogEntry {
   });
 }
 
+/**
+ * What to look at when SAP gives no access log. SAP documents the API for Neo, and the page of the
+ * monitor for Cloud Foundry, where it needs a logging service that isn't enabled in every data center:
+ * https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-logs-c1649cd.md
+ */
+const WITHOUT_ACCESS_LOG =
+  "To find out why an inbound call was refused, look at the page System Log Files in the monitor (section Access Logs; SAP hasn't enabled it in every data center), at the authentication and authorization settings of the endpoint's sender adapter, and at the caller's role (ESBMessaging.send by default).";
+
 async function logFileText(payload: BinaryPayload): Promise<string> {
   const bytes = Buffer.from(payload.base64, "base64");
   const gzip = bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
@@ -113,7 +121,7 @@ export const tenantDiagnosticsTools = [
         }));
       }
 
-      // Certificate-to-user mappings do not exist on every tenant; their absence is reported, not an error.
+      // SAP offers certificate-to-user mappings on Neo only; their absence is reported, not an error.
       let mappings: Collection<Record<string, unknown>> | undefined;
       try {
         mappings = await readCollection<Record<string, unknown>>(ctx.client, "/api/v1/CertificateUserMappings");
@@ -177,9 +185,15 @@ export const tenantDiagnosticsTools = [
       const client = ctx.client;
 
       if (!args.fileName) {
-        const page = await readCollection<Record<string, unknown>>(client, "/api/v1/LogFiles", {
-          $filter: odataEq("LogFileType", "http"),
-        });
+        let page: Collection<Record<string, unknown>>;
+        try {
+          page = await readCollection<Record<string, unknown>>(client, "/api/v1/LogFiles", {
+            $filter: odataEq("LogFileType", "http"),
+          });
+        } catch (err) {
+          if (!isMissing(err)) throw err;
+          return ctx.fail("NOT_AVAILABLE", `This tenant offers no log files through SAP's API. ${WITHOUT_ACCESS_LOG}`);
+        }
         const files = page.items
           .map((file) => ({ file, modified: epochMs(file["LastModified"]) ?? 0 }))
           .sort((a, b) => b.modified - a.modified)
@@ -196,6 +210,7 @@ export const tenantDiagnosticsTools = [
           logFiles: page.items.length,
           files,
           complete: page.complete && page.items.length <= MAX_LISTED_FILES,
+          ...(files.length === 0 && { basis: { notes: [`SAP lists no HTTP access log. ${WITHOUT_ACCESS_LOG}`] } }),
         });
       }
 
@@ -223,6 +238,13 @@ export const tenantDiagnosticsTools = [
         text = await logFileText(download.data);
       } catch {
         return ctx.fail("PAYLOAD_TOO_LARGE", "The log file could not be unpacked within the size limit");
+      }
+      // An archive in another format would show up as lines of garbage.
+      if (text.includes("\0")) {
+        return ctx.fail(
+          "UPSTREAM_INVALID_RESPONSE",
+          "SAP sent the log file in a format that this tool can't read. Download it from the page System Log Files in the monitor.",
+        );
       }
 
       const all = text.split(/\r?\n/).filter((line) => line.trim().length > 0);

@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { buildRequestUrl, gatewayBase, isPublished, locateServices } from "../../src/core/http/url.js";
+import { buildRequestUrl, gatewayBase, isPublished, locateServices, whyNotOffered } from "../../src/core/http/url.js";
 import { DOMAIN_MANIFEST, type SapService } from "../../src/core/domains.js";
 import { createApiClient } from "../../src/core/apiClient.js";
 
@@ -55,6 +55,44 @@ describe("isPublished", () => {
     ["https://other.example.test/apiportal/api/1.0/Management.svc/APIProxies", false],
   ])("%s: %s", (url, expected) => {
     expect(isPublished(url, published)).toBe(expected);
+  });
+});
+
+describe("whyNotOffered", () => {
+  const services = DOMAIN_MANIFEST.find((d) => d.key === "cloud-integration")!.services;
+  const reason = (host: string, path: string) =>
+    whyNotOffered(`https://${host}${path}`, locateServices(`https://${host}/api/v1`, services));
+  const CLOUD_FOUNDRY = "acme.it-cpi018.cfapps.eu10-003.hana.ondemand.com";
+  const NEO = "acme-tmn.hci.eu1.hana.ondemand.com";
+
+  it.each([
+    // The second form of a Neo host in SAP's documentation.
+    ["acme.tmn.hci.eu1.hana.ondemand.com", "/api/v1/ArchivingConfigurations('acme')", "This tenant runs in Neo"],
+    [
+      CLOUD_FOUNDRY,
+      "/api/v1/CertificateUserMappings",
+      "in the Neo environment only. This tenant runs in Cloud Foundry",
+    ],
+    [CLOUD_FOUNDRY, "/api/v1/CertificateUserMappings('a')?$select=Id", "in the Neo environment only"],
+    [
+      NEO,
+      "/api/v1/ExternalLoggingActivationStatus('acme')",
+      "in the Cloud Foundry environment only. This tenant runs in Neo",
+    ],
+  ])("%s: %s", (host, path, expected) => {
+    expect(reason(host, path)).toContain(expected);
+  });
+
+  it.each([
+    [NEO, "/api/v1/CertificateUserMappings"],
+    [CLOUD_FOUNDRY, "/api/v1/ExternalLoggingActivationStatus('acme')"],
+    [CLOUD_FOUNDRY, "/api/v1/KeystoreEntries"],
+    // The host doesn't show the environment: SAP answers.
+    ["cpi-tmn.example.test", "/api/v1/ExternalLoggingActivationStatus('acme')"],
+    ["gateway.example.test", "/api/v1/CertificateUserMappings"],
+    ["gateway.example.test", "/api/v1/ExternalLoggingActivationStatus('acme')"],
+  ])("%s offers %s", (host, path) => {
+    expect(reason(host, path)).toBeUndefined();
   });
 });
 

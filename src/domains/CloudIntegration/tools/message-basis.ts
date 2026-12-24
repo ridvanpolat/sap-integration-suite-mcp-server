@@ -11,7 +11,6 @@
 import { SapApiError } from "../../../core/apiClient.js";
 import { odataKey } from "../../../core/odata.js";
 import type { ToolContext } from "../../../core/tools.js";
-import { platformOf } from "../shared.js";
 import { compact, isMissing, type MplRecord } from "./diagnostics-support.js";
 import { DAY_MS, type TimeWindow } from "./time-window.js";
 
@@ -29,15 +28,13 @@ function stateOf(data: unknown): ExternalLoggingState {
 
 /** Asks SAP whether messages are logged outside SAP, at most every ten minutes. Never fails a diagnosis. */
 export async function externalLogging(ctx: ToolContext): Promise<ExternalLoggingState> {
-  const url = ctx.config?.cpi.url;
-  // SAP offers the request on Cloud Foundry only.
-  if (platformOf(url) === "neo") return "not_available";
   const known = ctx.config && states.get(ctx.config);
   if (known && known.until > Date.now()) return known.state;
 
   let state: ExternalLoggingState;
   try {
     // SAP takes the tenant from the token and ignores the name in the key.
+    const url = ctx.config?.cpi.url;
     const tenant = url ? new URL(url).hostname.split(".")[0] : "tenant";
     const res = await ctx.client.get<unknown>(`/api/v1/ExternalLoggingActivationStatus${odataKey(tenant ?? "tenant")}`);
     state = stateOf(res.data);

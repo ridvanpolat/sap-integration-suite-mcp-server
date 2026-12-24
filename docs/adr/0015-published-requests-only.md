@@ -69,7 +69,7 @@ sent and links to SAP's documentation. An entry that no request uses fails the t
 
 ### 3. What SAP doesn't offer is refused, with the reason
 
-Two answers, both before any request is sent:
+Two answers, both before the request is sent:
 
 - **`INVALID_REQUEST`** when the request exists but a key is missing. The message names the missing
   parameter. Tools get optional parameters for the keys they lacked.
@@ -87,17 +87,31 @@ Two answers, both before any request is sent:
 | `sap_apim_manage_certificate_store`, `list_certificates` | SAP publishes the stores, not their certificates. |
 | `sap_eic_manage_partner_directory`, every change, with the API virtual host in `SAP_EIC_URL` | Local access is read only. SAP publishes changes through its cloud access, `https://<API host>/location/<runtime location>`; with that address in `SAP_EIC_URL` they work. |
 
+SAP offers some resources in one environment of SAP BTP only and marks them in its definitions:
+certificate-to-user mappings and secure parameters in Neo, archiving and the state of External Logging
+in Cloud Foundry. When the host name shows the other environment, the request is not sent and the
+answer is `NOT_AVAILABLE` too. Behind a gateway or a custom domain the host doesn't show it; then SAP
+answers.
+
+One tool gives `NOT_AVAILABLE` after asking SAP. SAP documents the Log Files API, which
+`sap_cpi_get_inbound_access_log` reads,
+[for Neo only](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ci/Development/log-files-neo-environment-93bc372.md),
+while its definition names no environment. The tool therefore asks every tenant. When SAP answers that
+there is no such resource, it says where to look instead.
+
 Some lists can't be filtered at SAP: data stores, their entries, variables and partners. The server
 reads such a list, at most five pages of SAP's 1,000 entries, filters it itself, and says so when
 there is more.
 
 ### 4. The manifest names the published services
 
-The domain manifest (ADR 0001) lists each domain's service roots and how each hands out CSRF tokens.
-Four things follow from it:
+The domain manifest (ADR 0001) lists each domain's service roots, how each hands out CSRF tokens, and
+the resources SAP offers in one environment only. A test compares that last list with the marks in
+SAP's definitions. Four things follow from the manifest:
 
-- **Guard.** The HTTP client refuses a request outside the published services of its domain with
-  `NOT_AVAILABLE` before it is sent, whichever tool or resource asks for it.
+- **Guard.** The HTTP client refuses a request outside the published services of its domain, or to a
+  resource of the other environment, with `NOT_AVAILABLE` before it is sent, whichever tool or resource
+  asks for it.
 - **Base URL.** A configured URL may be the host, or end inside a service path as SAP's service keys
   and older examples do (`…/apiportal/api/1.0`). The server removes the part that belongs to a
   service root and keeps a gateway prefix in front of it.
@@ -136,7 +150,7 @@ Four things follow from it:
 
 No request in this decision has run against an SAP tenant. Open until one is available:
 
-- whether `Runs` and the custom header search answer on Cloud Foundry;
+- whether `Runs`, the custom header search and the Log Files API answer on Cloud Foundry;
 - whether API Management accepts a batch without a CSRF token inside the part;
 - whether Integration Assessment asks for a CSRF token at all;
 - whether the credentials of one service key serve both the local and the cloud access of an edge

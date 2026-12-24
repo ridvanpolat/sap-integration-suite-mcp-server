@@ -23,7 +23,17 @@ export interface SapService {
   readonly csrf: "fetch" | "on-demand" | "none";
   /** Base URLs at which SAP offers this service, and no other of the domain. Unset: any other base URL. */
   readonly onlyAt?: RegExp;
+  /** Resources that SAP offers in one environment of SAP BTP only, as its definitions say. */
+  readonly onlyIn?: Readonly<Partial<Record<BtpEnvironment, readonly string[]>>>;
 }
+
+export type BtpEnvironment = "Cloud Foundry" | "Neo";
+
+/** Hosts that show the environment a tenant runs in. Behind a gateway or a custom host it isn't known. */
+export const ENVIRONMENT_HOSTS: Readonly<Record<BtpEnvironment, RegExp>> = {
+  "Cloud Foundry": /\.cfapps\./,
+  Neo: /[-.]tmn\..+\.ondemand\.com$/,
+};
 
 export interface DomainManifestEntry {
   /** Stable machine key (tool routing, export tool, logs, metrics). */
@@ -47,7 +57,22 @@ export const DOMAIN_MANIFEST = [
     configKey: "cpi",
     envPrefix: "SAP_CPI",
     auth: "oauth2",
-    services: [{ root: "/api/v1", csrf: "fetch" }],
+    services: [
+      {
+        root: "/api/v1",
+        csrf: "fetch",
+        onlyIn: {
+          "Cloud Foundry": [
+            "ArchivingConfigurations",
+            "ArchivingKeyPerformanceIndicators",
+            "B2BArchivingConfigurations",
+            "B2BArchivingKeyPerformanceIndicators",
+            "ExternalLoggingActivationStatus",
+          ],
+          Neo: ["CertificateUserMappings", "SecureParameters"],
+        },
+      },
+    ],
     module: "CloudIntegration",
   },
   {
