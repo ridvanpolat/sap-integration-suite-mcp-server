@@ -34,6 +34,13 @@ read the *Migrate* notes. Nothing here has run against an SAP tenant.
 - **`from` and `to`** (ISO 8601 with a zone) in `sap_cpi_find_messages_by_business_key`,
   `sap_cpi_summarize_failures`, `sap_cpi_get_process_health` and the list of
   `sap_cpi_get_message_processing_logs`. `from` takes the place of `sinceHours`.
+- **`--check`** on both commands and in the image: gets a token for each configured service, sends one
+  small published `GET` per permission the offered tools need, and prints a JSON report of what works,
+  which roles are missing, what the tenant doesn't have and which settings are unsafe. The exit code is 1
+  when something can't work ([operations runbook](docs/operations.md#checking-a-deployment)).
+  *Migrate*: nothing. A container or a pipeline can run it before the server starts.
+- **[Roles at SAP](docs/operations.md#roles-at-sap)**: each tool with the role its service key needs, and
+  the roles that a read-only deployment can do without.
 - **More in the existing results**:
   - `sap_cpi_summarize_failures`: `escalated`, `retry` and `integrationFlowsAffected`; per flow `escalated`,
     `retry` and `errors`, the distinct errors of its three latest messages with a stable `fingerprint`.

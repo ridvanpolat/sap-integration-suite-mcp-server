@@ -45,7 +45,7 @@ export interface SpawnedEntry {
 export async function spawnEntry(
   entry: "src/index.ts" | "src/streamable-http.ts",
   env: Record<string, string>,
-  options: { port?: number } = {},
+  options: { port?: number; args?: readonly string[] } = {},
 ): Promise<SpawnedEntry> {
   const port = options.port ?? (await freePort());
   const childEnv: Record<string, string> = {};
@@ -57,7 +57,7 @@ export async function spawnEntry(
   }
   Object.assign(childEnv, { PORT: String(port), NODE_ENV: "production", DOTENV_CONFIG_PATH: devNull }, env);
 
-  const child = spawn(process.execPath, ["--import", "tsx", entry], {
+  const child = spawn(process.execPath, ["--import", "tsx", entry, ...(options.args ?? [])], {
     cwd: REPO_ROOT,
     env: childEnv,
     stdio: ["pipe", "pipe", "pipe"],

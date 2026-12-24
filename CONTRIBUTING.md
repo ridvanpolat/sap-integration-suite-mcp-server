@@ -41,6 +41,9 @@ contract in the same commit and explain why in the commit message.
 - **Tools** are declared with `defineTool()` and an access specification (`read`, `write`,
   `destructive` per action). Destructive means it deletes, overwrites, deploys, restarts or
   removes messages. Annotations are derived from it.
+- **Roles at SAP**: a new tool or action needs an entry in `src/domains/<Name>/permissions.ts`, from
+  SAP's documentation. `--check` and the role tables of the runbook are made from these lists, and the
+  conformance test compares them with every request.
 - **Public contract**: tool names, input schemas and response envelopes do not change. Add optional
   parameters or new tools; deprecate with a note in the CHANGELOG.
 - **A new domain** needs one entry in `src/core/domains.ts` and a folder `src/domains/<Name>/`
@@ -65,8 +68,8 @@ report first.
 
 ## Documentation
 
-Architecture decisions go to `docs/adr/`. Regenerate the tool reference with
-`npm run docs:tools` when tool schemas or descriptions change.
+Architecture decisions go to `docs/adr/`. Regenerate the tool reference and the role tables with
+`npm run docs:tools` when tool schemas, descriptions or permissions change.
 
 ## Releases
 

@@ -166,6 +166,15 @@ jobs:
           docker logs smoke
           [ "$status" = "healthy" ]
           docker rm -f smoke
+      # Without any SAP service nothing can work: the report says so, and the exit code is 1.
+      - name: Self-check in the image
+        run: |
+          code=0
+          docker run --rm --read-only --cap-drop ALL -e MCP_ALLOW_UNAUTHENTICATED=true \
+            sap-integration-suite-mcp-server:ci node dist/streamable-http.js --check > report.json || code=$?
+          cat report.json
+          [ "$code" = 1 ]
+          jq -e '.ok == false and (.failed[0].reason | startswith("No SAP service is configured"))' report.json
       - name: Vulnerability scan (fails on fixable HIGH/CRITICAL)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

@@ -177,6 +177,12 @@ Copy `.env.example` to `.env` in the root of the project to get started:
 cp .env.example .env
 ```
 
+Then check the settings, the service keys and their [roles at SAP](docs/operations.md#roles-at-sap). The report names what is missing, and the exit code is 1 when something can't work ([how to read it](docs/operations.md#checking-a-deployment)):
+
+```bash
+npx -y sap-integration-suite-mcp-server --check
+```
+
 | Environment Variable | Description | Example / Format |
 |---|---|---|
 | **Cloud Integration (CPI)** | | |
@@ -468,7 +474,7 @@ The project includes purpose-built scripts for development, testing, and product
 | `npm run format` / `format:check` | Formatting | Prettier |
 | `npm run verify` | Gate | Lint, type checks, formatting, tests with coverage, build |
 | `npm run build` | Build | Cleans `dist/` and compiles `src/` |
-| `npm run docs:tools` | Docs | Regenerates [`docs/tools.md`](docs/tools.md) from the tool schemas |
+| `npm run docs:tools` | Docs | Regenerates [`docs/tools.md`](docs/tools.md) and the role tables of the [runbook](docs/operations.md#roles-at-sap) |
 | `npm run perf` | Performance | Load test against a local stub ([docs/performance.md](docs/performance.md)) |
 
 ### Local Development & Typecheck
@@ -758,7 +764,7 @@ You can also run the containerized server directly through any MCP client suppor
 
 - **Who is responsible**: this is community software that you deploy and operate yourself; it is not an SAP product. The split between this project and the operator, and where the server stands on SAP's requirements for third-party MCP servers, is in [section 11 of the operations runbook](docs/operations.md#11-responsibilities).
 - **SAP's API Policy**: which rules SAP sets for calling its APIs, what the server does about each one, and what you have to settle before production use is in [SAP's API Policy and this server](docs/sap-api-policy.md).
-- **Identity model**: each SAP domain uses one technical identity per process (OAuth2 client credentials or Open Connectors secrets). Every authenticated MCP user acts in SAP with that identity; per-user identity toward SAP is not implemented ([ADR 0011](docs/adr/0011-per-user-identity-toward-sap.md)). The caller is named in this server's logs and audit records, with the correlation and trace ids sent to SAP. Grant the SAP service keys only the roles you need, and use `MCP_TOOL_PROFILE=read-only` for monitoring deployments.
+- **Identity model**: each SAP domain uses one technical identity per process (OAuth2 client credentials or Open Connectors secrets). Every authenticated MCP user acts in SAP with that identity; per-user identity toward SAP is not implemented ([ADR 0011](docs/adr/0011-per-user-identity-toward-sap.md)). The caller is named in this server's logs and audit records, with the correlation and trace ids sent to SAP. Grant the SAP service keys only the [roles you need](docs/operations.md#roles-at-sap), and use `MCP_TOOL_PROFILE=read-only` for monitoring deployments.
 - **Inbound authentication**: the HTTP transport requires OAuth 2.0 bearer tokens issued for this server, or the explicit `MCP_ALLOW_UNAUTHENTICATED=true` opt-out; STDIO relies on the local process boundary. Keep it on behind a gateway and inside a private network ([gateways](docs/gateways.md)).
 - **Least exposure to the model**: a caller is offered only the tools and actions its token allows, and message bodies and stored entries are returned only with `MCP_ALLOW_PAYLOAD_ACCESS=true` ([ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md)).
 - **No credential storage**: tokens and CSRF state live in process memory only.
@@ -771,7 +777,7 @@ You can also run the containerized server directly through any MCP client suppor
 
 ## Further Documentation
 
-- [Operations runbook](docs/operations.md): ports, environment variables, probes, metrics, logs, tracing, scaling and shutdown
+- [Operations runbook](docs/operations.md): ports, environment variables, self-check, roles at SAP, probes, metrics, logs, tracing, scaling and shutdown
 - [SAP's API Policy and this server](docs/sap-api-policy.md): SAP's rules, rate limits, the route for agents, bulk reads
 - [Identity providers and gateways](docs/gateways.md): Microsoft Entra ID, Azure API Management, the MCP Gateway of SAP Integration Suite
 - [Tool reference](docs/tools.md): every tool with access level, annotations and parameters (generated)

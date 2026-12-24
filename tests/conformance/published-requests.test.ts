@@ -3,7 +3,8 @@
  *
  * ADR 0015: the server sends only requests that SAP publishes. Every tool runs with the cases of the
  * characterization tests and with the hand-written ones in cases.ts, every resource is read, and each
- * request that leaves the server is compared with SAP's definitions in specs/.
+ * request that leaves the server is compared with SAP's definitions in specs/. The same requests show
+ * whether the permission lists of the domains name what SAP asks for.
  */
 
 import { beforeAll, describe, expect, it } from "vitest";
@@ -14,12 +15,17 @@ import {
   type RecordedRequest,
 } from "../characterization/harness.js";
 import { generateCases, MANUAL_CASES, type ListedTool } from "../characterization/cases.js";
+import { parseEnvConfig } from "../../src/config/env.js";
+import { createDomainApiClient } from "../../src/core/apiClient.js";
 import { DOMAIN_MANIFEST } from "../../src/core/domains.js";
+import type { PermissionCalls } from "../../src/core/permissions.js";
+import { loadDomainModule } from "../../src/core/registry.js";
 import { EXTRA_CASES, type ConformanceCase } from "./cases.js";
 import { requestCallSites, traceCallSites } from "./call-sites.js";
 import { checkRequest, type Finding } from "./check.js";
 import { loadOperations } from "./definitions.js";
 import { REQUEST_EXCEPTIONS } from "./exceptions.js";
+import { INCLUDED, permissionFor } from "./sap-permissions.js";
 
 const operations = loadOperations();
 
@@ -33,8 +39,14 @@ const EDGE_CLOUD_ACCESS = {
 };
 
 interface Sent extends Finding {
+  /** Case ID or resource URI. */
   readonly from: string;
   readonly request: string;
+  readonly kind: RecordedRequest["kind"];
+  readonly module: string;
+  /** Undefined for a resource. */
+  readonly tool?: string;
+  readonly args: Record<string, unknown>;
 }
 
 /** Runs all tools whose name starts with `prefix` and all resources, and checks what they send. */
@@ -45,14 +57,19 @@ async function runAll(env: Record<string, string>, prefix: string, reached: Set<
   const h = await connectHarness(env);
   const stopTrace = await traceCallSites(reached);
   const sent: Sent[] = [];
-  const check = (from: string, args?: unknown) => {
+  const check = (from: string, call?: ConformanceCase) => {
     for (const request of h.recorder.calls.splice(0)) {
       if (request.kind === "token") continue;
       const url = new URL(request.url);
+      const module = domains.get(url.host) ?? "";
       sent.push({
         from,
         request: `${request.method} ${decodeURIComponent(url.pathname)}${decodeURIComponent(url.search)}`,
-        ...checkRequest(operations, domains.get(url.host) ?? "", request, args),
+        kind: request.kind,
+        module,
+        tool: call?.tool,
+        args: call?.args ?? {},
+        ...checkRequest(operations, module, request, call?.args),
       });
     }
   };
@@ -67,7 +84,7 @@ async function runAll(env: Record<string, string>, prefix: string, reached: Set<
     for (const c of cases) {
       h.recorder.respondWith(c.answer);
       await h.client.callTool({ name: c.tool, arguments: c.args });
-      check(c.id, c.args);
+      check(c.id, c);
     }
     h.recorder.respondWith(undefined);
     const { resources } = await h.client.listResources();
@@ -82,16 +99,22 @@ async function runAll(env: Record<string, string>, prefix: string, reached: Set<
   return sent;
 }
 
-describe("ADR 0015: the server sends published requests only", () => {
-  const reached = new Set<string>();
-  let sent: Sent[] = [];
+/** What the server sent for all tools and resources, once for all tests. */
+let everything: Sent[] = [];
+const reached = new Set<string>();
 
-  beforeAll(async () => {
-    sent = [
-      ...(await runAll(CHARACTERIZATION_ENV, "", reached)),
-      ...(await runAll(EDGE_CLOUD_ACCESS, "sap_eic_", reached)),
-    ];
-  }, 60_000);
+beforeAll(async () => {
+  everything = [
+    ...(await runAll(CHARACTERIZATION_ENV, "", reached)),
+    ...(await runAll(EDGE_CLOUD_ACCESS, "sap_eic_", reached)),
+  ];
+}, 60_000);
+
+describe("ADR 0015: the server sends published requests only", () => {
+  let sent: Sent[] = [];
+  beforeAll(() => {
+    sent = everything;
+  });
 
   it("finds an operation in specs/ or a documented exception for every request", () => {
     expect(sent.length).toBeGreaterThan(400);
@@ -112,6 +135,100 @@ describe("ADR 0015: the server sends published requests only", () => {
       expect(exception.reason.length).toBeGreaterThan(40);
       expect(exception.documentation).toMatch(/^https:\/\/(api\.sap\.com|help\.sap\.com|github\.com\/SAP-docs)\//);
     }
+  });
+});
+
+describe("the permission lists name what SAP asks for", () => {
+  let sent: Sent[] = [];
+  beforeAll(() => {
+    sent = everything.filter((s) => s.kind === "api");
+  });
+  const modules = async () =>
+    Promise.all(DOMAIN_MANIFEST.map(async (entry) => ({ entry, module: await loadDomainModule(entry) })));
+  /** True when a list of calls covers this one: the tool, and the value of one of its dispatch arguments. */
+  const covers = (calls: PermissionCalls, { tool = "", args }: Sent) => {
+    const values = calls[tool];
+    return values === "all" || (values ?? []).some((value) => Object.values(args).includes(value));
+  };
+
+  it("for every request of every tool", async () => {
+    const wrong: string[] = [];
+    for (const { entry, module } of await modules()) {
+      for (const s of sent.filter(({ module: name, tool }) => name === entry.module && tool)) {
+        const asked = permissionFor(entry.module, s.request) ?? "(unknown)";
+        const listed = module.permissions.filter(({ calls }) => covers(calls, s)).map(({ name }) => name);
+        if (!listed.some((name) => name === asked || INCLUDED[name]?.includes(asked))) {
+          wrong.push(`${s.from}: ${s.request} needs ${asked}, listed: ${listed.join(", ") || "nothing"}`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it("without an entry that no request needs", async () => {
+    const needless: string[] = [];
+    for (const { entry, module } of await modules()) {
+      const own = sent.filter(({ module: name }) => name === entry.module);
+      for (const { name, opens, calls, optional } of module.permissions) {
+        const needed = own.filter(({ request }) => permissionFor(entry.module, request) === name);
+        if (optional) {
+          // The answer is kept for ten minutes, so only the first of the tools asks SAP in this run.
+          expect(needed.some((s) => covers(calls, s))).toBe(true);
+          continue;
+        }
+        for (const [tool, values] of Object.entries(calls)) {
+          for (const value of values === "all" ? [values] : values) {
+            const only = { [tool]: value === "all" ? value : [value] } as PermissionCalls;
+            if (!needed.some((s) => covers(only, s))) needless.push(`${name} (${opens}): ${tool} ${value}`);
+          }
+        }
+      }
+    }
+    expect(needless).toEqual([]);
+  });
+
+  it("for every tool and every resource", async () => {
+    for (const { entry, module } of await modules()) {
+      const listed = new Set(module.permissions.flatMap(({ calls }) => Object.keys(calls)));
+      expect([...listed].sort()).toEqual(module.tools.map((tool) => tool.name).sort());
+      const names = new Set(module.permissions.map(({ name }) => name));
+      const resources = sent.filter((s) => s.module === entry.module && !s.tool);
+      expect(resources.length).toBeGreaterThan(0);
+      for (const { request } of resources) expect(names).toContain(permissionFor(entry.module, request));
+    }
+  });
+
+  it.each([
+    ["the usual addresses", CHARACTERIZATION_ENV, 0],
+    // SAP offers only the partner directory there; the client sends nothing else.
+    ["SAP's cloud access to an edge runtime", EDGE_CLOUD_ACCESS, 5],
+  ])("and a published read that shows it, at %s", async (_where, env, refused) => {
+    const config = parseEnvConfig(env);
+    let notSent = 0;
+    for (const { entry, module } of await modules()) {
+      for (const { name, probe } of module.permissions) {
+        if (!probe) continue;
+        const urls: string[] = [];
+        const answer = (input: string | URL | Request, init?: RequestInit) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (init?.method === "POST") return Promise.resolve(Response.json({ access_token: "stub" }));
+          urls.push(url);
+          return Promise.resolve(Response.json({}));
+        };
+        const { path, query } = typeof probe === "function" ? probe(config) : probe;
+        const client = createDomainApiClient(entry.key, config, undefined, { fetch: answer });
+        await client.get(path, query).catch((err: unknown) => {
+          expect(err).toMatchObject({ code: "NOT_AVAILABLE" });
+          notSent++;
+        });
+        for (const url of urls) {
+          const request: RecordedRequest = { method: "GET", url, headers: [], kind: "api" };
+          const opens = permissionFor(entry.module, `GET ${decodeURIComponent(new URL(url).pathname)}`);
+          expect({ url, opens, ...checkRequest(operations, entry.module, request) }).toEqual({ url, opens: name });
+        }
+      }
+    }
+    expect(notSent).toBe(refused);
   });
 });
 

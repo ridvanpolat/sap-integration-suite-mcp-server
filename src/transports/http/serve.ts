@@ -11,7 +11,7 @@ import { createServer as createMcpServer } from "../../app.js";
 import { loadEnvConfig } from "../../config/env.js";
 import { assertAuthenticationConfigured, parseHttpConfig, type HttpConfig } from "../../config/http.js";
 import { createRuntime } from "../../runtime.js";
-import { installShutdown, runEntry } from "../lifecycle.js";
+import { checkRequested, installShutdown, runEntry } from "../lifecycle.js";
 import { readiness, startMetricsServer } from "../metrics-server.js";
 import { sleep } from "../../core/http/resilience.js";
 import { isLoopbackHostname } from "../../config/shared.js";
@@ -106,5 +106,6 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
 
 /** Entry-point wrapper: any start-up failure is fatal and leaves stdout untouched. */
 export function runHttpEntry(): void {
-  runEntry(`SAP MCP Server (${LABEL})`, () => runHttpServer());
+  const check = async () => (await import("../../check.js")).runCheck({ http: true });
+  runEntry(`SAP MCP Server (${LABEL})`, () => (checkRequested() ? check() : runHttpServer()));
 }
