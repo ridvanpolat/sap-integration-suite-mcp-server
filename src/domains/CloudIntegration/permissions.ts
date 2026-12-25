@@ -35,6 +35,7 @@ export const permissions: readonly SapPermission[] = [
       sap_cpi_summarize_failures: "all",
       sap_cpi_get_process_health: "all",
       sap_cpi_check_expiring_security_material: "all",
+      sap_cpi_list_recent_changes: "all",
     },
   },
   {

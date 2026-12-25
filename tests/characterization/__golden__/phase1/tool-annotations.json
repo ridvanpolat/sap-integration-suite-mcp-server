@@ -115,6 +115,13 @@
     }
   },
   {
+    "name": "sap_cpi_list_recent_changes",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "sap_apim_query_entities",
     "annotations": {
       "readOnlyHint": true,

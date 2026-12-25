@@ -15,8 +15,9 @@ const ONE_MESSAGE = (messageGuid: string) => `Message: "${messageGuid}"
 
 const RECENT_FAILURES = `1. Start with 'sap_cpi_summarize_failures': it shows which integration flows have messages that failed, were escalated or are being retried, and their distinct errors.
 2. Check the flows most affected with 'sap_cpi_get_process_health'.
-3. Where the short error text doesn't explain a failure, read the message with 'sap_cpi_get_message_processing_logs' (detail: 'error_info', then 'runs').
-4. Report each recurring error with the integration flows it affects, its root cause and the next step.`;
+3. Look with 'sap_cpi_list_recent_changes' for what was deployed or changed shortly before the first failure.
+4. Where the short error text doesn't explain a failure, read the message with 'sap_cpi_get_message_processing_logs' (detail: 'error_info', then 'runs').
+5. Report each recurring error with the integration flows it affects, its root cause and the next step.`;
 
 export const prompts = [
   definePrompt({

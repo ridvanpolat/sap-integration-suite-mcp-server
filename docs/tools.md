@@ -571,6 +571,57 @@ Structured result:
 }
 ```
 
+### `sap_cpi_list_recent_changes`
+
+What was last changed on the Cloud Integration tenant in a time window, newest first: deployed artifacts, keystore entries, user credentials and OAuth2 client credentials. Answers what changed before something stopped working. Shows names and times, never a credential's user or secret; `basis` says what the list can't show.
+
+- **Annotations**: read-only
+- **Access**: read
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `sinceHours` | integer | no | Look-back window in hours (1-720, defaults to 24) (default `24`) |
+| `from` | string | no | Start of the time window, ISO 8601 with a zone, e.g. 2026-12-24T08:00:00Z or 2026-12-24T09:00:00+01:00 |
+| `to` | string | no | End of the time window (exclusive), ISO 8601 with a zone; now when omitted |
+| `top` | integer | no | Maximum changes to return (1-200) (default `50`) |
+| `includeActor` | boolean | no | Also show who made each change. That is personal data, so ask for it only when it matters (default `false`) |
+
+Structured result:
+
+```ts
+{
+  summary: {
+    window: {
+      from?: string; // date-time
+      to: string; // date-time
+      hours?: number;
+    };
+    sources: {
+      kind: "deployed_artifact" | "keystore_entry" | "user_credential" | "oauth2_client_credential";
+      state: "read" | "cut" | "refused" | "not_available"; // cut: SAP has more objects than were read
+      objects?: number;
+      changed?: number; // Objects that changed in the window
+    }[];
+  };
+  basis: {
+    notes: string[];
+  };
+  items: {
+    kind: "deployed_artifact" | "keystore_entry" | "user_credential" | "oauth2_client_credential";
+    changed_at: string; // date-time
+    status?: string; // Present state of the object, not the outcome of the change
+    untrusted: {
+      id?: string;
+      name?: string;
+      version?: string;
+      type?: string;
+      owner?: string;
+      changed_by?: string;
+    };
+  }[];
+}
+```
+
 ## API Management
 
 ### `sap_apim_query_entities`

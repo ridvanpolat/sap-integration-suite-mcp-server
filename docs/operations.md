@@ -256,6 +256,7 @@ closest one.
 | `sap_cpi_get_process_health` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional) |
 | `sap_cpi_check_expiring_security_material` | `MonitoringDataRead` |
 | `sap_cpi_get_inbound_access_log` | `MonitoringDataRead` |
+| `sap_cpi_list_recent_changes` | `MonitoringDataRead` |
 | `sap_apim_query_entities` | `APIPortal.Guest` |
 | `sap_apim_manage_proxy` | `APIPortal.Guest`: `get`, `list_endpoints`, `list_policies`; `APIPortal.Administrator`: `create`, `delete` |
 | `sap_apim_manage_product` | `APIPortal.Guest`: `get`, `list_proxies`; `APIPortal.Administrator`: `create`, `publish`, `delete` |

@@ -29,7 +29,7 @@ const RULES: Readonly<Record<string, readonly Rule[]>> = {
     [/^POST \/api\/v1\/DeployIntegrationDesigntimeArtifact\b/, "WorkspaceArtifactsDeploy"],
     [/^DELETE \/api\/v1\/IntegrationRuntimeArtifacts\b/, "MonitoringArtifactsDeploy"],
     [
-      /^GET \/api\/v1\/(?:IntegrationRuntimeArtifacts|MessageProcessingLog\w*|KeystoreEntries|UserCredentials|CertificateUserMappings|LogFiles)\b/,
+      /^GET \/api\/v1\/(?:IntegrationRuntimeArtifacts|MessageProcessingLog\w*|KeystoreEntries|UserCredentials|OAuth2ClientCredentials|CertificateUserMappings|LogFiles)\b/,
       "MonitoringDataRead",
     ],
     [/^GET \/api\/v1\/ExternalLoggingActivationStatus\b/, "ExternalLoggingActivationRead"],
