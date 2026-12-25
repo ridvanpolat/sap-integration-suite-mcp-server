@@ -4,8 +4,9 @@
  * Minimal Prometheus registry (text exposition format 0.0.4): counters,
  * gauges and histograms with fixed label names. Label values come from
  * bounded sets (tool names, domain keys, outcomes, error codes, methods,
- * status classes). `createMetrics(false)` returns a no-op registry, so
- * telemetry costs nothing unless MCP_METRICS_PORT is configured.
+ * status classes) and from the settings that name the deployment.
+ * `createMetrics(false)` returns a no-op registry, so telemetry costs
+ * nothing unless MCP_METRICS_PORT is configured.
  */
 
 type Labels = Readonly<Record<string, string>>;
@@ -159,6 +160,11 @@ export function createMetrics(enabled: boolean): MetricsRegistry {
 /** The metric families used by the server (one place for names, help texts and labels). */
 export function serverMetrics(registry: MetricsRegistry) {
   return {
+    info: registry.gauge(
+      "mcp_server_info",
+      "Version of the server and names of its deployment; the value is always 1.",
+      ["version", "customer", "tenant", "landscape"],
+    ),
     toolCalls: registry.counter("mcp_tool_calls_total", "Tool calls by outcome (success, error, denied).", [
       "tool",
       "domain",

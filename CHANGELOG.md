@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- **Names for a deployment**: `MCP_CUSTOMER`, `MCP_TENANT` (default: the host in `SAP_CPI_URL`) and
+  `MCP_LANDSCAPE` (`dev`, `test` or `prod`). The new metric `mcp_server_info` carries them, with the
+  server's version, so that one dashboard can tell several deployments apart
+  ([operations runbook](docs/operations.md#4-metrics)).
+  *Migrate*: nothing. All three are optional.
+
 ### Changed
 
 - Development: TypeScript 7.1, the native compiler, type-checks and builds (`@typescript/native`),

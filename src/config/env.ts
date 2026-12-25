@@ -84,7 +84,28 @@ const ResilienceEnvSchema = z.object({
   rateLimitBurst: envInt(50, { min: 1 }),
 });
 
+/** A name ends up in metric labels, results and records, so it is a plain identifier. A host name is one. */
+const DEPLOYMENT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/;
+
+const deploymentName = (variable: string) =>
+  z
+    .string()
+    .regex(
+      DEPLOYMENT_NAME,
+      `${variable} takes up to 253 letters, digits, ".", "_" and "-", and starts with a letter or digit`,
+    )
+    .optional();
+
+/** What this deployment is called. The names say whose data it reads; they change nothing about access. */
+const DeploymentEnvSchema = z.object({
+  customer: deploymentName("MCP_CUSTOMER"),
+  /** Default: the host in SAP_CPI_URL. */
+  tenant: deploymentName("MCP_TENANT"),
+  landscape: z.enum(["dev", "test", "prod"]).optional(),
+});
+
 const GlobalSchema = z.object({
+  deployment: DeploymentEnvSchema.prefault({}),
   maxResults: envInt(50),
   logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
   exportTool: ExportToolEnvSchema.prefault({}),
@@ -128,6 +149,16 @@ export type EnvConfig = z.infer<typeof GlobalSchema> & DomainConfigs;
 // Environment mapping
 // ---------------------------------------------------------------------------
 
+/**
+ * Only the host of Cloud Integration belongs to one tenant. The other services' hosts name a region
+ * or an edge runtime. Undefined for a host that isn't a name, such as an IPv6 address.
+ */
+function tenantHost(cpiUrl: string | undefined): string | undefined {
+  if (!cpiUrl || !URL.canParse(cpiUrl)) return undefined;
+  const { hostname } = new URL(cpiUrl);
+  return DEPLOYMENT_NAME.test(hostname) ? hostname : undefined;
+}
+
 function mapEnv(e: Record<string, string | undefined>): Record<string, unknown> {
   const domains = Object.fromEntries(
     DOMAIN_MANIFEST.map((d) => [
@@ -148,6 +179,11 @@ function mapEnv(e: Record<string, string | undefined>): Record<string, unknown> 
   );
   return {
     ...domains,
+    deployment: {
+      customer: e["MCP_CUSTOMER"] || undefined,
+      tenant: e["MCP_TENANT"] || tenantHost(e["SAP_CPI_URL"]),
+      landscape: e["MCP_LANDSCAPE"] || undefined,
+    },
     maxResults: e["SAP_MAX_RESULTS"],
     logLevel: e["LOG_LEVEL"] || undefined,
     exportTool: { enabled: e["MCP_ENABLE_EXPORT_TOOL"], maxBytes: e["SAP_EXPORT_MAX_BYTES"] },

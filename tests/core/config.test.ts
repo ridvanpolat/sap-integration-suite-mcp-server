@@ -85,6 +85,44 @@ describe("environment configuration", () => {
   });
 });
 
+describe("names of a deployment", () => {
+  const names = (env: Record<string, string>) => parseEnvConfig(env).deployment;
+
+  it("are optional, and the tenant is named after the host in SAP_CPI_URL", () => {
+    expect(names({})).toEqual({});
+    expect(names({ MCP_CUSTOMER: "", MCP_TENANT: "", MCP_LANDSCAPE: "" })).toEqual({});
+    expect(names({ SAP_CPI_URL: "https://Acme-Test.it-cpi018.example.test:8443/api/v1" })).toEqual({
+      tenant: "acme-test.it-cpi018.example.test",
+    });
+    expect(
+      names({
+        SAP_CPI_URL: "https://acme-test.example.test",
+        MCP_CUSTOMER: "acme",
+        MCP_TENANT: "acme_test-1.eu10",
+        MCP_LANDSCAPE: "test",
+      }),
+    ).toEqual({ customer: "acme", tenant: "acme_test-1.eu10", landscape: "test" });
+  });
+
+  it("don't guess a tenant from the other services, whose hosts tenants share, or from an address", () => {
+    expect(names({ SAP_APIM_URL: "https://eu10apiportal.example.test" })).toEqual({});
+    expect(names({ SAP_CPI_URL: "http://[::1]:8080/api/v1" })).toEqual({});
+  });
+
+  it.each([
+    ["spaces and signs", { MCP_CUSTOMER: "Acme & Co" }, "deployment.customer", "MCP_CUSTOMER"],
+    ["a sign at the start", { MCP_CUSTOMER: "-acme" }, "deployment.customer", "MCP_CUSTOMER"],
+    ["a line break", { MCP_TENANT: "acme\nprod" }, "deployment.tenant", "MCP_TENANT"],
+    ["more characters than a host name has", { MCP_TENANT: "a".repeat(254) }, "deployment.tenant", "MCP_TENANT"],
+    ["another landscape", { MCP_LANDSCAPE: "production" }, "deployment.landscape", '"prod"'],
+  ])("reject %s without repeating the value", (_case, env, path, hint) => {
+    const start = () => parseEnvConfig(env);
+    expect(start).toThrow(path);
+    expect(start).toThrow(hint);
+    for (const value of Object.values(env)) expect(start).not.toThrow(value);
+  });
+});
+
 describe("HTTP transport configuration", () => {
   it("defaults to loopback, no CORS, no authentication", () => {
     const h = parseHttpConfig({}, 3001);

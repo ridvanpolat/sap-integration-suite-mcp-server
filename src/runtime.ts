@@ -14,6 +14,7 @@ import { createDomainApiClient, type ClientTelemetry, type SapApiClient } from "
 import type { FetchLike } from "./core/http/transport.js";
 import { createLogger, legacyLogFunction, type LogFields, type Logger } from "./core/logger.js";
 import { createMetrics, serverMetrics, type MetricsRegistry, type ServerMetrics } from "./core/metrics.js";
+import { packageVersion } from "./version.js";
 
 export interface DomainRuntime {
   readonly entry: DomainEntry;
@@ -87,6 +88,8 @@ export function createRuntime(config: EnvConfig, options: RuntimeOptions = {}): 
   const auditLogger = options.auditLogger ?? createLogger({ level: "debug" });
   const metrics = createMetrics(options.metrics ?? config.metrics.port !== undefined);
   const instruments = serverMetrics(metrics);
+  const { customer = "", tenant = "", landscape = "" } = config.deployment;
+  instruments.info.set({ version: packageVersion(), customer, tenant, landscape }, 1);
 
   const domains: DomainRuntime[] = getActiveDomains(config).map((key) => {
     const domainLogger = logger.child({ domain: key });
