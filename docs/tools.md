@@ -14,6 +14,10 @@ content and need `MCP_ALLOW_PAYLOAD_ACCESS=true`. A deployment offers only the t
 
 The role at SAP that each tool needs is in the [operations runbook](operations.md#roles-at-sap).
 
+Tools with a **structured result** publish these fields as their output schema and return them as
+`structuredContent`, together with `source` and, for a list, `page`. Text by other people or systems stands only
+in `untrusted`. See [Results for programs](operations.md#results-for-programs), also for errors.
+
 ## Cloud Integration
 
 ### `sap_cpi_query_entities`
@@ -174,6 +178,38 @@ Find message processing logs by a business key: the application message ID, a co
 | `to` | string | no | End of the time window (exclusive), ISO 8601 with a zone; now when omitted |
 | `top` | integer | no | Maximum messages to return (1-50) (default `10`) |
 
+Structured result:
+
+```ts
+{
+  summary: {
+    searched_in: "application_message_id" | "correlation_id" | "message_guid" | "custom_header";
+    hits_read?: number; // Custom header properties that were read
+  };
+  basis: { // What the result rests on, and what SAP's log can't show
+    log_levels?: string[];
+    external_logging?: "active" | "inactive" | "not_available" | "unknown";
+    notes?: string[];
+  };
+  items: {
+    message_guid?: string;
+    status?: string;
+    started_at?: string; // date-time
+    ended_at?: string; // date-time
+    duration_ms?: number;
+    untrusted: {
+      integration_flow_id?: string;
+      custom_status?: string;
+      application_message_id?: string;
+      application_message_type?: string;
+      correlation_id?: string;
+      sender?: string;
+      receiver?: string;
+    };
+  }[];
+}
+```
+
 ### `sap_cpi_summarize_failures`
 
 Summarize the messages with errors in a time window: how many failed, were escalated or are being retried, the failure rate, and per integration flow the counts, first and last failure and the distinct errors of the latest messages, each with a fingerprint that stays the same for the same error. Use it to answer 'what is failing and why' in one call. `basis` says when SAP's log can't carry the numbers.
@@ -190,6 +226,57 @@ Summarize the messages with errors in a time window: how many failed, were escal
 | `maxMessages` | integer | no | Most recent messages to analyse, per status (1-1000, defaults to 200) (default `200`) |
 | `errorSamples` | integer | no | Integration flows, most affected first, for which error texts are fetched (0-10) (default `5`) |
 
+Structured result:
+
+```ts
+{
+  summary: {
+    window: {
+      from?: string; // date-time
+      to: string; // date-time
+      hours?: number;
+    };
+    failed: number;
+    escalated: number;
+    retry: number;
+    all_messages: number;
+    failure_rate: number | null; // Null when SAP's log can't carry a rate; basis.notes says why
+    analysed: number; // Failed messages behind the numbers per integration flow
+    complete: boolean; // False when SAP has more messages with errors than were analysed
+    integration_flows_with_failures: number;
+    integration_flows_affected: number;
+  };
+  basis: { // What the result rests on, and what SAP's log can't show
+    log_levels?: string[];
+    external_logging?: "active" | "inactive" | "not_available" | "unknown";
+    notes?: string[];
+  };
+  items: {
+    failed: number;
+    escalated: number;
+    retry: number;
+    first_failure_at?: string; // date-time
+    last_failure_at?: string; // date-time
+    last_message_guid?: string;
+    errors: { // The distinct errors of the latest messages; the latest failed message comes first
+      fingerprint: string; // The same for the same error, also in other messages
+      status?: string;
+      message_guid?: string;
+      at?: string; // date-time
+      messages: number;
+      untrusted: {
+        error?: string;
+      };
+    }[];
+    untrusted: {
+      integration_flow_id?: string;
+      name?: string;
+      package_id?: string;
+    };
+  }[];
+}
+```
+
 ### `sap_cpi_get_process_health`
 
 Health of one integration flow: deployment status, message counts by status for a time window, failure rate, the latest message with an error and its text, and a verdict (healthy, degraded, failing, no_messages, not_deployed). `basis` says what the verdict rests on, and why there is no failure rate when SAP's log can't carry one.
@@ -204,6 +291,59 @@ Health of one integration flow: deployment status, message counts by status for 
 | `from` | string | no | Start of the time window, ISO 8601 with a zone, e.g. 2026-12-24T08:00:00Z or 2026-12-24T09:00:00+01:00 |
 | `to` | string | no | End of the time window (exclusive), ISO 8601 with a zone; now when omitted |
 
+Structured result:
+
+```ts
+{
+  basis: { // What the result rests on, and what SAP's log can't show
+    log_levels?: string[];
+    external_logging?: "active" | "inactive" | "not_available" | "unknown";
+    notes?: string[];
+  };
+  item: {
+    verdict: "healthy" | "degraded" | "failing" | "no_messages" | "not_deployed";
+    deployment: {
+      status?: string; // SAP's status, or NOT_DEPLOYED
+      type?: string;
+      deployed_at?: string; // date-time
+      untrusted: {
+        version?: string;
+        deployed_by?: string;
+        error?: string;
+      };
+    };
+    window: {
+      from?: string; // date-time
+      to: string; // date-time
+      hours?: number;
+    };
+    messages: {
+      completed: number;
+      failed: number;
+      retry: number;
+      escalated: number;
+      processing: number;
+      other?: number;
+      total: number;
+    };
+    failure_rate: number | null; // Null when SAP's log can't carry a rate; basis.notes says why
+    last_failure?: { // The latest message in the most serious status
+      message_guid?: string;
+      status?: string;
+      at?: string; // date-time
+      fingerprint?: string;
+      untrusted: {
+        application_message_id?: string;
+        error?: string;
+      };
+    };
+    untrusted: {
+      integration_flow_id?: string;
+    };
+  };
+}
+```
+
 ### `sap_cpi_check_expiring_security_material`
 
 List keystore entries (certificates, key pairs) and certificate-to-user mappings that have expired or expire within a number of days, soonest first. Returns names, owners and dates only; no key material.
@@ -214,6 +354,36 @@ List keystore entries (certificates, key pairs) and certificate-to-user mappings
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `withinDays` | integer | no | Report entries that expire within this many days (1-730, defaults to 30) (default `30`) |
+
+Structured result:
+
+```ts
+{
+  summary: {
+    checked_at: string; // date-time
+    within_days: number;
+    keystore_entries: number;
+    certificate_user_mappings: number | null; // Null when the tenant doesn't offer them
+    expired: number;
+    expiring: number;
+  };
+  items: {
+    kind: "keystore_entry" | "certificate_user_mapping";
+    state: "expired" | "expiring";
+    valid_until: string; // date-time
+    days_left: number;
+    untrusted: {
+      alias?: string;
+      type?: string;
+      owner?: string;
+      key_type?: string;
+      subject?: string;
+      id?: string;
+      user?: string;
+    };
+  }[];
+}
+```
 
 ### `sap_cpi_get_inbound_access_log`
 
@@ -229,6 +399,41 @@ Read the HTTP access log of the runtime node, which records inbound calls includ
 | `minStatus` | integer | no | Only entries with this HTTP status or higher, e.g. 400 for failed calls |
 | `contains` | string | no | Only lines that contain this text (case-insensitive) |
 | `lines` | integer | no | Maximum entries to return (1-500) (default `100`) |
+
+Structured result:
+
+```ts
+{
+  summary: {
+    view: "files" | "entries"; // What `items` holds: log files, or entries of one file
+    lines_in_file?: number;
+    last_modified_at?: string; // date-time
+    untrusted: {
+      file_name?: string;
+      application?: string;
+    };
+  };
+  basis?: {
+    notes: string[];
+  };
+  items: {
+    last_modified_at?: string; // date-time
+    size_bytes?: number;
+    at?: string; // date-time
+    status?: number;
+    bytes?: number;
+    untrusted: {
+      file_name?: string;
+      application?: string;
+      client?: string;
+      user?: string;
+      method?: string;
+      path?: string;
+      raw?: string;
+    };
+  }[];
+}
+```
 
 ## API Management
 

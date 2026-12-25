@@ -25,28 +25,35 @@ async function callWith(
   respond: (url: URL) => Response | undefined,
   name: string,
   args: Record<string, unknown>,
-): Promise<{ text: string; isError: boolean }> {
-  h = await connectHarness(env);
+): Promise<{ text: string; structured: string; isError: boolean }> {
+  h = await connectHarness({ MCP_STRUCTURED_RESULTS: "all", ...env });
   h.recorder.respondWith(({ url }) => respond(url));
   const result = await h.client.callTool({ name, arguments: args });
-  return { text: textOf(result), isError: result.isError === true };
+  return {
+    text: textOf(result),
+    /** The other form of the same result, which must hide the same (ADR 0016). */
+    structured: JSON.stringify(result.structuredContent),
+    isError: result.isError === true,
+  };
 }
 
 describe("S6: secrets are masked in tool output by default", () => {
   it("masks Key-Value Map entry values", async () => {
-    const { text } = await callWith(
+    const { text, structured } = await callWith(
       CHARACTERIZATION_ENV,
       () => odata([{ name: "paymentApiKey", map_name: "Payments", value: "kvm-secret-value-123" }]),
       "sap_apim_manage_key_value_map",
       { action: "list_entries", mapName: "Payments" },
     );
-    expect(text).toContain("paymentApiKey");
-    expect(text).not.toContain("kvm-secret-value-123");
-    expect(text).toContain("[REDACTED]");
+    for (const form of [text, structured]) {
+      expect(form).toContain("paymentApiKey");
+      expect(form).not.toContain("kvm-secret-value-123");
+      expect(form).toContain("[REDACTED]");
+    }
   });
 
   it("masks developer application keys and secrets", async () => {
-    const { text } = await callWith(
+    const { text, structured } = await callWith(
       CHARACTERIZATION_ENV,
       () =>
         odata({
@@ -59,13 +66,15 @@ describe("S6: secrets are masked in tool output by default", () => {
       "sap_apim_manage_application",
       { action: "get_api_key", appName: "app-1" },
     );
-    expect(text).toContain("approved");
-    expect(text).not.toContain("app-key-secret-1");
-    expect(text).not.toContain("app-secret-2");
+    for (const form of [text, structured]) {
+      expect(form).toContain("approved");
+      expect(form).not.toContain("app-key-secret-1");
+      expect(form).not.toContain("app-secret-2");
+    }
   });
 
   it("masks Open Connectors instance configuration secrets", async () => {
-    const { text } = await callWith(
+    const { text, structured } = await callWith(
       CHARACTERIZATION_ENV,
       () =>
         Response.json({
@@ -80,24 +89,27 @@ describe("S6: secrets are masked in tool output by default", () => {
     );
     for (const secret of ["oc-api-key-1", "oc-api-secret-2", "oc-refresh-3", "oc-password-4"]) {
       expect(text).not.toContain(secret);
+      expect(structured).not.toContain(secret);
     }
     expect(text).toContain("https://vendor.example.test");
+    expect(structured).toContain("https://vendor.example.test");
   });
 
   it("returns raw values only when MCP_REDACT_SECRETS=false is set explicitly", async () => {
-    const { text } = await callWith(
+    const { text, structured } = await callWith(
       { ...CHARACTERIZATION_ENV, MCP_REDACT_SECRETS: "false" },
       () => odata([{ name: "k", map_name: "M", value: "visible-on-opt-out" }]),
       "sap_apim_manage_key_value_map",
       { action: "list_entries", mapName: "M" },
     );
     expect(text).toContain("visible-on-opt-out");
+    expect(structured).toContain("visible-on-opt-out");
   });
 });
 
 describe("S6: upstream errors are sanitized", () => {
   it("keeps the SAP error message but not query values or the raw body", async () => {
-    const { text, isError } = await callWith(
+    const { text, structured, isError } = await callWith(
       CHARACTERIZATION_ENV,
       () =>
         Response.json(
@@ -117,12 +129,13 @@ describe("S6: upstream errors are sanitized", () => {
     expect(text).toContain("Internal failure in flow");
     expect(text).toContain("500");
     expect(text).not.toContain("confidential-customer-name");
+    expect(structured).not.toContain("confidential-customer-name");
     expect(text.length).toBeLessThan(2500);
   });
 
   it("does not echo HTML gateway pages into the result", async () => {
     const html = `<!DOCTYPE html><html><head><title>502 Bad Gateway</title></head><body>${"<p>internal host 10.1.2.3</p>".repeat(200)}</body></html>`;
-    const { text, isError } = await callWith(
+    const { text, structured, isError } = await callWith(
       CHARACTERIZATION_ENV,
       () => new Response(html, { status: 502, statusText: "Bad Gateway", headers: { "content-type": "text/html" } }),
       "sap_cpi_query_entities",
@@ -131,6 +144,7 @@ describe("S6: upstream errors are sanitized", () => {
     expect(isError).toBe(true);
     expect(text).toContain("502");
     expect(text).not.toContain("<html");
+    expect(structured).not.toContain("<html");
     expect(text.length).toBeLessThan(2500);
   });
 });

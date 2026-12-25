@@ -27,6 +27,15 @@ const sap = await startStubSap();
 sap.route("GET", "/api/v1/IntegrationPackages", { kind: "json", body: { d: { results: [{ Id: "acme" }] } } });
 const missing = { error: { message: { value: "No such package" } } };
 sap.route("GET", "/api/v1/IntegrationPackages('globex')", { kind: "json", status: 404, body: missing });
+const failed = {
+  MessageGuid: "AGfailed",
+  Status: "FAILED",
+  LogStart: "/Date(1766563200000)/",
+  LogEnd: "/Date(1766563201000)/",
+  IntegrationArtifact: { Id: "acme_orders" },
+  ApplicationMessageId: "4711",
+};
+sap.route("GET", "/api/v1/MessageProcessingLogs", { kind: "json", body: { d: { results: [failed], __count: "1" } } });
 const issuer = await startTestIssuer({ audience: AUDIENCE });
 
 const base = { PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "", DOTENV_CONFIG_PATH: devNull };
@@ -36,6 +45,7 @@ const settings = {
   SAP_CPI_CLIENT_ID: "acme-client",
   SAP_CPI_CLIENT_SECRET: "acme-secret-value",
   MCP_TOOL_PROFILE: "read-only",
+  MCP_CUSTOMER: "acme",
 };
 
 /** Resolves with the port once the server listens. The log is read to the end: the server stops when nobody does. */

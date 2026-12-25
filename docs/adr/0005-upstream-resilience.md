@@ -17,7 +17,7 @@
 | Bulkhead | per domain concurrency limit with bounded wait queue; per session concurrent tool calls | `SAP_MAX_CONCURRENCY` (16), `SAP_MAX_QUEUE` (64), `MCP_MAX_CONCURRENT_TOOL_CALLS` (8) |
 | Request rate | per domain: a burst, then a steady rate (generic cell rate algorithm). A request waits for its slot; a wait longer than the deadline is refused with `[RATE_LIMITED]` without calling SAP. Token and CSRF requests are not counted | `SAP_RATE_LIMIT_PER_MINUTE` (600, 0 = off), `SAP_RATE_LIMIT_BURST` (50) |
 | Throttling by SAP | a 429 pauses **every** request to that domain for its `Retry-After` (1 s without the header, 5 min at most), not only the request that received it; during a pause longer than the deadline, requests are refused with `[UPSTREAM_RATE_LIMITED]` without calling SAP | — |
-| Byte limits | upstream bodies streamed with a cap (also before buffering JSON exports); model-facing results capped with a truncation note | `SAP_MAX_RESPONSE_BYTES` (16 MiB), `MCP_MAX_RESULT_BYTES` (1 MiB), `SAP_EXPORT_MAX_BYTES` (15 MiB) |
+| Byte limits | upstream bodies streamed with a cap (also before buffering JSON exports); each form of a result capped between two entries, with a truncation note ([ADR 0016](0016-structured-results.md)) | `SAP_MAX_RESPONSE_BYTES` (16 MiB), `MCP_MAX_RESULT_BYTES` (1 MiB), `SAP_EXPORT_MAX_BYTES` (15 MiB) |
 | CSRF/token state | single-flight refresh that never caches a failure; invalidation scoped to the failing token; every discarded body consumed or cancelled; the CSRF token is fetched with `GET` under a deadline of its own ([ADR 0015](0015-published-requests-only.md)) | — |
 | Degradation | a domain that fails to load or whose breaker is open does not affect other domains; readiness reports `degraded` | — |
 

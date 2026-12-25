@@ -4,7 +4,8 @@
  * The one error-handling path (docs/adr/0007-error-model.md). Every tool error
  * result starts with a stable `[CODE]`, followed by a message that preserves
  * SAP's own error text where present but never echoes credentials, query
- * values or raw HTML.
+ * values or raw HTML. The same error in `structuredContent` (docs/adr/0016)
+ * says whether the failure can pass, and keeps words of others apart.
  */
 
 import { ODataInputError } from "./odata.js";
@@ -38,10 +39,11 @@ export const ERROR_CODES = [
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
-/** Text-only MCP tool result (structurally compatible with the SDK's CallToolResult). */
+/** MCP tool result with a text block and an optional structured form (compatible with the SDK's CallToolResult). */
 export interface McpToolResult {
   [x: string]: unknown;
   content: Array<{ type: "text"; text: string }>;
+  structuredContent?: object;
   isError?: boolean;
 }
 
@@ -96,19 +98,58 @@ export class SapApiError extends Error {
 /** Raised for caller input that is rejected before any upstream request. */
 export class ToolInputError extends Error {
   readonly code: ErrorCode;
-  constructor(message: string, code: ErrorCode = "INVALID_REQUEST") {
+  /** The message repeats the input. */
+  readonly quoted: boolean;
+  constructor(message: string, code: ErrorCode = "INVALID_REQUEST", options: { quoted?: boolean } = {}) {
     super(message);
     this.name = "ToolInputError";
     this.code = code;
+    this.quoted = options.quoted ?? false;
   }
+}
+
+/** Failures that pass without a change of the call. Whether a repetition is safe is decided per call. */
+const PASSING: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
+  "UPSTREAM_RATE_LIMITED",
+  "UPSTREAM_UNAVAILABLE",
+  "UPSTREAM_TIMEOUT",
+  "UPSTREAM_NETWORK_ERROR",
+  "CONCURRENCY_LIMIT",
+  "RATE_LIMITED",
+]);
+
+/** The error in `structuredContent`; the tool pipeline adds the deployment's name. */
+export interface StructuredError {
+  readonly error_code: ErrorCode;
+  readonly retryable: boolean;
+  readonly retry_after_seconds?: number;
+  /** Words of this server. */
+  readonly message?: string;
+  /** A message that repeats words of SAP or of the caller. */
+  readonly untrusted?: { readonly message: string };
 }
 
 const MAX_MESSAGE_CHARS = 500;
 const MAX_BODY_CHARS = 1_000;
 
+export interface ErrorDetails {
+  /** The message repeats words of SAP or of the caller, which can be copied from SAP as well. */
+  readonly quoted?: boolean;
+  /** When the failure is expected to pass. */
+  readonly retryAfterMs?: number;
+}
+
 /** Builds an error result with a stable code. */
-export function errorResult(code: ErrorCode, message: string): McpToolResult {
-  return { content: [{ type: "text", text: `[${code}] ${message}` }], isError: true };
+export function errorResult(code: ErrorCode, message: string, details: ErrorDetails = {}): McpToolResult {
+  const { quoted, retryAfterMs } = details;
+  const structuredContent: StructuredError = {
+    error_code: code,
+    retryable: PASSING.has(code),
+    ...(PASSING.has(code) &&
+      retryAfterMs !== undefined && { retry_after_seconds: Math.max(1, Math.ceil(retryAfterMs / 1000)) }),
+    ...(quoted ? { untrusted: { message } } : { message }),
+  };
+  return { content: [{ type: "text", text: `[${code}] ${message}` }], structuredContent, isError: true };
 }
 
 function describeBody(body: unknown): string | undefined {
@@ -132,11 +173,13 @@ export function toErrorResult(error: unknown): McpToolResult {
     let text = `SAP API Error [${statusLine}]: ${truncateText(error.message, MAX_MESSAGE_CHARS)}\nMethod: ${error.method}\nPath: ${redactUrl(error.url)}`;
     const body = describeBody(error.responseBody);
     if (body && body !== error.message) text += `\nResponse: ${body}`;
-    return errorResult(error.code, text);
+    return errorResult(error.code, text, { quoted: true, retryAfterMs: error.retryAfterMs });
   }
-  if (error instanceof ToolInputError) return errorResult(error.code, error.message);
-  if (error instanceof ODataInputError) return errorResult("INVALID_REQUEST", error.message);
+  if (error instanceof ToolInputError) return errorResult(error.code, error.message, { quoted: error.quoted });
+  if (error instanceof ODataInputError) return errorResult("INVALID_REQUEST", error.message, { quoted: true });
   if (isAbortError(error)) return errorResult("CANCELLED", "The request was cancelled before it completed.");
   const message = error instanceof Error ? error.message : String(error);
-  return errorResult("INTERNAL_ERROR", `Unexpected error: ${truncateText(message, MAX_MESSAGE_CHARS)}`);
+  return errorResult("INTERNAL_ERROR", `Unexpected error: ${truncateText(message, MAX_MESSAGE_CHARS)}`, {
+    quoted: true,
+  });
 }

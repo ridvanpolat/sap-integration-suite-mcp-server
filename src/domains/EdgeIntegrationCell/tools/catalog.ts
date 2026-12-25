@@ -73,7 +73,7 @@ export const catalogTools = [
 
       const path = `${basePath}/${args.entity}`;
       const res = await client.get(path, query);
-      return ctx.ok(res.data, res.hasMore);
+      return ctx.ok(res.data, res);
     },
   }),
 ];

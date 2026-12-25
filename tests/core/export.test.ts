@@ -17,7 +17,6 @@ import { McpServer } from "@modelcontextprotocol/server";
 
 import { createApiClient } from "../../src/core/apiClient.js";
 import {
-  EXPORT_ERROR_MARKERS,
   EXPORT_TOOL_NAME,
   extractNextLink,
   publishedExportUrl,
@@ -272,7 +271,7 @@ describe("sap_export_get tool", () => {
       maxBytes: 1024,
     });
     expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain(EXPORT_ERROR_MARKERS.payloadTooLarge);
+    expect(textOf(result)).toContain("[PAYLOAD_TOO_LARGE]");
   });
 
   it("sends nothing to a path outside the services SAP publishes, and names those", async () => {
@@ -293,7 +292,7 @@ describe("sap_export_get tool", () => {
       {},
     )) as ToolResult;
     expect(refused.isError).toBe(true);
-    expect(textOf(refused)).toContain(EXPORT_ERROR_MARKERS.notAvailable);
+    expect(textOf(refused)).toContain("[NOT_AVAILABLE]");
     expect(textOf(refused)).toContain("/api/v1");
     expect(sent).toBe(0);
 
@@ -308,16 +307,16 @@ describe("sap_export_get tool", () => {
       path: "/apiportal/api/1.0/Management.svc/APIProxies",
     });
     expect(notConfigured.isError).toBe(true);
-    expect(textOf(notConfigured)).toContain(EXPORT_ERROR_MARKERS.domainNotConfigured);
+    expect(textOf(notConfigured)).toContain("[DOMAIN_NOT_CONFIGURED]");
 
     const both = await call({ domain: "cloud-integration", path: "/api/v1/x", nextLink: `${CPI_BASE}/x` });
-    expect(textOf(both)).toContain(EXPORT_ERROR_MARKERS.invalidRequest);
+    expect(textOf(both)).toContain("[INVALID_REQUEST]");
 
     const traversal = await call({ domain: "cloud-integration", path: "/api/v1/../../etc/passwd" });
-    expect(textOf(traversal)).toContain(EXPORT_ERROR_MARKERS.invalidRequest);
+    expect(textOf(traversal)).toContain("[INVALID_REQUEST]");
 
     const foreign = await call({ domain: "cloud-integration", nextLink: "https://evil.example.com/api/v1/x" });
-    expect(textOf(foreign)).toContain(EXPORT_ERROR_MARKERS.invalidRequest);
+    expect(textOf(foreign)).toContain("[INVALID_REQUEST]");
   });
 });
 

@@ -68,9 +68,11 @@ export async function errorInformation(client: SapClient, messageGuid: string): 
 }
 
 export async function messageError(client: SapClient, message: MplRecord): Promise<MessageError | undefined> {
-  if (!message.MessageGuid) return undefined;
-  const text = await errorInformation(client, message.MessageGuid);
+  const { MessageGuid: guid } = message;
+  // The type is what SAP declares; what it sent can be anything.
+  if (typeof guid !== "string" || !guid) return undefined;
+  const text = await errorInformation(client, guid);
   if (text === undefined) return undefined;
-  const ids = [message.MessageGuid, message.CorrelationId, message.ApplicationMessageId];
+  const ids = [guid, message.CorrelationId, message.ApplicationMessageId];
   return { text: errorExcerpt(text), fingerprint: errorFingerprint(text, ids) };
 }

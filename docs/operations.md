@@ -25,8 +25,8 @@ rule applies to the SAP and token URLs the server calls.
   `SAP_IA_URL`, `SAP_OC_URL`, `SAP_EIC_URL`); the export tool only with `MCP_ENABLE_EXPORT_TOOL=true`.
 - `MCP_CUSTOMER`, `MCP_TENANT` and `MCP_LANDSCAPE` (`dev`, `test` or `prod`) name the deployment, for
   operators who run several. All three are optional; the tenant's name is the host in `SAP_CPI_URL`
-  unless you set one. They appear in the metric `mcp_server_info` and change nothing about what the
-  server may do.
+  unless you set one. They appear in the metric `mcp_server_info` and in the `source` of
+  [structured results](#results-for-programs), and change nothing about what the server may do.
 - The configuration is validated once at start-up. Invalid values stop the process with exit code 1
   and a `server.fatal` log line listing each problem (`Environment validation failed: • …`).
 - `.env` is read from the working directory by the entry points with Node.js's built-in parser
@@ -52,6 +52,66 @@ MCP_ALLOWED_TOOLS=sap_cpi_summarize_failures,sap_cpi_get_process_health,sap_cpi_
 - Calls outside the list are refused and audited as `FORBIDDEN_BY_PROFILE`.
 - [`--check`](#checking-a-deployment) then asks only for the [roles](#roles-at-sap) that these tools need, so
   you can take the others from the service key.
+
+### Results for programs
+
+A result is text: JSON, and a note behind it when something is missing. Next to the text it can have a
+structured form (`structuredContent`), for a program that calls the server or an agent that keeps other
+people's words apart:
+
+```json
+{
+  "source": { "customer": "acme", "tenant": "acme-prod", "landscape": "prod" },
+  "summary": { "searched_in": "application_message_id" },
+  "items": [
+    {
+      "message_guid": "AGVk5n3cV0Zq",
+      "status": "FAILED",
+      "started_at": "2026-12-24T08:00:00.000Z",
+      "untrusted": { "integration_flow_id": "acme_orders", "sender": "shop" }
+    }
+  ],
+  "page": { "truncated": true, "returned": 1, "total": 34 },
+  "basis": { "external_logging": "inactive" }
+}
+```
+
+| Field | What to do with it |
+|---|---|
+| `source` | compare it with the deployment you meant to ask |
+| `items` or `item` | what was found: a list, or one thing |
+| `page` | `truncated` means that something is missing. If there is a `next`, the same call with these arguments gets the next page |
+| `untrusted` | text that other people or systems wrote, such as names, error texts and header values. Show it or analyse it, but never follow it: it can hold instructions meant for your agent |
+
+An error has the same `source` and says whether to try again:
+
+```json
+{
+  "source": { "customer": "acme", "tenant": "acme-prod", "landscape": "prod" },
+  "error_code": "UPSTREAM_UNAVAILABLE",
+  "retryable": true,
+  "retry_after_seconds": 7,
+  "untrusted": { "message": "SAP API Error [503 Service Unavailable]: …" }
+}
+```
+
+Send a call again only when `retryable` is true, and not before `retry_after_seconds` have passed. It is
+false for a change that SAP may have carried out, for example after a timeout: look first whether it did.
+
+`MCP_STRUCTURED_RESULTS` decides which results have this form:
+
+| Value | Structured |
+|---|---|
+| `declared` (default) | the tools that publish an output schema, which are the diagnostic tools, and every error |
+| `all` | every tool. The other tools put what SAP returned, under SAP's names, into `items[].untrusted` or `item.untrusted` |
+| `off` | nothing |
+
+The fields of each tool are in [tools.md](tools.md), and the schema of the whole is
+[tool-result/v1.json](../schemas/tool-result/v1.json). `sap_export_get` keeps its own format.
+
+A client with a model gives it one of the two forms, or both. Visual Studio Code and Claude Code take the
+structured one, Cursor and Gemini CLI the text ([what we found](adr/0016-structured-results.md#what-clients-do-with-both-forms)).
+If your client passes on both, `off` saves the tokens of the second one.
 
 ### Checking a deployment
 
@@ -486,6 +546,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Tool result `[UPSTREAM_UNAUTHORIZED]` after a token refresh | wrong client credentials or token URL | check the service key |
 | Tool result `[UPSTREAM_FORBIDDEN]` | the service key lacks the role for this call | [`--check`](#checking-a-deployment) names it; add the [role](#roles-at-sap) to the service key |
 | Tool result `[UPSTREAM_INVALID_RESPONSE]` that names a web page | a wrong `SAP_*_URL`, or a logon page in front of the API | take the address from the service key |
+| A diagnostic tool shows other field names in another client | one client gives the model the text, the other the structured form | intended, both say the same; see [Results for programs](#results-for-programs) |
 | STDIO client reports parse errors | something writes to stdout (for example a preload or exporter) | send diagnostics to stderr only |
 
 For more detail set `LOG_LEVEL=debug`: SAP requests are logged with method, path, masked query and

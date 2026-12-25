@@ -11,7 +11,7 @@ All notable changes to this project are documented in this file. The format foll
 - **Names for a deployment**: `MCP_CUSTOMER`, `MCP_TENANT` (default: the host in `SAP_CPI_URL`) and
   `MCP_LANDSCAPE` (`dev`, `test` or `prod`). The new metric `mcp_server_info` carries them, with the
   server's version, so that one dashboard can tell several deployments apart
-  ([operations runbook](docs/operations.md#4-metrics)).
+  ([operations runbook](docs/operations.md#4-metrics)). Structured results name them as `source`.
   *Migrate*: nothing. All three are optional.
 - **`MCP_ALLOWED_TOOLS`** narrows a deployment to the tools it is for, as `<tool>` or `<tool>:<action>`,
   separated by commas. Whatever it leaves out is not offered, and a call to it is refused and audited as
@@ -21,13 +21,42 @@ All notable changes to this project are documented in this file. The format foll
   [ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md)).
   *Migrate*: nothing until you set it. A client that compares `tools/list` or `resources/list` with a
   snapshot then needs a new one.
+- **Structured results**. The five diagnostic tools publish an `outputSchema` and return their result as
+  `structuredContent` next to the text, which stays as it is. Text that other people wrote (names, error
+  texts, header values, log lines) stands there only in objects named `untrusted`; `source` names the
+  deployment that answered, and `page` says whether something is missing
+  ([operations runbook](docs/operations.md#results-for-programs), [ADR 0016](docs/adr/0016-structured-results.md),
+  [JSON Schema](schemas/tool-result/v1.json)).
+  *Migrate*: `tools/list` changes: `sap_cpi_find_messages_by_business_key`, `sap_cpi_summarize_failures`,
+  `sap_cpi_get_process_health`, `sap_cpi_check_expiring_security_material` and
+  `sap_cpi_get_inbound_access_log` have an `outputSchema`, so a client that compares it with a snapshot needs
+  a new one. Some clients give the model the structured form instead of the text, among them Visual Studio
+  Code and Claude Code; there the results of these five tools now appear under the new field names.
+  `MCP_STRUCTURED_RESULTS=off` keeps everything as it was.
+- **Every error says whether to try again**: `structuredContent` holds `error_code`, `retryable` and, if
+  known, `retry_after_seconds`. A change that SAP may have carried out is never `retryable`.
+  *Migrate*: nothing. The text still starts with the `[CODE]`. Clients that give the model the structured form
+  show it these fields instead.
+- **`MCP_STRUCTURED_RESULTS=all`** gives every other tool a structured form too, with one shape: what SAP
+  returned stands in `items[].untrusted` or `item.untrusted`. It is not the default, because a client that
+  passes both forms to its model would pay for long lists twice.
 
 ### Changed
 
+- **A result above `MCP_MAX_RESULT_BYTES` is cut between two entries**, or inside a long text, so that its JSON
+  can always be parsed. It used to end anywhere. The limit applies to the text and to the structured form,
+  each by itself.
+  *Migrate*: nothing, unless a program repairs the cut JSON; it can stop doing that. For a list, the note behind
+  the text now says how many entries are shown.
 - Development: TypeScript 7.1, the native compiler, type-checks and builds (`@typescript/native`),
   and typescript-eslint keeps the TypeScript 6 API through the `typescript` alias, as Microsoft
   recommends until typescript-eslint supports TypeScript 7. The emitted JavaScript is byte-identical
   to TypeScript 5.9's ([ADR 0014](docs/adr/0014-typescript-7.md)).
+
+### Fixed
+
+- **An odd value in SAP's answer no longer fails a diagnostic tool.** A date outside the years 0 to 9999, or a
+  message GUID or log level that is no text, used to end the whole call with an error. It is left out now.
 
 ## [3.1.0] - 2026-12-24
 

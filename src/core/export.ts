@@ -44,15 +44,6 @@ export const EXPORT_DOMAINS = DOMAIN_KEYS;
 
 export type ExportDomain = DomainKey;
 
-/** Stable marker prefixes so automated clients can branch on error classes. */
-export const EXPORT_ERROR_MARKERS = {
-  domainNotConfigured: "[DOMAIN_NOT_CONFIGURED]",
-  invalidRequest: "[INVALID_REQUEST]",
-  payloadTooLarge: "[PAYLOAD_TOO_LARGE]",
-  payloadAccessDisabled: "[PAYLOAD_ACCESS_DISABLED]",
-  notAvailable: "[NOT_AVAILABLE]",
-} as const;
-
 const MAX_PATH_LENGTH = 2048;
 
 /**
@@ -217,10 +208,6 @@ export function extractNextLink(body: unknown, requestUrl: string | undefined): 
   }
 }
 
-function errorResult(text: string): CallToolResult {
-  return { content: [{ type: "text", text }], isError: true };
-}
-
 function resourceUri(domain: ExportDomain, requestUrl: string | undefined, fallbackPath: string): string {
   if (requestUrl) {
     try {
@@ -322,18 +309,15 @@ export function registerExportTool(
       access: { level: "read" },
       inputSchema: exportShape,
       handler: async (args, ctx): Promise<CallToolResult> => {
-        const M = EXPORT_ERROR_MARKERS;
         try {
           if (!activeDomains.includes(args.domain)) {
-            return errorResult(
-              `${M.domainNotConfigured} Domain "${args.domain}" is not configured on this MCP server.`,
-            );
+            return ctx.fail("DOMAIN_NOT_CONFIGURED", `Domain "${args.domain}" is not configured on this MCP server.`);
           }
 
           const hasPath = typeof args.path === "string" && args.path.length > 0;
           const hasNext = typeof args.nextLink === "string" && args.nextLink.length > 0;
           if (hasPath === hasNext) {
-            return errorResult(`${M.invalidRequest} Provide exactly one of 'path' or 'nextLink'.`);
+            return ctx.fail("INVALID_REQUEST", "Provide exactly one of 'path' or 'nextLink'.");
           }
 
           const baseUrl = getDomainBaseUrl(args.domain, config) ?? "";
@@ -341,19 +325,19 @@ export function registerExportTool(
           let query: Record<string, string | number | boolean> | undefined;
           if (hasNext) {
             if (args.query && Object.keys(args.query).length > 0) {
-              return errorResult(`${M.invalidRequest} 'query' cannot be combined with 'nextLink'.`);
+              return ctx.fail("INVALID_REQUEST", "'query' cannot be combined with 'nextLink'.");
             }
             const problem = baseUrl
               ? validateNextLink(args.nextLink as string, baseUrl)
               : "domain base URL is not configured";
             if (problem) {
-              return errorResult(`${M.invalidRequest} ${problem}`);
+              return ctx.fail("INVALID_REQUEST", problem);
             }
             requested = args.nextLink as string;
           } else {
             const problem = validateExportPath(args.path as string);
             if (problem) {
-              return errorResult(`${M.invalidRequest} ${problem}`);
+              return ctx.fail("INVALID_REQUEST", problem);
             }
             requested = args.path as string;
             query = args.query;
@@ -361,14 +345,16 @@ export function registerExportTool(
           const target = publishedExportUrl(args.domain, baseUrl, requested);
           if (!target) {
             const roots = locateServices(baseUrl, manifestEntry(args.domain).services).services.map((s) => s.root);
-            return errorResult(
-              `${M.notAvailable} SAP publishes no API at this path. Published services of "${args.domain}": ${roots.join(", ")}.`,
+            return ctx.fail(
+              "NOT_AVAILABLE",
+              `SAP publishes no API at this path. Published services of "${args.domain}": ${roots.join(", ")}.`,
             );
           }
 
           if (!policy.payloadAccess && isPayloadPath(target)) {
-            return errorResult(
-              `${M.payloadAccessDisabled} This path returns a message or stored payload; payload access is off on this server (MCP_ALLOW_PAYLOAD_ACCESS=true turns it on).`,
+            return ctx.fail(
+              "PAYLOAD_ACCESS_DISABLED",
+              `This path returns a message or stored payload; payload access is off on this server (MCP_ALLOW_PAYLOAD_ACCESS=true turns it on).`,
             );
           }
 
@@ -422,8 +408,9 @@ export function registerExportTool(
           const text = JSON.stringify({ status: res.status, data, nextLink });
           const size = Buffer.byteLength(text, "utf8");
           if (size > limit) {
-            return errorResult(
-              `${M.payloadTooLarge} JSON response is ${size} bytes, above the ${limit} byte export limit. Request a smaller page (e.g. lower $top).`,
+            return ctx.fail(
+              "PAYLOAD_TOO_LARGE",
+              `JSON response is ${size} bytes, above the ${limit} byte export limit. Request a smaller page (e.g. lower $top).`,
             );
           }
           return { content: [{ type: "text", text }] };

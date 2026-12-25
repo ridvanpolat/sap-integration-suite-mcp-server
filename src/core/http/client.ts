@@ -187,7 +187,7 @@ export class SapApiClient extends RequestVerbs {
     const method = (options.method ?? "GET").toUpperCase() as HttpMethod;
     const url = buildRequestUrl(this.baseUrl, options.path, options.query, method);
     const notOffered = this.published && whyNotOffered(url, this.published);
-    if (notOffered) throw new ToolInputError(notOffered, "NOT_AVAILABLE");
+    if (notOffered) throw new ToolInputError(notOffered, "NOT_AVAILABLE", { quoted: true });
     let release: () => void;
     try {
       release = await this.bulkhead.acquire(options.signal);
@@ -213,6 +213,7 @@ export class SapApiClient extends RequestVerbs {
           url,
           method,
           code: "UPSTREAM_UNAVAILABLE",
+          retryAfterMs: this.breaker.retryInMs(),
         });
       }
       let outcome: "success" | "failure" | "neutral" = "neutral";
@@ -263,6 +264,7 @@ export class SapApiClient extends RequestVerbs {
       maxBytes: Math.min(options.maxResponseBytes ?? this.maxResponseBytes, this.maxResponseBytes),
     };
     const state: RetryState = { retries: 0, authRetried: false, csrfRetried: false, attempts: 0 };
+    const changes = MUTATING.has(method) ? options.changes : undefined;
 
     for (;;) {
       const { headers, authorization, csrfToken } = await this.buildHeaders(options, plan.csrf, plan.isBinary);
@@ -285,6 +287,7 @@ export class SapApiClient extends RequestVerbs {
       }
 
       let result: AttemptResult;
+      if (changes) changes.sent++;
       try {
         result = await this.attemptOnce(plan, headers, body, ++state.attempts, options);
       } catch (err) {
@@ -300,6 +303,7 @@ export class SapApiClient extends RequestVerbs {
       if (result.response.status === 429) {
         // The tenant is throttling: hold every request to this service back, not only this one.
         this.limiter.pause(parseRetryAfter(result.response.headers.get("retry-after")) ?? DEFAULT_THROTTLE_PAUSE_MS);
+        if (changes) changes.sent--;
       }
       const delayMs = this.retryDelay(result.response, plan, state, authorization, csrfToken);
       if (delayMs === undefined)

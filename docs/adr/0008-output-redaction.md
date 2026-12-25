@@ -13,7 +13,7 @@
 | Business payloads: message bodies, attachments, stored entries, traced messages | only with `MCP_ALLOW_PAYLOAD_ACCESS=true` | off by default since [ADR 0013](0013-tool-visibility-and-payload-access.md); key-name masking still applies to JSON payloads |
 | Upstream error bodies | SAP error message kept; body truncated to 1,000 characters after redaction; HTML pages reduced to their title | |
 | Request URLs in errors and logs | method and path; query values replaced by `…` | filter values can contain personal data |
-| SAP-sourced free text | returned as data inside JSON; never interpreted as instructions by the server | clients should treat tool output as untrusted |
+| SAP-sourced free text | returned as data inside JSON; never interpreted as instructions by the server | clients should treat tool output as untrusted; in the structured form this text stands only in `untrusted` ([ADR 0016](0016-structured-results.md)) |
 
 `MCP_REDACT_SECRETS=false` returns raw values; it is an explicit, documented opt-out for
 operators whose model deployment is approved for secrets.

@@ -44,8 +44,12 @@ contract in the same commit and explain why in the commit message.
 - **Roles at SAP**: a new tool or action needs an entry in `src/domains/<Name>/permissions.ts`, from
   SAP's documentation. `--check` and the role tables of the runbook are made from these lists, and the
   conformance test compares them with every request.
-- **Public contract**: tool names, input schemas and response envelopes do not change. Add optional
-  parameters or new tools; deprecate with a note in the CHANGELOG.
+- **Results**: a new tool declares an `outputSchema` (`src/core/results.ts`) and hands its result over in both
+  forms: `ctx.ok(result, { structured })`. Text that somebody else can write goes into `untrusted`, and an
+  error text that repeats words of SAP or of the caller is marked with `{ quoted: true }`
+  ([ADR 0016](docs/adr/0016-structured-results.md)).
+- **Public contract**: tool names, input schemas, response envelopes and the field names of structured
+  results do not change. Add optional parameters, fields or new tools; deprecate with a note in the CHANGELOG.
 - **A new domain** needs one entry in `src/core/domains.ts` and a folder `src/domains/<Name>/`
   exporting `defineDomain({...})`.
 - Keep `strict` TypeScript and NodeNext ESM; do not loosen compiler options.

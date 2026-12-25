@@ -37,6 +37,9 @@ redacted, the URL is reduced to method and path with query values masked.
 | `CANCELLED` | the MCP request was cancelled |
 | `INTERNAL_ERROR` | unexpected server error |
 
+Since 3.2.0 `structuredContent` carries the same code as `error_code`, with `retryable` and
+`retry_after_seconds` ([ADR 0016](0016-structured-results.md#3-errors-say-whether-to-try-again)).
+
 ## Consequences
 
 Error texts gained a prefix (breaking for exact string matches; the remainder of the text keeps

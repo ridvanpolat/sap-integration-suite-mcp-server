@@ -38,7 +38,8 @@ export async function listLinked(ctx: ToolContext, entity: string, property: str
   const linked = res.data?.[property];
   const items = Array.isArray(linked) ? linked : (linked as { results?: unknown } | null | undefined)?.results;
   if (!Array.isArray(items)) {
-    return ctx.fail("UPSTREAM_INVALID_RESPONSE", `SAP's answer for ${entity} holds no ${property}, although requested`);
+    const message = `SAP's answer for ${entity} holds no ${property}, although requested`;
+    return ctx.fail("UPSTREAM_INVALID_RESPONSE", message, { quoted: true });
   }
   const limit = ctx.config?.maxResults ?? 50;
   return ctx.ok(items.slice(0, limit), items.length > limit);
