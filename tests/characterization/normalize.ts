@@ -253,6 +253,13 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
       "cpi-troubleshoot-failed-messages knew only the raw log tool. It starts from the diagnostic tools now.",
     assertedBy: "tests/domains/MessageDiagnostics.test.ts",
   },
+  {
+    id: "edge-queue-selection",
+    phase: 11,
+    justification:
+      "A move or a retry of JMS messages dropped its filters and reached the whole queue. SAP takes message IDs or filters, so a call with both is refused.",
+    assertedBy: "tests/domains/EdgeIntegrationCell.test.ts",
+  },
 ];
 
 /** Tools added after Phase 0: left out of the golden comparison and asserted by their own tests. */
@@ -355,6 +362,8 @@ export const EXPECTED_RECORD_CHANGES: Readonly<Record<string, string>> = {
   "sap_oc_get_usage_analytics[category=statuses]#required": "published-usage-range",
   "sap_oc_get_usage_analytics[category=times]#required": "published-usage-range",
   "sap_ia_get_entity[entity=*]#full": "published-assessment-navigation",
+  "sap_eic_manage_messaging_queues[action=move_messages]#full": "edge-queue-selection",
+  "sap_eic_manage_messaging_queues[action=retry_messages]#full": "edge-queue-selection",
   "sap_eic_query_entities[entity=*Partners]#*": "published-edge-partner-directory",
   "sap_eic_query_entities[entity=AuthorizedUsers]#*": "published-edge-partner-directory",
   "sap_eic_query_entities[entity=*Parameters]#*": "published-edge-partner-directory",
