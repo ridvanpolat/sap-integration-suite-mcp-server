@@ -82,7 +82,7 @@ which read dotenv's syntax the same way on Node.js 22, 24 and 26 except `KEY: va
 | `@vitest/coverage-v8` | MIT | 68 KiB | Coverage gate; missing on `main`, so coverage could not run. Exact pin, moves together with Vitest. |
 | `@modelcontextprotocol/client` | Apache-2.0 | 8.1 MiB | MCP client of the SDK, used by the tests, the tool reference generator and the load test to talk to the server in memory and over HTTP, in both protocol eras. It was part of `@modelcontextprotocol/sdk` 1.x. |
 | `msw` | MIT | 5.1 MiB | HTTP mocking in domain tests. Since 3.x it intercepts at the socket level; every server refuses unmatched requests with `onUnhandledFrame: "error"` (`tests/support/msw.ts`), and the network guard lets an intercepted socket connect only to loopback. |
-| `fast-check` | MIT | 1.5 MiB | Property tests for OData encoding and URL joining (S2 family). |
+| `fast-check` | MIT | 0.5 MiB | Property tests for OData encoding, URL joining and Markdown tables (S2 family). Since 5.x `fc.assert` is asynchronous: without `await` a failing property goes unnoticed by its test, so the lint rule `no-floating-promises` applies to tests too. |
 | `eslint` | MIT | 3.8 MiB | Linting, including the rules that forbid `console` in `src/` and raw OData interpolation. |
 | `@eslint/js` | MIT | 48 KiB | ESLint recommended rules. |
 | `typescript-eslint` | MIT | 84 KiB | Type-aware lint rules. |
