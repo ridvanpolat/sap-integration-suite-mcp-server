@@ -4,6 +4,7 @@
  * sap_em_manage_webhook_subscription, sap_em_manage_webhook_credentials.
  */
 
+import { hostIn, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
@@ -55,7 +56,14 @@ export const webhooksTools = [
         .default(false)
         .describe("Exempt webhook endpoint from handshake validation"),
     },
-    identifiers: { subscriptionName: "targets.subscription_name", queueName: "targets.queue_name" },
+    identifiers: {
+      subscriptionName: usedBy(
+        { action: ["get", "create", "update_state", "handshake", "delete"] },
+        "targets.subscription_name",
+      ),
+      queueName: usedBy({ action: ["list", "create"] }, "targets.queue_name"),
+      webhookUrl: usedBy({ action: ["create"] }, hostIn("targets.webhook_host")),
+    },
     handler: async (args, ctx) => {
       const client = ctx.client;
 
@@ -135,7 +143,7 @@ export const webhooksTools = [
         .optional()
         .describe("Name of the credential reference (required for get, get_status, delete)"),
     },
-    identifiers: { credentialName: "targets.credential_name" },
+    identifiers: { credentialName: usedBy({ action: ["get", "get_status", "delete"] }, "targets.credential_name") },
     handler: async (args, ctx) => {
       const client = ctx.client;
 

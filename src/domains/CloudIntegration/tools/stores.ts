@@ -4,7 +4,7 @@
  * sap_cpi_manage_data_store, sap_cpi_manage_security_material, sap_cpi_manage_partner_directory.
  */
 
-import { sapObject } from "../../../core/agent-audit/identifiers.js";
+import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { hexText, odataEq, odataKey } from "../../../core/odata.js";
@@ -22,6 +22,10 @@ const missingOf = (args: Readonly<Record<string, string | undefined>>): string[]
 
 const REQUIRED_HINT =
   "SAP identifies an entry by all of them. Take them from list_entries; integrationFlow is an empty string for global visibility.";
+
+/** The calls that look at the entries of data stores. */
+const DATA_STORE_CALLS = { storeType: ["data_store"], action: ["list_entries", "get_entry", "delete_entry"] };
+const ONE_ALTERNATIVE_PARTNER = { category: ["alternative_partners"], action: ["get"] };
 
 export const storesTools = [
   defineTool({
@@ -61,10 +65,10 @@ export const storesTools = [
     },
     identifiers: {
       storeType: "targets.store_type",
-      dataStoreName: "targets.data_store_name",
-      integrationFlow: sapObject.flow,
-      entryId: "targets.entry_id",
-      type: "targets.data_store_type",
+      dataStoreName: usedBy(DATA_STORE_CALLS, "targets.data_store_name"),
+      integrationFlow: usedBy([DATA_STORE_CALLS, { storeType: ["variable"] }], sapObject.flow),
+      entryId: usedBy({ action: ["get_entry", "delete_entry"] }, "targets.entry_id"),
+      type: usedBy(DATA_STORE_CALLS, "targets.data_store_type"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
@@ -144,7 +148,7 @@ export const storesTools = [
         .optional()
         .describe("Alias or Name of the Keystore entry, Credential, or Mapping (required for get)"),
     },
-    identifiers: { category: "targets.category", alias: "targets.alias" },
+    identifiers: { category: "targets.category", alias: usedBy({ action: ["get"] }, "targets.alias") },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const endpointMap = {
@@ -200,11 +204,14 @@ export const storesTools = [
     },
     identifiers: {
       category: "targets.category",
-      pid: "targets.partner_id",
-      id: "targets.id",
-      parameterType: "targets.parameter_type",
-      agency: "targets.agency",
-      scheme: "targets.scheme",
+      pid: usedBy([{ action: ["list"] }, { category: ["partners", "parameters"] }], "targets.partner_id"),
+      id: usedBy(
+        { action: ["get"], category: ["parameters", "authorized_users", "alternative_partners"] },
+        "targets.id",
+      ),
+      parameterType: usedBy({ category: ["parameters"] }, "targets.parameter_type"),
+      agency: usedBy(ONE_ALTERNATIVE_PARTNER, "targets.agency"),
+      scheme: usedBy(ONE_ALTERNATIVE_PARTNER, "targets.scheme"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;

@@ -4,9 +4,12 @@
  * sap_ia_manage_application, sap_ia_manage_technology.
  */
 
+import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { IA_PATHS, resolveIaPath, formatEntityKey } from "../shared.js";
+
+const NEW_INSTANCE = { action: ["create"], entityType: ["application_instance"] };
 
 export const landscapeTools = [
   defineTool({
@@ -31,10 +34,10 @@ export const landscapeTools = [
     },
     identifiers: {
       entityType: "targets.entity_type",
-      id: "targets.id",
-      vendorId: "targets.vendor_id",
-      applicationId: "targets.application_id",
-      deploymentModelId: "targets.deployment_model_id",
+      id: usedBy({ action: ["update", "delete"] }, "targets.id"),
+      vendorId: usedBy({ action: ["create"], entityType: ["application"] }, "targets.vendor_id"),
+      applicationId: usedBy(NEW_INSTANCE, "targets.application_id"),
+      deploymentModelId: usedBy(NEW_INSTANCE, "targets.deployment_model_id"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
@@ -127,14 +130,14 @@ export const landscapeTools = [
     },
     identifiers: {
       entityType: "targets.entity_type",
-      id: "targets.id",
-      technologyId: "targets.technology_id",
-      vendorId: "targets.vendor_id",
-      domainId: "targets.domain_id",
-      styleId: "targets.style_id",
-      deploymentModelId: "targets.deployment_model_id",
-      keyCharacteristicValueId: "targets.key_characteristic_value_id",
-      recommendationDegreeId: "targets.recommendation_degree_id",
+      id: usedBy({ action: ["update", "delete"] }, "targets.id"),
+      technologyId: usedBy({ action: ["create"] }, "targets.technology_id"),
+      vendorId: usedBy({ action: ["create"] }, "targets.vendor_id"),
+      domainId: usedBy({ action: ["create"] }, "targets.domain_id"),
+      styleId: usedBy({ action: ["create"] }, "targets.style_id"),
+      deploymentModelId: usedBy({ action: ["create"] }, "targets.deployment_model_id"),
+      keyCharacteristicValueId: usedBy({ action: ["create"] }, "targets.key_characteristic_value_id"),
+      recommendationDegreeId: usedBy({ action: ["create"] }, "targets.recommendation_degree_id"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;

@@ -4,6 +4,7 @@
  * sap_oc_manage_vdr.
  */
 
+import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
@@ -69,10 +70,23 @@ export const vdrsTools = [
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
     identifiers: {
-      vdrId: "targets.vdr_id",
-      vdrName: "targets.vdr_name",
-      transformationId: "targets.transformation_id",
-      targetVdrName: "targets.target_vdr_name",
+      vdrId: usedBy(
+        {
+          action: [
+            "get",
+            "update",
+            "delete",
+            "clone",
+            "list_transformations",
+            "create_transformation",
+            "delete_transformation",
+          ],
+        },
+        "targets.vdr_id",
+      ),
+      vdrName: usedBy({ action: ["create", "update", "export"] }, "targets.vdr_name"),
+      transformationId: usedBy({ action: ["delete_transformation"] }, "targets.transformation_id"),
+      targetVdrName: usedBy({ action: ["clone"] }, "targets.target_vdr_name"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;

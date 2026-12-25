@@ -23,7 +23,27 @@ export type IdentifierName = (typeof sapObject)[keyof typeof sapObject] | `targe
 export type Arguments = Readonly<Record<string, unknown>>;
 
 /** Where the value of an argument goes. A function says what the value names, from the other arguments. */
-export type Identifier = IdentifierName | ((value: string, args: Arguments) => readonly [IdentifierName, string]);
+type Place = IdentifierName | ((value: string, args: Arguments) => readonly [IdentifierName, string]);
+
+/** Calls of a tool, as the values that some of its parameters have. */
+type Calls = Readonly<Record<string, readonly string[]>>;
+
+/** An argument that not every call uses has the calls that do. For any other call it names nothing. */
+export type Identifier = Place | { readonly place: Place; readonly calls: readonly Calls[] };
+
+/** An identifier of some calls only, such as `usedBy({ action: ["list"] }, sapObject.package)`. */
+export const usedBy = (calls: Calls | readonly Calls[], place: Place): Identifier => ({
+  place,
+  calls: Array.isArray(calls) ? (calls as readonly Calls[]) : [calls as Calls],
+});
+
+/** The host in a URL or an address, which says where data goes. The rest can hold a secret. */
+export const hostIn =
+  (name: IdentifierName): Place =>
+  (address) => {
+    const hosts = [address, `https://${address}`].map((url) => (URL.canParse(url) ? new URL(url).host : ""));
+    return [name, hosts.find((host) => host !== "") ?? ""];
+  };
 
 /** The arguments of a tool that name an object in SAP. No other argument is ever shown. */
 export type Identifiers<S extends ToolShape = ToolShape> = Readonly<
@@ -66,6 +86,15 @@ function setIn(objects: SapObjects, [name = "", ...inner]: readonly string[], va
   else setIn((objects[name] ??= {}) as SapObjects, inner, value);
 }
 
+/** Whether the call is one of these. An action that the tool doesn't have can't rule that out. */
+const isOneOf = (calls: readonly Calls[], schemas: ToolShape, args: Arguments) =>
+  calls.some((call) =>
+    Object.entries(call).every(([parameter, values]) => {
+      const chosen = schemas[parameter]?.safeParse(args[parameter]);
+      return !chosen?.success || values.some((value) => value === chosen.data);
+    }),
+  );
+
 /** The identifiers among the arguments of a call. The call can be invalid, so they can be anything. */
 export function identifiersOf(
   tool: { readonly inputSchema: ToolShape; readonly identifiers: Identifiers },
@@ -77,9 +106,12 @@ export function identifiersOf(
   for (const [parameter, identifier] of Object.entries(tool.identifiers)) {
     const value = args[parameter];
     if (!identifier || !hasValue(value)) continue;
+    const { place: named, calls } =
+      typeof identifier === "object" ? identifier : { place: identifier, calls: undefined };
+    if (calls && !isOneOf(calls, tool.inputSchema, args)) continue;
     const valid = tool.inputSchema[parameter]?.safeParse(value).success === true;
     const text = valid && !Array.isArray(value) ? String(value) : "";
-    const [place, shown] = typeof identifier === "function" ? identifier(text, args) : [identifier, text];
+    const [place, shown] = typeof named === "function" ? named(text, args) : [named, text];
     const [group, ...path] = place.split(".");
     const [name = ""] = path;
     if (group === "sap") setIn(sap, path, oneWord(shown));

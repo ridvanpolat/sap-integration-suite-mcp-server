@@ -145,6 +145,16 @@ identifiers. SAP's main objects are in `sap`, all others in `targets`:
 | `sap.ci.mpl.id` | Message processing log, by the GUID of the message |
 | `sap.ci.correlation.id` | Correlation ID of messages that belong together |
 
+A record names what the call was about, not everything that its arguments mention. A tool with several actions
+declares which of them use an identifier, and for all others it is left out: `deploy` takes an artifact, so a
+package that the caller adds appears only in the hash. Otherwise an agent could file a change under an object of
+its choice. A test compares the records of every action with the requests that reach SAP. A call that names an
+action the tool doesn't have is refused, and its record shows every identifier in it.
+
+Three arguments say where data goes: the address of a webhook, the target of an API proxy and the host of an API
+provider. Their host is shown, as `targets.webhook_host` or `targets.target_host`. The rest of an address can
+hold a secret, so it isn't.
+
 **Everything else is a hash.** `arguments_sha256` is the SHA-256 of the arguments as the caller sent them, in
 the canonical form of [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785). A caller that keeps its own log
 computes the same value, and the two can be compared. A call without arguments counts as `{}`. Text that isn't

@@ -99,6 +99,8 @@ function createAgentAudit(
 ): AgentAudit | undefined {
   const { auditOutput: target, deployment } = config;
   if (target === undefined) return undefined;
+  // From the start, because Prometheus sees no increase in a series that begins above zero.
+  for (const result of ["written", "lost"]) instruments.auditRecords.inc({ result }, 0);
   return new AgentAudit({
     output: output ?? auditOutput(target),
     source: deployment,

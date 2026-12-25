@@ -4,7 +4,7 @@
  * sap_eic_manage_data_stores.
  */
 
-import { sapObject } from "../../../core/agent-audit/identifiers.js";
+import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
@@ -46,11 +46,29 @@ export const storesTools = [
       messageId: z.string().optional().describe("Filter data store entries by message ID"),
     },
     identifiers: {
-      dataStoreName: "targets.data_store_name",
-      integrationFlow: sapObject.flow,
-      type: "targets.data_store_type",
-      entryId: "targets.entry_id",
-      variableName: "targets.variable_name",
+      dataStoreName: usedBy(
+        { action: ["get_data_store", "list_entries", "get_entry", "get_entry_payload"] },
+        "targets.data_store_name",
+      ),
+      integrationFlow: usedBy(
+        {
+          action: [
+            "get_data_store",
+            "list_entries",
+            "get_entry",
+            "get_entry_payload",
+            "get_variable",
+            "get_variable_payload",
+          ],
+        },
+        sapObject.flow,
+      ),
+      type: usedBy(
+        { action: ["get_data_store", "list_entries", "get_entry", "get_entry_payload"] },
+        "targets.data_store_type",
+      ),
+      entryId: usedBy({ action: ["get_entry", "get_entry_payload"] }, "targets.entry_id"),
+      variableName: usedBy({ action: ["get_variable", "get_variable_payload"] }, "targets.variable_name"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;

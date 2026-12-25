@@ -12,9 +12,11 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { classifyAccess } from "../../src/core/access.js";
 import { AgentAudit, outcomeOf } from "../../src/core/agent-audit/agent-audit.js";
 import { canonicalDigest } from "../../src/core/canonical-json.js";
 import { recordUnreachableCalls } from "../../src/core/refused-calls.js";
+import type { ToolShape } from "../../src/core/visibility.js";
 import { DEFAULT_TOOL_POLICY, defineTool, registerTool, runToolCall } from "../../src/core/tools.js";
 import { toolTelemetry } from "../../src/runtime.js";
 import { MANUAL_CASES, generateCases, type ListedTool } from "../characterization/cases.js";
@@ -642,6 +644,38 @@ describe("a call that this server refuses", () => {
   });
 });
 
+/** The text that stands for a parameter, whatever form its value has. */
+const markOf = (parameter: string) => `mark-${parameter.toLowerCase()}-x`;
+
+/** Parameters that decide what a call is about. Of all other choices, a call takes the first. */
+const CHOICES: ReadonlySet<string> = new Set(["action", "detail", "category", "entity", "entityType", "storeType"]);
+
+function optionsOf(schema: z.ZodType): readonly string[] | undefined {
+  let inner: unknown = schema;
+  while (inner instanceof z.ZodOptional || inner instanceof z.ZodDefault) inner = inner.unwrap();
+  return inner instanceof z.ZodEnum ? inner.options.map(String) : undefined;
+}
+
+/** A text, with its hexadecimal parts in plain text as well. */
+const readable = (text: string) =>
+  text + text.replace(/(?:[0-9a-f]{2}){8,}/gi, (hex) => Buffer.from(hex, "hex").toString());
+
+/** One call for every combination of a tool's choices, with a value for each parameter. */
+function callsOf(schemas: ToolShape): Array<Record<string, unknown>> {
+  let calls: Array<Record<string, unknown>> = [{}];
+  for (const [name, schema] of Object.entries(schemas)) {
+    // SAP takes some keys as hexadecimal text only.
+    const mark = name.startsWith("hex") ? Buffer.from(markOf(name)).toString("hex") : markOf(name);
+    const candidates = [mark, [mark], `https://${mark}.example.com/hook`, "2026-01-01T00:00:00Z", 1, true, {}];
+    const options = optionsOf(schema);
+    const values = options ?? [candidates.find((value) => schema.safeParse(value).success)];
+    calls = calls.flatMap((call) =>
+      (CHOICES.has(name) ? values : values.slice(0, 1)).map((value) => ({ ...call, [name]: value })),
+    );
+  }
+  return calls;
+}
+
 describe("what a record says and doesn't say", () => {
   /** Runs every generated call, with `mark` applied to its arguments. */
   async function everyCall(mark: (tool: string, name: string, value: string) => string): Promise<number> {
@@ -711,6 +745,102 @@ describe("what a record says and doesn't say", () => {
       expect(types).toEqual(types[0] === "tool_call" ? ["tool_call"] : ["change_requested", "change_completed"]);
     }
   }, 60_000);
+
+  it("names the objects that the call was about, and no other that its arguments name", async () => {
+    const wrong: string[] = [];
+    const missing: string[] = [];
+    const seen = new Set<string>();
+    const changes = new Set<string>();
+    let requests = "";
+    const beforeRequest = (url: string, init: RequestInit | undefined) => {
+      requests += `${decodeURIComponent(url)} ${typeof init?.body === "string" ? init.body : ""}\n`;
+    };
+    // SAP takes changes to the partner directory at the address of a runtime location only.
+    const location = { SAP_EIC_URL: "https://eic.example.test/location/acme" };
+    for (const env of [{}, location]) {
+      await connect({ env, beforeRequest });
+      for (const { name, inputSchema, identifiers, access } of await allTools()) {
+        if (env === location && name !== "sap_eic_manage_partner_directory") continue;
+        for (const everything of callsOf(inputSchema)) {
+          const choices = Object.keys(everything).filter((parameter) => CHOICES.has(parameter));
+          const call = [name, ...choices.map((parameter) => String(everything[parameter]))].join(" ");
+          if (classifyAccess(access, everything) !== "read") changes.add(call);
+          // First without the parameters that name nothing: a filter can take the place of an ID.
+          const needed = Object.entries(everything).filter(
+            ([parameter]) =>
+              Object.hasOwn(identifiers, parameter) || CHOICES.has(parameter) || !inputSchema[parameter]?.isOptional(),
+          );
+          for (const args of [Object.fromEntries(needed), everything]) {
+            const [records, calls] = [s.output.records().length, s.recorder.calls.length];
+            requests = "";
+            await s.call(name, args);
+            if (!s.recorder.calls.slice(calls).some(({ kind }) => kind === "api")) continue;
+            const [record] = s.output.records().slice(records);
+            const shown = readable(JSON.stringify([record?.["sap"], record?.["targets"]]));
+            const sent = readable(requests);
+            seen.add(call);
+            for (const parameter of Object.keys(args).filter((key) => Object.hasOwn(identifiers, key))) {
+              const mark = markOf(parameter);
+              if (shown.includes(mark) && !sent.includes(mark)) wrong.push(`${call}: ${parameter}`);
+              if (sent.includes(mark) && !shown.includes(mark)) missing.push(`${call}: ${parameter}`);
+            }
+            break;
+          }
+        }
+      }
+      await s.close();
+    }
+    expect([...changes].filter((call) => !seen.has(call))).toEqual([]);
+    expect(changes.size).toBeGreaterThan(80);
+    expect(missing).toEqual([]);
+    // SAP can't filter these lists, so the server looks for the object in them itself.
+    expect(wrong).toEqual([
+      "sap_cpi_manage_data_store variable list_stores: integrationFlow",
+      "sap_cpi_manage_data_store variable list_entries: integrationFlow",
+      "sap_cpi_manage_partner_directory partners list: pid",
+      "sap_cpi_manage_partner_directory partners get: pid",
+    ]);
+  }, 60_000);
+
+  it("says where data will be sent, and of the address the host only", async () => {
+    await connect();
+    const address = (host: string) =>
+      `https://user:ARGUMENT-MARK@${host}/ARGUMENT-MARK?key=ARGUMENT-MARK#ARGUMENT-MARK`;
+    const calls: Array<[tool: string, args: Record<string, unknown>, targets: object]> = [
+      [
+        "sap_em_manage_webhook_subscription",
+        { action: "create", subscriptionName: "s", queueName: "q", webhookUrl: address("hooks.example.com:8443") },
+        { subscription_name: "s", queue_name: "q", webhook_host: "hooks.example.com:8443" },
+      ],
+      [
+        "sap_apim_manage_proxy",
+        { action: "create", name: "p", targetUrl: address("Backend.Example.com") },
+        { api_proxy_name: "p", target_host: "backend.example.com" },
+      ],
+      [
+        "sap_apim_manage_provider",
+        { action: "update", name: "p", host: "backend.example.com/ARGUMENT-MARK" },
+        { api_provider_name: "p", target_host: "backend.example.com" },
+      ],
+      // Not an address: nothing of it is shown, and that it was there is.
+      [
+        "sap_apim_manage_provider",
+        { action: "create", name: "p", host: "ARGUMENT MARK" },
+        { api_provider_name: "p", target_host: null },
+      ],
+      // The action does nothing with it.
+      [
+        "sap_apim_manage_proxy",
+        { action: "get", name: "p", targetUrl: address("x.example.com") },
+        { api_proxy_name: "p" },
+      ],
+    ];
+    for (const [tool, args, targets] of calls) {
+      await s.call(tool, args);
+      expect(s.output.records().at(-1)?.["targets"], tool).toEqual(targets);
+    }
+    expect(s.output.text).not.toMatch(/ARGUMENT|user/);
+  });
 
   it("fits into 16,000 bytes, whatever the caller sends", async () => {
     const output = new MemoryOutput();

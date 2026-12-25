@@ -426,6 +426,8 @@ changes work again; no restart is needed.
   audit log names.
 - `sap.ci` names what the call was about: `package.id`, `iflow.id` (the ID of the artifact) or `iflow.name`,
   `mpl.id` (the GUID of the message) and `correlation.id`. Other objects, such as a queue, are in `targets`.
+  Only what the action uses is named. `targets.webhook_host` and `targets.target_host` show where a new webhook,
+  API proxy or API provider sends data to; an alert on hosts you don't know is worthwhile.
 - `acted_for` is there only if the token proves that a person delegated the access: a token of Microsoft Entra ID
   for a user, or one of any issuer with an `act` claim. An agent that signs in as itself is `client_id`, with
   nobody behind it. On STDIO nobody signs in, so no record there names anybody.

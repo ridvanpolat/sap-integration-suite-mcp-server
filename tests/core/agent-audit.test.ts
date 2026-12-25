@@ -162,6 +162,8 @@ describe("a process", () => {
     const audit = runtime.agentAudit;
     const read = async () => audit?.resourceRead({ resource: undefined, ...nobody }).end({ failed: false });
     await startAudit(runtime, { transport: "stdio" });
+    // Both are there before the first loss: an alert on an increase can't see a series that starts above zero.
+    expect(runtime.metrics.render()).toContain('\nmcp_audit_records_total{result="lost"} 0\n');
     expect(readiness(runtime)).toMatchObject({ status: "ready", audit: "ok" });
     output.failure = new Error("ENOSPC");
     await read();

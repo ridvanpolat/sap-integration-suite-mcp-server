@@ -4,6 +4,7 @@
  * sap_apim_manage_proxy, sap_apim_manage_product, sap_apim_manage_provider.
  */
 
+import { hostIn, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
@@ -45,7 +46,10 @@ export const apisTools = [
       basePath: z.string().optional().describe("Virtual host entry base path (e.g. '/customer/v1')"),
       targetUrl: z.string().optional().describe("Target backend URL for the proxy"),
     },
-    identifiers: { name: "targets.api_proxy_name", apiProvider: "targets.api_provider_name" },
+    identifiers: {
+      name: "targets.api_proxy_name",
+      targetUrl: usedBy({ action: ["create"] }, hostIn("targets.target_host")),
+    },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const proxyKey = odataKey(args.name);
@@ -186,7 +190,10 @@ export const apisTools = [
       useSSL: z.boolean().optional().default(true).describe("Whether to enforce SSL/TLS encryption"),
       description: z.string().optional().describe("Description of the API provider destination"),
     },
-    identifiers: { name: "targets.api_provider_name" },
+    identifiers: {
+      name: "targets.api_provider_name",
+      host: usedBy({ action: ["create", "update"] }, hostIn("targets.target_host")),
+    },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const provKey = odataKey(args.name);
