@@ -9,6 +9,7 @@
  * Message bodies are never fetched. Error texts are shortened and query strings in them masked.
  */
 
+import { sapObject } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import type { SapClient } from "../../../core/apiClient.js";
 import { defineTool, type ToolContext } from "../../../core/tools.js";
@@ -255,6 +256,7 @@ export const messageDiagnosticsTools = [
       top: z.number().int().min(1).max(50).optional().default(10).describe("Maximum messages to return (1-50)"),
     },
     outputSchema: messageListOutput,
+    identifiers: { integrationFlowId: sapObject.flow },
     handler: async (args, ctx) => {
       const window = timeWindow(args);
       const searchedIn = args.searchIn;
@@ -351,6 +353,7 @@ export const messageDiagnosticsTools = [
         .describe("Integration flows, most affected first, for which error texts are fetched (0-10)"),
     },
     outputSchema: failureListOutput,
+    identifiers: { integrationFlowId: sapObject.flow },
     handler: async (args, ctx) => {
       const window = timeWindow(args);
       const scope = odataAnd(
@@ -415,6 +418,7 @@ export const messageDiagnosticsTools = [
       to: toSchema,
     },
     outputSchema: healthOutput,
+    identifiers: { integrationFlowId: sapObject.flow },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const window = timeWindow(args);

@@ -1,6 +1,6 @@
 # Overlay with which CI deploys deploy/kubernetes to a kind cluster (.github/workflows/ci.yml):
-# the image built by the job, no inbound authentication, and an Event Mesh tenant on a reserved
-# domain (.invalid) that is never contacted. Not for real deployments.
+# the image built by the job, no inbound authentication, audit records in the pods' output, and an Event
+# Mesh tenant on a reserved domain (.invalid) that is never contacted. Not for real deployments.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -24,6 +24,15 @@ patches:
       - op: replace
         path: /data/MCP_ALLOWED_HOSTS
         value: 127.0.0.1
+      - op: add
+        path: /data/MCP_AUDIT_OUTPUT
+        value: stderr
+      - op: add
+        path: /data/MCP_CUSTOMER
+        value: acme
+      - op: add
+        path: /data/MCP_TENANT
+        value: acme-test
 secretGenerator:
   - name: sap-integration-suite-mcp-server
     namespace: sap-mcp

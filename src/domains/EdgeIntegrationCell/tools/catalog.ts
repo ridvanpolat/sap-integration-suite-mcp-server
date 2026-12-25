@@ -40,6 +40,7 @@ export const catalogTools = [
       inlinecount: z.enum(["allpages", "none"]).optional().describe("Include total count in OData v2 inlinecount"),
       count: z.boolean().optional().describe("OData v4 $count parameter to include total record count"),
     },
+    identifiers: { entity: "targets.entity" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const query: Record<string, string | number | boolean | undefined> = {};

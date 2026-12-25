@@ -4,6 +4,7 @@
  * sap_eic_manage_data_stores.
  */
 
+import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
@@ -43,6 +44,31 @@ export const storesTools = [
       variableName: z.string().optional().describe("Variable name"),
       overdueOnly: z.boolean().optional().describe("Filter for overdue messages/entries only"),
       messageId: z.string().optional().describe("Filter data store entries by message ID"),
+    },
+    identifiers: {
+      dataStoreName: usedBy(
+        { action: ["get_data_store", "list_entries", "get_entry", "get_entry_payload"] },
+        "targets.data_store_name",
+      ),
+      integrationFlow: usedBy(
+        {
+          action: [
+            "get_data_store",
+            "list_entries",
+            "get_entry",
+            "get_entry_payload",
+            "get_variable",
+            "get_variable_payload",
+          ],
+        },
+        sapObject.flow,
+      ),
+      type: usedBy(
+        { action: ["get_data_store", "list_entries", "get_entry", "get_entry_payload"] },
+        "targets.data_store_type",
+      ),
+      entryId: usedBy({ action: ["get_entry", "get_entry_payload"] }, "targets.entry_id"),
+      variableName: usedBy({ action: ["get_variable", "get_variable_payload"] }, "targets.variable_name"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;

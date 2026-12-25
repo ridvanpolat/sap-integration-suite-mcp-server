@@ -93,7 +93,7 @@ which read dotenv's syntax the same way on Node.js 22, 24 and 26 except `KEY: va
 | `@opentelemetry/context-async-hooks` | Apache-2.0 | 0.1 MiB | Context manager in tests. |
 | `@types/node` | MIT | 2.7 MiB | Node typings, kept at the supported line (Node 24) so newer APIs are not used by accident. |
 | `@types/express`, `@types/cors` | MIT | 44 KiB | Typings. |
-| `yaml` | ISC | 1.3 MiB | Reads the workflows, the Dependabot configuration and the Kubernetes example in regression tests. |
+| `yaml` | ISC | 1.3 MiB | Reads the workflows, the Dependabot configuration and the examples in `deploy/` in regression tests. |
 
 Removed from development: `openapi-typescript`, `swagger2openapi` and `@types/swagger2openapi`,
 together with the generator script and `src/generated/` they produced (ADR 0010). Nothing imported
@@ -107,6 +107,14 @@ Python SDK `mcp` (MIT) and the 27 packages it needs, in exact versions with thei
 with it. Nothing of them is part of the npm package or the image. Their licences are MIT, MIT-0,
 BSD-3-Clause, Apache-2.0 and PSF-2.0, and PyPI listed no advisory for any of them on 2026-12-24.
 Dependabot proposes updates once a release is 7 days old.
+
+## The Collector of one example
+
+`deploy/opentelemetry-collector/compose.yaml` names the image of the OpenTelemetry Collector (contrib
+distribution, Apache-2.0) by version and digest. The CI job "Collector example" runs it. It is neither part
+of the npm package nor of this server's image. Version 0.167.0 was released on 2026-12-11 and holds the fixes for
+every advisory that the project had published by 2026-12-24. Dependabot proposes updates once a release is
+7 days old.
 
 ## Accepted advisories
 

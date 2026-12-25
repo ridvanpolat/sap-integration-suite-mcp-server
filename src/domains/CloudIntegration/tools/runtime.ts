@@ -4,6 +4,7 @@
  * sap_cpi_manage_runtime_artifact, sap_cpi_get_message_processing_logs.
  */
 
+import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataAnd, odataEq, odataKey } from "../../../core/odata.js";
@@ -44,6 +45,7 @@ export const runtimeTools = [
         .optional()
         .describe("Technical ID of the runtime artifact (required for get_status, get_error_info, undeploy)"),
     },
+    identifiers: { artifactId: usedBy({ action: ["get_status", "get_error_info", "undeploy"] }, sapObject.flow) },
     handler: async (args, ctx) => {
       const client = ctx.client;
 
@@ -110,6 +112,13 @@ export const runtimeTools = [
         .default(20)
         .describe("Max number of logs to return (1-50, defaults to 20)"),
       skip: z.number().int().min(0).optional().describe("Skip offset for pagination"),
+    },
+    identifiers: {
+      messageGuid: usedBy(
+        { detail: ["summary", "error_info", "runs", "attachments", "custom_headers"] },
+        sapObject.message,
+      ),
+      integrationFlowName: usedBy({ detail: ["list"] }, sapObject.flowName),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;

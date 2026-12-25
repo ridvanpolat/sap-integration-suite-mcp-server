@@ -4,6 +4,7 @@
  * sap_apim_manage_proxy, sap_apim_manage_product, sap_apim_manage_provider.
  */
 
+import { hostIn, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
@@ -44,6 +45,10 @@ export const apisTools = [
       apiProvider: z.string().optional().describe("Associated backend API Provider name"),
       basePath: z.string().optional().describe("Virtual host entry base path (e.g. '/customer/v1')"),
       targetUrl: z.string().optional().describe("Target backend URL for the proxy"),
+    },
+    identifiers: {
+      name: "targets.api_proxy_name",
+      targetUrl: usedBy({ action: ["create"] }, hostIn("targets.target_host")),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
@@ -116,6 +121,7 @@ export const apisTools = [
       quotaTimeUnit: z.enum(["minute", "hour", "day", "month"]).optional().default("month").describe("Quota time unit"),
       scope: z.enum(["public", "internal", "restricted"]).optional().default("public").describe("Access scope"),
     },
+    identifiers: { name: "targets.api_product_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const prodKey = odataKey(args.name);
@@ -183,6 +189,10 @@ export const apisTools = [
         .describe("Authentication type"),
       useSSL: z.boolean().optional().default(true).describe("Whether to enforce SSL/TLS encryption"),
       description: z.string().optional().describe("Description of the API provider destination"),
+    },
+    identifiers: {
+      name: "targets.api_provider_name",
+      host: usedBy({ action: ["create", "update"] }, hostIn("targets.target_host")),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;

@@ -11,6 +11,7 @@ Reproduce:
 ```bash
 node --expose-gc --import tsx scripts/perf/load-test.ts --seconds 10 --clients 16
 node --expose-gc --import tsx scripts/perf/load-test.ts --seconds 10 --clients 16 --protocol 2026-07-28
+node --expose-gc --import tsx scripts/perf/load-test.ts --seconds 10 --clients 16 --audit <absolute path of a file>
 ```
 
 ## Budgets
@@ -22,6 +23,7 @@ node --expose-gc --import tsx scripts/perf/load-test.ts --seconds 10 --clients 1
 | New server construction (51 tools, 21 resources, 17 prompts) | p95 ≤ 25 ms | p50 1.9 ms, p95 9.0 ms | `createServer({ runtime })` per session, and per request for MCP 2026-07-28 and with `MCP_STATELESS=true`. Includes building the tool list for the caller ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)). Measured on 2026-12-19 with the MCP SDK 2. |
 | Heap per idle session | ≤ 512 KiB | 378 KiB | 200 sessions, in-memory transport, after GC. Measured on 2026-12-24, with the output schemas of the diagnostic tools (3.1.0: 358 KiB). |
 | Tool-pipeline overhead (authorization, redaction, error mapping, MCP framing) | mean ≤ 2 ms | +0.38 ms mean | In-memory MCP call minus direct client call. Measured on 2026-12-19. |
+| The same with audit records in a file ([ADR 0017](adr/0017-agent-audit-records.md)) | mean ≤ 2 ms | +0.87 ms mean | `--audit <file>`, a call that reads. A change also waits until its record is on the disk: 12 ms in the median, 18 ms at p95 (ext4 on a virtual disk). Measured on 2026-12-24. |
 | Streamable HTTP, 16 concurrent clients with a session each (MCP 2025-11-25), instant upstream | 0 errors, p95 ≤ 150 ms | 0 errors, 432 calls/s, p50 33 ms, p95 60 ms, p99 89 ms | Load generator in the same process. Measured on 2026-12-19. |
 | Streamable HTTP, 16 concurrent clients of MCP 2026-07-28 (a server per request), instant upstream | 0 errors, p95 ≤ 150 ms | 0 errors, 196 calls/s, p50 77 ms, p95 114 ms, p99 180 ms | `--protocol 2026-07-28`. Load generator in the same process. Measured on 2026-12-19. |
 | CPU per call (server + load generator + stub) | — | 2.8 ms in a session, 6.6 ms for MCP 2026-07-28 | Upper bound for the server's share. Measured on 2026-12-19. |

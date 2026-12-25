@@ -20,7 +20,8 @@ the Logging feature and recommends stderr or OpenTelemetry instead.
 - **Audit**: every write or destructive call, and every call refused by policy, emits
   `event: "audit"` with subject, client application, tool, action, target identifiers, outcome,
   correlation and trace id, and timestamp — no payloads. Calls to tools and actions that are not
-  offered to the caller are audited as well (ADR 0013).
+  offered to the caller are audited as well (ADR 0013). Since 3.2.0 a stream of its own for a SIEM can be
+  turned on ([ADR 0017](0017-agent-audit-records.md)); this event stays as it is.
 - **Request log**: every request to SAP emits `event: "sap.request"` with method, path (query values
   masked), status, attempt and duration, plus the fields of the tool call it belongs to:
   `toolName`, `subject`, `clientId`, `correlationId`, `traceId`, `sessionId`, `requestId`. One line

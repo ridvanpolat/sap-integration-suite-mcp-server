@@ -91,6 +91,9 @@ const ONE_SERVICE = [{ root: "", csrf: "fetch" }] as const;
 /** Pause after a 429 that names no Retry-After. */
 const DEFAULT_THROTTLE_PAUSE_MS = 1_000;
 
+/** SAP's answer says that it changed nothing. After a timeout (408) or an error of its own, nobody knows. */
+const isRefusal = (status: number) => status >= 400 && status < 500 && status !== 408;
+
 /** Serializes a request body; objects become JSON unless a Content-Type was set. */
 function encodeBody(body: unknown, headers: Record<string, string>): string | Uint8Array | undefined {
   if (body === undefined || body === null) return undefined;
@@ -264,7 +267,8 @@ export class SapApiClient extends RequestVerbs {
       maxBytes: Math.min(options.maxResponseBytes ?? this.maxResponseBytes, this.maxResponseBytes),
     };
     const state: RetryState = { retries: 0, authRetried: false, csrfRetried: false, attempts: 0 };
-    const changes = MUTATING.has(method) ? options.changes : undefined;
+    const { requests } = options;
+    const change = MUTATING.has(method) ? requests : undefined;
 
     for (;;) {
       const { headers, authorization, csrfToken } = await this.buildHeaders(options, plan.csrf, plan.isBinary);
@@ -287,7 +291,8 @@ export class SapApiClient extends RequestVerbs {
       }
 
       let result: AttemptResult;
-      if (changes) changes.sent++;
+      if (requests) requests.sent++;
+      if (change) change.changes++;
       try {
         result = await this.attemptOnce(plan, headers, body, ++state.attempts, options);
       } catch (err) {
@@ -303,8 +308,8 @@ export class SapApiClient extends RequestVerbs {
       if (result.response.status === 429) {
         // The tenant is throttling: hold every request to this service back, not only this one.
         this.limiter.pause(parseRetryAfter(result.response.headers.get("retry-after")) ?? DEFAULT_THROTTLE_PAUSE_MS);
-        if (changes) changes.sent--;
-      }
+        if (change) change.changes--;
+      } else if (change && isRefusal(result.response.status)) change.refused++;
       const delayMs = this.retryDelay(result.response, plan, state, authorization, csrfToken);
       if (delayMs === undefined)
         return toApiResponse<T>(result.response, result.body, options, method, url, plan.isBinary, this.maxResults);

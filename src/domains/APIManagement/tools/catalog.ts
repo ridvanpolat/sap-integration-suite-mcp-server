@@ -38,6 +38,7 @@ export const catalogTools = [
         .optional()
         .describe("OData $expand navigation property (e.g. proxyEndPoints, apiProxies, keyMapEntryValues)"),
     },
+    identifiers: { entity: "targets.entity" },
     handler: async (args, ctx) => {
       if (args.entity === "Subscriptions" || args.entity === "RatePlans") {
         return ctx.fail(

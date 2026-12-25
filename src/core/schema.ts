@@ -50,8 +50,18 @@ export function publishedInputSchema(schema: z.ZodObject, target: Target = "draf
 
 /** Arguments that don't fit a tool's input schema, with what is wrong about them. */
 export class InvalidArguments {
-  constructor(readonly problems: string) {}
+  constructor(
+    readonly problems: string,
+    /** As the caller sent them. */
+    readonly sent: unknown,
+  ) {}
 }
+
+/** What the caller sent, by the arguments that a tool gets: those have defaults and lack unknown members. */
+const SENT = new WeakMap<object, unknown>();
+
+/** The arguments of a call as the caller sent them. */
+export const sentArguments = (args: object): unknown => SENT.get(args) ?? args;
 
 /**
  * The SDK answers invalid arguments with a text and nothing else. With this schema they reach the tool
@@ -64,12 +74,15 @@ export function reportInvalid(schema: StandardSchemaWithJSON): StandardSchemaWit
       ...standard,
       validate: async (value) => {
         const result = await standard.validate(value);
-        if (!result.issues) return result;
+        if (!result.issues) {
+          SENT.set(result.value as object, value);
+          return result;
+        }
         const problems = result.issues.map(({ path = [], message }) => {
           const at = path.map((key) => String(typeof key === "object" ? key.key : key)).join(".");
           return at ? `${at}: ${message}` : message;
         });
-        return { value: new InvalidArguments(problems.join(", ")) };
+        return { value: new InvalidArguments(problems.join(", "), value) };
       },
     },
   };

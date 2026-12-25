@@ -47,7 +47,7 @@ export function classifyAccess(spec: AccessSpec, args: Readonly<Record<string, u
   if ("level" in spec) return spec.level;
   if ("field" in spec) {
     const value = args[spec.field];
-    return (typeof value === "string" ? spec.actions[value] : undefined) ?? "destructive";
+    return (typeof value === "string" && Object.hasOwn(spec.actions, value) && spec.actions[value]) || "destructive";
   }
   return spec.classify(args);
 }
@@ -139,13 +139,14 @@ function possibleLevels(spec: AccessSpec): ReadonlySet<AccessLevel> {
   return new Set(spec.levels);
 }
 
+/** The argument that selects the access level; undefined when no single one does. */
+export const dispatchField = (spec: AccessSpec): string | undefined => ("field" in spec ? spec.field : undefined);
+
 /** The dispatch value reported in errors and audit records (e.g. the action name). */
 export function describeAction(spec: AccessSpec, args: Readonly<Record<string, unknown>>): string | undefined {
-  if ("field" in spec) {
-    const value = args[spec.field];
-    return typeof value === "string" ? value : undefined;
-  }
-  return undefined;
+  const field = dispatchField(spec);
+  const value = field === undefined ? undefined : args[field];
+  return typeof value === "string" ? value : undefined;
 }
 
 export interface AnnotationHints {

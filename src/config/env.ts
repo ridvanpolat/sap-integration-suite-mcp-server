@@ -7,6 +7,7 @@
  * and nothing is cached at module scope.
  */
 
+import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { DOMAIN_MANIFEST, type DomainEntry, type DomainKey } from "../core/domains.js";
 import { envAllowedTools, envBoolean, envInt, envList, formatIssues, secureUrl } from "./shared.js";
@@ -106,6 +107,13 @@ const DeploymentEnvSchema = z.object({
 
 const GlobalSchema = z.object({
   deployment: DeploymentEnvSchema.prefault({}),
+  /** Where the audit records of agent calls go: "stderr" or the absolute path of a file. Unset: nowhere. */
+  auditOutput: z
+    .string()
+    .refine((value) => value === "stderr" || isAbsolute(value), {
+      message: 'MCP_AUDIT_OUTPUT is "stderr" or the absolute path of a file',
+    })
+    .optional(),
   maxResults: envInt(50),
   logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
   exportTool: ExportToolEnvSchema.prefault({}),
@@ -148,7 +156,16 @@ const GlobalSchema = z.object({
     .prefault({}),
 });
 
-const EnvSchema = GlobalSchema.extend(domainShape);
+const EnvSchema = GlobalSchema.extend(domainShape).superRefine((config, ctx) => {
+  const { auditOutput, deployment } = config as unknown as z.infer<typeof GlobalSchema>;
+  if (auditOutput === undefined) return;
+  // An audit record says where it comes from.
+  const missing = (path: string[], message: string) => ctx.addIssue({ code: "custom", path, message });
+  if (!deployment.customer) missing(["deployment", "customer"], "MCP_AUDIT_OUTPUT needs MCP_CUSTOMER as well");
+  if (!deployment.tenant) {
+    missing(["deployment", "tenant"], "MCP_AUDIT_OUTPUT needs MCP_TENANT as well, as SAP_CPI_URL gives no default");
+  }
+});
 
 export type EnvConfig = z.infer<typeof GlobalSchema> & DomainConfigs;
 
@@ -191,6 +208,7 @@ function mapEnv(e: Record<string, string | undefined>): Record<string, unknown> 
       tenant: e["MCP_TENANT"] || tenantHost(e["SAP_CPI_URL"]),
       landscape: e["MCP_LANDSCAPE"] || undefined,
     },
+    auditOutput: e["MCP_AUDIT_OUTPUT"] || undefined,
     maxResults: e["SAP_MAX_RESULTS"],
     logLevel: e["LOG_LEVEL"] || undefined,
     exportTool: { enabled: e["MCP_ENABLE_EXPORT_TOOL"], maxBytes: e["SAP_EXPORT_MAX_BYTES"] },

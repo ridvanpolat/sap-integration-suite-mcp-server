@@ -34,6 +34,7 @@ redacted, the URL is reduced to method and path with query values masked.
 | `UPSTREAM_URL_REJECTED` | absolute URL outside the configured origin |
 | `CONCURRENCY_LIMIT` | bulkhead queue full |
 | `RATE_LIMITED` | the server's own request rate toward an SAP service is used up and the call's deadline would pass while waiting (since 3.0.0, [ADR 0005](0005-upstream-resilience.md)) |
+| `AUDIT_UNAVAILABLE` | the record that goes before every change can't be written, so SAP wasn't called; only with `MCP_AUDIT_OUTPUT` (since 3.2.0, [ADR 0017](0017-agent-audit-records.md)) |
 | `CANCELLED` | the MCP request was cancelled |
 | `INTERNAL_ERROR` | unexpected server error |
 

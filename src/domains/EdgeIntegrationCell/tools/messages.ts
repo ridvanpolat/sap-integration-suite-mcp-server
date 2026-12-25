@@ -4,6 +4,7 @@
  * sap_eic_get_message_processing_logs, sap_eic_manage_message_store, sap_eic_manage_messaging_queues.
  */
 
+import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
@@ -37,6 +38,21 @@ export const messagesTools = [
       expand: z.string().optional().describe("OData $expand navigation property"),
       inlinecount: z.enum(["allpages", "none"]).optional().describe("Include total count in inlinecount"),
       rawValue: z.boolean().optional().describe("Retrieve raw error text via $value endpoint"),
+    },
+    identifiers: {
+      messageGuid: usedBy(
+        {
+          action: [
+            "get",
+            "error_information",
+            "adapter_attributes",
+            "custom_header_properties",
+            "attachments",
+            "message_store_entries",
+          ],
+        },
+        sapObject.message,
+      ),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
@@ -111,6 +127,20 @@ export const messagesTools = [
       entryId: z.string().optional().describe("Message Store Entry ID"),
       attachmentId: z.string().optional().describe("Message Store Attachment ID"),
       propertyName: z.string().optional().describe("Property name for entry or attachment"),
+    },
+    identifiers: {
+      entryId: usedBy(
+        {
+          action: ["get_entry", "get_entry_payload", "list_entry_properties", "get_entry_property", "list_attachments"],
+        },
+        "targets.entry_id",
+      ),
+      attachmentId: usedBy(
+        {
+          action: ["get_attachment", "get_attachment_payload", "list_attachment_properties", "get_attachment_property"],
+        },
+        "targets.attachment_id",
+      ),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
@@ -205,6 +235,40 @@ export const messagesTools = [
       mplId: z.string().optional().describe("MPL GUID filter"),
       pageSize: z.number().int().min(1).max(50).optional().describe("Capped page size"),
       expand: z.string().optional().describe("OData expand property"),
+    },
+    identifiers: {
+      queueName: usedBy(
+        {
+          action: [
+            "get_queue",
+            "delete_queue",
+            "list_messages",
+            "get_message",
+            "delete_message",
+            "get_message_payload",
+            "retry_messages",
+          ],
+        },
+        "targets.queue_name",
+      ),
+      jmsMessageId: usedBy(
+        {
+          action: [
+            "list_messages",
+            "get_message",
+            "delete_message",
+            "get_message_payload",
+            "move_messages",
+            "retry_messages",
+          ],
+        },
+        "targets.jms_message_id",
+      ),
+      sourceQueue: usedBy({ action: ["move_messages"] }, "targets.source_queue_name"),
+      targetQueue: usedBy({ action: ["move_messages"] }, "targets.target_queue_name"),
+      messageIds: usedBy({ action: ["move_messages", "retry_messages"] }, "targets.jms_message_ids"),
+      mplId: usedBy({ action: ["list_messages"] }, sapObject.message),
+      correlationId: usedBy({ action: ["list_messages"] }, sapObject.correlation),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;

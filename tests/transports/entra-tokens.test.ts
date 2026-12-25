@@ -164,6 +164,53 @@ describe("JwtAccessTokenVerifier with Entra-shaped tokens", () => {
   });
 });
 
+/** ADR 0017, section 4: a record names the person behind a call only when the token proves the delegation. */
+describe("whom a client acts for", () => {
+  const V2 = "https://login.microsoftonline.com/8c2f1b0e-0000-4000-8000-000000000001/v2.0";
+  const V1 = "https://sts.windows.net/8c2f1b0e-0000-4000-8000-000000000001/";
+  const OKTA_LIKE = "https://acme.example.test/oauth2/default";
+  const LOOKALIKE = "https://login.microsoftonline.com.example.test/tenant/v2.0";
+  const user = { scp: "sap.read", idtyp: "user" };
+
+  it.each([
+    ["an Entra token of a person", V2, { scp: "sap.read" }, USER_OID],
+    ["an Entra token that says so itself", V2, user, USER_OID],
+    ["an Entra token of version 1.0", V1, { scp: "sap.read" }, USER_OID],
+    ["an Entra token of an application", V2, { roles: ["sap.read"] }, undefined],
+    ["an Entra token that is `app`, whatever else it holds", V2, { ...user, idtyp: "app" }, undefined],
+    ["an Entra token with an empty scope", V2, { scp: "", roles: ["sap.read"] }, undefined],
+    ["the same claims from another issuer, which means nothing", OKTA_LIKE, user, undefined],
+    ["scopes in a list, as Okta issues them", OKTA_LIKE, { scp: ["sap.read"] }, undefined],
+    ["an issuer that looks like Entra", LOOKALIKE, user, undefined],
+    ["an acting party beside the subject (RFC 8693), from any issuer", OKTA_LIKE, { act: { sub: "a" } }, USER_OID],
+    ["an acting party that isn't one", OKTA_LIKE, { act: "agent" }, undefined],
+    ["an empty list of acting parties", OKTA_LIKE, { act: [] }, undefined],
+    ["no acting party", OKTA_LIKE, { act: null }, undefined],
+  ])("%s", async (_what, iss, claims, actedFor) => {
+    const verifier = new JwtAccessTokenVerifier({ ...authOf(), issuer: iss, jwksUri: issuer.jwksUri });
+    const token = await issuer.sign({
+      iss,
+      scope: undefined,
+      azp: AGENT_APP,
+      oid: USER_OID,
+      sub: "pairwise",
+      ...claims,
+    });
+    const { extra } = await verifier.verifyAccessToken(token);
+    expect(extra).toMatchObject({ subject: USER_OID, application: AGENT_APP });
+    expect(extra?.["actedFor"]).toBe(actedFor);
+  });
+
+  it("nobody's name is made up when the token names no client", async () => {
+    const verifier = new JwtAccessTokenVerifier({ ...authOf({ MCP_AUTH_ALLOWED_CLIENTS: "" }) });
+    const { clientId, extra } = await verifier.verifyAccessToken(
+      await issuer.sign({ scope: undefined, scp: "sap.read", sub: "service-1" }),
+    );
+    expect(clientId).toBe("service-1");
+    expect(extra?.["application"]).toBeUndefined();
+  });
+});
+
 describe("metadata and requests", () => {
   let app: StreamableHttpApp;
   let server: Server;

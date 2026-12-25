@@ -1,0 +1,47 @@
+# Sends the audit records in a file (MCP_AUDIT_OUTPUT=<path>) to a SIEM over OTLP. README.md explains
+# how to run it, and CI runs it as it is.
+extensions:
+  # What has been read, and what still has to be sent. Keep the directory across restarts.
+  file_storage:
+    directory: /var/lib/otelcol/file_storage
+
+receivers:
+  file_log:
+    include: [/var/log/sap-integration-suite-mcp-server/*.ndjson]
+    # The default is the end of a file, so everything written before the first start would be missing.
+    start_at: beginning
+    storage: file_storage
+    # Reads no further while the records can't be passed on. The default drops them.
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
+    resource:
+      service.name: sap-integration-suite-mcp-server
+    operators:
+      # A line that is no JSON is passed on as text: a crash or a full disk cut it off.
+      - type: json_parser
+        parse_to: body
+        parse_ints: true
+        timestamp:
+          parse_from: body.time
+          layout_type: gotime
+          layout: "2006-01-02T15:04:05.000Z07:00"
+
+exporters:
+  otlp_http:
+    endpoint: ${env:SIEM_OTLP_ENDPOINT}
+    headers:
+      Authorization: ${env:SIEM_AUTHORIZATION}
+    # Tries for as long as it takes, and keeps on the disk what waits.
+    retry_on_failure:
+      max_elapsed_time: 0
+    sending_queue:
+      storage: file_storage
+      block_on_overflow: true
+
+service:
+  extensions: [file_storage]
+  pipelines:
+    logs:
+      receivers: [file_log]
+      exporters: [otlp_http]

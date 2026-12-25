@@ -62,6 +62,11 @@ export const formulasTools = [
       pageSize: z.number().int().min(1).max(50).optional().describe("Max records to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
+    identifiers: {
+      formulaId: "targets.formula_id",
+      instanceId: "targets.instance_id",
+      executionId: "targets.execution_id",
+    },
     handler: async (args, ctx) => {
       return await executeFormulaAction(ctx, args);
     },

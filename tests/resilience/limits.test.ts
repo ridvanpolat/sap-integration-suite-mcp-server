@@ -173,6 +173,7 @@ describe("R3: per-session concurrency", () => {
       name: "slow",
       description: "slow tool",
       inputSchema: {},
+      identifiers: {},
       access: { level: "read" },
       handler: async () => {
         await blocker;

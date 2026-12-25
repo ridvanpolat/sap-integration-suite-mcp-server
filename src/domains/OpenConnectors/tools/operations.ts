@@ -4,6 +4,7 @@
  * sap_oc_manage_hub, sap_oc_manage_job, sap_oc_get_usage_analytics.
  */
 
+import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
@@ -24,6 +25,7 @@ export const operationsTools = [
       pageSize: z.number().int().min(1).max(50).optional().describe("Max number of records to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
+    identifiers: { hubKey: usedBy({ action: ["get", "list_elements"] }, "targets.hub") },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const query: Record<string, string | number | undefined> = {};
@@ -87,6 +89,9 @@ export const operationsTools = [
       jobId: z.string().optional().describe("Job ID (required for get, list_history, enable, disable, delete)"),
       pageSize: z.number().int().min(1).max(50).optional().describe("Max number of records to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
+    },
+    identifiers: {
+      jobId: usedBy({ action: ["get", "list_history", "enable", "disable", "delete"] }, "targets.job_id"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
@@ -167,6 +172,7 @@ export const operationsTools = [
       pageSize: z.number().int().min(1).max(50).optional().describe("Max number of records to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
+    identifiers: { hub: usedBy({ category: ["usage"] }, "targets.hub") },
     handler: async (args, ctx) => {
       if (["activity", "statuses", "times"].includes(args.category) && !(args.from && args.to)) {
         return ctx.fail(

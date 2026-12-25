@@ -1,11 +1,13 @@
 /**
  * src/version.ts
  *
- * Package version reported as MCP serverInfo.version (previously hard-coded
- * as "1.0.0" while the package was 1.1.0).
+ * Name and version of the package, as traces and audit records report them. The version is
+ * also MCP's serverInfo.version (previously hard-coded as "1.0.0" while the package was 1.1.0).
  */
 
 import { readFileSync } from "node:fs";
+
+export const PRODUCT_NAME = "sap-integration-suite-mcp-server";
 
 let version: string | undefined;
 

@@ -2,18 +2,22 @@
  * src/runtime.ts
  *
  * Composition root (docs/adr/0001): builds the process-level objects once per
- * process — structured logger, audit sink, metrics, lifecycle state and one
+ * process — structured logger, audit sinks, metrics, lifecycle state and one
  * API client (token cache, CSRF state, circuit breaker, bulkhead) per
  * configured domain. Per-session MCP servers are created from a runtime by
  * `createServer()` in src/app.ts. Nothing here runs on import.
  */
 
 import { getActiveDomains, type EnvConfig } from "./config/env.js";
+import { AgentAudit } from "./core/agent-audit/agent-audit.js";
+import { auditOutput, type AuditOutput } from "./core/agent-audit/output.js";
+import { auditSettings, serviceClientIds, type Inbound } from "./core/agent-audit/settings.js";
 import { manifestEntry, type DomainEntry, type DomainKey } from "./core/domains.js";
 import { createDomainApiClient, type ClientTelemetry, type SapApiClient } from "./core/apiClient.js";
 import type { FetchLike } from "./core/http/transport.js";
 import { createLogger, legacyLogFunction, type LogFields, type Logger } from "./core/logger.js";
 import { createMetrics, serverMetrics, type MetricsRegistry, type ServerMetrics } from "./core/metrics.js";
+import type { ToolTelemetry } from "./core/tools.js";
 import { packageVersion } from "./version.js";
 
 export interface DomainRuntime {
@@ -37,8 +41,10 @@ export interface Runtime {
   readonly domains: readonly DomainRuntime[];
   domain(key: DomainKey): DomainRuntime | undefined;
   readonly logger: Logger;
-  /** Audit records for write and destructive calls; never filtered by LOG_LEVEL. */
+  /** The `audit` event for write and destructive calls; never filtered by LOG_LEVEL. */
   readonly audit: (fields: LogFields) => void;
+  /** The records of every agent call (docs/adr/0017); undefined without MCP_AUDIT_OUTPUT. */
+  readonly agentAudit?: AgentAudit;
   readonly metrics: MetricsRegistry;
   readonly instruments: ServerMetrics;
   readonly lifecycle: Lifecycle;
@@ -47,8 +53,10 @@ export interface Runtime {
 export interface RuntimeOptions {
   /** Structured logger (default: JSON lines on stderr at LOG_LEVEL). */
   readonly logger?: Logger;
-  /** Audit sink (default: JSON lines on stderr, always enabled). */
+  /** Sink of the `audit` event (default: JSON lines on stderr, always enabled). */
   readonly auditLogger?: Logger;
+  /** Takes the audit records of agent calls instead of what MCP_AUDIT_OUTPUT names. */
+  readonly auditOutput?: AuditOutput;
   /** Force metrics on or off (default: on when MCP_METRICS_PORT is configured). */
   readonly metrics?: boolean;
   /** fetch implementation for every domain client (tests, custom dispatchers). */
@@ -83,6 +91,30 @@ function clientTelemetry(key: DomainKey, instruments: ServerMetrics, logger: Log
   };
 }
 
+function createAgentAudit(
+  config: EnvConfig,
+  output: AuditOutput | undefined,
+  instruments: ServerMetrics,
+  logger: Logger,
+): AgentAudit | undefined {
+  const { auditOutput: target, deployment } = config;
+  if (target === undefined) return undefined;
+  // From the start, because Prometheus sees no increase in a series that begins above zero.
+  for (const result of ["written", "lost"]) instruments.auditRecords.inc({ result }, 0);
+  return new AgentAudit({
+    output: output ?? auditOutput(target),
+    source: deployment,
+    clientIds: serviceClientIds(config),
+    report: {
+      record: (result) => instruments.auditRecords.inc({ result }),
+      state: (state, { lost, error }) => {
+        const message = error instanceof Error ? error.message : undefined;
+        logger[state === "failing" ? "error" : "warn"]("audit.output", { state, lost, message });
+      },
+    },
+  });
+}
+
 export function createRuntime(config: EnvConfig, options: RuntimeOptions = {}): Runtime {
   const logger = options.logger ?? createLogger({ level: config.logLevel });
   const auditLogger = options.auditLogger ?? createLogger({ level: "debug" });
@@ -110,8 +142,28 @@ export function createRuntime(config: EnvConfig, options: RuntimeOptions = {}): 
     domain: (key) => byKey.get(key),
     logger,
     audit: (fields) => auditLogger.info("audit", fields),
+    agentAudit: createAgentAudit(config, options.auditOutput, instruments, logger),
     metrics,
     instruments,
     lifecycle: { draining: false, inFlight: 0 },
   };
+}
+
+/** The sinks that the tool pipeline of every server of this process writes to. */
+export function toolTelemetry(runtime: Runtime): ToolTelemetry {
+  const { logger, instruments: metrics, audit, agentAudit, lifecycle } = runtime;
+  return { logger, metrics, audit, agentAudit, lifecycle };
+}
+
+/**
+ * Writes the first audit record, if the deployment keeps them. Call it before the first client is
+ * served. Rejects when the record can't be written: without its audit records the server must not start.
+ */
+export async function startAudit(runtime: Runtime, inbound: Inbound): Promise<void> {
+  try {
+    await runtime.agentAudit?.start(auditSettings(runtime.config, inbound));
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`The audit records can't be written to MCP_AUDIT_OUTPUT: ${reason}`, { cause: error });
+  }
 }

@@ -37,6 +37,7 @@ export const catalogTools = [
       inlinecount: z.enum(["allpages", "none"]).optional().describe("Include total count in OData inlinecount"),
       skiptoken: z.string().optional().describe("OData $skiptoken pagination cursor"),
     },
+    identifiers: { entity: "targets.entity" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const query: Record<string, string | number | undefined> = {};
@@ -72,6 +73,7 @@ export const catalogTools = [
       select: z.string().optional().describe("OData $select comma-separated property names"),
       expand: z.string().optional().describe("OData $expand navigation property names"),
     },
+    identifiers: { entity: "targets.entity", id: "targets.id" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const key = formatEntityKey(args.id);

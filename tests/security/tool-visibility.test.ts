@@ -242,6 +242,7 @@ describe("a session whose list was built for fewer rights than a later request h
       description: "Manage a thing",
       access: { field: "action", actions: { get: "read", delete: "destructive" } },
       inputSchema: { action: z.enum(["get", "delete"]), id: z.string().optional() },
+      identifiers: { id: "targets.id" },
       handler: () => Promise.resolve({ content: [] }),
     });
     const policy = { ...DEFAULT_TOOL_POLICY, enforceScopes: true, grantedScopes: ["sap.read"] };

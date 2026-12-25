@@ -4,8 +4,12 @@
  * sap_eic_manage_partner_directory.
  */
 
+import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { defineTool } from "../../../core/tools.js";
 import { PartnerDirectorySchema, handlePartnerDirectoryAction } from "../shared.js";
+
+/** The calls that name one alternative partner by its key. */
+const BY_KEY = { action: ["get_alternative_partner", "update_alternative_partner", "delete_alternative_partner"] };
 
 export const partnerDirectoryTools = [
   defineTool({
@@ -40,6 +44,55 @@ export const partnerDirectoryTools = [
       },
     },
     inputSchema: PartnerDirectorySchema,
+    identifiers: {
+      pid: usedBy(
+        {
+          action: [
+            "delete_partner",
+            "create_alternative_partner",
+            "update_alternative_partner",
+            "create_authorized_user",
+            "update_authorized_user",
+            "get_string_parameter",
+            "create_string_parameter",
+            "update_string_parameter",
+            "delete_string_parameter",
+            "get_binary_parameter",
+            "create_binary_parameter",
+            "update_binary_parameter",
+            "delete_binary_parameter",
+          ],
+        },
+        "targets.partner_id",
+      ),
+      id: usedBy(
+        {
+          action: [
+            "create_alternative_partner",
+            "get_string_parameter",
+            "create_string_parameter",
+            "update_string_parameter",
+            "delete_string_parameter",
+            "get_binary_parameter",
+            "create_binary_parameter",
+            "update_binary_parameter",
+            "delete_binary_parameter",
+          ],
+        },
+        "targets.id",
+      ),
+      user: usedBy(
+        {
+          action: ["get_authorized_user", "create_authorized_user", "update_authorized_user", "delete_authorized_user"],
+        },
+        "targets.user_name",
+      ),
+      agency: usedBy({ action: ["create_alternative_partner"] }, "targets.agency"),
+      scheme: usedBy({ action: ["create_alternative_partner"] }, "targets.scheme"),
+      hexagency: usedBy(BY_KEY, "targets.hexagency"),
+      hexscheme: usedBy(BY_KEY, "targets.hexscheme"),
+      hexid: usedBy(BY_KEY, "targets.hexid"),
+    },
     handler: async (args, ctx) => {
       return await handlePartnerDirectoryAction(ctx, args);
     },

@@ -25,8 +25,9 @@ rule applies to the SAP and token URLs the server calls.
   `SAP_IA_URL`, `SAP_OC_URL`, `SAP_EIC_URL`); the export tool only with `MCP_ENABLE_EXPORT_TOOL=true`.
 - `MCP_CUSTOMER`, `MCP_TENANT` and `MCP_LANDSCAPE` (`dev`, `test` or `prod`) name the deployment, for
   operators who run several. All three are optional; the tenant's name is the host in `SAP_CPI_URL`
-  unless you set one. They appear in the metric `mcp_server_info` and in the `source` of
-  [structured results](#results-for-programs), and change nothing about what the server may do.
+  unless you set one. They appear in the metric `mcp_server_info`, in the `source` of
+  [structured results](#results-for-programs) and in [audit records](#audit-records-of-agent-calls), and
+  change nothing about what the server may do.
 - The configuration is validated once at start-up. Invalid values stop the process with exit code 1
   and a `server.fatal` log line listing each problem (`Environment validation failed: • …`).
 - `.env` is read from the working directory by the entry points with Node.js's built-in parser
@@ -127,9 +128,9 @@ kubectl exec deploy/sap-integration-suite-mcp-server -- node dist/streamable-htt
 ```
 
 Use the command you deploy: the HTTP one also checks the settings of its transport and fetches the
-signing keys of the token issuer. The report is one JSON document on stdout. It names settings, roles,
-tools and error codes, and never a configured value; what SAP said about an error is in the log on
-stderr.
+signing keys of the token issuer. With audit records on, the check looks whether this user could write to
+their file. The report is one JSON document on stdout. It names settings, roles, tools and error codes, and
+never a configured value; what SAP said about an error is in the log on stderr.
 
 | Field | Content |
 |---|---|
@@ -161,7 +162,8 @@ The check hasn't run against an SAP tenant yet.
 5. Keep `MCP_REDACT_SECRETS=true` unless the model deployment is approved for credentials, and
    leave `MCP_ALLOW_PAYLOAD_ACCESS=false` unless message bodies and stored entries may enter the
    model's context.
-6. Turn on metrics (`MCP_METRICS_PORT`) and keep the listener on a private interface.
+6. Turn on metrics (`MCP_METRICS_PORT`) and keep the listener on a private interface. To see in your SIEM
+   which agent did what, and for whom, turn on [audit records](#audit-records-of-agent-calls).
 7. Set `SAP_RATE_LIMIT_PER_MINUTE` and `SAP_RATE_LIMIT_BURST` from SAP's request limits
    ([sap-api-policy.md](sap-api-policy.md#2-saps-rate-limits)), divided by the number of replicas.
 8. With Microsoft Entra ID as the issuer, or behind an API gateway, follow
@@ -296,9 +298,9 @@ closest one.
 | Path | Port | Meaning | Status codes |
 |---|---|---|---|
 | `/livez` | MCP and operations | process is running | 200 |
-| `/readyz` | MCP | `ready`; `degraded` when a domain circuit is not closed or a domain failed to load; `draining` during shutdown | 200 (ready, degraded), 503 (draining) |
+| `/readyz` | MCP | `ready`; `degraded` when a domain circuit is not closed, a domain failed to load or audit records can't be written; `draining` during shutdown | 200 (ready, degraded), 503 (draining) |
 | `/health` | MCP | compatibility probe, `{status, transport}` | 200 |
-| `/status` | operations only | readiness plus per-domain registration and circuit state and in-flight calls | 200, 503 when draining |
+| `/status` | operations only | readiness plus per-domain registration and circuit state, in-flight calls and, with audit records on, `audit` (`ok` or `failing`) | 200, 503 when draining |
 
 Probes are answered before Host validation, origin checks and authentication, and reveal no
 domain names or counts on the public port. `degraded` stays 200 on purpose: an open circuit for one
@@ -333,6 +335,7 @@ format on `/metrics`. Metrics are not collected when the port is not set.
 | `mcp_sessions_active` | gauge | `transport` |
 | `mcp_sessions_created_total` | counter | `transport` |
 | `mcp_sessions_evicted_total` | counter | `transport`, `reason` (`idle`, `shutdown`) |
+| `mcp_audit_records_total` | counter | `result` (`written`, `lost`) of the [audit records](#audit-records-of-agent-calls) |
 | `mcp_http_rejections_total` | counter | `reason` (`host`, `origin`, `unauthorized`, `rate_limit`, `session_cap`, `session_quota`, `protocol`: a request the MCP 2026-07-28 handler refused as malformed, see `http.rejected`) |
 | `process_resident_memory_bytes`, `nodejs_heap_used_bytes`, `process_cpu_seconds_total` | gauge/counter | — |
 
@@ -348,6 +351,8 @@ Suggested alerts:
   rate.
 - `rate(mcp_tool_calls_total{outcome="denied"}[5m])` rising: a caller keeps trying what it may not
   do; read the `audit` records.
+- `increase(mcp_audit_records_total{result="lost"}[5m]) > 0`: audit records are lost and changes are refused.
+  `audit.output` in the log says why.
 - `rate(mcp_http_rejections_total{reason="unauthorized"}[5m])` spikes: token problems or probing.
 - `mcp_sessions_active` close to `MCP_MAX_SESSIONS`: scale out or lower `MCP_SESSION_IDLE_MS`.
 
@@ -371,6 +376,7 @@ session id, or `local` for STDIO.
 | `tool.call` | info (warn on error) | `toolName`, `domain`, `access`, `action`, `outcome`, `errorCode`, `durationMs`, `sessionId`, `requestId`, `subject`, `clientId`, `correlationId`, `traceId` |
 | `sap.request` | info (warn on 5xx, timeout and network failures) | one record per request to SAP: `domain`, `method`, `path` (query values masked), `status`, `attempt`, `durationMs`, and from its tool call `toolName` (or `resource` for a resource read), `subject`, `clientId`, `correlationId`, `traceId`, `sessionId`, `requestId` |
 | `audit` | info, **always written** | every write or destructive call and every denied call: `subject`, `clientId`, `toolName`, `action`, `access`, `targets`, `outcome`, `errorCode`, `domain`, `sessionId`, `requestId`, `correlationId`, `traceId`; `offered: false` when the call named a tool or action that is not offered to the caller |
+| `audit.output` | error, then warn | the [audit records](#audit-records-of-agent-calls) can't be written (`state: "failing"`, `message`), or can be again (`state: "working"`); `lost` is how many were lost until then |
 | `sap.rate_limit` | warn | `domain`, `state: "paused"`: SAP answered 429 and requests to the domain are held back |
 | `sap.circuit` | warn | `domain`, `state` (open, half-open, closed) |
 | `sap.http` | debug (warn for refreshes) | SAP method, path with masked query, sanitized headers; token and CSRF refreshes |
@@ -381,8 +387,68 @@ session id, or `local` for STDIO.
 | `server.shutdown`, `server.draining` | info | shutdown reason; in-flight calls left after the drain wait |
 | `server.shutdown_timeout`, `server.shutdown_error`, `server.fatal` | error | shutdown overran the grace period, failed, or start-up failed |
 
-Audit records are written regardless of `LOG_LEVEL`. Ship stderr to a store with retention that
-matches your audit requirements; the server keeps no audit history of its own.
+The event `audit` is written regardless of `LOG_LEVEL`. Ship stderr to a store with retention that
+matches your audit requirements; the server keeps no audit history of its own. For a SIEM there is a
+stream with more in it, which the next section describes.
+
+### Audit records of agent calls
+
+SAP's logs name the technical user of the service key, whoever called. `MCP_AUDIT_OUTPUT` turns on a stream
+that says the rest: which agent called, for which person, what it did to which object and how that ended.
+It holds one JSON object per line: one for each tool call and resource read, also for those that the server
+refuses, and two for a change. It is off by default and doesn't depend on `LOG_LEVEL`. The fields are in
+[agent-audit/v1.json](../schemas/agent-audit/v1.json), the reasons in [ADR 0017](adr/0017-agent-audit-records.md).
+
+```bash
+MCP_AUDIT_OUTPUT=/var/log/sap-integration-suite-mcp-server/audit.ndjson   # or stderr
+MCP_CUSTOMER=acme
+MCP_TENANT=acme-prod      # needed only if SAP_CPI_URL gives no name
+MCP_LANDSCAPE=prod        # optional
+```
+
+| `MCP_AUDIT_OUTPUT` | For | Good to know |
+|---|---|---|
+| the absolute path of a file | STDIO, virtual machines | The directory has to exist. The server creates the file with mode `0600`, appends to it and never deletes anything. It has to be a regular file: a link or a directory stops the start |
+| `stderr` | containers | Records and log lines share the stream, and only records start with `{"schema":"agent-audit/v1"`. Whether the platform keeps a line, the server can't see. Not for STDIO, where `stderr` belongs to the client, and not for Windows, where a pipe that nobody reads stops the whole server |
+
+**A change needs its record.** `change_requested` is written, and in a file is on the disk, before anything of
+the call reaches SAP. If that fails, the call answers `[AUDIT_UNAVAILABLE]` and SAP isn't asked. Reads go on,
+so that a full disk doesn't take the diagnosis away in an incident. As soon as a record can be written again,
+changes work again; no restart is needed.
+
+**What a reader of the stream can rely on:**
+
+- A gap in the `seq` of an `instance_id` means that records were lost. A heartbeat every five minutes shows that
+  a process is alive. An instance that is silent for ten minutes, without a `server_stopped`, has died or
+  can't write.
+- A `change_requested` without a `change_completed` of the same `call_id`, and the outcome `unknown`, mean: look
+  in SAP. `request_correlation_id` went there as `X-Correlation-ID`, and `sap.client_id` is the client that SAP's
+  audit log names.
+- `sap.ci` names what the call was about: `package.id`, `iflow.id` (the ID of the artifact) or `iflow.name`,
+  `mpl.id` (the GUID of the message) and `correlation.id`. Other objects, such as a queue, are in `targets`.
+  Only what the action uses is named. `targets.webhook_host` and `targets.target_host` show where a new webhook,
+  API proxy or API provider sends data to; an alert on hosts you don't know is worthwhile.
+- `acted_for` is there only if the token proves that a person delegated the access: a token of Microsoft Entra ID
+  for a user, or one of any issuer with an `act` claim. An agent that signs in as itself is `client_id`, with
+  nobody behind it. On STDIO nobody signs in, so no record there names anybody.
+- `arguments_sha256` is the hash of the arguments as the caller sent them, in the form of
+  [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785). A caller with a log of its own can compute it too.
+- Requests that never became a call, such as those without a valid token, are not in the stream.
+  `mcp_http_rejections_total` counts them.
+
+**Running it:**
+
+- Several servers on one machine can write to the same local file. Don't put it on a network share, where two
+  writers can overwrite each other.
+- To rotate, move the file away; the server notices and starts a new one. Don't use `copytruncate`, which loses
+  what is written between the copy and the cut.
+- Take the records off the machine quickly, because whoever may write to the file can change them.
+  [deploy/opentelemetry-collector](../deploy/opentelemetry-collector/README.md) shows how, from a file and from
+  the output of pods.
+- The stream is confidential. It holds no payload, no result, no error text and no secret, but it shows who does
+  what, and somebody who can guess a short argument can check the guess against its hash. Decide who reads it
+  and how long it is kept, together with whoever is responsible for data protection.
+- With `MCP_AUTH_SUBJECT_CLAIM=email` the records hold e-mail addresses. Prefer an ID such as Entra's `oid`.
 
 ### Following a call to SAP
 
@@ -471,8 +537,8 @@ On SIGTERM or SIGINT the HTTP server:
 1. report `draining` on `/readyz` (503) and refuse new sessions with 503 and `Retry-After: 5`;
 2. stop accepting connections and wait for in-flight tool calls for up to 80 % of
    `MCP_SHUTDOWN_GRACE_MS` (default 10 s);
-3. close the remaining sessions, which cancels their SAP requests, close the operations listener,
-   and exit with code 0.
+3. close the remaining sessions, which cancels their SAP requests, write the last audit record, close the
+   operations listener, and exit with code 0.
 
 If shutdown takes longer than `MCP_SHUTDOWN_GRACE_MS`, the process exits with code 1
 (`server.shutdown_timeout`). STDIO exits when the client closes stdin or on a signal (5 s grace).
@@ -519,6 +585,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Start-up fails: `… must use https://` | `http://` SAP or token URL | use `https://` (plain http only for loopback) |
 | Start-up fails: `Environment validation failed` | invalid variable | fix the listed variables; see `.env.example` |
 | Start-up fails: `MCP_ALLOWED_TOOLS names what this server doesn't have` | a typing error, or a tool of a newer version | compare the names with [tools.md](tools.md) |
+| Start-up fails: `The audit records can't be written to MCP_AUDIT_OUTPUT` | the directory is missing, this user may not write there, or the path is a link or a directory | fix it, or turn the records off on purpose |
 | `No SAP domains are configured` warning, no tools | no `SAP_*_URL` set | set at least one domain URL |
 | 401 with `WWW-Authenticate: Bearer …` | missing, expired or invalid token; wrong `aud` or `iss`; algorithm not in `MCP_AUTH_ALGORITHMS` | check the token claims against the configuration |
 | 403 `insufficient_scope` on connect | token lacks the read scope | grant `sap.read` (or the configured name) |
@@ -526,6 +593,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Tool result `[FORBIDDEN_BY_PROFILE]` | `MCP_TOOL_PROFILE=read-only`, or a tool or action outside `MCP_ALLOWED_TOOLS` | intended; use a full-profile deployment for changes, or add the tool to the list |
 | A tool, an action or a resource is missing from the list; a call answers "tool not found" or "invalid arguments" | the deployment leaves it out (`MCP_ALLOWED_TOOLS`), or the caller may not use it: read-only profile, token scopes, or payload access off | intended ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)); add it to `MCP_ALLOWED_TOOLS`, grant the scope and open a new session, or set `MCP_TOOL_VISIBILITY=all` to list what the caller may not use |
 | Tool result `[PAYLOAD_ACCESS_DISABLED]` | the call returns message bodies or stored content | set `MCP_ALLOW_PAYLOAD_ACCESS=true` if that data may reach the model |
+| Tool result `[AUDIT_UNAVAILABLE]` | the server can't record the change, so it doesn't make it | `audit.output` in the log says why: a full disk, missing permissions, or nobody reads the pipe. Changes work again with the next record that can be written |
 | Tool result `[NOT_AVAILABLE]` | SAP publishes no such request, or none at the configured address, in the tenant's environment (Cloud Foundry or Neo) or on this tenant | use the alternative the message names. If the address is wrong, compare the `SAP_*_URL` with `.env.example` ([ADR 0015](adr/0015-published-requests-only.md)) |
 | Inbound calls to an integration flow are refused, and `sap_cpi_get_inbound_access_log` finds no log | SAP documents its API for these logs for Neo only; on Cloud Foundry it hasn't been tested with this server | open *System Log Files* under *Access Logs* in the monitor, where [SAP has enabled it](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-logs-c1649cd.md). Check the authentication and authorization settings of the sender adapter, and the caller's role: `ESBMessaging.send` unless the adapter names another |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
@@ -598,7 +666,7 @@ read on 2026-12-19).
 | Identity provider, tokens, scopes, client allowlist | documented options | choose, configure and review |
 | SAP service keys and their roles | documented needs | least privilege, rotation, a secret store |
 | TLS, network exposure, gateway, rate limits of your tenant | documented options | deploy and monitor |
-| Logs, audit records, their retention and review | written to stderr | collect, retain, alert |
+| Logs, [audit records](#audit-records-of-agent-calls), their retention and review | written to stderr, audit records to a file if you like | collect, retain, alert |
 | Data that reaches the model and its provider | payloads off and secrets masked by default | decide what may be switched on; your data protection assessment |
 | Availability and capacity | measured budgets in [performance.md](performance.md) | replicas, probes, alerts |
 
@@ -613,7 +681,7 @@ What the reference architecture asks of an MCP server, and where this server sta
 | Secrets in a secret store | read from environment variables; fill them from your secret store |
 | Validate input | yes: schemas for every tool, OData values encoded |
 | Rate limits within SAP's API limits, timeouts, circuit breaker | yes (ADR 0005); the default rate is above SAP's limits for some APIs, so set it from [SAP's figures](sap-api-policy.md#2-saps-rate-limits) |
-| Log every tool invocation, with tracing | yes (ADR 0006) |
+| Log every tool invocation, with tracing | yes (ADR 0006); [audit records](#audit-records-of-agent-calls) for a SIEM on request (ADR 0017) |
 
 Where SAP offers a managed alternative for your scenario, such as SAP's own MCP servers or the MCP
 Gateway of SAP Integration Suite, compare it with running this server yourself. This server can be

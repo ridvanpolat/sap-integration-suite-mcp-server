@@ -40,6 +40,18 @@ All notable changes to this project are documented in this file. The format foll
 - **`MCP_STRUCTURED_RESULTS=all`** gives every other tool a structured form too, with one shape: what SAP
   returned stands in `items[].untrusted` or `item.untrusted`. It is not the default, because a client that
   passes both forms to its model would pay for long lists twice.
+- **Audit records for a SIEM**: `MCP_AUDIT_OUTPUT=stderr`, or the path of a file, turns on one JSON record per
+  tool call and resource read, and two per change. A record says who called and for which person, which
+  deployment answered, what was done to which object in SAP and how it ended. Arguments that name no object
+  appear only in a hash, and payloads, results and error texts not at all. A change is on record before SAP is
+  called; if that isn't possible, it is refused. Start, stop and a heartbeat are recorded too, and a gap in the
+  numbers of the records shows that one is missing
+  ([operations runbook](docs/operations.md#audit-records-of-agent-calls),
+  [ADR 0017](docs/adr/0017-agent-audit-records.md), [JSON Schema](schemas/agent-audit/v1.json)). An example for
+  the OpenTelemetry Collector sends them on ([deploy/opentelemetry-collector](deploy/opentelemetry-collector/README.md)).
+  *Migrate*: nothing. It is off by default, and the events `audit`, `tool.call` and `sap.request` stay as they are.
+- **Error code `AUDIT_UNAVAILABLE`**: the server couldn't record a change, so it didn't make it.
+  *Migrate*: clients that branch on error codes add this one. It appears only with `MCP_AUDIT_OUTPUT`.
 
 ### Changed
 
@@ -57,6 +69,12 @@ All notable changes to this project are documented in this file. The format foll
 
 - **An odd value in SAP's answer no longer fails a diagnostic tool.** A date outside the years 0 to 9999, or a
   message GUID or log level that is no text, used to end the whole call with an error. It is left out now.
+
+### Security
+
+- **A call that is classed as reading can send nothing but `GET`.** No tool sent anything else before. The check
+  makes sure that a wrong classification can't change something in SAP without a scope, a profile or a record.
+  *Migrate*: nothing.
 
 ## [3.1.0] - 2026-12-24
 

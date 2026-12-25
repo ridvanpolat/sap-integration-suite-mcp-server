@@ -80,6 +80,17 @@ PYTHON=<folder>/bin/python npx tsx tests/python/run.ts
 `requirements.txt` is made from `requirements.in`; run
 `pip-compile --generate-hashes --strip-extras requirements.in` in that folder after a change.
 
+## The Collector example
+
+`tests/collector/run.ts` runs the OpenTelemetry Collector with the configurations of
+`deploy/opentelemetry-collector` and checks that every audit record of the built server arrives. The CI job
+"Collector example" runs it. By hand, with Docker on Linux:
+
+```bash
+npm run build
+npx tsx tests/collector/run.ts
+```
+
 ## Checking against a real tenant
 
 For maintainers with a test tenant. The script calls every read action, reads every resource and

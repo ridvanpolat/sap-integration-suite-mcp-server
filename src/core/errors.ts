@@ -8,6 +8,7 @@
  * says whether the failure can pass, and keeps words of others apart.
  */
 
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { ODataInputError } from "./odata.js";
 import { redactSensitive, redactUrl, truncateText } from "./redaction.js";
 
@@ -33,6 +34,7 @@ export const ERROR_CODES = [
   "UPSTREAM_URL_REJECTED",
   "CONCURRENCY_LIMIT",
   "RATE_LIMITED",
+  "AUDIT_UNAVAILABLE",
   "CANCELLED",
   "INTERNAL_ERROR",
 ] as const;
@@ -116,6 +118,7 @@ const PASSING: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
   "UPSTREAM_NETWORK_ERROR",
   "CONCURRENCY_LIMIT",
   "RATE_LIMITED",
+  "AUDIT_UNAVAILABLE",
 ]);
 
 /** The error in `structuredContent`; the tool pipeline adds the deployment's name. */
@@ -150,6 +153,11 @@ export function errorResult(code: ErrorCode, message: string, details: ErrorDeta
     ...(quoted ? { untrusted: { message } } : { message }),
   };
   return { content: [{ type: "text", text: `[${code}] ${message}` }], structuredContent, isError: true };
+}
+
+/** The code of an error result, from its text. */
+export function errorCodeOf({ content: [first] }: CallToolResult): string | undefined {
+  return first?.type === "text" ? /^\[([A-Z_]+)\]/.exec(first.text)?.[1] : undefined;
 }
 
 function describeBody(body: unknown): string | undefined {

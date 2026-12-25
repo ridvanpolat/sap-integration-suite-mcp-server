@@ -73,6 +73,27 @@ function parseScopes(payload: JWTPayload, config: Pick<AuthConfig, "scopeClaims"
   return [...new Set(out.map((s) => (prefix && s.startsWith(prefix) ? s.slice(prefix.length) : s)))];
 }
 
+/** Issuers of Microsoft Entra ID: tokens of version 2.0, of its national clouds, and of version 1.0. */
+const ENTRA_HOSTS: ReadonlySet<string> = new Set([
+  "login.microsoftonline.com",
+  "login.microsoftonline.us",
+  "login.partner.microsoftonline.cn",
+  "sts.windows.net",
+]);
+
+/**
+ * Whether the token proves that somebody delegated access to the client (docs/adr/0017, section 4):
+ *   - `act` names the acting party beside the token's subject
+ *     (https://www.rfc-editor.org/rfc/rfc8693#section-4.1);
+ *   - Entra has `scp` in tokens of users only, and `idtyp` is `app` in a token without one
+ *     (https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference). Other
+ *     issuers put the scopes of a client that acts for itself into `scp` as well.
+ */
+function isDelegated({ act, scp, idtyp }: JWTPayload, issuer: string): boolean {
+  if (typeof act === "object" && act !== null && !Array.isArray(act)) return true;
+  return ENTRA_HOSTS.has(new URL(issuer).hostname) && typeof scp === "string" && scp !== "" && idtyp !== "app";
+}
+
 /** RFC 8414 metadata location: /.well-known/oauth-authorization-server inserted before the issuer path. */
 function oauthMetadataUrl(issuer: string): string {
   const url = new URL(issuer);
@@ -179,7 +200,13 @@ export class JwtAccessTokenVerifier implements OAuthTokenVerifier {
       // Both forms, so that checks against the plain and the prefixed (advertised) names match.
       scopes: prefix ? [...scopes, ...scopes.map((s) => `${prefix}${s}`)] : scopes,
       expiresAt: payload.exp,
-      extra: { subject, issuer: payload.iss },
+      extra: {
+        subject,
+        issuer: payload.iss,
+        // For the audit records: the client as the token names it, and the person it acts for.
+        application,
+        actedFor: isDelegated(payload, this.config.issuer) ? subject : undefined,
+      },
     };
   }
 }

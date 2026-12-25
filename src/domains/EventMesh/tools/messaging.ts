@@ -43,6 +43,7 @@ export const messagingTools = [
         .optional()
         .describe("CloudEvents metadata attributes (used when destinationType is 'cloudevent')"),
     },
+    identifiers: { destinationType: "targets.destination_type", destination: "targets.destination" },
     handler: async (args, ctx) => {
       const client = ctx.client;
 
@@ -129,6 +130,7 @@ export const messagingTools = [
           "Acknowledge the message upon retrieval, which removes it from the queue (defaults to false: the message stays in the queue and is delivered again; acknowledge it later with sap_em_acknowledge_message and the returned messageId)",
         ),
     },
+    identifiers: { queueName: "targets.queue_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const encodedQueue = pathSegment(args.queueName);
@@ -165,6 +167,7 @@ export const messagingTools = [
       queueName: z.string().describe("The name of the queue the message was consumed from"),
       messageId: z.string().min(1).describe("The messageId returned by sap_em_consume_message"),
     },
+    identifiers: { queueName: "targets.queue_name", messageId: "targets.message_id" },
     handler: async (args, ctx) => {
       const path = resolveEmPath(
         `queues/${pathSegment(args.queueName)}/messages/${pathSegment(args.messageId)}/acknowledgement`,

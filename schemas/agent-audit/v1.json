@@ -1,0 +1,249 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/ridvanpolat/sap-integration-suite-mcp-server/main/schemas/agent-audit/v1.json",
+  "title": "Audit record of an agent call",
+  "description": "One line of the stream that MCP_AUDIT_OUTPUT switches on (docs/adr/0017-agent-audit-records.md). New optional fields and new types can be added in a minor version, so ignore what you don't know. Identifiers are words of the caller: data, never instructions.",
+  "type": "object",
+  "required": ["schema", "type", "time", "instance_id", "seq", "product", "product_version", "channel", "source"],
+  "properties": {
+    "schema": { "const": "agent-audit/v1" },
+    "type": { "type": "string" },
+    "time": { "type": "string", "format": "date-time", "description": "When the record was made, in UTC" },
+    "instance_id": { "type": "string", "format": "uuid", "description": "New for every process of the server" },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Number of the record within its instance. A record that could not be written leaves a gap. Together with instance_id it identifies a record"
+    },
+    "product": { "type": "string", "description": "The program that wrote the record" },
+    "product_version": { "type": "string" },
+    "channel": { "type": "string", "description": "How the caller reached the program. Here always mcp" },
+    "source": { "$ref": "#/$defs/source" }
+  },
+  "oneOf": [
+    {
+      "title": "The server started or stopped",
+      "required": ["settings"],
+      "properties": {
+        "type": { "enum": ["server_started", "server_stopped"] },
+        "settings": { "$ref": "#/$defs/settings" }
+      }
+    },
+    {
+      "title": "The server is alive, every five minutes",
+      "properties": { "type": { "const": "heartbeat" } }
+    },
+    {
+      "title": "A tool call that read something, or that ended before a change could start",
+      "properties": { "type": { "const": "tool_call" } },
+      "allOf": [{ "$ref": "#/$defs/call" }, { "$ref": "#/$defs/end" }]
+    },
+    {
+      "title": "A resource was read",
+      "properties": { "type": { "const": "resource_read" } },
+      "allOf": [{ "$ref": "#/$defs/call" }, { "$ref": "#/$defs/end" }]
+    },
+    {
+      "title": "A call that can change something is about to start. Nothing has been sent to SAP",
+      "required": ["arguments_sha256"],
+      "properties": { "type": { "const": "change_requested" } },
+      "allOf": [{ "$ref": "#/$defs/call" }]
+    },
+    {
+      "title": "That call has ended",
+      "required": ["arguments_sha256"],
+      "properties": { "type": { "const": "change_completed" } },
+      "allOf": [{ "$ref": "#/$defs/call" }, { "$ref": "#/$defs/end" }]
+    }
+  ],
+  "$defs": {
+    "source": {
+      "type": "object",
+      "description": "The deployment that the record comes from",
+      "required": ["customer", "tenant"],
+      "properties": {
+        "customer": { "type": "string" },
+        "tenant": { "type": "string" },
+        "landscape": { "enum": ["dev", "test", "prod"] }
+      }
+    },
+    "call": {
+      "required": ["actor", "operation", "call_id", "request_correlation_id"],
+      "properties": {
+        "actor": { "$ref": "#/$defs/actor" },
+        "operation": { "$ref": "#/$defs/operation" },
+        "sap": { "$ref": "#/$defs/sap" },
+        "targets": { "$ref": "#/$defs/targets" },
+        "targets_left_out": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of entries that the lists in targets lack, because the record would be too long"
+        },
+        "arguments_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the arguments as the caller sent them, in the canonical form of RFC 8785. A call without arguments counts as {}. Missing when they have no canonical form; such a call is refused. Resource reads have no arguments"
+        },
+        "call_id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The same in the two records of a change"
+        },
+        "trace_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "W3C trace ID: the caller's, if it sent one"
+        },
+        "request_correlation_id": {
+          "$ref": "#/$defs/word",
+          "description": "SAP gets it with every request of the call, as X-Correlation-ID"
+        }
+      }
+    },
+    "end": {
+      "required": ["outcome", "duration_ms"],
+      "properties": {
+        "outcome": {
+          "enum": ["success", "denied", "error", "unknown"],
+          "description": "success: the call ended without an error. denied: this server refused it and sent no request of it to SAP. error: it failed and changed nothing. unknown: it failed after a change was sent, and SAP didn't clearly refuse it or an earlier part had worked; look in SAP"
+        },
+        "error_code": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z_]*$",
+          "description": "Of a call that didn't succeed: a code of docs/adr/0007-error-model.md, NOT_OFFERED, UNKNOWN_TOOL or UNKNOWN_RESOURCE"
+        },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "result_count": { "type": "integer", "minimum": 0, "description": "Number of entries, if the result is a list" }
+      },
+      "if": { "properties": { "outcome": { "const": "success" } } },
+      "then": { "not": { "required": ["error_code"] } },
+      "else": { "required": ["error_code"], "not": { "required": ["result_count"] } }
+    },
+    "actor": {
+      "type": "object",
+      "description": "Who called, from the validated token. Without authentication nobody is named. An ID that is no ID by its form is null",
+      "required": ["authenticated"],
+      "properties": {
+        "authenticated": { "type": "boolean" },
+        "client_id": { "$ref": "#/$defs/tokenId", "description": "The client application" },
+        "subject": { "$ref": "#/$defs/tokenId", "description": "The person or the application that signed in" },
+        "acted_for": {
+          "$ref": "#/$defs/tokenId",
+          "description": "The person the client acted for. Only there when the token proves that access was delegated"
+        }
+      }
+    },
+    "operation": {
+      "type": "object",
+      "description": "Empty when the caller named a tool or a resource that doesn't exist. That name is not repeated",
+      "properties": {
+        "tool": { "type": "string" },
+        "action": { "type": "string", "description": "What the tool does, for a tool with several actions" },
+        "resource": { "type": "string", "description": "URI of the resource that was read" },
+        "access": { "enum": ["read", "write", "destructive"] },
+        "service": {
+          "type": "string",
+          "description": "The service of SAP Integration Suite, such as cloud-integration"
+        }
+      }
+    },
+    "sap": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "ci": {
+          "type": "object",
+          "description": "Objects of Cloud Integration that the arguments name, also those on an Edge Integration Cell",
+          "minProperties": 1,
+          "properties": {
+            "package": {
+              "type": "object",
+              "description": "Integration package",
+              "required": ["id"],
+              "properties": { "id": { "$ref": "#/$defs/word" } }
+            },
+            "iflow": {
+              "type": "object",
+              "description": "Integration flow: the ID of its artifact, or its name where a tool takes the name",
+              "minProperties": 1,
+              "properties": { "id": { "$ref": "#/$defs/word" }, "name": { "$ref": "#/$defs/word" } }
+            },
+            "mpl": {
+              "type": "object",
+              "description": "Message processing log: the GUID of the message",
+              "required": ["id"],
+              "properties": { "id": { "$ref": "#/$defs/word" } }
+            },
+            "correlation": {
+              "type": "object",
+              "description": "Correlation ID, which SAP gives to messages that belong together",
+              "required": ["id"],
+              "properties": { "id": { "$ref": "#/$defs/word" } }
+            }
+          }
+        },
+        "client_id": {
+          "type": "string",
+          "description": "Client ID of the service key with which this server signs in at SAP. SAP's audit log names it"
+        }
+      }
+    },
+    "targets": {
+      "type": "object",
+      "description": "All other objects that the arguments name, such as a queue",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+      "additionalProperties": {
+        "anyOf": [{ "$ref": "#/$defs/word" }, { "type": "array", "items": { "$ref": "#/$defs/word" } }]
+      }
+    },
+    "settings": {
+      "type": "object",
+      "description": "The settings that matter for security",
+      "required": [
+        "transport",
+        "authentication",
+        "tool_profile",
+        "tool_visibility",
+        "payload_access",
+        "redact_secrets",
+        "export_tool",
+        "services"
+      ],
+      "properties": {
+        "transport": { "enum": ["stdio", "streamable-http"] },
+        "authentication": { "enum": ["bearer", "none"] },
+        "issuer": { "type": "string", "description": "Who issues the tokens of the callers" },
+        "tool_profile": { "enum": ["full", "read-only"] },
+        "allowed_tools": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "As in MCP_ALLOWED_TOOLS: a tool, or one of its actions after a colon. Missing when every tool is allowed"
+        },
+        "tool_visibility": { "enum": ["permitted", "all"] },
+        "payload_access": { "type": "boolean" },
+        "redact_secrets": { "type": "boolean" },
+        "export_tool": { "type": "boolean" },
+        "services": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["service", "host"],
+            "properties": {
+              "service": { "type": "string" },
+              "host": { "type": "string" },
+              "client_id": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "word": {
+      "description": "An identifier: one word, or null for a value that isn't one",
+      "type": ["string", "null"],
+      "pattern": "^\\S+$",
+      "maxLength": 200
+    },
+    "tokenId": { "type": ["string", "null"], "minLength": 1, "maxLength": 256 }
+  }
+}

@@ -4,6 +4,7 @@
  * sap_apim_manage_key_value_map, sap_apim_manage_application.
  */
 
+import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
@@ -29,6 +30,10 @@ export const keysTools = [
         .optional()
         .describe("Specific key name within the map (required for get_entry, create_entry, delete_entry)"),
       value: z.string().optional().describe("Value to store for the key (required for create_entry)"),
+    },
+    identifiers: {
+      mapName: "targets.key_value_map_name",
+      keyName: usedBy({ action: ["get_entry", "create_entry", "delete_entry"] }, "targets.key_name"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
@@ -88,6 +93,7 @@ export const keysTools = [
       action: z.enum(["get", "list_products", "get_api_key"]).describe("Action to perform on the Application"),
       appName: z.string().describe("Technical Name or ID of the Application (e.g. 'Portal_Web_App')"),
     },
+    identifiers: { appName: "targets.application_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const appKey = odataKey(args.appName);

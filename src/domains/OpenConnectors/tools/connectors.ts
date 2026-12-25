@@ -4,6 +4,7 @@
  * sap_oc_manage_connector, sap_oc_manage_instance.
  */
 
+import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
@@ -42,6 +43,14 @@ export const connectorsTools = [
         .optional()
         .describe("Max number of records to return (1-50, defaults to 20)"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
+    },
+    identifiers: {
+      keyOrId: usedBy(
+        { action: ["get", "get_metadata", "get_objects", "get_object_metadata", "get_docs"] },
+        "targets.connector",
+      ),
+      objectName: usedBy({ action: ["get_object_metadata"] }, "targets.object_name"),
+      hub: usedBy({ action: ["list"] }, "targets.hub"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
@@ -135,6 +144,7 @@ export const connectorsTools = [
       pageSize: z.number().int().min(1).max(50).optional().describe("Max number of instances to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
+    identifiers: { instanceId: "targets.instance_id", elementKey: usedBy({ action: ["create"] }, "targets.connector") },
     handler: async (args, ctx) => {
       const client = ctx.client;
 

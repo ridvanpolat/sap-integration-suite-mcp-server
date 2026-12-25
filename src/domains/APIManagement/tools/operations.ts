@@ -4,6 +4,7 @@
  * sap_apim_get_analytics, sap_apim_manage_certificate_store.
  */
 
+import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataAnd, odataEq, odataKey } from "../../../core/odata.js";
@@ -28,6 +29,7 @@ export const operationsTools = [
         .optional()
         .describe("Time zone of the year, month, day and hour in the records (defaults to UTC)"),
     },
+    identifiers: { apiProxy: "targets.api_proxy_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const query: Record<string, string | number | undefined> = {
@@ -73,6 +75,10 @@ export const operationsTools = [
         .enum(["KeyStore", "TrustStore"])
         .optional()
         .describe("Filter stores by type (KeyStore or TrustStore)"),
+    },
+    identifiers: {
+      storeName: usedBy({ action: ["get_store", "list_certificates"] }, "targets.certificate_store_name"),
+      storeType: usedBy({ action: ["list_stores"] }, "targets.store_type"),
     },
     handler: async (args, ctx) => {
       if (args.action === "list_certificates") {

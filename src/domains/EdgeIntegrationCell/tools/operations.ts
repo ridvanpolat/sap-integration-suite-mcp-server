@@ -4,6 +4,7 @@
  * sap_eic_manage_component, sap_eic_manage_job.
  */
 
+import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
@@ -61,6 +62,30 @@ export const operationsTools = [
       top: z.number().int().min(1).max(50).optional().describe("Max items"),
       skip: z.number().int().min(0).optional().describe("Items to skip"),
       count: z.boolean().optional().describe("Include count flag"),
+    },
+    identifiers: {
+      componentId: usedBy(
+        {
+          action: [
+            "get",
+            "restart",
+            "list_pods",
+            "count_pods",
+            "runtime_parameters",
+            "count_runtime_parameters",
+            "get_pod",
+            "pod_events",
+            "count_pod_events",
+            "pod_metrics",
+            "count_pod_metrics",
+          ],
+        },
+        "targets.component_id",
+      ),
+      podName: usedBy(
+        { action: ["get_pod", "pod_events", "count_pod_events", "pod_metrics", "count_pod_metrics"] },
+        "targets.pod_name",
+      ),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
@@ -181,6 +206,13 @@ export const operationsTools = [
       top: z.number().int().min(1).max(50).optional().describe("Max items to return"),
       skip: z.number().int().min(0).optional().describe("Items to skip"),
       count: z.boolean().optional().describe("Include count flag"),
+    },
+    identifiers: {
+      jobId: usedBy(
+        { action: ["get", "update", "patch", "delete", "get_schedule", "update_schedule", "patch_schedule"] },
+        "targets.job_id",
+      ),
+      actionId: usedBy({ action: ["create"] }, "targets.job_action_id"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
