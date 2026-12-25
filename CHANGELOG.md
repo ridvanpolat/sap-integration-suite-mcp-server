@@ -4,7 +4,12 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.2.0] - 2026-12-25
+
+For programs that call the server, and for those who watch over them. Results and errors have a structured
+form next to the text, every agent call can leave a record for a SIEM, and a deployment can have a name and a
+short list of tools. All of it is off until it is set, except the structured form of errors and of the five
+diagnostic tools. Nothing here has run against an SAP tenant.
 
 ### Added
 
