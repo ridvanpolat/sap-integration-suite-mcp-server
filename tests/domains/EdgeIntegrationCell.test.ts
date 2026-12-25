@@ -514,6 +514,66 @@ describe("Edge Integration Cell Tools Execution", () => {
       expect(retryRes.isError).toBe(false);
       expect(retryRes.content[0].text).toContain("RETRY");
     });
+
+    // Without message IDs or filters SAP takes a call for the whole queue, so nothing that limits it may get lost.
+    describe.each([
+      ["move_messages", "MoveMessagingMessages", { sourceQueue: "orders.err", targetQueue: "orders.in" }],
+      ["retry_messages", "RetryMessagingMessages", { queueName: "orders.err" }],
+    ])("the messages that %s is about", (action, operation, queues) => {
+      /** Calls the tool and gives what SAP was sent, if anything. */
+      async function send(selection: Record<string, unknown>) {
+        const bodies: unknown[] = [];
+        server.use(
+          http.post(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/${operation}`, async ({ request }) => {
+            bodies.push(await request.json());
+            return HttpResponse.json({ operation: "RETRY", processedCount: 1 });
+          }),
+        );
+        const result = await callTool("sap_eic_manage_messaging_queues", { action, ...queues, ...selection });
+        return { bodies, isError: result.isError as boolean, text: result.content[0].text as string };
+      }
+
+      it.each([
+        { correlationId: "AGcorr" },
+        { mplId: "AGmpl" },
+        { sender: "SHOP" },
+        { receiver: "ERP" },
+        { correlationId: "AGcorr", mplId: "AGmpl", sender: "SHOP", receiver: "ERP" },
+      ])("are limited by the filters %j", async (filters) => {
+        const { bodies, isError } = await send(filters);
+        expect(isError).toBe(false);
+        expect(bodies).toEqual([{ ...queues, ...filters }]);
+      });
+
+      it("are limited by message IDs, and empty texts next to them change nothing", async () => {
+        const { bodies } = await send({ jmsMessageId: "x-hex-01", correlationId: "", messageIds: [] });
+        expect(bodies).toEqual([{ ...queues, jmsMessageId: "x-hex-01" }]);
+        expect((await send({ messageIds: ["x-hex-01", "x-hex-02"] })).bodies).toEqual([
+          { ...queues, jmsMessageIds: ["x-hex-01", "x-hex-02"] },
+        ]);
+      });
+
+      it("are all of the queue when the call names no limit", async () => {
+        expect((await send({})).bodies).toEqual([queues]);
+      });
+
+      it.each([{ correlationId: "" }, { messageIds: [] }, { messageIds: [""] }, { jmsMessageId: "", sender: "" }])(
+        "aren't taken for the whole queue when the limit is empty: %j",
+        async (selection) => {
+          const { bodies, isError, text } = await send(selection);
+          expect(bodies).toEqual([]);
+          expect(isError).toBe(true);
+          expect(text).toMatch(/^\[INVALID_REQUEST\].* is empty.*Nothing was sent/s);
+        },
+      );
+
+      it("aren't named by IDs and filters at once, which SAP doesn't take", async () => {
+        const { bodies, isError, text } = await send({ jmsMessageId: "x-hex-01", correlationId: "AGcorr" });
+        expect(bodies).toEqual([]);
+        expect(isError).toBe(true);
+        expect(text).toMatch(/^\[INVALID_REQUEST\].*either by ID.*or by filters/s);
+      });
+    });
   });
 
   // -------------------------------------------------------------------------
