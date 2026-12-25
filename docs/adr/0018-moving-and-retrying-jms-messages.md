@@ -72,8 +72,8 @@ and a retry that found nothing says that SAP retries failed messages only.
 ## Consequences
 
 - The levels of the Edge tool stay as they are.
-- The Edge tool doesn't have the protection of section 2 yet. It takes a call without IDs for the whole queue,
-  and drops `correlationId`, `sender`, `receiver` and `mplId` in these two actions without a word, so that a
-  call meant for one document reaches the whole queue. Passing the filters on is a correction. Asking for
-  `allMessages` there would refuse calls that work today, so it is a decision for the owner.
+- The Edge tool has a part of section 2 since 3.2.1. It sends the filters `correlationId`, `mplId`, `sender` and
+  `receiver`, which it dropped before, and refuses empty IDs and filters, and IDs together with filters. A call
+  without any of them still applies to the whole queue. Asking for `allMessages` there would refuse calls that
+  work today, so it is a decision for the owner.
 - None of this has run against an SAP tenant.
