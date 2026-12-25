@@ -34,6 +34,23 @@ All notable changes to this project are documented in this file. The format foll
 - The prompt `cpi-troubleshoot-failed-messages` looks for recent changes before it goes into single messages.
   *Migrate*: nothing. A deployment whose `MCP_ALLOWED_TOOLS` leaves out `sap_cpi_list_recent_changes` skips that step.
 
+## [3.2.1] - 2026-12-25
+
+One correction to a tool of Edge Integration Cell. It has not run against an SAP tenant.
+
+### Fixed
+
+- **`sap_eic_manage_messaging_queues` moves and retries only the messages that a call names.**
+  `move_messages` and `retry_messages` accepted `correlationId`, `mplId`, `sender` and `receiver` and never sent
+  them to SAP, which then takes the call for the whole queue. So a call meant for one document could move or
+  retry every message in the queue. The filters are now sent, and the audit records name `mplId` and
+  `correlationId`.
+  *Migrate*: `tools/list` stays the same. If you moved or retried messages by one of these four filters, check
+  the queues that were named. Two kinds of calls are now refused with `INVALID_REQUEST` before anything is
+  sent: message IDs together with filters, because SAP takes only one of the two, and IDs or filters that are
+  all empty, because that would be the whole queue again. A call without any of them still applies to the whole
+  queue.
+
 ## [3.2.0] - 2026-12-25
 
 For programs that call the server, and for those who watch over them. Results and errors have a structured
