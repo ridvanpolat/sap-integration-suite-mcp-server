@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { AgentAudit } from "../../src/core/agent-audit/agent-audit.js";
-import { identifiersOf, oneWord } from "../../src/core/agent-audit/identifiers.js";
+import { identifiersOf, oneWord, sapObject } from "../../src/core/agent-audit/identifiers.js";
 import { auditSettings } from "../../src/core/agent-audit/settings.js";
 import { createLogger } from "../../src/core/logger.js";
 import { createRuntime, startAudit } from "../../src/runtime.js";
@@ -205,26 +205,54 @@ describe("the identifiers of a call", () => {
       entryId: "42",
     };
     const { sap, targets, leftOut } = identifiersOf(store, args);
-    expect(sap).toEqual({ integration_flow_id: "acme_orders" });
+    expect(sap).toEqual({ ci: { iflow: { id: "acme_orders" } } });
     expect(targets).toMatchObject({ data_store_name: "acme_store", entry_id: "42" });
     expect(leftOut).toBe(0);
   });
 
   it.each([
-    ["IntegrationPackages", "acme", { package_id: "acme" }, {}],
-    ["IntegrationDesigntimeArtifacts", "Id='acme_orders',Version='active'", { integration_flow_id: "acme_orders" }, {}],
-    ["IntegrationDesigntimeArtifacts", "(Version='active',Id='acme''s')", { integration_flow_id: "acme's" }, {}],
-    ["IntegrationRuntimeArtifacts", "acme_orders", { integration_flow_id: "acme_orders" }, {}],
-    ["MessageProcessingLogs", "MessageGuid='AGabc'", { message_guid: "AGabc" }, {}],
+    ["IntegrationPackages", "acme", { ci: { package: { id: "acme" } } }, {}],
+    [
+      "IntegrationDesigntimeArtifacts",
+      "Id='acme_orders',Version='active'",
+      { ci: { iflow: { id: "acme_orders" } } },
+      {},
+    ],
+    ["IntegrationDesigntimeArtifacts", "(Version='active',Id='acme''s')", { ci: { iflow: { id: "acme's" } } }, {}],
+    ["IntegrationRuntimeArtifacts", "acme_orders", { ci: { iflow: { id: "acme_orders" } } }, {}],
+    ["MessageProcessingLogs", "MessageGuid='AGabc'", { ci: { mpl: { id: "AGabc" } } }, {}],
     // A key that SAP wouldn't take either names nothing.
-    ["IntegrationPackages", "Id='acme' or Id='globex'", { package_id: null }, {}],
-    ["IntegrationPackages", "Name='acme'", { package_id: null }, {}],
+    ["IntegrationPackages", "Id='acme' or Id='globex'", { ci: { package: { id: null } } }, {}],
+    ["IntegrationPackages", "Name='acme'", { ci: { package: { id: null } } }, {}],
     ["Variables", "VariableName='v',IntegrationFlow='f'", {}, { id: "VariableName='v',IntegrationFlow='f'" }],
   ])("of sap_cpi_get_entity depend on the entity: %s %s", async (entity, id, sap, targets) => {
     expect(identifiersOf(await find("sap_cpi_get_entity"), { entity, id })).toEqual({
       sap,
       targets: { entity, ...targets },
       leftOut: 0,
+    });
+  });
+
+  it("share the object they belong to, such as the ID and the name of integration flows", () => {
+    const text = z.string();
+    const tool = {
+      inputSchema: { flow: text, flowName: text, guid: text, correlation: text, inPackage: text },
+      identifiers: {
+        flow: sapObject.flow,
+        flowName: sapObject.flowName,
+        guid: sapObject.message,
+        correlation: sapObject.correlation,
+        inPackage: sapObject.package,
+      },
+    } as const;
+    const args = { flow: "acme_orders", flowName: "Orders", guid: "AGabc", correlation: "c-1", inPackage: "acme" };
+    expect(identifiersOf(tool, args).sap).toEqual({
+      ci: {
+        iflow: { id: "acme_orders", name: "Orders" },
+        mpl: { id: "AGabc" },
+        correlation: { id: "c-1" },
+        package: { id: "acme" },
+      },
     });
   });
 

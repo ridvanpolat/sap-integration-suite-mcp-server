@@ -246,7 +246,7 @@ describe("a call that changes something", () => {
     const operation = { tool: undeploy, action: "undeploy", access: "destructive", ...CPI };
     const both = {
       operation,
-      sap: { integration_flow_id: "acme_orders", client_id: "cpi-client" },
+      sap: { ci: { iflow: { id: "acme_orders" } }, client_id: "cpi-client" },
       arguments_sha256: canonicalDigest(UNDEPLOY),
       call_id: requested?.["call_id"],
     };
@@ -470,7 +470,7 @@ describe("a call that this server refuses", () => {
     ]);
     expect(s.output.text).not.toContain("explode");
     expect(s.output.records()[0]).toMatchObject({
-      sap: { integration_flow_id: "acme_orders" },
+      sap: { ci: { iflow: { id: "acme_orders" } } },
       arguments_sha256: canonicalDigest({ ...UNDEPLOY, action: "explode" }),
     });
   });
@@ -542,7 +542,11 @@ describe("a call that this server refuses", () => {
     expect(result.content[0]?.text).toMatch(/^\[INVALID_REQUEST\] The arguments can't be recorded/);
     expect(s.recorder.calls).toEqual([]);
     const [record] = s.output.records();
-    expect(record).toMatchObject({ outcome: "denied", error_code: "INVALID_REQUEST", sap: { package_id: null } });
+    expect(record).toMatchObject({
+      outcome: "denied",
+      error_code: "INVALID_REQUEST",
+      sap: { ci: { package: { id: null } } },
+    });
     expect(record).not.toHaveProperty("arguments_sha256");
   });
 

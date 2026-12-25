@@ -424,6 +424,8 @@ changes work again; no restart is needed.
 - A `change_requested` without a `change_completed` of the same `call_id`, and the outcome `unknown`, mean: look
   in SAP. `request_correlation_id` went there as `X-Correlation-ID`, and `sap.client_id` is the client that SAP's
   audit log names.
+- `sap.ci` names what the call was about: `package.id`, `iflow.id` (the ID of the artifact) or `iflow.name`,
+  `mpl.id` (the GUID of the message) and `correlation.id`. Other objects, such as a queue, are in `targets`.
 - `acted_for` is there only if the token proves that a person delegated the access: a token of Microsoft Entra ID
   for a user, or one of any issuer with an `act` claim. An agent that signs in as itself is `client_id`, with
   nobody behind it. On STDIO nobody signs in, so no record there names anybody.

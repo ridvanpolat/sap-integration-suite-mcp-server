@@ -64,7 +64,7 @@ for a malformed `_meta`, is no call and gets no record.
     "access": "destructive",
     "service": "cloud-integration"
   },
-  "sap": { "integration_flow_id": "acme_orders", "client_id": "sb-…" },
+  "sap": { "ci": { "iflow": { "id": "acme_orders" } }, "client_id": "sb-…" },
   "arguments_sha256": "9f86d081884c7d65…",
   "call_id": "0b0d9c1e-3f0b-4a39-8d0c-9c6f0f6b8f55",
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
@@ -133,9 +133,17 @@ documentation names a claim that proves it.
 ### 5. What was called
 
 **Identifiers are shown.** Each tool declares which of its parameters identify an object in SAP, such as an
-integration flow, a queue or an alias, and only those are written. Packages, integration flows and messages
-are in `sap`, all other objects in `targets`. A value that isn't one word of at most 200 characters is written
-as `null`. A test makes sure that every tool that can change something declares its identifiers.
+integration flow, a queue or an alias, and only those are written. A value that isn't one word of at most 200
+characters is written as `null`. A test makes sure that every tool that can change something declares its
+identifiers. SAP's main objects are in `sap`, all others in `targets`:
+
+| Field | Object |
+|---|---|
+| `sap.ci.package.id` | Integration package |
+| `sap.ci.iflow.id` | Integration flow, by the ID of its artifact |
+| `sap.ci.iflow.name` | Integration flow, where a tool takes its name |
+| `sap.ci.mpl.id` | Message processing log, by the GUID of the message |
+| `sap.ci.correlation.id` | Correlation ID of messages that belong together |
 
 **Everything else is a hash.** `arguments_sha256` is the SHA-256 of the arguments as the caller sent them, in
 the canonical form of [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785). A caller that keeps its own log
@@ -210,7 +218,7 @@ rules:
 
 | Question | Decision | Not chosen |
 |---|---|---|
-| What are the names in `sap`? | Open until the first release with this stream, and fixed from then on. They should fit the event model of the SIEMs that read it. Until then the names of ADR 0016 stand in | |
+| What are the names in `sap`? | Those in section 5: one object for each thing, with its `id` inside. The Elastic Common Schema [asks for nested objects](https://www.elastic.co/docs/reference/ecs/ecs-guidelines) as well, so a SIEM with such an event model can take these fields over as they are. Fixed from the first release with this stream on | The flat names of ADR 0016, such as `integration_flow_id` |
 | What happens to reads while the output fails? | They go on, and the gap is visible. In an incident, a full disk shouldn't also take the diagnosis away | They are refused like changes |
 | Are customer and tenant required? | Yes, see section 1 | The start only warns |
 | What is hashed? | The arguments as sent, without a key | A hash with a secret key: it can't be guessed, and callers can't compare it either |

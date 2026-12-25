@@ -151,11 +151,37 @@
       "type": "object",
       "minProperties": 1,
       "properties": {
-        "package_id": { "$ref": "#/$defs/word" },
-        "integration_flow_id": { "$ref": "#/$defs/word" },
-        "integration_flow_name": { "$ref": "#/$defs/word" },
-        "message_guid": { "$ref": "#/$defs/word" },
-        "correlation_id": { "$ref": "#/$defs/word" },
+        "ci": {
+          "type": "object",
+          "description": "Objects of Cloud Integration that the arguments name, also those on an Edge Integration Cell",
+          "minProperties": 1,
+          "properties": {
+            "package": {
+              "type": "object",
+              "description": "Integration package",
+              "required": ["id"],
+              "properties": { "id": { "$ref": "#/$defs/word" } }
+            },
+            "iflow": {
+              "type": "object",
+              "description": "Integration flow: the ID of its artifact, or its name where a tool takes the name",
+              "minProperties": 1,
+              "properties": { "id": { "$ref": "#/$defs/word" }, "name": { "$ref": "#/$defs/word" } }
+            },
+            "mpl": {
+              "type": "object",
+              "description": "Message processing log: the GUID of the message",
+              "required": ["id"],
+              "properties": { "id": { "$ref": "#/$defs/word" } }
+            },
+            "correlation": {
+              "type": "object",
+              "description": "Correlation ID, which SAP gives to messages that belong together",
+              "required": ["id"],
+              "properties": { "id": { "$ref": "#/$defs/word" } }
+            }
+          }
+        },
         "client_id": {
           "type": "string",
           "description": "Client ID of the service key with which this server signs in at SAP. SAP's audit log names it"

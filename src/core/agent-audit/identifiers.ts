@@ -10,14 +10,14 @@ import type { ToolShape } from "../visibility.js";
 
 /** The names of SAP's main objects in the field `sap`. All other objects are `targets`. */
 export const sapObject = {
-  package: "sap.package_id",
-  flow: "sap.integration_flow_id",
-  flowName: "sap.integration_flow_name",
-  message: "sap.message_guid",
-  correlation: "sap.correlation_id",
+  package: "sap.ci.package.id",
+  flow: "sap.ci.iflow.id",
+  flowName: "sap.ci.iflow.name",
+  message: "sap.ci.mpl.id",
+  correlation: "sap.ci.correlation.id",
 } as const;
 
-/** A place in the record. */
+/** A place in the record. Each dot leads into an object: `sap.ci.iflow.id` is `{"sap":{"ci":{"iflow":{"id":…}}}}`. */
 export type IdentifierName = (typeof sapObject)[keyof typeof sapObject] | `targets.${string}`;
 
 export type Arguments = Readonly<Record<string, unknown>>;
@@ -33,8 +33,12 @@ export type Identifiers<S extends ToolShape = ToolShape> = Readonly<
 /** An identifier as shown: `null` for a value that isn't one word. */
 type Shown = string | null;
 
+interface SapObjects {
+  [name: string]: Shown | SapObjects;
+}
+
 export interface Identified {
-  readonly sap: Readonly<Record<string, Shown>>;
+  readonly sap: Readonly<SapObjects>;
   readonly targets: Readonly<Record<string, Shown | readonly Shown[]>>;
   /** Entries of lists that would make the record too long. */
   readonly leftOut: number;
@@ -56,12 +60,18 @@ const hasValue = (value: unknown) => value !== undefined && value !== null && va
 
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8") + 1;
 
+/** Sets a value inside nested objects, and adds those that are missing. */
+function setIn(objects: SapObjects, [name = "", ...inner]: readonly string[], value: Shown): void {
+  if (inner.length === 0) objects[name] = value;
+  else setIn((objects[name] ??= {}) as SapObjects, inner, value);
+}
+
 /** The identifiers among the arguments of a call. The call can be invalid, so they can be anything. */
 export function identifiersOf(
   tool: { readonly inputSchema: ToolShape; readonly identifiers: Identifiers },
   args: Arguments,
 ): Identified {
-  const sap: Record<string, Shown> = {};
+  const sap: SapObjects = {};
   const targets: Record<string, Shown | Shown[]> = {};
   const lists: Array<readonly [name: string, entries: readonly unknown[]]> = [];
   for (const [parameter, identifier] of Object.entries(tool.identifiers)) {
@@ -70,8 +80,9 @@ export function identifiersOf(
     const valid = tool.inputSchema[parameter]?.safeParse(value).success === true;
     const text = valid && !Array.isArray(value) ? String(value) : "";
     const [place, shown] = typeof identifier === "function" ? identifier(text, args) : [identifier, text];
-    const [group, name = ""] = place.split(".");
-    if (group === "sap") sap[name] = oneWord(shown);
+    const [group, ...path] = place.split(".");
+    const [name = ""] = path;
+    if (group === "sap") setIn(sap, path, oneWord(shown));
     else if (valid && Array.isArray(value)) lists.push([name, value]);
     else targets[name] = oneWord(shown);
   }
