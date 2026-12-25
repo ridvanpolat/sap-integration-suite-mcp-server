@@ -662,6 +662,10 @@ const INSTEAD: Readonly<Record<string, readonly (readonly string[])[]>> = {
     ["mplId", "correlationId", "allMessages"],
     ["jmsMessageId", "messageIds", "allMessages"],
   ],
+  sap_eic_manage_messaging_queues: [
+    ["mplId", "correlationId"],
+    ["jmsMessageId", "messageIds"],
+  ],
 };
 
 const without = (args: Record<string, unknown>, names: readonly string[]) =>
