@@ -28,10 +28,11 @@ export type Settings = Readonly<Record<string, string | undefined>>;
 /** Below SAP's published limits for Cloud Integration; the settings can say otherwise. */
 const DEFAULTS: Settings = { SAP_RATE_LIMIT_PER_MINUTE: "300", SAP_RATE_LIMIT_BURST: "5" };
 
-/** Whatever the settings say: only reads, whole results, and no call that is answered without SAP. */
+/** Whatever the settings say: every read and nothing else, whole results, and no call that is answered without SAP. */
 const FIXED: Settings = {
   MCP_TOOL_PROFILE: "read-only",
   MCP_TOOL_VISIBILITY: "permitted",
+  MCP_ALLOWED_TOOLS: "",
   MCP_ENABLE_EXPORT_TOOL: "false",
   MCP_MAX_RESULT_BYTES: String(64 * 1024 * 1024),
   SAP_CIRCUIT_FAILURE_THRESHOLD: "0",

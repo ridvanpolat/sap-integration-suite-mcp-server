@@ -13,6 +13,14 @@ All notable changes to this project are documented in this file. The format foll
   server's version, so that one dashboard can tell several deployments apart
   ([operations runbook](docs/operations.md#4-metrics)).
   *Migrate*: nothing. All three are optional.
+- **`MCP_ALLOWED_TOOLS`** narrows a deployment to the tools it is for, as `<tool>` or `<tool>:<action>`,
+  separated by commas. Whatever it leaves out is not offered, and a call to it is refused and audited as
+  `FORBIDDEN_BY_PROFILE`. Resources follow: each is offered only with a tool that returns the same rows. An
+  unknown name stops the start, and `--check` names it and asks only for the roles that the listed tools need
+  ([operations runbook](docs/operations.md#offering-only-some-tools),
+  [ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md)).
+  *Migrate*: nothing until you set it. A client that compares `tools/list` or `resources/list` with a
+  snapshot then needs a new one.
 
 ### Changed
 

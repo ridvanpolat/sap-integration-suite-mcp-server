@@ -112,6 +112,19 @@ describe("a deployment that works", () => {
     });
   });
 
+  it("with a list of tools: is asked only for what those need", async () => {
+    const list = "sap_cpi_get_process_health,sap_cpi_manage_package:get";
+    const { report } = await run({ ...CPI, MCP_ALLOWED_TOOLS: list, MCP_ENABLE_EXPORT_TOOL: "true" });
+    expect(report).toMatchObject({ ok: true, failed: [], notChecked: [] });
+    const needed = report.works.map(({ permission, tools }) => [permission, Object.keys(tools ?? {})]);
+    expect(needed).toEqual([
+      ["MonitoringDataRead", ["sap_cpi_get_process_health"]],
+      ["ExternalLoggingActivationRead", ["sap_cpi_get_process_health"]],
+      ["WorkspacePackagesRead", ["sap_cpi_manage_package"]],
+    ]);
+    expect(report.works[2]?.tools).toEqual({ sap_cpi_manage_package: ["get"] });
+  });
+
   it("may answer with a list that is too long for this server", async () => {
     const long = () => Response.json({ d: { results: ["x".repeat(4_000)] } });
     const { report } = await run({ ...CPI, SAP_MAX_RESPONSE_BYTES: "1024" }, only(/DataStores$/, long));
@@ -300,6 +313,12 @@ describe("the settings", () => {
     const right = await run({ ...CPI, MCP_CUSTOMER: "globex", MCP_TENANT: "globex-live", MCP_LANDSCAPE: "prod" });
     expect(right.report.ok).toBe(true);
     for (const { report } of [wrong, right]) expect(formatReport(report)).not.toMatch(/globex/i);
+  });
+
+  it("that name tools which don't exist are listed, and the services are checked all the same", async () => {
+    const { report } = await run({ ...CPI, MCP_ALLOWED_TOOLS: "sap_cpi_get_entty,sap_cpi_get_entity" });
+    expect(reasons(report)).toEqual(['Configuration: MCP_ALLOWED_TOOLS: "sap_cpi_get_entty" is not a tool']);
+    expect(report.works.length).toBeGreaterThan(0);
   });
 
   it("without a service: nothing is offered", async () => {

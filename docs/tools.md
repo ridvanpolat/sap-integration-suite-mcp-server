@@ -9,8 +9,8 @@ authenticated HTTP sessions each level needs its scope (`sap.read` ⊂ `sap.writ
 This is the whole catalogue. A caller is offered the tools and actions it may use: actions above its access
 level are left out of the `action` values, and tools with nothing left are not listed
 (`MCP_TOOL_VISIBILITY=all` lists everything). Calls marked **Payload access** return message bodies or stored
-content and need `MCP_ALLOW_PAYLOAD_ACCESS=true`. See
-[ADR 0013](adr/0013-tool-visibility-and-payload-access.md).
+content and need `MCP_ALLOW_PAYLOAD_ACCESS=true`. A deployment offers only the tools and actions in
+`MCP_ALLOWED_TOOLS`, if that is set. See [ADR 0013](adr/0013-tool-visibility-and-payload-access.md).
 
 The role at SAP that each tool needs is in the [operations runbook](operations.md#roles-at-sap).
 

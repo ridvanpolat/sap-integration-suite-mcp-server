@@ -146,6 +146,7 @@ The server covers six components of SAP Integration Suite. A component is active
 
 - **Tool guardrails**: every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). `MCP_TOOL_PROFILE=read-only` rejects every write or destructive call before any SAP request. On authenticated HTTP transports each call needs the scope for its level (`sap.read` ⊂ `sap.write` ⊂ `sap.destructive`, names configurable).
 - **Reads separated from writes**: a caller is offered only the tools and actions it may use. With a read token or the read-only profile, `delete`, `deploy`, `purge` and the other changing actions are not in the tool list at all, and tools that only change things are not listed. Every call is still checked. `MCP_TOOL_VISIBILITY=all` lists everything. See [ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md).
+- **Only the tools a deployment is for**: `MCP_ALLOWED_TOOLS` names the tools, or single actions of them, that a deployment offers. An agent that watches integration flows then sees four tools instead of 50 ([operations runbook](docs/operations.md#offering-only-some-tools)).
 - **Payloads off by default**: calls that return message bodies, attachments or stored entries are refused with `[PAYLOAD_ACCESS_DISABLED]` unless `MCP_ALLOW_PAYLOAD_ACCESS=true`. Metadata, headers and error texts stay available.
 - **Safe URLs**: key predicates and `$filter` literals are built with escaping (`O'Brien` → `'O''Brien'`), caller-supplied predicates are parsed and re-serialized, path segments are encoded and `.`/`..` rejected, absolute URLs are only followed to the configured origin, and SAP and token URLs must use HTTPS (loopback hosts excepted for development).
 - **Published requests only**: a test compares every request of every tool with SAP's API definitions, and the server refuses a request to anything SAP doesn't publish with `[NOT_AVAILABLE]` instead of sending it ([ADR 0015](docs/adr/0015-published-requests-only.md)).
@@ -224,6 +225,7 @@ npx -y sap-integration-suite-mcp-server --check
 | `MCP_REDACT_SECRETS` | Mask credential-like fields in tool output (Default: `true`) | `true` |
 | `MCP_ALLOW_PAYLOAD_ACCESS` | Allow calls that return message bodies, attachments and stored entries (Default: `false`) | `false` |
 | `MCP_TOOL_VISIBILITY` | `permitted` (default) lists only the tools and actions the caller may use; `all` lists everything | `permitted` |
+| `MCP_ALLOWED_TOOLS` | The only tools this deployment offers, as `<tool>` or `<tool>:<action>`, separated by commas (Default: all). An unknown name stops the start | `sap_cpi_get_process_health,sap_cpi_manage_runtime_artifact:list` |
 | `SAP_RATE_LIMIT_PER_MINUTE` / `SAP_RATE_LIMIT_BURST` | Requests per minute to each SAP service (Default: `600`, `0` disables) and the burst before the rate applies (Default: `50`) | `300`, `20` |
 | `SAP_EM_WEBHOOK_ALLOWED_HOSTS` | Optional allowlist for Event Mesh webhook endpoints (`*.example.com` allowed); HTTPS only when set | `hooks.example.com` |
 | **HTTP transport** | | |

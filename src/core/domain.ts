@@ -10,6 +10,7 @@
 import type { GetPromptResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { EnvConfig } from "../config/env.js";
+import { isAllowed, type AllowedTools } from "./access.js";
 import { manifestEntry, type DomainKey } from "./domains.js";
 import type { SapApiClient, SapClient } from "./apiClient.js";
 import type { SapPermission } from "./permissions.js";
@@ -39,6 +40,11 @@ export interface ResourceDefinition {
   readonly uri: string;
   /** Used in the error text: "Error loading <label>: ...". */
   readonly label: string;
+  /**
+   * The tool calls that return the same rows, as `<tool>` or `<tool>:<action>`. A deployment with a
+   * list of tools (MCP_ALLOWED_TOOLS) offers the resource only when it has one of them.
+   */
+  readonly sameAs: readonly string[];
   load(client: SapClient): Promise<unknown>;
 }
 
@@ -70,6 +76,13 @@ export function definePrompt<S extends PromptArgs>(definition: PromptDefinition<
   return definition;
 }
 
+function isResourceAllowed({ sameAs }: ResourceDefinition, tools: AllowedTools | undefined): boolean {
+  return sameAs.some((call) => {
+    const [name = "", action] = call.split(":");
+    return isAllowed(tools, name, action);
+  });
+}
+
 /** Builds the registration functions of a domain from its definitions. */
 export function defineDomain(definition: {
   domainKey: DomainKey;
@@ -95,6 +108,7 @@ export function defineDomain(definition: {
     registerResources(server, ctx) {
       const policy = ctx.policy ?? DEFAULT_TOOL_POLICY;
       for (const resource of definition.resources) {
+        if (!isResourceAllowed(resource, policy.allowedTools)) continue;
         server.registerResource(resource.name, resource.uri, {}, (uri, handlerContext) => {
           const caller = requestOf(handlerContext);
           return withResourceSpan(resource.uri, { "sap.domain": definition.domainKey }, caller?._meta, async (span) => {

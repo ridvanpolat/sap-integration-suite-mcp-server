@@ -5,9 +5,10 @@
  * `registerTool()`, which
  *   1. derives MCP annotations from the tool's access specification,
  *   2. classifies each call (read / write / destructive) and rejects it before
- *      any upstream request when the read-only profile, the caller's scopes or
- *      the payload switch forbid it; with the default visibility the tool is
- *      also registered only with the actions the caller may use,
+ *      any upstream request when the deployment's list of tools, the read-only
+ *      profile, the caller's scopes or the payload switch forbid it; the tool is
+ *      also registered only with the actions of that list and, with the default
+ *      visibility, the actions the caller may use,
  *   3. bounds concurrent calls per session,
  *   4. hands the handler a request-scoped client (cancellation signal,
  *      correlation and trace headers, caller identity for the request log) and
@@ -26,11 +27,14 @@ import {
   deriveAnnotations,
   describeAction,
   grantedLevel,
+  isAllowed,
   returnsPayload,
   scopeSatisfied,
+  UNLIMITED_ACCESS,
   type AccessLevel,
   type AccessLimits,
   type AccessSpec,
+  type AllowedTools,
   type ScopeNames,
 } from "./access.js";
 import { offersCall, removedNote, restrictTool, type ToolShape, type ToolView } from "./visibility.js";
@@ -77,6 +81,8 @@ export interface ToolPolicy {
   readonly payloadAccess: boolean;
   /** Which tools and actions are listed (MCP_TOOL_VISIBILITY, ADR 0013). */
   readonly visibility: ToolVisibility;
+  /** The tools and actions this deployment is for (MCP_ALLOWED_TOOLS, ADR 0013); default: all. */
+  readonly allowedTools?: AllowedTools | undefined;
   /**
    * Scopes of the caller the server was built for (authenticated HTTP). They only shape the tool
    * list; every call is still checked against the scopes of its own request.
@@ -110,7 +116,7 @@ export function accessLimits(policy: ToolPolicy): AccessLimits {
     // A caller without any scope of this server never reaches a tool; list the read view.
     maxLevel = grantedLevel(policy.grantedScopes, policy.scopes) ?? "read";
   }
-  return { maxLevel, payload: policy.payloadAccess };
+  return { maxLevel, payload: policy.payloadAccess, tools: policy.allowedTools };
 }
 
 /** Observability sinks of the pipeline; all optional. */
@@ -195,6 +201,23 @@ function errorCodeOf(result: CallToolResult): string | undefined {
   return /^\[([A-Z_]+)\]/.exec(text)?.[1];
 }
 
+const subjectOf = (tool: string, action: string | undefined) =>
+  action ? `"${tool}" (action "${action}")` : `"${tool}"`;
+
+/** Rejects a call to a tool or an action that is not in the deployment's list (MCP_ALLOWED_TOOLS). */
+export function authorizeTool(
+  tool: string,
+  args: Readonly<Record<string, unknown>>,
+  policy: ToolPolicy,
+): McpToolResult | undefined {
+  const action = args["action"];
+  if (isAllowed(policy.allowedTools, tool, action)) return undefined;
+  return errorResult(
+    "FORBIDDEN_BY_PROFILE",
+    `${subjectOf(tool, typeof action === "string" ? action : undefined)} is not among the tools of this deployment (MCP_ALLOWED_TOOLS).`,
+  );
+}
+
 /**
  * Checks the read-only profile and the caller's scopes for a classified call.
  * Returns an error result when the call must not proceed.
@@ -206,7 +229,7 @@ export function authorizeCall(
   policy: ToolPolicy,
   grantedScopes: readonly string[] | undefined,
 ): McpToolResult | undefined {
-  const subject = action ? `"${tool}" (action "${action}")` : `"${tool}"`;
+  const subject = subjectOf(tool, action);
   if (policy.profile === "read-only" && level !== "read") {
     return errorResult(
       "FORBIDDEN_BY_PROFILE",
@@ -231,7 +254,7 @@ export function authorizePayload(
   policy: ToolPolicy,
 ): McpToolResult | undefined {
   if (policy.payloadAccess || !returnsPayload(spec, args)) return undefined;
-  const subject = action ? `"${tool}" (action "${action}")` : `"${tool}"`;
+  const subject = subjectOf(tool, action);
   return errorResult(
     "PAYLOAD_ACCESS_DISABLED",
     `${subject} returns message or stored payloads; payload access is off on this server (MCP_ALLOW_PAYLOAD_ACCESS=true turns it on).`,
@@ -326,6 +349,7 @@ export async function runToolCall<S extends ToolShape>(
         const call = identifyCall(span, extra, policy.sessionId);
         const identity = call.fields;
         const denial =
+          authorizeTool(definition.name, record, policy) ??
           authorizeCall(definition.name, level, action, policy, extra?.authInfo?.scopes) ??
           authorizePayload(definition.name, action, definition.access, record, policy);
         const result =
@@ -385,9 +409,10 @@ export async function runToolCall<S extends ToolShape>(
 }
 
 /**
- * Registers one tool on the server through the pipeline. With the default visibility the tool is
- * registered as the caller may use it: actions above the caller's level and payload actions without
- * payload access are left out of the input schema, and a tool with nothing left is not registered.
+ * Registers one tool on the server through the pipeline, with the actions of the deployment's list.
+ * With the default visibility the tool is registered as the caller may use it: actions above the
+ * caller's level and payload actions without payload access are left out of the input schema, and a
+ * tool with nothing left is not registered.
  * @returns false when the tool was not registered.
  */
 export function registerTool<S extends ToolShape>(
@@ -396,10 +421,10 @@ export function registerTool<S extends ToolShape>(
   definition: ToolDefinition<S>,
 ): boolean {
   const policy = deps.policy ?? DEFAULT_TOOL_POLICY;
-  const view: ToolView | undefined =
-    policy.visibility === "all"
-      ? { inputSchema: definition.inputSchema, access: definition.access, removed: new Map() }
-      : restrictTool(definition, accessLimits(policy));
+  const view: ToolView | undefined = restrictTool(
+    definition,
+    policy.visibility === "all" ? { ...UNLIMITED_ACCESS, tools: policy.allowedTools } : accessLimits(policy),
+  );
   const catalogue = CATALOGUES.get(server) ?? new Map<string, CatalogueEntry>();
   catalogue.set(definition.name, { definition: definition, view, deps });
   CATALOGUES.set(server, catalogue);
@@ -461,6 +486,7 @@ export function auditUnofferedCalls(
     const level = classifyAccess(definition.access, args);
     const action = describeAction(definition.access, args);
     const denial =
+      authorizeTool(definition.name, args, policy) ??
       authorizeCall(definition.name, level, action, policy, authInfo?.scopes) ??
       authorizePayload(definition.name, action, definition.access, args, policy);
     const domain = deps.domain ?? "unknown";

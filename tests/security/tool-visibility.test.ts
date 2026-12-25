@@ -341,7 +341,10 @@ describe("access limits", () => {
       action: z.enum(["list", "get_payload", "create", "delete"]).optional().default("list").describe("What to do"),
       id: z.string().optional(),
     };
-    const view = restrictTool({ inputSchema, access: actions }, { maxLevel: "read", payload: false });
+    const view = restrictTool(
+      { name: "manage_thing", inputSchema, access: actions },
+      { maxLevel: "read", payload: false },
+    );
     const schema = z.object(view!.inputSchema);
     expect(schema.parse({})).toEqual({ action: "list" });
     expect(schema.safeParse({ action: "delete" }).success).toBe(false);
@@ -354,7 +357,11 @@ describe("access limits", () => {
     // A default that is no longer offered is dropped, so the caller has to choose.
     const writeDefault = { action: z.enum(["list", "create"]).default("create") };
     const narrowed = restrictTool(
-      { inputSchema: writeDefault, access: { field: "action", actions: { list: "read", create: "write" } } },
+      {
+        name: "manage_thing",
+        inputSchema: writeDefault,
+        access: { field: "action", actions: { list: "read", create: "write" } },
+      },
       { maxLevel: "read", payload: true },
     );
     expect(z.object(narrowed!.inputSchema).safeParse({}).success).toBe(false);
@@ -363,12 +370,20 @@ describe("access limits", () => {
     // Nothing left: the tool is not offered.
     expect(
       restrictTool(
-        { inputSchema: { action: z.enum(["create"]) }, access: { field: "action", actions: { create: "write" } } },
+        {
+          name: "manage_thing",
+          inputSchema: { action: z.enum(["create"]) },
+          access: { field: "action", actions: { create: "write" } },
+        },
         { maxLevel: "read", payload: true },
       ),
     ).toBeUndefined();
     // Nothing removed: the definition's own schema is used.
-    expect(restrictTool({ inputSchema, access: actions }, UNLIMITED_ACCESS)?.inputSchema).toBe(inputSchema);
-    expect(removedNote(restrictTool({ inputSchema, access: actions }, UNLIMITED_ACCESS)!)).toBe("");
+    expect(restrictTool({ name: "manage_thing", inputSchema, access: actions }, UNLIMITED_ACCESS)?.inputSchema).toBe(
+      inputSchema,
+    );
+    expect(removedNote(restrictTool({ name: "manage_thing", inputSchema, access: actions }, UNLIMITED_ACCESS)!)).toBe(
+      "",
+    );
   });
 });

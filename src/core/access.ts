@@ -68,10 +68,23 @@ export function withinLevel(level: AccessLevel, max: AccessLevel): boolean {
   return LEVEL_RANK[level] <= LEVEL_RANK[max];
 }
 
-/** What a caller may do: the highest access level and whether payloads may be returned. */
+/**
+ * The tools a deployment is for, by name, with the actions it may call or "all" of them
+ * (MCP_ALLOWED_TOOLS, docs/adr/0013). An action is a value of the tool's `action` parameter.
+ */
+export type AllowedTools = ReadonlyMap<string, "all" | ReadonlySet<string>>;
+
+/** True when the deployment has the tool with this action. Without a list it has all of them. */
+export function isAllowed(tools: AllowedTools | undefined, name: string, action?: unknown): boolean {
+  const actions = tools ? tools.get(name) : "all";
+  return actions === "all" || (typeof action === "string" && actions?.has(action) === true);
+}
+
+/** What a caller may do: the highest access level, whether payloads may be returned, and with which tools. */
 export interface AccessLimits {
   readonly maxLevel: AccessLevel;
   readonly payload: boolean;
+  readonly tools?: AllowedTools | undefined;
 }
 
 export const UNLIMITED_ACCESS: AccessLimits = { maxLevel: "destructive", payload: true };
@@ -85,16 +98,21 @@ export interface RestrictedAccess {
 }
 
 /**
- * Narrows an access specification to what `limits` allow. Returns undefined when no call of the
- * tool remains possible, so the tool is not offered at all.
+ * Narrows an access specification to what `limits` allow, without the actions in `leftOut`. Returns
+ * undefined when no call of the tool remains possible, so the tool is not offered at all.
  */
-export function restrictAccess(spec: AccessSpec, limits: AccessLimits): RestrictedAccess | undefined {
+export function restrictAccess(
+  spec: AccessSpec,
+  limits: AccessLimits,
+  leftOut: readonly string[] = [],
+): RestrictedAccess | undefined {
   const removed = new Map<string, Set<string>>();
   const remove = (field: string, value: string) => {
     const values = removed.get(field) ?? new Set<string>();
     values.add(value);
     removed.set(field, values);
   };
+  for (const action of leftOut) remove("action", action);
   if (spec.payload !== undefined && !limits.payload) {
     if (spec.payload === true) return undefined;
     for (const value of spec.payload.values) remove(spec.payload.field, value);

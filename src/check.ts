@@ -13,6 +13,8 @@ import { buildToolPolicy } from "./app.js";
 import { parseEnvConfig, type EnvConfig } from "./config/env.js";
 import { assertAuthenticationConfigured, parseHttpConfig, type AuthConfig } from "./config/http.js";
 import { unsafeHttpSettings, unsafeSettings } from "./config/unsafe.js";
+import { isAllowed } from "./core/access.js";
+import { findUnknownTools } from "./core/allowed-tools.js";
 import { SapApiError, ToolInputError, type ErrorCode } from "./core/errors.js";
 import { EXPORT_TOOL_NAME } from "./core/export.js";
 import type { FetchLike } from "./core/http/transport.js";
@@ -205,8 +207,11 @@ export async function check(env: Env, options: CheckOptions = {}): Promise<Check
     unsafe.push(...unsafeSettings(config, env));
     if (runtime.domains.length === 0)
       wrongSetting("No SAP service is configured, so no tool is offered. Set a SAP_*_URL.");
+    for (const unknown of config.allowedTools ? await findUnknownTools(config.allowedTools, config) : [])
+      wrongSetting(`MCP_ALLOWED_TOOLS: ${unknown}`);
     for (const domain of runtime.domains) parts.push(checkService(domain, config, env, logger));
-    if (config.exportTool.enabled && runtime.domains.length > 0) {
+    const exports = config.exportTool.enabled && isAllowed(config.allowedTools, EXPORT_TOOL_NAME);
+    if (exports && runtime.domains.length > 0) {
       const reason = "It needs the permission of whatever its path reads.";
       settings.notChecked.push({ service: "Export", tools: { [EXPORT_TOOL_NAME]: "all" }, reason });
     }
