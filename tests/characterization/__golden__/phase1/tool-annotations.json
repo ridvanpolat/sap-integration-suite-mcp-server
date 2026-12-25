@@ -122,6 +122,13 @@
     }
   },
   {
+    "name": "sap_cpi_describe_integration_flow",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "sap_apim_query_entities",
     "annotations": {
       "readOnlyHint": true,

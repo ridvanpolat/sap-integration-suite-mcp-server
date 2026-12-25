@@ -622,6 +622,82 @@ Structured result:
 }
 ```
 
+### `sap_cpi_describe_integration_flow`
+
+What one integration flow is made of: package, saved and deployed version, inbound endpoints, sender and receiver channels with adapter, address, authentication method, credential alias and queue, externalized parameters with secrets masked, names of the custom header properties in recent messages, and messages per day for the last seven days. Also a hash of its content, which is equal for equal content on any tenant.
+
+- **Annotations**: read-only
+- **Access**: read
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `integrationFlowId` | string | yes | Technical ID of the integration flow |
+| `version` | string | no | Saved version to describe, e.g. 1.0.5; the current state when omitted (default `"active"`) |
+
+Structured result:
+
+```ts
+{
+  basis: { // What the result rests on, and what SAP's log can't show
+    log_levels?: string[];
+    external_logging?: "active" | "inactive" | "not_available" | "unknown";
+    notes?: string[];
+  };
+  item: {
+    deployed?: boolean; // Missing when SAP didn't say
+    deployment_status?: string;
+    deployed_at?: string; // date-time
+    content_hash?: string; // SHA-256 of the saved version, by the rules of content_hash_format
+    content_hash_format?: string;
+    endpoints?: { // Inbound addresses of the deployed version
+      protocol?: string;
+      untrusted: {
+        title?: string;
+        url?: string;
+      };
+    }[];
+    channels?: {
+      direction?: "sender" | "receiver";
+      untrusted: {
+        adapter?: string;
+        name?: string;
+        system?: string;
+        address?: string;
+        path?: string;
+        auth_method?: string;
+        credential_alias?: string;
+        key_alias?: string;
+        queue?: string;
+      };
+    }[];
+    parameters?: { // Externalized parameters. masked: the value holds or could hold a secret
+      masked: boolean;
+      untrusted: {
+        name?: string;
+        value?: string;
+        type?: string;
+      };
+    }[];
+    custom_headers?: { // Custom header properties of the latest messages
+      untrusted: {
+        name?: string;
+      };
+    }[];
+    messages_per_day?: {
+      day: string;
+      messages: number;
+    }[];
+    untrusted: {
+      id?: string;
+      name?: string;
+      package_id?: string;
+      saved_version?: string;
+      deployed_version?: string;
+    };
+  };
+}
+```
+
 ## API Management
 
 ### `sap_apim_query_entities`

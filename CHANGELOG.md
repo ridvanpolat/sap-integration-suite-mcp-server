@@ -28,6 +28,20 @@ All notable changes to this project are documented in this file. The format foll
   not run against a tenant.
   *Migrate*: `tools/list` has one tool more. It needs no role beyond `MonitoringDataRead`. A source that SAP
   refuses or doesn't offer is named in the result, and the others are shown.
+- **`sap_cpi_describe_integration_flow`** shows what one integration flow is made of: package, saved and deployed
+  version, inbound endpoints, sender and receiver channels with adapter, address, authentication method,
+  credential alias and queue, externalized parameters, the names of the custom header properties in recent
+  messages, and messages per day for the last seven days. The channels come from the archive that SAP exports,
+  which the server reads as untrusted input with limits on size and depth, and without a new dependency. Values
+  that are or look like secrets are masked ([ADR 0019](docs/adr/0019-describing-an-integration-flow.md)). The tool
+  has not run against a tenant.
+  *Migrate*: `tools/list` has one tool more. It needs `WorkspacePackagesRead` and `MonitoringDataRead`. A part that
+  SAP refuses is named in the result, and the others are shown. One call sends about 20 requests to SAP.
+- **`content-hash/v1`** identifies the content of an integration flow, so that two versions, or two tenants, can be
+  compared: `content_hash` in the result of the tool above. [content-hash.md](docs/content-hash.md) describes it
+  for programs that compute it themselves, with test vectors in
+  [schemas/content-hash](schemas/content-hash/v1-vectors.json). Not confirmed on a tenant: that SAP exports one
+  version twice with the same hash.
 
 ### Changed
 

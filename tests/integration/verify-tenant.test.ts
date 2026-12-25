@@ -22,6 +22,7 @@ import type { FetchLike } from "../../src/core/http/transport.js";
 import { loadDomainModule } from "../../src/core/registry.js";
 import { startTestIssuer } from "../support/oidc-issuer.js";
 import { startStubSap } from "../support/stub-sap.js";
+import { zipOf } from "../support/zip.js";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const TOKEN_URL = "https://auth.acme.example/oauth/token";
@@ -59,6 +60,7 @@ type Reply = (path: string) => Response | undefined;
 /** Answers like SAP's six services; `reply` replaces the answer for a path. */
 function tenant(reply: Reply = () => undefined) {
   const sent: string[] = [];
+  let downloads = 0;
   const fetch: FetchLike = (input, init) => {
     const url = new URL(input);
     const at = decodeURIComponent(url.pathname);
@@ -69,6 +71,11 @@ function tenant(reply: Reply = () => undefined) {
       if (input === TOKEN_URL) return Response.json({ access_token: "acme-token", expires_in: 3600 });
       if (at.endsWith("/$count")) return new Response("4711", { headers: { "content-type": "text/plain" } });
       if (/LogFiles\(.*\/\$value$/.test(at)) return new Response(gzipSync(LOG_LINES));
+      if (/DesigntimeArtifacts\(.*\/\$value$/.test(at)) {
+        const second = String(++downloads % 60).padStart(2, "0");
+        const content = `#Thu Dec 24 08:00:${second} UTC 2026\nHost=erp.acme.example\n`;
+        return new Response(new Uint8Array(zipOf([{ path: "src/main/resources/parameters.prop", content }])));
+      }
       if (at.endsWith("/$value")) return new Response("acme failed", { headers: { "content-type": "text/plain" } });
       if (at.includes("/LogFiles")) return Response.json(odata(LOG_FILE));
       if (/^(cpi|apim|ia)/.test(url.host)) return Response.json(odata({ ...ENTRY, id: "acme-id", Log: ENTRY }));
@@ -178,6 +185,30 @@ describe("a run on a tenant that has everything", () => {
     expect(report).toContain("- `Size` counts the bytes unpacked.");
     expect(report).toContain("- The access log tool reads 1 of 1 lines.");
     expect(report).toContain('`99.9.9.9 - a-a [99/x/9999:99:99:99 +9999] "GET /http/a/a?a=9999 HTTP/9.9" 999 99` (1)');
+  });
+});
+
+describe("the content hash of a flow", () => {
+  const flow = (at: string) =>
+    at.endsWith("/IntegrationRuntimeArtifacts")
+      ? Response.json({ d: { results: [{ ...ENTRY, Type: "INTEGRATION_FLOW" }] } })
+      : undefined;
+
+  it("is compared between two downloads", async () => {
+    const report = await verifyTenant(CPI, { fetch: tenant(flow).fetch });
+    expect(report).toMatch(/- Flow 1: 200 in \S+ s, then 200 in \S+ s; another archive, the same hash\./);
+  });
+
+  it("shows what kind of file changed, and no name", async () => {
+    let downloads = 0;
+    const { fetch } = tenant((at) => {
+      if (!/DesigntimeArtifacts\(.*\/\$value$/.test(at)) return flow(at);
+      const entries = ["acme.iflw", "acme.secret"].map((path) => ({ path, content: String(++downloads) }));
+      return new Response(new Uint8Array(zipOf(entries)));
+    });
+    const report = await verifyTenant(CPI, { fetch });
+    expect(report).toContain("another hash; files that differ: `.iflw` (1), `another kind` (1).");
+    expect(report).not.toMatch(VALUES);
   });
 });
 

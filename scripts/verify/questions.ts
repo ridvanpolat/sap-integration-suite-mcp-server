@@ -2,17 +2,20 @@
  * scripts/verify/questions.ts
  *
  * Questions that the outcome of a tool doesn't answer: how SAP's log files look, which way to search
- * by a custom header works, which form of a request is faster, and which sign-in an edge runtime
- * accepts. Only reads, and like the rest of the report no value of the tenant.
+ * by a custom header works, which form of a request is faster, whether a flow keeps its content hash,
+ * and which sign-in an edge runtime accepts. Only reads, and like the rest of the report no value of the tenant.
  */
 
+import { setTimeout as pause } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
 import type { EnvConfig } from "../../src/config/env.js";
+import { contentHash } from "../../src/core/content-hash.js";
 import type { FetchLike } from "../../src/core/http/transport.js";
 import type { BinaryPayload, SapClient } from "../../src/core/http/types.js";
 import { SapApiError } from "../../src/core/errors.js";
 import { odataAnd, odataEq, odataKey } from "../../src/core/odata.js";
 import { readCollection } from "../../src/core/odata-pages.js";
+import { readZip, type ZipFile } from "../../src/core/zip.js";
 import { epochMs } from "../../src/domains/CloudIntegration/tools/diagnostics-support.js";
 import { parseAccessLogLine } from "../../src/domains/CloudIntegration/tools/diagnostics-tenant.js";
 import type { Entry } from "./examples.js";
@@ -185,6 +188,45 @@ async function externalLogging(client: SapClient, host: string): Promise<string[
   ];
 }
 
+const HASHED_FLOWS = 3;
+/** Kinds of file that every exported flow can have. Any other name could be the customer's own. */
+const KNOWN_KIND = /\.(?:MF|prop|propdef|project|iflw|mmap|groovy|gsh|js|xsl|xslt|xsd|wsdl|edmx|json|jar)$/;
+
+const hashesOf = (files: readonly ZipFile[]) => new Map(files.map((file) => [file.path, contentHash([file])]));
+
+/** docs/content-hash.md takes out what SAP is known to write at an export. Here a tenant shows whether that is all. */
+async function contentHashes(client: SapClient): Promise<string[]> {
+  const deployed = await list(client, "/api/v1/IntegrationRuntimeArtifacts", { $select: "Id,Type" });
+  const flows = (deployed.data ?? []).filter(({ Type: type }) => type === "INTEGRATION_FLOW").slice(0, HASHED_FLOWS);
+  if (flows.length === 0) return [`Deployed artifacts: ${deployed.said}. No example on this tenant.`];
+  const download = ({ Id: id }: Entry) =>
+    timed(async () => {
+      const path = `/api/v1/IntegrationDesigntimeArtifacts${odataKey({ Id: String(id), Version: "active" })}/$value`;
+      const { data } = await client.request<BinaryPayload>({ method: "GET", path, responseType: "binary" });
+      const archive = Buffer.from(data.base64, "base64");
+      return { archive, files: await readZip(archive, { maxFiles: 2_000, maxBytes: 100 * 1024 * 1024 }) };
+    });
+  const facts: string[] = [];
+  for (const [index, entry] of flows.entries()) {
+    const first = await download(entry);
+    // The date line that Java writes has seconds.
+    await pause(1_100);
+    const second = await download(entry);
+    const what = `Flow ${index + 1}: ${first.said}, then ${second.said}`;
+    if (!first.data || !second.data) {
+      facts.push(`${what}.`);
+      continue;
+    }
+    const later = hashesOf(second.data.files);
+    const changed = [...hashesOf(first.data.files)].filter(([path, hash]) => later.get(path) !== hash);
+    const kinds = changed.map(([path]) => KNOWN_KIND.exec(path)?.[0] ?? "another kind");
+    const archives = first.data.archive.equals(second.data.archive) ? "the same archive" : "another archive";
+    const hashes = contentHash(first.data.files) === contentHash(second.data.files) ? "the same hash" : "another hash";
+    facts.push(`${what}; ${archives}, ${hashes}${kinds.length > 0 ? `; files that differ: ${countBy(kinds)}` : ""}.`);
+  }
+  return facts;
+}
+
 /**
  * SAP documents client certificates and Basic authentication for the local API of an edge runtime
  * (https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Edge_Integration_Cell/local-odata-api-access-fe61332.md).
@@ -217,6 +259,7 @@ const QUESTIONS: ReadonlyArray<readonly [string, (client: SapClient, host: strin
   ["Does the Log Files API answer, and how do its files look?", logFiles],
   ["Is the search by an ID slower together with other filters?", idFilters],
   ["Does SAP ignore the key of the External Logging status?", externalLogging],
+  ["Has a flow the same content hash when it is downloaded twice?", contentHashes],
 ];
 
 export async function askCloudIntegration(

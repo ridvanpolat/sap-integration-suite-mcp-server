@@ -27,7 +27,7 @@ import type { describeWindow } from "./time-window.js";
 
 export const windowSchema = z.object({ from: timeSchema().optional(), to: timeSchema(), hours: z.number().optional() });
 
-const basisSchema = z
+export const basisSchema = z
   .object({
     log_levels: z.array(z.string()).optional(),
     external_logging: z.enum(["active", "inactive", "not_available", "unknown"]).optional(),
@@ -37,7 +37,7 @@ const basisSchema = z
 
 const rateSchema = z.number().nullable().describe("Null when SAP's log can't carry a rate; basis.notes says why");
 
-const basisOf = (basis: Partial<ReturnType<typeof describeBasis>>) => ({
+export const basisOf = (basis: Partial<ReturnType<typeof describeBasis>>) => ({
   log_levels: basis.logLevels?.flatMap((level) => sapCode(level) ?? []),
   external_logging: basis.externalLogging,
   notes: basis.notes,

@@ -131,6 +131,44 @@ export function redactSensitive<T>(value: T, options: RedactOptions = {}): T {
 const PAYLOAD_KEYS =
   /^(payload|body|content|data|value|configuration|config|fields|steps|triggers?|parameters|schedule|transformationPayload|contentZipBase64|cloudEventOptions|description|filter|where|select|expand|orderBy|query)$/i;
 
+const SECRET_WORD =
+  "(?:password|passwd|passphrase|pwd|secret|token|api[-_]?key|access[-_]?key|account[-_]?key|private[-_]?key)";
+
+/** Forms that a credential takes inside a longer text. Every repetition is bounded: the text is untrusted. */
+const CREDENTIAL_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/-----BEGIN [A-Z ]{1,40}-----[^]*/, REDACTED],
+  // The user part of a URL, and one in front of a host without a scheme.
+  [/([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s/?#@]{1,500}@/gi, "$1…@"],
+  [/(^|[\s"'])[^\s/:@"']{1,200}:[^\s/@"']{1,200}@/g, "$1…@"],
+  [
+    new RegExp(
+      `((?:^|[^\\w.-])[\\w.-]{0,64}${SECRET_WORD}["']?\\s{0,5}[=:]\\s{0,5})("[^"]*"|'[^']*'|[^\\s;,&"']+)`,
+      "gi",
+    ),
+    `$1${REDACTED}`,
+  ],
+  // With a digit, a sign or a capital inside a word: "Basic Authentication" is no credential.
+  [
+    /\b([Bb]asic|BASIC|[Bb]earer|BEARER)\s{1,5}(?=[A-Za-z]{0,200}(?:[0-9+/=._~-]|[a-z][A-Z]))[A-Za-z0-9+/=._~-]{8,}/g,
+    `$1 ${REDACTED}`,
+  ],
+  [/(?<![\w-])eyJ[\w-]{5,}\.[\w-]{5,}(?:\.[\w-]*)?/g, REDACTED],
+];
+
+/** Masks the query of a URL, and of a path at the beginning. A question mark elsewhere can be an expression. */
+function maskQuery(word: string, offset: number): string {
+  const query = word.indexOf("?");
+  if (query < 0 || query === word.length - 1) return word;
+  const address = word.slice(0, query);
+  return address.includes("://") || (offset === 0 && word.startsWith("/")) ? `${address}?…` : word;
+}
+
+/** Masks what looks like a credential in a text that somebody else wrote. It finds the usual forms, not all. */
+export function maskCredentials(text: string): string {
+  const withoutQueries = text.replace(/[^\s"']+/g, maskQuery);
+  return CREDENTIAL_FORMS.reduce((masked, [form, by]) => masked.replace(form, by), withoutQueries);
+}
+
 /** Target identifiers for `audit` events: primitive identifiers only, never payloads or secrets. */
 export function auditTargets(args: Readonly<Record<string, unknown>>, dispatchField?: string): Record<string, unknown> {
   const out: Record<string, unknown> = {};

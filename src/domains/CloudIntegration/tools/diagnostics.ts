@@ -175,7 +175,7 @@ async function describeFlow(ctx: ToolContext, flow: FlowMessages, withErrors: bo
 // ---------------------------------------------------------------------------
 
 /** Deployment status of an integration flow, with the error when it didn't start; undefined when not deployed. */
-async function deploymentOf(client: SapClient, integrationFlowId: string) {
+export async function deploymentOf(client: SapClient, integrationFlowId: string) {
   const path = `/api/v1/IntegrationRuntimeArtifacts${odataKey(integrationFlowId)}`;
   let deployment: Record<string, unknown>;
   try {
