@@ -232,8 +232,8 @@ describe("the description", () => {
           deployed_version: "1.0.5",
         },
       },
-      basis: { log_levels: ["INFO"], external_logging: "not_available", notes: [] },
     });
+    expect(structured.basis).toEqual({ log_levels: ["INFO"], external_logging: "not_available" });
     expect(structured.item.content_hash).toMatch(/^[0-9a-f]{64}$/);
     expect(structured.item.messages_per_day).toEqual(
       ["2025-12-26", "2025-12-27", "2025-12-28", "2025-12-29", "2025-12-30", "2025-12-31", "2026-01-01"].map((day) => ({

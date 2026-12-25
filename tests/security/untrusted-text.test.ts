@@ -194,6 +194,7 @@ function hostileTenant({ runtime }: { runtime: boolean }): StubResponder {
 
 const DECLARED_CALLS: ReadonlyArray<[string, Record<string, unknown>]> = [
   ["sap_cpi_find_messages_by_business_key", { key: HOSTILE }],
+  ["sap_cpi_find_messages_by_business_key", { key: HOSTILE, includeRelated: true }],
   [
     "sap_cpi_find_messages_by_business_key",
     { key: HOSTILE, searchIn: "custom_header", headerName: HOSTILE, integrationFlowId: HOSTILE },
