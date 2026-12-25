@@ -126,6 +126,20 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
     top: 500,
   }),
 
+  // SAP takes message IDs or filters, so a call with every argument is refused.
+  ...[
+    { messageIds: ["x-hex-01"] },
+    { correlationId: "AGcorr", mplId: "AGmpl", sender: "shop", receiver: "erp" },
+  ].flatMap((selection) => [
+    call("sap_eic_manage_messaging_queues", {
+      action: "move_messages",
+      sourceQueue: "acme.orders",
+      targetQueue: "acme.aside",
+      ...selection,
+    }),
+    call("sap_eic_manage_messaging_queues", { action: "retry_messages", queueName: "acme.orders", ...selection }),
+  ]),
+
   // Edge Integration Cell takes the hex keys as its lists show them.
   ...["get", "update", "delete"].map((verb) =>
     call("sap_eic_manage_partner_directory", {

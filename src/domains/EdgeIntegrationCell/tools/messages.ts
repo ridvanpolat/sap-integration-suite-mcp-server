@@ -6,9 +6,46 @@
 
 import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { ToolInputError } from "../../../core/errors.js";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
 import { EIC_PATHS } from "../shared.js";
+
+interface SelectionArgs {
+  readonly jmsMessageId?: string;
+  readonly messageIds?: readonly string[];
+  readonly correlationId?: string;
+  readonly mplId?: string;
+  readonly sender?: string;
+  readonly receiver?: string;
+}
+
+/**
+ * The messages that a move or a retry is about, as SAP takes them: by ID, or by filters
+ * (specs/EdgeIntegrationCell/sap-int-eic-message-store-v1.yaml). Without either SAP takes the whole
+ * queue, so a limit that can't be sent on refuses the call instead of getting lost.
+ */
+function selectionOf(args: SelectionArgs): Record<string, unknown> {
+  const { jmsMessageId, correlationId, mplId, sender, receiver } = args;
+  const messageIds = args.messageIds?.filter(Boolean);
+  const ids = { ...(messageIds?.length && { jmsMessageIds: messageIds }), ...(jmsMessageId && { jmsMessageId }) };
+  const filters = Object.fromEntries(
+    Object.entries({ correlationId, mplId, sender, receiver }).filter(([, value]) => value),
+  );
+  const [byId, byFilter] = [ids, filters].map((way) => Object.keys(way).length > 0);
+  if (byId && byFilter) {
+    throw new ToolInputError(
+      "Name the messages either by ID (jmsMessageId, messageIds) or by filters (correlationId, mplId, sender, receiver): SAP doesn't take both. Nothing was sent.",
+    );
+  }
+  const given = [jmsMessageId, args.messageIds, correlationId, mplId, sender, receiver];
+  if (!byId && !byFilter && given.some((value) => value !== undefined)) {
+    throw new ToolInputError(
+      "The message ID or filter is empty, and SAP would take the call for the whole queue. Give it a value, or leave it out if the whole queue is meant. Nothing was sent.",
+    );
+  }
+  return { ...ids, ...filters };
+}
 
 export const messagesTools = [
   defineTool({
@@ -267,8 +304,8 @@ export const messagesTools = [
       sourceQueue: usedBy({ action: ["move_messages"] }, "targets.source_queue_name"),
       targetQueue: usedBy({ action: ["move_messages"] }, "targets.target_queue_name"),
       messageIds: usedBy({ action: ["move_messages", "retry_messages"] }, "targets.jms_message_ids"),
-      mplId: usedBy({ action: ["list_messages"] }, sapObject.message),
-      correlationId: usedBy({ action: ["list_messages"] }, sapObject.correlation),
+      mplId: usedBy({ action: ["list_messages", "move_messages", "retry_messages"] }, sapObject.message),
+      correlationId: usedBy({ action: ["list_messages", "move_messages", "retry_messages"] }, sapObject.correlation),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
@@ -324,16 +361,12 @@ export const messagesTools = [
         case "move_messages": {
           if (!args.sourceQueue || !args.targetQueue)
             return ctx.fail("INVALID_REQUEST", "sourceQueue and targetQueue required");
-          const body: Record<string, unknown> = { sourceQueue: args.sourceQueue, targetQueue: args.targetQueue };
-          if (args.messageIds) body["jmsMessageIds"] = args.messageIds;
-          if (args.jmsMessageId) body["jmsMessageId"] = args.jmsMessageId;
+          const body = { sourceQueue: args.sourceQueue, targetQueue: args.targetQueue, ...selectionOf(args) };
           return ctx.ok((await client.post(`${base}/MoveMessagingMessages`, body)).data);
         }
         case "retry_messages": {
           if (!args.queueName) return ctx.fail("INVALID_REQUEST", "queueName is required");
-          const body: Record<string, unknown> = { queueName: args.queueName };
-          if (args.messageIds) body["jmsMessageIds"] = args.messageIds;
-          if (args.jmsMessageId) body["jmsMessageId"] = args.jmsMessageId;
+          const body = { queueName: args.queueName, ...selectionOf(args) };
           return ctx.ok((await client.post(`${base}/RetryMessagingMessages`, body)).data);
         }
       }
