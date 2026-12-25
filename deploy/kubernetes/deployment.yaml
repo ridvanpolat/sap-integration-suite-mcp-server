@@ -43,7 +43,7 @@ spec:
       containers:
         - name: server
           # Pin the digest of the release you verified (README.md).
-          image: ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:3.2.0
+          image: ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:3.2.1
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
