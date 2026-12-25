@@ -24,3 +24,4 @@ fixes are described in the [CHANGELOG](../../CHANGELOG.md).
 | [0015](0015-published-requests-only.md) | Published requests only | Accepted |
 | [0016](0016-structured-results.md) | Structured results | Accepted |
 | [0017](0017-agent-audit-records.md) | One audit record for every agent call | Accepted |
+| [0018](0018-moving-and-retrying-jms-messages.md) | Moving and retrying JMS messages | Accepted: both stay `write` |

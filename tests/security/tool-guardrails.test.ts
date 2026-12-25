@@ -53,6 +53,7 @@ const DESTRUCTIVE_TOOLS = [
   "sap_cpi_manage_designtime_artifact",
   "sap_cpi_manage_runtime_artifact",
   "sap_cpi_manage_data_store",
+  "sap_cpi_manage_messaging_queues",
   "sap_apim_manage_proxy",
   "sap_apim_manage_product",
   "sap_apim_manage_provider",
@@ -85,7 +86,7 @@ describe("S4: tool annotations", () => {
   it("every tool declares readOnlyHint, destructiveHint and openWorldHint", async () => {
     h = await connectHarness();
     const { tools } = await h.client.listTools();
-    expect(tools).toHaveLength(52);
+    expect(tools).toHaveLength(53);
     for (const tool of tools) {
       expect(tool.annotations, tool.name).toBeDefined();
       expect(typeof tool.annotations?.readOnlyHint, tool.name).toBe("boolean");

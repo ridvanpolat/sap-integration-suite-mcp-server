@@ -253,6 +253,13 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
       "cpi-troubleshoot-failed-messages knew only the raw log tool. It starts from the diagnostic tools now.",
     assertedBy: "tests/domains/MessageDiagnostics.test.ts",
   },
+  {
+    id: "cloud-integration-queues",
+    phase: 11,
+    justification:
+      "sap_cpi_manage_messaging_queues brings the JMS queues of Cloud Integration, which only the Edge tool had. Additive tool.",
+    assertedBy: "tests/domains/MessagingQueues.test.ts",
+  },
 ];
 
 /** Tools added after Phase 0: left out of the golden comparison and asserted by their own tests. */
@@ -263,6 +270,7 @@ export const ADDED_TOOLS: Readonly<Record<string, string>> = {
   sap_cpi_get_process_health: "diagnostic-tools",
   sap_cpi_check_expiring_security_material: "diagnostic-tools",
   sap_cpi_get_inbound_access_log: "diagnostic-tools",
+  sap_cpi_manage_messaging_queues: "cloud-integration-queues",
 };
 
 /** Optional parameters added after Phase 0, by tool: left out of schemas and generated arguments. */

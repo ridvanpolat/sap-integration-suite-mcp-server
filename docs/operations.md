@@ -103,7 +103,7 @@ false for a change that SAP may have carried out, for example after a timeout: l
 
 | Value | Structured |
 |---|---|
-| `declared` (default) | the tools that publish an output schema, which are the diagnostic tools, and every error |
+| `declared` (default) | the tools that publish an output schema (the diagnostic tools, and every tool added since 3.3), and every error |
 | `all` | every tool. The other tools put what SAP returned, under SAP's names, into `items[].untrusted` or `item.untrusted` |
 | `off` | nothing |
 
@@ -212,12 +212,15 @@ closest one.
 | Cloud Integration | `ExternalLoggingActivationRead` | state of External Logging | optional |
 | Cloud Integration | `WorkspacePackagesRead` | packages and design-time artifacts | yes |
 | Cloud Integration | `DataStoresAndQueuesRead` | data stores and their entries | yes |
+| Cloud Integration | `DataStoresAndQueuesRead` | JMS queues and their messages | yes |
 | Cloud Integration | `DataStorePayloadsRead` | variables | yes |
 | Cloud Integration | `AuthGroup_TenantPartnerDirectoryConfigurator` | partner directory, reading and changing | yes |
+| Cloud Integration | `MessagePayloadsRead` | content of JMS messages | with `MCP_ALLOW_PAYLOAD_ACCESS=true` |
 | Cloud Integration | `WorkspacePackagesEdit` | changes to packages | no |
 | Cloud Integration | `WorkspaceArtifactsDeploy` | deployment | no |
 | Cloud Integration | `MonitoringArtifactsDeploy` | undeployment | no |
-| Cloud Integration | `DataStoresAndQueuesDelete` | deletion of data store entries and variables | no |
+| Cloud Integration | `QueuesRetry` | retrying and moving JMS messages | no |
+| Cloud Integration | `DataStoresAndQueuesDelete` | deletion of data store entries, variables, JMS queues and their messages | no |
 | API Management | `APIPortal.Guest` | reading; APIPortal.Administrator includes it | yes |
 | API Management | `APIPortal.Administrator` | changes, and application keys | only for `get_api_key` |
 | Event Mesh | message client | queues, subscriptions and webhooks | yes |
@@ -247,6 +250,7 @@ closest one.
 | `sap_cpi_manage_data_store` | `DataStoresAndQueuesRead`: `data_store`; `DataStorePayloadsRead`: `variable`; `DataStoresAndQueuesDelete`: `delete_entry` |
 | `sap_cpi_manage_security_material` | `MonitoringDataRead` |
 | `sap_cpi_manage_partner_directory` | `AuthGroup_TenantPartnerDirectoryConfigurator` |
+| `sap_cpi_manage_messaging_queues` | `DataStoresAndQueuesRead`: `broker_status`, `list_queues`, `get_queue`, `list_messages`, `get_message`; `MessagePayloadsRead`: `get_message_payload`; `QueuesRetry`: `retry_messages`, `move_messages`; `DataStoresAndQueuesDelete`: `delete_queue`, `delete_message` |
 | `sap_cpi_find_messages_by_business_key` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional) |
 | `sap_cpi_summarize_failures` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional) |
 | `sap_cpi_get_process_health` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional) |
@@ -596,6 +600,8 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Tool result `[AUDIT_UNAVAILABLE]` | the server can't record the change, so it doesn't make it | `audit.output` in the log says why: a full disk, missing permissions, or nobody reads the pipe. Changes work again with the next record that can be written |
 | Tool result `[NOT_AVAILABLE]` | SAP publishes no such request, or none at the configured address, in the tenant's environment (Cloud Foundry or Neo) or on this tenant | use the alternative the message names. If the address is wrong, compare the `SAP_*_URL` with `.env.example` ([ADR 0015](adr/0015-published-requests-only.md)) |
 | Inbound calls to an integration flow are refused, and `sap_cpi_get_inbound_access_log` finds no log | SAP documents its API for these logs for Neo only; on Cloud Foundry it hasn't been tested with this server | open *System Log Files* under *Access Logs* in the monitor, where [SAP has enabled it](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-logs-c1649cd.md). Check the authentication and authorization settings of the sender adapter, and the caller's role: `ESBMessaging.send` unless the adapter names another |
+| Tool result `[INVALID_REQUEST] Say which messages are meant` | a move or a retry of JMS messages without an ID, a filter or `allMessages` | intended: SAP would take such a call for the whole queue. Name the messages, or set `allMessages: true` |
+| `sap_cpi_manage_messaging_queues` answers `[UPSTREAM_NOT_FOUND]` or `[UPSTREAM_FORBIDDEN]` for `broker_status` | the tenant has no messaging instance, or the service key lacks `DataStoresAndQueuesRead` | look at *Message Queues* in the monitor ([SAP's page](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/managing-message-queues-cdcce24.md)); if it shows queues, add the role |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
 | Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier and its `Retry-After` has not passed | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |
 | 401 `The token's client application is not allowed` | the token's `azp`/`appid`/`client_id` is not in `MCP_AUTH_ALLOWED_CLIENTS` | add the application, or use the intended client |

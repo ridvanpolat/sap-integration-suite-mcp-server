@@ -159,6 +159,142 @@ Manage the B2B Partner Directory: inspect Partners, Authorized Users, Parameters
 | `agency` | string | no | Agency of the alternative partner (required for its get) |
 | `scheme` | string | no | Scheme of the alternative partner (required for its get) |
 
+### `sap_cpi_manage_messaging_queues`
+
+JMS queues of Cloud Integration: broker capacity, queues with their depth, and the messages in a queue with status, retries and processing log. Can also move, retry and delete messages, and delete queues. Retrying or moving a message lets an integration flow process its business document again, so check first whether the receiver already has it.
+
+- **Annotations**: mutating, destructive
+- **Access**: read: `broker_status`, `list_queues`, `get_queue`, `list_messages`, `get_message`, `get_message_payload`; write: `move_messages`, `retry_messages`; destructive: `delete_queue`, `delete_message`
+- **Payload access**: `get_message_payload`
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `action` | `broker_status` \| `list_queues` \| `get_queue` \| `delete_queue` \| `list_messages` \| `get_message` \| `delete_message` \| `get_message_payload` \| `move_messages` \| `retry_messages` | yes | Operation on the broker, a queue or its messages |
+| `queueName` | string | no | Name of the queue (required except for broker_status, list_queues and move_messages) |
+| `expand` | `QueueStates` \| `InactiveQueues` | no | With broker_status: also the capacity state of each queue, or the queues that are stopped |
+| `jmsMessageId` | string | no | JMS message ID as list_messages shows it (required with get_message, delete_message and get_message_payload; also selects for list, move and retry) |
+| `messageIds` | string[] | no | JMS message IDs to move or retry |
+| `correlationId` | string | no | Only messages with this correlation ID (list, move, retry) |
+| `mplId` | string | no | Only messages of this message processing log, by its message GUID (list, move, retry) |
+| `sender` | string | no | Only messages with this sender (list, move, retry) |
+| `receiver` | string | no | Only messages with this receiver (list, move, retry) |
+| `messageType` | string | no | Only messages with this application message type (list, move, retry) |
+| `applicationId` | string | no | Only messages with this application message ID (list, move, retry) |
+| `createdAfter` | string | no | Only messages stored after this time, ISO 8601 with a zone, e.g. 2026-12-24T08:00:00Z (list, move, retry) |
+| `createdBefore` | string | no | Only messages stored before this time, ISO 8601 with a zone (list, move, retry) |
+| `allMessages` | boolean | no | Set to true to move or retry every message of the queue; needed when no ID and no filter is given |
+| `sourceQueue` | string | no | Queue to move messages from (required with move_messages) |
+| `targetQueue` | string | no | Queue to move messages to (required with move_messages); not a system queue, whose names start with E. or C. |
+| `forceDelete` | boolean | no | With delete_queue: delete the queue together with the messages in it. SAP refuses otherwise |
+| `top` | integer | no | Maximum messages that list_messages returns (1-500) (default `50`) |
+
+Structured result:
+
+```ts
+{
+  basis?: {
+    notes: string[];
+  };
+  items?: { // From an action that lists
+    kind: string;
+    number_of_messages?: number; // Waiting and failed messages together
+    active?: boolean; // False for a queue that is stopped
+    exclusive?: boolean; // True: one consumer, messages in their order
+    untrusted: {
+      queue_name?: string;
+    };
+  } | {
+    kind: string;
+    jms_message_id?: string;
+    message_guid?: string; // Message processing log of the message
+    failed?: boolean;
+    created_at?: string; // date-time
+    retry_count?: number;
+    next_retry_at?: string; // date-time
+    overdue_at?: string; // date-time. From then on SAP calls an unprocessed message overdue
+    expires_at?: string; // date-time. SAP deletes the message then
+    untrusted: {
+      queue_name?: string;
+      jms_message_id?: string;
+      correlation_id?: string;
+      sender?: string;
+      receiver?: string;
+      message_type?: string;
+      application_id?: string;
+    };
+  }[];
+  item?: { // From every other action
+    kind: string;
+    capacity?: number; // Storage in use, in SAP's unit
+    max_capacity?: number;
+    used_percent?: number;
+    queues?: number;
+    max_queues?: number;
+    queues_ok?: number;
+    queues_warning?: number;
+    queues_critical?: number;
+    transactions_exceeded?: boolean;
+    consumers_exceeded?: boolean;
+    producers_exceeded?: boolean;
+    queue_states?: {
+      state?: "ok" | "warning" | "critical";
+      untrusted: {
+        queue_name?: string;
+      };
+    }[];
+    inactive_queues?: {
+      untrusted: {
+        queue_name?: string;
+      };
+    }[];
+  } | {
+    kind: string;
+    number_of_messages?: number; // Waiting and failed messages together
+    active?: boolean; // False for a queue that is stopped
+    exclusive?: boolean; // True: one consumer, messages in their order
+    untrusted: {
+      queue_name?: string;
+    };
+  } | {
+    kind: string;
+    jms_message_id?: string;
+    message_guid?: string; // Message processing log of the message
+    failed?: boolean;
+    created_at?: string; // date-time
+    retry_count?: number;
+    next_retry_at?: string; // date-time
+    overdue_at?: string; // date-time. From then on SAP calls an unprocessed message overdue
+    expires_at?: string; // date-time. SAP deletes the message then
+    untrusted: {
+      queue_name?: string;
+      jms_message_id?: string;
+      correlation_id?: string;
+      sender?: string;
+      receiver?: string;
+      message_type?: string;
+      application_id?: string;
+    };
+  } | {
+    kind: string;
+    size_bytes: number;
+    sha256: string;
+    untrusted: {
+      content_type?: string;
+      content?: any; // The message: text, or the value of a JSON document
+    };
+  } | {
+    kind: string;
+    action: "delete_queue" | "delete_message" | "move_messages" | "retry_messages";
+    processed?: number; // The number SAP reports; basis.notes says what it counts
+    untrusted: {
+      queue_name?: string;
+      target_queue_name?: string;
+      jms_message_id?: string;
+    };
+  };
+}
+```
+
 ### `sap_cpi_find_messages_by_business_key`
 
 Find message processing logs by a business key: the application message ID, a correlation ID, a message GUID, or the value of a custom header property (for example an order number). Returns a short list with status, integration flow and timing; use it instead of building an OData filter. `basis` says when SAP's log can't show every message.

@@ -8,7 +8,7 @@
 [![CI](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache--2.0-yellow.svg?style=flat-square)](LICENSE)
 
-A **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. It gives AI clients (Claude Desktop, Cursor, VS Code, Zed, or any MCP client) 51 tools, 21 resources and 17 prompts across six SAP services — Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell — over **STDIO** and **Streamable HTTP**. It is built on the official MCP TypeScript SDK 2 (`@modelcontextprotocol/server`).
+A **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. It gives AI clients (Claude Desktop, Cursor, VS Code, Zed, or any MCP client) 52 tools, 21 resources and 17 prompts across six SAP services — Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell — over **STDIO** and **Streamable HTTP**. It is built on the official MCP TypeScript SDK 2 (`@modelcontextprotocol/server`).
 
 What the server does to make that safe to run is described in [Security & Compliance](#security--compliance) and the [architecture decision records](docs/adr/README.md); how to operate it is in the [operations runbook](docs/operations.md).
 
@@ -296,6 +296,7 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 - `sap_cpi_manage_data_store`: Query data stores, inspect and delete entries, and manage variables.
 - `sap_cpi_manage_security_material`: Inspect keystore entries, view certificate expiration dates, and list deployed credentials.
 - `sap_cpi_manage_partner_directory`: Read B2B Partners, string and binary Parameters, Authorized Users, and Alternative Partners.
+- `sap_cpi_manage_messaging_queues`: JMS broker capacity, queues with their depth, and the messages in a queue with status, retries and processing log. Moves, retries and deletes messages; a move or a retry has to say which messages it means ([ADR 0018](docs/adr/0018-moving-and-retrying-jms-messages.md)).
 
 Diagnostic tools answer an operations question in one call with a short, structured result. They only read, and they never return message bodies:
 

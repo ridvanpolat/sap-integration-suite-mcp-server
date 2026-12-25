@@ -656,6 +656,17 @@ function optionsOf(schema: z.ZodType): readonly string[] | undefined {
   return inner instanceof z.ZodEnum ? inner.options.map(String) : undefined;
 }
 
+/** Parameters that say the same thing in other ways: SAP takes one of them, so each is tried without the others. */
+const INSTEAD: Readonly<Record<string, readonly (readonly string[])[]>> = {
+  sap_cpi_manage_messaging_queues: [
+    ["mplId", "correlationId", "allMessages"],
+    ["jmsMessageId", "messageIds", "allMessages"],
+  ],
+};
+
+const without = (args: Record<string, unknown>, names: readonly string[]) =>
+  Object.fromEntries(Object.entries(args).filter(([name]) => !names.includes(name)));
+
 /** A text, with its hexadecimal parts in plain text as well. */
 const readable = (text: string) =>
   text + text.replace(/(?:[0-9a-f]{2}){8,}/gi, (hex) => Buffer.from(hex, "hex").toString());
@@ -770,7 +781,8 @@ describe("what a record says and doesn't say", () => {
             ([parameter]) =>
               Object.hasOwn(identifiers, parameter) || CHOICES.has(parameter) || !inputSchema[parameter]?.isOptional(),
           );
-          for (const args of [Object.fromEntries(needed), everything]) {
+          const alternatives = INSTEAD[name]?.map((leftOut) => without(Object.fromEntries(needed), leftOut));
+          for (const args of alternatives ?? [Object.fromEntries(needed), everything]) {
             const [records, calls] = [s.output.records().length, s.recorder.calls.length];
             requests = "";
             await s.call(name, args);
@@ -784,7 +796,7 @@ describe("what a record says and doesn't say", () => {
               if (shown.includes(mark) && !sent.includes(mark)) wrong.push(`${call}: ${parameter}`);
               if (sent.includes(mark) && !shown.includes(mark)) missing.push(`${call}: ${parameter}`);
             }
-            break;
+            if (!alternatives) break;
           }
         }
       }
