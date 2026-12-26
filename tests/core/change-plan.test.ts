@@ -516,6 +516,9 @@ describe("the request in a plan", () => {
     ["sap_oc_manage_vdr", { action: "update", vdrId: "v", vdrName: "A" }, "SAP doesn't say whether it keeps"],
   ])("comes with a note where SAP may change more than it names: %s %o", async (tool, args, note) => {
     expect((await plan(tool, args)).notes?.join()).toContain(note);
+    const missing = await plan(tool, args, { "": nothing });
+    expect(missing.state).toEqual({ checked: true, exists: false });
+    expect(missing.notes?.join()).toContain(note);
     const other = { ...args, action: tool === "sap_eic_manage_job" ? "patch" : "delete" };
     expect((await plan(tool, other)).notes?.join() ?? "").not.toMatch(/replaces|doesn't say/);
   });
