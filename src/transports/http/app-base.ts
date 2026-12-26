@@ -149,7 +149,7 @@ export function createBaseApp(options: HttpAppOptions): BaseApp {
     }
     protect.push(countRejections(createBearerAuth(http.auth, options.verifier), reject("unauthorized")));
   }
-  protect.push(createRateLimiter(http.rateLimitPerMinute, Date.now, reject("rate_limit")).middleware);
+  protect.push(createRateLimiter(http.rateLimitPerMinute, reject("rate_limit")).middleware);
 
   // Express would answer with a web page, which shows the stack outside of production, and print the error over
   // many lines into a log in which every line is JSON.

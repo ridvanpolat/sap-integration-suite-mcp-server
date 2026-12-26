@@ -100,11 +100,7 @@ export interface RateLimiter {
 }
 
 /** Fixed one-minute window per client key; `limitPerMinute` 0 disables limiting. */
-export function createRateLimiter(
-  limitPerMinute: number,
-  now: () => number = Date.now,
-  onReject?: () => void,
-): RateLimiter {
+export function createRateLimiter(limitPerMinute: number, onReject?: () => void): RateLimiter {
   const windows = new Map<string, { start: number; count: number }>();
   const windowMs = 60_000;
   const middleware: RequestHandler = (req, res, next) => {
@@ -112,7 +108,8 @@ export function createRateLimiter(
       next();
       return;
     }
-    const t = now();
+    // Not the system clock: if that is set back, a window would last until it has caught up.
+    const t = performance.now();
     if (windows.size > 10_000) {
       for (const [key, w] of windows) if (t - w.start >= windowMs) windows.delete(key);
     }

@@ -46,7 +46,7 @@ function trackResponse(record: SessionRecord<StreamableSession>, res: Response):
   record.openRequests++;
   res.on("close", () => {
     record.openRequests--;
-    record.lastActive = Date.now();
+    record.lastActive = performance.now();
   });
 }
 
@@ -175,7 +175,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
               owner,
               subject: authSubject(req.auth),
               value: { transport, server },
-              lastActive: Date.now(),
+              lastActive: performance.now(),
               openRequests: 0,
             };
             sessions.set(created);
@@ -248,7 +248,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
 
   const cleanupTimer = setInterval(
     () => {
-      const cutoff = Date.now() - http.sessionIdleMs;
+      const cutoff = performance.now() - http.sessionIdleMs;
       for (const record of [...sessions.values()]) {
         if (record.openRequests === 0 && record.lastActive < cutoff) {
           void closeSession(record);

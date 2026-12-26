@@ -104,6 +104,12 @@ All notable changes to this project are documented in this file. The format foll
 - After SAP had answered with 429, all requests that waited for the end of the pause started together, and those that
   were already waiting for their turn didn't wait for its end. Both now keep to the pause and then to
   `SAP_RATE_LIMIT_PER_MINUTE` and `SAP_RATE_LIMIT_BURST`.
+  *Migrate*: a request whose turn comes after its deadline because of the pause is refused with
+  `UPSTREAM_RATE_LIMITED`. It used to be sent.
+- When the system clock was set back, as on a machine that starts with a wrong time, limits lasted until the clock
+  had caught up. Requests to SAP were refused with `RATE_LIMITED`, after several errors of SAP with
+  `UPSTREAM_UNAVAILABLE`. A client got the status 429 after `MCP_RATE_LIMIT_PER_MINUTE` requests, however slowly it
+  sent them, and idle sessions stayed open.
   *Migrate*: nothing.
 - `sap_ia_manage_content` dropped every character of `contentZipBase64` that isn't base64 and sent the rest.
   `sap_eic_manage_partner_directory` sent any text as the value of a binary parameter, for which SAP takes base64 only.

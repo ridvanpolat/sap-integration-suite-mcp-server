@@ -14,6 +14,7 @@ export interface SessionRecord<T> {
   /** Authenticated subject the session is bound to (undefined when unauthenticated). */
   readonly subject?: string;
   readonly value: T;
+  /** By `performance.now()`: the system clock can be set. */
   lastActive: number;
   /** Open HTTP responses (an event stream counts as one). */
   openRequests: number;
