@@ -92,11 +92,18 @@ export function runEntry(label: string, main: () => Promise<unknown>): void {
     log.error("server.fatal", { component: label, message });
     void endProcess(1);
   };
-  // Node prints its warnings as plain text. A deprecation can repeat an address from a request, but its code says it all.
-  process.removeAllListeners("warning");
-  process.on("warning", ({ name, code, message }: Error & { readonly code?: string }) =>
-    log.warn("node.warning", name === "DeprecationWarning" ? { name, code } : { name, code, message }),
-  );
+  // Node prints its warnings as plain text with a listener of its own, which isn't there if they are switched off.
+  const plain = process.listeners("warning").find(({ name }) => name === "onWarning");
+  if (plain) {
+    process.off("warning", plain);
+    process.on("warning", (warning: Error & { readonly code?: string }) => {
+      // Other code in the process can emit anything. Node ignores what isn't an error, too.
+      if (!(warning instanceof Error)) return;
+      const { name, code, message } = warning;
+      // A deprecation can repeat an address from a request, but its code says it all.
+      log.warn("node.warning", name === "DeprecationWarning" ? { name, code } : { name, code, message });
+    });
+  }
   // By default Node prints such an error with everything it holds, and then waits for the threads that read files.
   process.on("uncaughtException", (err: unknown) => fail(String(err instanceof Error ? err.stack : err)));
   main().catch((err: unknown) => fail(err instanceof Error ? err.message : String(err)));

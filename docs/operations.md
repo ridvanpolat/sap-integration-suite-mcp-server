@@ -564,7 +564,7 @@ session id, or `local` for STDIO.
 | `http.rejected` | info | a request refused as malformed (4xx) before any tool code ran, with the reason in `message`. Either its body can't be read: it is larger than `MCP_MAX_BODY_BYTES`, has too many values, isn't a JSON object, has an unknown encoding, or the client went away. Or the MCP 2026-07-28 handler refused it (`protocol`): headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject` |
 | `stdio.error` | warn | STDIO transport error reported by the SDK, such as a message that is too large |
 | `sdk.diagnostic` | debug/warn | diagnostics of the MCP SDK, which would otherwise go to the console |
-| `node.warning` | warn | a warning of Node itself: `name`, and its `code` or `message` |
+| `node.warning` | warn | a warning of Node itself: `name`, and its `code` or `message`. `NODE_NO_WARNINGS=1` switches them off; Node's other options for warnings have no effect here |
 | `server.shutdown`, `server.draining` | info | shutdown reason; in-flight calls left after the drain wait |
 | `server.shutdown_timeout`, `server.shutdown_error` | error | shutdown overran the grace period, or failed |
 | `server.killed` | warn | the process ends itself with a signal, because a [file with credentials](#credentials-from-files) doesn't answer |

@@ -166,7 +166,14 @@ describe("STDIO transport (subprocess)", () => {
   // Node 24 gives the second one for a request over HTTP to `http://a:b/secret-marker`, with or without sign-in.
   it.skipIf(process.platform === "win32")("writes a warning of Node as one line of JSON", async () => {
     const second = `"The URL http://a:b/secret-marker is invalid.", "DeprecationWarning", "DEP0170"`;
-    const warns = `process.on("SIGUSR2", () => { process.emitWarning("made up"); process.emitWarning(${second}); });`;
+    // Other code in the process can emit what isn't an error, and listen for warnings itself.
+    const warns = `process.on("warning", (warning) => console.error(JSON.stringify({ event: "seen", name: warning?.name })));
+      process.on("SIGUSR2", () => {
+        process.emit("warning", undefined);
+        process.emit("warning", "only a text");
+        process.emitWarning("made up");
+        process.emitWarning(${second});
+      });`;
     const NODE_OPTIONS = `--import data:text/javascript,${encodeURIComponent(warns)}`;
     const proc = await spawnEntry("src/index.ts", { SAP_CPI_URL: stub.url, NODE_OPTIONS });
     try {
@@ -175,12 +182,32 @@ describe("STDIO transport (subprocess)", () => {
       expect(await proc.waitForStderr(/DEP0170/)).toBe(true);
       proc.child.stdin?.end();
       expect(await proc.exited).toBe(0);
-      const warnings = expectJsonLines(proc.stderr()).filter(({ event }) => event === "node.warning");
-      expect(warnings).toMatchObject([
+      const lines = expectJsonLines(proc.stderr());
+      expect(lines.filter(({ event }) => event === "node.warning")).toMatchObject([
         { level: "warn", name: "Warning", message: "made up" },
         { level: "warn", name: "DeprecationWarning", code: "DEP0170" },
       ]);
+      expect(lines.filter(({ event }) => event === "seen")).toHaveLength(4);
       expect(proc.stderr()).not.toContain("secret-marker");
+    } finally {
+      await proc.stop();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("writes no warning of Node with NODE_NO_WARNINGS=1", async () => {
+    const warns = `process.on("SIGUSR2", () => {
+      process.emitWarning("made up");
+      setImmediate(() => console.error('{"event":"warned"}'));
+    });`;
+    const NODE_OPTIONS = `--import data:text/javascript,${encodeURIComponent(warns)}`;
+    const proc = await spawnEntry("src/index.ts", { SAP_CPI_URL: stub.url, NODE_NO_WARNINGS: "1", NODE_OPTIONS });
+    try {
+      expect(await proc.waitForStderr(/"event":"server\.started"/)).toBe(true);
+      proc.child.kill("SIGUSR2");
+      expect(await proc.waitForStderr(/"event":"warned"/)).toBe(true);
+      proc.child.stdin?.end();
+      expect(await proc.exited).toBe(0);
+      expect(expectJsonLines(proc.stderr()).filter(({ event }) => event === "node.warning")).toEqual([]);
     } finally {
       await proc.stop();
     }

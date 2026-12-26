@@ -109,7 +109,8 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: a rule that looks for such an error in the log now looks for `server.fatal`. The exit code is 1 as before.
 - A warning of Node itself is one line in the log as well, as `node.warning`. It used to be plain text, for example when
   a client over STDIO doesn't read its answers.
-  *Migrate*: nothing.
+  *Migrate*: nothing. `NODE_NO_WARNINGS=1` still switches warnings off, but Node's other options for them, such as
+  `--redirect-warnings`, have no effect any more.
 - `sap_cpi_describe_integration_flow` masks more in long values of parameters and channels.
   *Migrate*: nothing.
 
