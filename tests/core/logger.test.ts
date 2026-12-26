@@ -86,6 +86,26 @@ describe("a log line", () => {
     expect(tools.length).toBeGreaterThan(50);
   });
 
+  it("has no character that strict JSON readers refuse", () => {
+    const emoji = `${"x".repeat(199)}😀`;
+    const args = {
+      packageId: "a\u0000b\u0000\ud800",
+      name: `${emoji}😀`,
+      tags: [`${emoji}😀`, "\udc00", "\\ud800 😀"],
+    };
+    const fields = { requestId: "\\\\u0000\u0000", path: `${"p".repeat(3_999)}😀`.repeat(5) };
+    expect(JSON.parse(lineOf({ ...fields, targets: { ...auditTargets(args), "n\ud83d\u0000": 1 } }))).toMatchObject({
+      requestId: "\\\\u0000\ufffd",
+      path: `${"p".repeat(3_999)}\ufffd…`,
+      targets: {
+        packageId: "a\ufffdb\ufffd\ufffd",
+        name: `${"x".repeat(199)}\ufffd…`,
+        tags: [`${"x".repeat(199)}\ufffd…`, "\ufffd", "\\ud800 😀"],
+        "n\ufffd\ufffd": 1,
+      },
+    });
+  });
+
   const SECRET = "Zm9v".repeat(10);
 
   it.each([`Bearer ${SECRET}`, `User ${SECRET}, Organization ${SECRET}`, `JSESSIONID=${SECRET}`])(

@@ -77,7 +77,8 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: nothing.
 - A log line got as long as a caller made it, for example with a long ID or a list of them. Container runtimes split
   a line of more than 16 KB, so a program couldn't read it any more. Such a line is now shortened, after the
-  credentials in it are masked. It keeps all its fields and still names every target of a change.
+  credentials in it are masked. It keeps all its fields and still names every target of a change. In every line,
+  `U+FFFD` takes the place of a NUL or half of a surrogate pair, which strict JSON readers refuse.
   *Migrate*: nothing. A shortened line has the new field `shortened`.
 - A request over HTTP whose body can't be read (too large, no JSON, an unknown encoding) gets a JSON-RPC error and
   one line in the log, `http.rejected`. It used to get a web page, and the log got many lines that weren't JSON.

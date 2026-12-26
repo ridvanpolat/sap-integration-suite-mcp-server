@@ -91,6 +91,9 @@ function shortened(value: unknown, limit: Limit): unknown {
   return Object.fromEntries(fields.map(([name, field]) => [shortened(name, limit), shortened(field, limit)]));
 }
 
+/** A NUL, and half of a character that a cut went through. JSON allows both, but strict readers refuse the line. */
+const REFUSED_ESCAPES = /\\u(?:0000|d[89a-f][0-9a-f]{2})(?<=(?<!\\)(?:\\\\)*\\u.{4})/g;
+
 /** The record as JSON. All of its fields stay, whatever a caller put into one, and `shortened` says that some are cut. */
 function lineOf(record: LogRecord): string {
   let line = JSON.stringify(record);
@@ -103,7 +106,7 @@ function lineOf(record: LogRecord): string {
     ]);
     line = JSON.stringify({ ...Object.fromEntries(fields), shortened: true });
   }
-  return line;
+  return line.replace(REFUSED_ESCAPES, "\\ufffd");
 }
 
 export function parseLogLevel(value: string | undefined, fallback: LogLevel = "info"): LogLevel {

@@ -573,6 +573,7 @@ A line is never longer than 16 KB, where container runtimes split it. If a calle
 make it longer, long texts in the line are cut, and it has `shortened: true`. If that isn't enough, lists and
 objects lose their last entries. The fields of the line all stay, and so do the names in the `targets` of a call that
 the server accepts. Of a list, `targets` shows the first 10 entries. Credentials are masked before a text is cut.
+Strict JSON readers refuse a line with a NUL or half of a surrogate pair, so the character `U+FFFD` takes their place.
 
 The event `audit` is written regardless of `LOG_LEVEL`. Ship stderr to a store with retention that
 matches your audit requirements; the server keeps no audit history of its own. For a SIEM there is a
