@@ -163,6 +163,29 @@ describe("STDIO transport (subprocess)", () => {
     }
   });
 
+  // Node 24 gives the second one for a request over HTTP to `http://a:b/secret-marker`, with or without sign-in.
+  it.skipIf(process.platform === "win32")("writes a warning of Node as one line of JSON", async () => {
+    const second = `"The URL http://a:b/secret-marker is invalid.", "DeprecationWarning", "DEP0170"`;
+    const warns = `process.on("SIGUSR2", () => { process.emitWarning("made up"); process.emitWarning(${second}); });`;
+    const NODE_OPTIONS = `--import data:text/javascript,${encodeURIComponent(warns)}`;
+    const proc = await spawnEntry("src/index.ts", { SAP_CPI_URL: stub.url, NODE_OPTIONS });
+    try {
+      expect(await proc.waitForStderr(/"event":"server\.started"/)).toBe(true);
+      proc.child.kill("SIGUSR2");
+      expect(await proc.waitForStderr(/DEP0170/)).toBe(true);
+      proc.child.stdin?.end();
+      expect(await proc.exited).toBe(0);
+      const warnings = expectJsonLines(proc.stderr()).filter(({ event }) => event === "node.warning");
+      expect(warnings).toMatchObject([
+        { level: "warn", name: "Warning", message: "made up" },
+        { level: "warn", name: "DeprecationWarning", code: "DEP0170" },
+      ]);
+      expect(proc.stderr()).not.toContain("secret-marker");
+    } finally {
+      await proc.stop();
+    }
+  });
+
   // Windows doesn't tell a process that nobody reads its pipe, and it has no SIGUSR2.
   describe.skipIf(process.platform === "win32")("exits by itself", () => {
     it("when the client closes stdout and leaves stdin open, also while it serves metrics", async () => {

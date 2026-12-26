@@ -90,6 +90,15 @@ export function createLogger(
 // Server Factory
 // ---------------------------------------------------------------------------
 
+/** Whoever only observes a message must never affect how it is handled, nor what another one writes about it. */
+function observe(write: () => void): void {
+  try {
+    write();
+  } catch {
+    // There is nobody to tell.
+  }
+}
+
 /**
  * McpServer that also records calls to tools and actions it does not offer to its caller. The
  * protocol layer refuses such a call before any tool code runs; the record keeps it auditable.
@@ -106,17 +115,12 @@ class SapMcpServer extends McpServer {
     const previous = transport.onmessage;
     transport.onmessage = (message, extra) => {
       previous?.(message, extra);
-      try {
-        const { authInfo } = extra ?? {};
-        const { sessionId } = transport;
-        auditUnofferedCalls(this, message, authInfo, sessionId);
-        if (this.agentAudit) {
-          const caller = { authInfo, sessionId, fallbackSessionId: this.fallbackSessionId };
-          recordUnreachableCalls(this, this.agentAudit, message, caller);
-        }
-      } catch {
-        // Observation only: it must never affect how the message is handled.
-      }
+      const { authInfo } = extra ?? {};
+      const { sessionId } = transport;
+      const { agentAudit, fallbackSessionId } = this;
+      observe(() => auditUnofferedCalls(this, message, authInfo, sessionId));
+      if (!agentAudit) return;
+      observe(() => recordUnreachableCalls(this, agentAudit, message, { authInfo, sessionId, fallbackSessionId }));
     };
     await super.connect(transport);
     this.onConnected?.();

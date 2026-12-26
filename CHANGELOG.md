@@ -107,6 +107,9 @@ All notable changes to this project are documented in this file. The format foll
 - An error that nobody caught is one line in the log like everything else, as `server.fatal` with the stack. Node used
   to print it over several lines, with whatever the error held.
   *Migrate*: a rule that looks for such an error in the log now looks for `server.fatal`. The exit code is 1 as before.
+- A warning of Node itself is one line in the log as well, as `node.warning`. It used to be plain text, for example when
+  a client over STDIO doesn't read its answers.
+  *Migrate*: nothing.
 
 ### Security
 
