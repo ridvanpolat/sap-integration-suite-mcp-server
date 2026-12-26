@@ -171,6 +171,21 @@ describe("sap_cpi_find_messages_by_business_key", () => {
     expect(res.json().messages.map((m: { messageGuid: string }) => m.messageGuid)).toEqual(["a", "b", "c"]);
   });
 
+  it.each([
+    ["have no number", null],
+    ["count their own entries only", String],
+  ])("says how many messages match when SAP's lists %s", async (_, inlineCount) => {
+    await start(sapMessageLog({ runs: runs(30, { orderNumber: "PO-4711" }), inlineCount }));
+    for (const [top, complete] of [
+      [20, false],
+      [30, true],
+      [50, true],
+    ] as const) {
+      const res = await call("sap_cpi_find_messages_by_business_key", { key: "PO-4711", top });
+      expect(res.json()).toMatchObject({ found: 30, complete });
+    }
+  });
+
   it("searches a custom header property and returns the logs of the hits", async () => {
     await start(({ url }) =>
       url.pathname.endsWith("/MessageProcessingLogCustomHeaderProperties")
@@ -296,6 +311,13 @@ describe("sap_cpi_summarize_failures", () => {
     const res = await call("sap_cpi_summarize_failures", { ...args, maxMessages: 50, errorSamples: 0 });
     expect(res.json()).toMatchObject({ failed: count, analysed: 50, complete: false, failureRate: 0.5 });
     expect(res.json().byIntegrationFlow[0]).toMatchObject({ failed: 50, lastMessageGuid: "FAILED0" });
+  });
+
+  it.each([{}, { integrationFlowId: "Orders_Inbound" }])("is complete with exactly maxMessages: %j", async (args) => {
+    const flow = "Orders_Inbound";
+    await start(sapMessageLog({ runs: [...runs(50, { status: "FAILED", flow }), ...runs(200, { flow })] }));
+    const res = await call("sap_cpi_summarize_failures", { ...args, maxMessages: 50, errorSamples: 0 });
+    expect(res.json()).toMatchObject({ failed: 50, analysed: 50, complete: true });
   });
 
   it("doesn't take the number of a full list for all failures there are", async () => {

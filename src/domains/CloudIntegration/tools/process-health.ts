@@ -36,6 +36,11 @@ import { describeWindow, fromSchema, sinceHoursSchema, timeWindow, toSchema } fr
 
 /** Messages of each status with an error whose log level is looked at. */
 const LEVEL_SAMPLE = 100;
+/**
+ * Messages, completed or in process, that are looked at for new ones. Not only the newest: SAP doesn't say
+ * that its log shows messages in the order in which they ended.
+ */
+const NEW_SAMPLE = 20;
 /** The statuses that are counted together as `other`, and one by one. */
 const OTHERS = ["CANCELLED", "DISCARDED", "ABANDONED"];
 
@@ -124,12 +129,12 @@ export const processHealthTools = [
         selectMessages(client, scope),
       ]);
       const [completed, failed, escalated, retry, processing] = await Promise.all([
-        messages.inStatus("COMPLETED", 1),
+        messages.inStatus("COMPLETED", NEW_SAMPLE),
         messages.inStatus("FAILED", LEVEL_SAMPLE),
         messages.inStatus("ESCALATED", LEVEL_SAMPLE),
         messages.inStatus("RETRY", LEVEL_SAMPLE),
         // Those in process may have no end yet.
-        messages.inStatus("PROCESSING", 1, "LogStart desc"),
+        messages.inStatus("PROCESSING", NEW_SAMPLE, "LogStart desc"),
       ]);
       const five = [completed, failed, escalated, retry, processing];
       const counted = sum(five);

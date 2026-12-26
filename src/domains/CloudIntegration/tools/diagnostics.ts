@@ -16,10 +16,8 @@ import { defineTool, type ToolContext } from "../../../core/tools.js";
 import { readCollection, type Collection } from "../../../core/odata-pages.js";
 import { odataAnd, odataEq } from "../../../core/odata.js";
 import {
-  MPL,
   MPL_ERROR_STATUSES,
   MPL_FILTER_STATUSES,
-  MPL_SELECT,
   compact,
   countMessages,
   endOf,
@@ -204,6 +202,7 @@ export const messageDiagnosticsTools = [
     sapRequests: {
       "By an ID": "1",
       "By a custom header property, depending on the number of hits": "1 to 5",
+      "In addition, for a search by an ID that finds exactly `top` messages": "1",
       "In addition, with `includeRelated`, for each correlation ID of the messages found (up to 10)": "1",
       "In addition, with `includeRelated`, for each message with an error (up to 20)": "1",
       ...STATE_REQUEST,
@@ -252,34 +251,27 @@ export const messageDiagnosticsTools = [
         correlation_id: "CorrelationId",
         message_guid: "MessageGuid",
       }[searchedIn];
-      const [page, external] = await Promise.all([
-        readCollection<MplRecord>(ctx.client, MPL, {
-          $filter: odataAnd(
-            odataEq(property, args.key),
-            args.integrationFlowId && odataEq("IntegrationFlowName", args.integrationFlowId),
-            args.status && odataEq("Status", args.status),
-            window.filter,
-          ),
-          $orderby: "LogStart desc",
-          $top: args.top,
-          $inlinecount: "allpages",
-          $select: MPL_SELECT,
-        }),
+      const filter = odataAnd(
+        odataEq(property, args.key),
+        args.integrationFlowId && odataEq("IntegrationFlowName", args.integrationFlowId),
+        args.status && odataEq("Status", args.status),
+        window.filter,
+      );
+      const [found, external] = await Promise.all([
+        findMessages(ctx.client, filter, args.top, { order: "LogStart desc" }),
         externalLogging(ctx),
       ]);
-      const { messages, complete, notes } = await describe(page.items);
-      const found = page.total ?? messages.length;
-      const basis = describeBasis({ window, externalLogging: external, nothingFound: found === 0 });
+      const { messages, complete, notes } = await describe(found.items);
+      const basis = describeBasis({ window, externalLogging: external, nothingFound: found.total === 0 });
       const result = {
         searchedIn,
         key: args.key,
-        found,
+        found: found.total,
         messages,
-        complete: complete && page.complete && found <= messages.length,
+        complete: complete && found.complete,
         basis: withNotes(basis, notes),
       };
-      const counted = page.total !== undefined || page.complete;
-      return ctx.ok(result, { structured: messageList({ ...result, counted }) });
+      return ctx.ok(result, { structured: messageList({ ...result, counted: true }) });
     },
   }),
 
@@ -315,6 +307,7 @@ export const messageDiagnosticsTools = [
     sapRequests: {
       "One integration flow with at most 200 messages in the window": "1",
       "One with more messages, or all integration flows": "4",
+      "In addition, for all integration flows, for each status with exactly `maxMessages` messages": "1",
       "In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default)":
         "1 to 3",
       ...STATE_REQUEST,

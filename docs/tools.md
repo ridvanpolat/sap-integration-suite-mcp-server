@@ -20,7 +20,8 @@ in `untrusted`. See [Results for programs](operations.md#results-for-programs), 
 
 For some tools a table says how many requests one call sends to SAP, for setting a
 [request rate](sap-api-policy.md#2-saps-rate-limits). A test counts them against a simulated SAP. An access
-token, and a request that is sent again after an error, come on top.
+token, and a request that is sent again after an error, come on top. So do up to ten requests on a tenant whose
+lists don't say how many messages match, which `scripts/verify-tenant.ts` finds out.
 
 ## Cloud Integration
 
@@ -311,6 +312,7 @@ Find message processing logs by a business key: the application message ID, a co
 |---|---|
 | By an ID | 1 |
 | By a custom header property, depending on the number of hits | 1 to 5 |
+| In addition, for a search by an ID that finds exactly `top` messages | 1 |
 | In addition, with `includeRelated`, for each correlation ID of the messages found (up to 10) | 1 |
 | In addition, with `includeRelated`, for each message with an error (up to 20) | 1 |
 | In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
@@ -389,6 +391,7 @@ Summarize the messages with errors in a time window: how many failed, were escal
 |---|---|
 | One integration flow with at most 200 messages in the window | 1 |
 | One with more messages, or all integration flows | 4 |
+| In addition, for all integration flows, for each status with exactly `maxMessages` messages | 1 |
 | In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default) | 1 to 3 |
 | In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
 

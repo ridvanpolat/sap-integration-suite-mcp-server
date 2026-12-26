@@ -14,7 +14,7 @@ import {
   type ConnectedHarness,
 } from "../characterization/harness.js";
 import { captureStderr } from "../support/capture-stderr.js";
-import { sapMessageLog, type Run } from "../support/sap-message-log.js";
+import { sapMessageLog, type MessageLogOptions, type Run } from "../support/sap-message-log.js";
 import { closed, problemsOf } from "../support/structured-results.js";
 
 const TOOL = "sap_cpi_find_messages_by_business_key";
@@ -25,10 +25,10 @@ afterEach(async () => {
   await h.close();
 });
 
-async function tenant(runs: readonly Run[]) {
+async function tenant(runs: readonly Run[], options: MessageLogOptions = {}) {
   h = await connectHarness(CHARACTERIZATION_ENV);
   freezeNondeterminism();
-  h.recorder.respondWith(sapMessageLog({ runs }));
+  h.recorder.respondWith(sapMessageLog({ ...options, runs }));
 }
 
 interface Message {
@@ -140,6 +140,39 @@ describe("related messages", () => {
     await tenant([{ guid: "alone", orderNumber: "4711" }]);
     expect((await search()).items).toHaveLength(1);
     expect(lookups()).toEqual([]);
+  });
+
+  it.each([
+    ["have no number", null],
+    ["count their own entries only", String],
+  ])("says that a document went through more messages, also when SAP's lists %s", async (_, inlineCount) => {
+    const chain = (length: number): Run[] =>
+      Array.from({ length }, (_, n) => ({
+        guid: `step${n}`,
+        correlationId: "C1",
+        hoursAgo: 5 - n / 100,
+        ...(n === 0 && { orderNumber: "4711" }),
+      }));
+    await tenant(chain(50), { inlineCount });
+    expect((await search()).text.complete).toBe(true);
+    await h.close();
+
+    await tenant(chain(51), { inlineCount });
+    const { structured, items, text } = await search();
+    expect(items[0]?.related?.at(-1)?.message_guid).toBe("step49");
+    expect(text.complete).toBe(false);
+    expect(structured.basis.notes).toEqual([
+      "For 1 correlation ID, SAP has more than 50 messages; the first ones were read.",
+    ]);
+  });
+
+  it("believes SAP when a list says that there are more messages than it holds", async () => {
+    await tenant(ORDER, { inlineCount: () => "60" });
+    const { structured, text } = await search();
+    expect(text.complete).toBe(false);
+    expect(structured.basis.notes).toEqual([
+      "For 1 correlation ID, SAP has more than 50 messages; the first ones were read.",
+    ]);
   });
 
   it("says what it left out: correlation IDs, messages and error texts", async () => {

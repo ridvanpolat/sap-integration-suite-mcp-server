@@ -50,7 +50,8 @@ export async function withRelated(client: SapClient, found: readonly MplRecord[]
       readCollection<MplRecord | null>(client, MPL, {
         $filter: odataEq("CorrelationId", id),
         $orderby: "LogStart",
-        $top: MESSAGES_PER_ID,
+        // One more than are shown: SAP's number is no proof (see findMessages).
+        $top: MESSAGES_PER_ID + 1,
         $inlinecount: "allpages",
         $select: MPL_SELECT,
       }),
@@ -60,9 +61,9 @@ export async function withRelated(client: SapClient, found: readonly MplRecord[]
   const related = new Map(
     asked.map(([, first], index) => [
       first,
-      (lists[index]?.items ?? []).filter(
-        (message) => message !== null && !known.has(message.MessageGuid),
-      ) as MplRecord[],
+      (lists[index]?.items ?? [])
+        .slice(0, MESSAGES_PER_ID)
+        .filter((message) => message !== null && !known.has(message.MessageGuid)) as MplRecord[],
     ]),
   );
 
@@ -75,7 +76,9 @@ export async function withRelated(client: SapClient, found: readonly MplRecord[]
     const error = errorOf.get(message);
     return { ...summarizeMessage(message), ...(error && { error }) };
   };
-  const cut = lists.filter(({ items, total, complete }) => !complete || (total ?? 0) > items.length).length;
+  const cut = lists.filter(
+    ({ items, total, complete }) => !complete || items.length > MESSAGES_PER_ID || (total ?? 0) > items.length,
+  ).length;
   const notes = [
     ...(firstOf.size > asked.length
       ? [`Related messages were read for ${asked.length} of ${firstOf.size} correlation IDs.`]

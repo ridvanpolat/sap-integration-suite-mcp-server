@@ -174,5 +174,6 @@ its actions; an action is a value of the tool's `action` parameter.
   availability of the log file API differs between tenant types. Both fail with SAP's own error
   when the tenant does not offer them. A third point is what the number in a list counts. SAP's documentation
   says [the records of the collection](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/query-options-99f4b70.md),
-  its definition says "retrieved entries". So a list that is full, and whose number is no larger than the list, is
-  counted by a request of its own. `scripts/verify-tenant.ts` answers all three once it has run.
+  its definition says "retrieved entries". So the number of a full list is only taken when it is larger than the
+  list, or when the first list of the same call has shown that. Otherwise the server asks for a count.
+  `scripts/verify-tenant.ts` answers all three once it has run.

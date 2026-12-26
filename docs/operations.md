@@ -888,8 +888,11 @@ are counted by themselves as well:
 | `discarded` | a timer started the flow on several worker nodes, and this start was not the first. This is normal. After a node ran out of memory it can also be a start that was repeated under a new message ID |
 | `abandoned` | processing was interrupted, or the log had no news for unusually long. SAP may still resume it |
 
-For a flow with many messages, each number comes from a request of its own. If messages change their status in
-between, `other` can be a little higher than these three together.
+For a flow with many messages, each number comes from a request of its own. A message that changes its status in
+between can be missed or counted twice. Then `other` is a little higher than these three together, or `total` is a
+little too high. SAP is asked for the three only if some messages are in none of the other statuses, or if one may
+have arrived since the first request. One that is in process for longer can look like that, too, and then every report
+takes these three requests.
 
 A summary reads the error texts of the three latest messages of a flow and lists each distinct error once;
 `messages` says how many of the three it hit. Its `fingerprint` is the same wherever the same error occurs,

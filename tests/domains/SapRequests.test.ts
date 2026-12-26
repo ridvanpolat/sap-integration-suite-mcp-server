@@ -94,6 +94,20 @@ describe("sap_cpi_get_process_health", () => {
     const calls = new Set([...ALL, ...MORE].map(([call]) => call));
     expect(Object.keys(documented(TOOL))).toEqual([...calls, LOGGING]);
   });
+
+  it.each([
+    ["have no number", null],
+    ["count their own entries only", String],
+  ])("up to ten more come on top if SAP's lists %s", async (_, inlineCount) => {
+    expect(REFERENCE.replace(/\s+/g, " ")).toContain(
+      "up to ten requests on a tenant whose lists don't say how many messages match",
+    );
+    const everything = { runs: [...MANY, ...withError(20), ...runs(2, { status: "DISCARDED" })], deployment: "ERROR" };
+    const [usual, more] = [await count(everything), await count({ ...everything, inlineCount })];
+    expect(usual).toBe(9 + 1 + 3);
+    expect(more).toBeGreaterThan(usual);
+    expect(more).toBeLessThanOrEqual(usual + 10);
+  });
 });
 
 describe("sap_cpi_summarize_failures", () => {
@@ -104,6 +118,7 @@ describe("sap_cpi_summarize_failures", () => {
     expect(documented(TOOL)).toEqual({
       "One integration flow with at most 200 messages in the window": "1",
       "One with more messages, or all integration flows": "4",
+      "In addition, for all integration flows, for each status with exactly `maxMessages` messages": "1",
       "In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default)":
         "1 to 3",
       [LOGGING]: "1",
@@ -114,6 +129,11 @@ describe("sap_cpi_summarize_failures", () => {
     // However many of them are read.
     const failed = runs(900, { status: "FAILED" });
     expect(await requestsOf(TOOL, { maxMessages: 1000, errorSamples: 0 }, { runs: failed })).toBe(4);
+    // A full list whose number is no larger doesn't show that this number covers all.
+    for (const statuses of [["FAILED"], ["FAILED", "ESCALATED", "RETRY"]]) {
+      const log = { runs: [...FEW, ...statuses.flatMap((status) => runs(5, { status }))] };
+      expect(await requestsOf(TOOL, { maxMessages: 5, errorSamples: 0 }, log)).toBe(4 + statuses.length);
+    }
   });
 
   it("reads one to three error texts for each integration flow", async () => {
@@ -140,12 +160,19 @@ describe("sap_cpi_find_messages_by_business_key", () => {
     expect(documented(TOOL)).toEqual({
       "By an ID": "1",
       "By a custom header property, depending on the number of hits": "1 to 5",
+      "In addition, for a search by an ID that finds exactly `top` messages": "1",
       "In addition, with `includeRelated`, for each correlation ID of the messages found (up to 10)": "1",
       "In addition, with `includeRelated`, for each message with an error (up to 20)": "1",
       [LOGGING]: "1",
     });
     const orders = (count: number): Run[] => runs(count, { orderNumber: "4711", headers: { order: "4711" } });
-    expect(await requestsOf(TOOL, { key: "4711" }, { runs: orders(30) })).toBe(1);
+    for (const [matches, requests] of [
+      [3, 1],
+      [30, 1],
+      [10, 2],
+    ] as const) {
+      expect(await requestsOf(TOOL, { key: "4711", top: 10 }, { runs: orders(matches) })).toBe(requests);
+    }
     const byHeader = { key: "4711", searchIn: "custom_header", headerName: "order" };
     expect(await requestsOf(TOOL, byHeader, { runs: orders(30) })).toBe(1);
     expect(await requestsOf(TOOL, byHeader, { runs: orders(700) })).toBe(5);

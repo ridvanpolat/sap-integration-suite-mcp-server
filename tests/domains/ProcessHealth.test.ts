@@ -298,18 +298,18 @@ describe("messages that arrive while a report is made", () => {
   const LATEST = runs(ONE_LIST + 30, { hoursAgo: 2 });
   const NONE = { failed: 0, retry: 0, escalated: 0, processing: 0, discarded: 0, abandoned: 0 };
 
-  it.each<[string, Partial<Run>]>([
-    ["completed", {}],
-    ["failed", { status: "FAILED" }],
-    ["retry", { status: "RETRY", ranMs: null }],
-    ["processing", { status: "PROCESSING", ranMs: null }],
-  ])("don't hide a cancelled one, wherever that stands: %s", async (count, arrived) => {
-    // Others in process don't show that a message has arrived. SAP doesn't say where the list has them. If they come
-    // first, it can be full of them.
-    for (const processing of [3, ONE_LIST + 10]) {
-      const waiting = Array.from({ length: processing }, (_, n) =>
-        ended(5 * HOUR, { guid: `waiting${n}`, status: "PROCESSING", ranMs: null }),
-      );
+  // Others in process don't show that a message has arrived. SAP doesn't say where the list has them. If they come
+  // first, it can be full of them.
+  describe.each([3, ONE_LIST + 10])("with %i others in process", (processing) => {
+    const waiting = Array.from({ length: processing }, (_, n) =>
+      ended(5 * HOUR, { guid: `waiting${n}`, status: "PROCESSING", ranMs: null }),
+    );
+    it.each<[string, Partial<Run>]>([
+      ["completed", {}],
+      ["failed", { status: "FAILED" }],
+      ["retry", { status: "RETRY", ranMs: null }],
+      ["processing", { status: "PROCESSING", ranMs: null }],
+    ])("don't hide a cancelled one, wherever that stands: %s", async (count, arrived) => {
       for (const withoutEnd of ["first", "last"] as const) {
         for (const hoursAgo of [1, 20]) {
           const before = [...LATEST, ...waiting, ended(hoursAgo * HOUR, { status: "CANCELLED" })];
@@ -320,7 +320,46 @@ describe("messages that arrive while a report is made", () => {
           expect((await health()).item.messages).toEqual({ ...messages, other: 1, cancelled: 1, total });
         }
       }
-    }
+    });
+  });
+
+  it("don't hide it either when the log shows one late, after others that ended later", async () => {
+    const before = [...LATEST, ended(20 * HOUR, { status: "CANCELLED" })];
+    await tenant({ runs: before, arriving: [ended(2 * HOUR + 5_000, { guid: "AGlate" })] });
+    expect((await health()).item.messages).toMatchObject({ completed: ONE_LIST + 31, other: 1, cancelled: 1 });
+  });
+
+  it("don't hide it either when one is tried again and counts twice, while a later one is in process", async () => {
+    const later = ended(HOUR, { guid: "AGlater", status: "PROCESSING", ranMs: null });
+    const log = (status: string) => {
+      const triedAgain = ended(3 * HOUR, { guid: "AGagain", status, ranMs: null });
+      return sapMessageLog({ runs: [...LATEST, later, triedAgain, ended(20 * HOUR, { status: "CANCELLED" })] });
+    };
+    await tenant({});
+    const [first, afterwards] = [log("RETRY"), log("PROCESSING")];
+    h!.recorder.respondWith((request) =>
+      (request.url.searchParams.get("$filter")?.includes("Status eq 'PROCESSING'") ? afterwards : first)(request),
+    );
+    expect((await health()).item.messages).toMatchObject({ retry: 1, processing: 2, other: 1, cancelled: 1 });
+  });
+
+  it("count as completed since the newest error if they were in process at first", async () => {
+    const failed = ended(60_000, { guid: "AGfailed", status: "FAILED", error: "Refused" });
+    const inProcess = ended(HOUR, { guid: "AGmoving", status: "PROCESSING", ranMs: null });
+    const completed = { ...inProcess, status: "COMPLETED", ranMs: HOUR };
+    await tenant({});
+    const [first, later] = [inProcess, completed].map((run) => sapMessageLog({ runs: [...LATEST, failed, run] }));
+    h!.recorder.respondWith((request) =>
+      (request.url.searchParams.get("$filter")?.includes("Status eq 'COMPLETED'") ? later! : first!)(request),
+    );
+    expect((await health()).item).toMatchObject({ newest_error: { completed_since: 1 }, last_completed_at: iso(NOW) });
+  });
+
+  it("don't hide one that the first list shows, when an older message turns up late", async () => {
+    const before = [...LATEST, ended(HOUR, { status: "CANCELLED" })];
+    const late = ended(5 * HOUR, { guid: "AGlate", status: "PROCESSING", ranMs: null });
+    await tenant({ runs: before, arriving: [late], withoutEnd: "last" });
+    expect((await health()).item.messages).toMatchObject({ processing: 1, other: 1, cancelled: 1 });
   });
 
   it("don't hide it either when one completes that was in process before", async () => {

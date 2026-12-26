@@ -111,6 +111,10 @@ All notable changes to this project are documented in this file. The format foll
   `UPSTREAM_UNAVAILABLE`. A client got the status 429 after `MCP_RATE_LIMIT_PER_MINUTE` requests, however slowly it
   sent them, and idle sessions stayed open.
   *Migrate*: nothing.
+- `sap_cpi_find_messages_by_business_key` relied on the number that SAP gives with a list. SAP describes it in two
+  ways. If it covers the list alone, a search by an ID that found more than `top` messages said `complete: true`. The
+  server now asks for a count when the list can't tell. That takes one more request when exactly `top` messages match.
+  *Migrate*: nothing.
 - `sap_ia_manage_content` dropped every character of `contentZipBase64` that isn't base64 and sent the rest.
   `sap_eic_manage_partner_directory` sent any text as the value of a binary parameter, for which SAP takes base64 only.
   *Migrate*: a text that isn't base64 is refused with `INVALID_REQUEST`. Line breaks are allowed.
