@@ -14,7 +14,7 @@ import { authorizePayload, authorizeTool } from "../authorize.js";
 import type { SapApiClient } from "../http/client.js";
 import { defineTool, registerTool, type ToolDefinition, type ToolPolicy, type ToolTelemetry } from "../tools.js";
 import { restrictTool } from "../visibility.js";
-import { observe, requestDigest, shownFields, type ChangeCall } from "./plan.js";
+import { observe, requestDigest, shownCall, type ChangeCall } from "./plan.js";
 import { planData, planOutput } from "./plan-output.js";
 import { PLAN_TOOL_NAME } from "./state.js";
 
@@ -69,7 +69,7 @@ function planTool(tools: ReadonlyMap<string, ServiceTool>, policy: ToolPolicy, c
 
       const { source } = policy;
       const context = { ...ctx.request, signal: ctx.signal };
-      const call: ChangeCall = { definition, args, service, client: tool.client(), source, config, context };
+      const call: ChangeCall = { definition, args, sent, service, client: tool.client(), source, config, context };
       const request = requestDigest(call);
       const observation = await observe(call);
       if ("refused" in observation) return observation.refused;
@@ -80,7 +80,7 @@ function planTool(tools: ReadonlyMap<string, ServiceTool>, policy: ToolPolicy, c
         access,
         service,
         digest: `${request}.${observation.stateDigest}`,
-        args: shownFields(args, definition),
+        shown: shownCall(call, observation),
         unknownArguments: Object.keys(sent).filter((key) => !Object.hasOwn(definition.inputSchema, key)),
         observation,
         impact,

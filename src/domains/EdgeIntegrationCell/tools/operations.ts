@@ -11,8 +11,9 @@ import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
 import { EIC_PATHS, ActionIds, queryOptions } from "../shared.js";
 
-/** A job without what its runs write into it. */
-const jobState = target({ without: ["LastExecutionState", "LastExecutionTime", "NextExecutionTime"] });
+/** What a job's runs write into it. */
+const RUNS = ["LastExecutionState", "LastExecutionTime", "NextExecutionTime"] as const;
+const jobState = target({ without: RUNS });
 
 export const operationsTools = [
   defineTool({
@@ -178,9 +179,12 @@ export const operationsTools = [
     },
     changes: {
       create: unchecked("SAP gives a new job its ID, so nothing can be read before it is there"),
-      update: jobState,
+      update: target({
+        without: RUNS,
+        note: "SAP replaces the whole schedule, and resets every parameter that isn't sent to its default.",
+      }),
       patch: jobState,
-      update_schedule: target(),
+      update_schedule: target({ note: "SAP replaces the whole schedule." }),
       patch_schedule: target(),
       delete: jobState,
     },
@@ -198,7 +202,9 @@ export const operationsTools = [
           "update_schedule",
           "patch_schedule",
         ])
-        .describe("Action on background job or schedule"),
+        .describe(
+          "Action on background job or schedule. update and update_schedule replace the whole schedule, and update resets every parameter that you leave out to its default. patch and patch_schedule change only what you pass",
+        ),
       jobId: z.string().optional().describe("Job technical ID"),
       name: z.string().optional().describe("Display Name for job creation"),
       actionId: z
@@ -253,7 +259,7 @@ export const operationsTools = [
           return ctx.ok((await client.get(`${base}/Jobs/${jId}`, queryOptions(args))).data);
         case "update": {
           if (!jId) return ctx.fail("INVALID_REQUEST", "jobId is required");
-          const body = { Parameters: args.parameters || [], Schedule: args.schedule };
+          const body = { Parameters: args.parameters, Schedule: args.schedule };
           return ctx.ok(
             (await client.put(`${base}/Jobs/${jId}`, body)).data || {
               success: true,

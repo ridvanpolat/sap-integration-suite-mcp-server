@@ -294,6 +294,13 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
       "ADR 0021: the tool sap_plan_change shows what a call that changes something would do, and only reads. Additive.",
     assertedBy: "tests/core/change-plan.test.ts",
   },
+  {
+    id: "updates-as-named",
+    phase: 12,
+    justification:
+      "An update sends what the caller names and nothing that the tool makes up. A formula gets another name with SAP's PATCH, because PUT replaces all of it, and with new steps or triggers as a whole. The descriptions say so. Defaults that only a new object gets are published as before.",
+    assertedBy: "tests/regression/updates.test.ts",
+  },
 ];
 
 /** Tools added after Phase 0: left out of the golden comparison and asserted by their own tests. */
@@ -353,6 +360,20 @@ export const REWORDED_PARAMETERS: Readonly<Record<string, Readonly<Record<string
     hexid: "published-edge-partner-directory",
   },
   sap_eic_manage_data_stores: { type: "published-data-stores" },
+  sap_em_manage_queue: { action: "updates-as-named" },
+  sap_apim_manage_provider: {
+    port: "updates-as-named",
+    authType: "updates-as-named",
+    useSSL: "updates-as-named",
+  },
+  sap_apim_manage_product: { quotaCount: "updates-as-named" },
+  sap_oc_manage_formula: {
+    active: "updates-as-named",
+    steps: "updates-as-named",
+    triggers: "updates-as-named",
+  },
+  sap_oc_manage_vdr: { targetVdrName: "updates-as-named" },
+  sap_eic_manage_job: { action: "updates-as-named" },
 };
 
 /**
@@ -398,6 +419,7 @@ export const EXPECTED_RECORD_CHANGES: Readonly<Record<string, string>> = {
   "sap_apim_manage_product[action=publish]#*": "published-apim-publish",
   "sap_apim_manage_key_value_map[action=create_entry]#full": "published-apim-key-map",
   "sap_apim_get_analytics[metric=*]#*": "published-apim-analytics",
+  "sap_oc_manage_formula[action=update]#full": "updates-as-named",
   "sap_oc_manage_formula[action=set_active]#*": "published-formula-instance",
   "sap_oc_manage_formula[action=delete_instance]#*": "published-formula-instance",
   "sap_oc_get_usage_analytics[category=activity]#required": "published-usage-range",

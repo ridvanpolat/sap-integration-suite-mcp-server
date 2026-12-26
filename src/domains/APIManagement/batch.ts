@@ -42,18 +42,20 @@ function batchBody(batch: string, changeSet: string, change: string, payload: un
  */
 export async function putInBatch(client: SapClient, resource: string, payload: unknown): Promise<void> {
   const [batch, changeSet] = [`batch_${randomUUID()}`, `changeset_${randomUUID()}`];
+  const path = `${APIM_PATHS.MGMT}/${resource}`;
   const res = await client.request<unknown>({
     method: "POST",
     path: `${APIM_PATHS.MGMT}/$batch`,
     body: batchBody(batch, changeSet, `PUT ${resource}`, payload),
     headers: { "Content-Type": `multipart/mixed; boundary=${batch}`, Accept: "multipart/mixed" },
     skipUnwrap: true,
+    carries: { method: "PUT", path, body: payload },
   });
   const text = typeof res.data === "string" ? res.data : "";
   const answers = [...text.matchAll(/^HTTP\/1\.\d (?<status>\d{3}) ?(?<reason>.*?)\r?$/gm)];
   const failed = answers.find((answer) => Number(answer.groups?.["status"]) >= 400);
   if (answers.length > 0 && !failed) return;
-  const request = { url: `${APIM_PATHS.MGMT}/${resource}`, method: "PUT" };
+  const request = { url: path, method: "PUT" };
   if (!failed) {
     throw new SapApiError({
       ...request,

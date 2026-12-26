@@ -39,7 +39,11 @@ interface Plan {
   readonly state: Fields & { readonly untrusted?: Fields };
   readonly impact: Fields;
   readonly notes?: readonly string[];
-  readonly untrusted: { readonly arguments: Fields; readonly unknown_arguments?: readonly string[] };
+  readonly untrusted: {
+    readonly arguments: Fields;
+    readonly request: Fields & { readonly body?: Fields };
+    readonly unknown_arguments?: readonly string[];
+  };
 }
 
 const NOW = new Date("2026-12-26T12:00:00Z");
@@ -152,7 +156,14 @@ describe("the plan of a deployment", () => {
       access: "destructive",
       service: "cloud-integration",
       impact: { inbound_endpoints: 1, messages_24h: 1840, status: "STARTED" },
-      untrusted: { arguments: { action: "deploy", artifactId: "acme_orders", version: "active" } },
+      untrusted: {
+        arguments: { action: "deploy", artifactId: "acme_orders", version: "active" },
+        request: {
+          method: "POST",
+          path: "/api/v1/DeployIntegrationDesigntimeArtifact",
+          query: { Id: "'acme_orders'", Version: "'active'" },
+        },
+      },
     });
     expect(found.state).toEqual({
       checked: true,
@@ -237,9 +248,17 @@ describe("the plan of a deployment", () => {
       { archive: () => Response.json({ error: { message: { value: "Not allowed" } } }, { status: 400 }) },
       "NOT_AVAILABLE",
     ],
+    ["SAP says that a flow which is there has no content", { archive: nothing }, "NOT_AVAILABLE"],
   ])("doesn't exist when %s", async (_what, changed, code) => {
     await start({ SAP_RETRY_MAX_ATTEMPTS: "1" });
     expect(await refusal("sap_cpi_manage_designtime_artifact", DEPLOY, flow(changed))).toContain(`[${code}]`);
+  });
+});
+
+describe("the plan of a deployment of nothing", () => {
+  it("says that there is nothing", async () => {
+    const found = await plan("sap_cpi_manage_designtime_artifact", DEPLOY, flow({ saved: nothing, archive: nothing }));
+    expect(found.state).toMatchObject({ checked: true, exists: false });
   });
 });
 
@@ -277,6 +296,7 @@ describe("the plan of any change", () => {
     const found = await plan("sap_cpi_manage_package", args, { "/IntegrationPackages('acme')": nothing });
     expect(found.untrusted).toEqual({
       arguments: { action: "delete", packageId: "acme" },
+      request: { method: "DELETE", path: "/api/v1/IntegrationPackages('acme')" },
       unknown_arguments: ["dryRun"],
     });
     expect(found.state).toEqual({ checked: true, exists: false });
@@ -284,16 +304,33 @@ describe("the plan of any change", () => {
 
   it("names arguments that the action doesn't use, because they would only sound important", async () => {
     const args = { action: "delete", packageId: "acme", name: "Empty, safe to remove" };
-    const { notes } = await plan("sap_cpi_manage_package", args);
-    expect(notes).toEqual(["This action doesn't use these arguments: name."]);
-    expect((await plan("sap_cpi_manage_package", { ...args, action: "create" })).notes).toBeUndefined();
-    // Defaults that the action doesn't need say nothing about what the caller wants.
+    const deletion = await plan("sap_cpi_manage_package", args);
+    expect(deletion.notes).toEqual(["This action doesn't use these arguments: name."]);
+    expect(deletion.untrusted.arguments).toEqual({ action: "delete", packageId: "acme" });
+    expect(JSON.stringify(deletion)).not.toContain("safe to remove");
+    const creation = await plan("sap_cpi_manage_package", { ...args, action: "create" });
+    expect(creation.notes).toBeUndefined();
+    expect(creation.untrusted.arguments).toMatchObject({ name: "Empty, safe to remove" });
+  });
+
+  it("leaves out defaults that the action doesn't use, and names them if the caller wrote them", async () => {
     const webhook = { action: "delete", subscriptionName: "orders" };
     const deletion = await plan("sap_em_manage_webhook_subscription", webhook);
-    expect(deletion.untrusted.arguments).toEqual({ ...webhook, qos: 1, exemptHandshake: false });
+    expect(deletion.untrusted.arguments).toEqual(webhook);
     expect(deletion.notes).toBeUndefined();
-    const { notes: chosen } = await plan("sap_em_manage_webhook_subscription", { ...webhook, qos: 0 });
-    expect(chosen).toEqual(["This action doesn't use these arguments: qos."]);
+    for (const qos of [0, 1]) {
+      const { notes, untrusted } = await plan("sap_em_manage_webhook_subscription", { ...webhook, qos });
+      expect(notes).toEqual(["This action doesn't use these arguments: qos."]);
+      expect(untrusted.arguments).toEqual(webhook);
+    }
+  });
+
+  it("is confidential also when only an argument that isn't used has a secret, because the digest covers it", async () => {
+    const entry = { action: "delete_entry", mapName: "acme", keyName: "backend" };
+    expect((await plan("sap_apim_manage_key_value_map", entry)).notes?.join()).not.toContain("confidential");
+    const { notes, untrusted } = await plan("sap_apim_manage_key_value_map", { ...entry, value: "s3cret" });
+    expect(notes?.join()).toContain("keep the plan confidential");
+    expect(untrusted.arguments).toEqual(entry);
   });
 
   it("notices when somebody else has paused or resumed a webhook", async () => {
@@ -326,12 +363,17 @@ describe("the plan of any change", () => {
   });
 
   it("shortens long texts, and a change at their end still counts", async () => {
-    const zip = (end: string) => ({ action: "import", contentZipBase64: `${"A".repeat(5_000)}${end}` });
-    const one = await plan("sap_ia_manage_content", zip("QQ=="));
-    const two = await plan("sap_ia_manage_content", zip("Qg=="));
-    expect(JSON.stringify(one).length).toBeLessThan(1_500);
-    expect(one.untrusted.arguments["contentZipBase64"]).toMatch(/^A{200}… \[5004 characters, SHA-256 [0-9a-f]{64}\]$/);
-    expect(one.untrusted.arguments["contentZipBase64"]).not.toBe(two.untrusted.arguments["contentZipBase64"]);
+    const text = (end: string) => ({
+      destinationType: "queue",
+      destination: "orders",
+      payload: `${"A".repeat(5_000)}${end}`,
+    });
+    const one = await plan("sap_em_publish_message", text("one!"));
+    const two = await plan("sap_em_publish_message", text("two!"));
+    expect(JSON.stringify(one).length).toBeLessThan(2_000);
+    expect(one.untrusted.arguments["payload"]).toMatch(/^A{200}… \[5004 characters, SHA-256 [0-9a-f]{64}\]$/);
+    expect(one.untrusted.arguments["payload"]).not.toBe(two.untrusted.arguments["payload"]);
+    expect(one.untrusted.request.body).toBe(one.untrusted.arguments["payload"]);
     expect(half(one, REQUEST)).not.toBe(half(two, REQUEST));
     expect(one.state).toMatchObject({ checked: false, reason: expect.any(String) as string });
   });
@@ -397,6 +439,87 @@ describe("the plan of any change", () => {
 });
 
 const listed = async () => (await h!.client.listTools()).tools as unknown as ListedTool[];
+
+describe("the request in a plan", () => {
+  const requestOf = async (tool: string, args: Fields, answers: Record<string, () => Response> = {}) =>
+    (await plan(tool, args, answers)).untrusted.request;
+
+  it("shows what the tool adds by itself", async () => {
+    const queue = { queueName: "orders", maxRedeliveryCount: 5 };
+    const request = { method: "PUT", path: "/sap-event-mesh/rest/api/v1/queues/orders" };
+    expect(await requestOf("sap_em_manage_queue", { action: "create", ...queue })).toEqual({
+      ...request,
+      body: { accessType: "EXCLUSIVE", maxRedeliveryCount: 5 },
+    });
+    expect(await requestOf("sap_em_manage_queue", { action: "update", ...queue })).toEqual({
+      ...request,
+      body: { maxRedeliveryCount: 5 },
+    });
+    const message = { destinationType: "topic", destination: "orders", payload: { id: 1 } };
+    expect(await requestOf("sap_em_publish_message", message)).toEqual({
+      method: "POST",
+      path: "/messagingrest/v1/topics/orders/messages",
+      headers: { "x-qos": "0", "Content-Type": "application/json" },
+      body: { id: 1 },
+    });
+  });
+
+  it("shows the change inside a batch, and not its envelope", async () => {
+    const product = { name: "acme", title: "Acme", status_code: "DRAFT", isPublished: false, quotaCount: null };
+    const answers = { "/APIProducts('acme')": () => entity(product) };
+    expect(await requestOf("sap_apim_manage_product", { action: "publish", name: "acme" }, answers)).toEqual({
+      method: "PUT",
+      path: "/apiportal/api/1.0/Management.svc/APIProducts(name='acme')",
+      body: { ...product, status_code: "PUBLISHED", isPublished: true },
+    });
+  });
+
+  it("shows the size and the hash of a file, and none of its text", async () => {
+    // Node's decoder would skip the words in the second one, which only a person reads.
+    const file = zipOf([{ path: "content.json", content: "{}" }]);
+    const args = { action: "import", contentZipBase64: file.toString("base64") };
+    const found = await plan("sap_ia_manage_content", args);
+    const shown = `[${file.length} bytes, SHA-256 ${createHash("sha256").update(file).digest("hex")}]`;
+    expect(found.untrusted).toEqual({
+      arguments: { action: "import", contentZipBase64: shown },
+      request: {
+        method: "POST",
+        path: "/intas/management/v1/ImportContent",
+        headers: { "Content-Type": "application/zip" },
+        body: shown,
+      },
+    });
+    expect(await refusal("sap_ia_manage_content", { ...args, contentZipBase64: "Ïmport ïs harmless" })).toContain(
+      "isn't base64",
+    );
+  });
+
+  it("masks secrets, also those that come from SAP", async () => {
+    const entry = { action: "create_entry", mapName: "acme", keyName: "backend", value: "s3cret" };
+    expect((await requestOf("sap_apim_manage_key_value_map", entry)).body).toMatchObject({ value: "[REDACTED]" });
+    const saved = { name: "Orders", steps: [{ name: "send", type: "script", properties: { apiKey: "s3cret" } }] };
+    const found = await plan(
+      "sap_oc_manage_formula",
+      { action: "update", formulaId: 7, triggers: [] },
+      { "/formulas/7": () => Response.json(saved) },
+    );
+    expect(JSON.stringify(found)).not.toContain("s3cret");
+    expect(found.untrusted.request.body).toMatchObject({ steps: [{ properties: { apiKey: "[REDACTED]" } }] });
+    expect(found.notes).toContain("Secrets in the request are masked.");
+  });
+
+  it.each<[tool: string, args: Fields, note: string]>([
+    ["sap_eic_manage_job", { action: "update", jobId: "J", schedule: {} }, "resets every parameter that isn't sent"],
+    ["sap_eic_manage_job", { action: "update_schedule", jobId: "J", schedule: {} }, "replaces the whole schedule"],
+    ["sap_apim_manage_provider", { action: "update", name: "acme", port: 1 }, "SAP doesn't say whether it keeps"],
+    ["sap_cpi_manage_package", { action: "update", packageId: "acme", name: "A" }, "SAP doesn't say whether it keeps"],
+    ["sap_oc_manage_vdr", { action: "update", vdrId: "v", vdrName: "A" }, "SAP doesn't say whether it keeps"],
+  ])("comes with a note where SAP may change more than it names: %s %o", async (tool, args, note) => {
+    expect((await plan(tool, args)).notes?.join()).toContain(note);
+    const other = { ...args, action: tool === "sap_eic_manage_job" ? "patch" : "delete" };
+    expect((await plan(tool, other)).notes?.join() ?? "").not.toMatch(/replaces|doesn't say/);
+  });
+});
 
 describe("the state of single objects", () => {
   const PACKAGE = "/IntegrationPackages('acme')";
@@ -481,6 +604,40 @@ describe("the state of single objects", () => {
     const topic = { action: "subscribe", queueName: "orders", topicPattern: "acme/*" };
     const topics = await plan("sap_em_manage_queue_subscription", topic, { "/subscriptions": endless });
     expect(topics.state).toEqual({ checked: false, reason: expect.stringContaining("more topics") as string });
+  });
+});
+
+describe("the state of another object", () => {
+  it.each<[tool: string, args: Fields, object: string, path: string]>([
+    [
+      "sap_oc_manage_formula",
+      { action: "create_instance", formulaId: 7, name: "a" },
+      "the formula",
+      "/elements/api-v2/formulas/7",
+    ],
+    [
+      "sap_oc_manage_formula",
+      { action: "execute", instanceId: 7 },
+      "the formula instance",
+      "/elements/api-v2/formulas/instances/7",
+    ],
+    ["sap_oc_manage_vdr", { action: "clone", vdrId: "v" }, "the VDR", "/elements/api-v2/vdrs/v"],
+    ["sap_oc_manage_vdr", { action: "create_transformation", vdrId: "v" }, "the VDR", "/elements/api-v2/vdrs/v"],
+    [
+      "sap_ia_manage_request",
+      { action: "create_interface_request", requestId: "r", name: "a" },
+      "the assessment request",
+      "/intas/entities/v1/Request('r')",
+    ],
+  ])("is named as such: %s %o", async (tool, args, object, path) => {
+    const there = await plan(tool, args, { [path]: () => Response.json({ name: "orders" }) });
+    expect(there.state).toEqual({ checked: true, object, exists: true, untrusted: { name: "orders" } });
+    expect((await plan(tool, args, { [path]: nothing })).state).toEqual({ checked: true, object, exists: false });
+  });
+
+  it("isn't, where the call changes the object itself or looks whether it is there already", async () => {
+    const args = { action: "create", packageId: "acme" };
+    expect((await plan("sap_cpi_manage_package", args, { "('acme')": nothing })).state).not.toHaveProperty("object");
   });
 });
 

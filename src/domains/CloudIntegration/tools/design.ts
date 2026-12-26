@@ -6,7 +6,7 @@
 
 import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
-import { target } from "../../../core/change-plan/state.js";
+import { OTHER_FIELDS_UNKNOWN, target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey, odataString } from "../../../core/odata.js";
 import { deployState, packageState } from "./change-state.js";
@@ -21,7 +21,7 @@ export const designTools = [
     },
     changes: {
       create: target({ at: ({ packageId }) => `/api/v1/IntegrationPackages${odataKey(String(packageId))}` }),
-      update: target(),
+      update: target({ note: OTHER_FIELDS_UNKNOWN }),
       delete: packageState,
     },
     inputSchema: {

@@ -206,6 +206,8 @@ export interface ToolDefinition<S extends ToolShape = ToolShape> {
   readonly openWorld?: boolean;
   /** Additional output keys to mask (e.g. Key-Value Map `value`). */
   readonly redactKeys?: readonly string[];
+  /** Arguments with a file in base64. A plan shows its size and hash (ADR 0021). */
+  readonly fileArguments?: readonly string[];
   handler(args: ToolArgs<S>, ctx: ToolContext): Promise<CallToolResult>;
 }
 
@@ -268,6 +270,7 @@ async function execute<S extends ToolShape>(
   policy: ToolPolicy,
   deps: ToolDeps,
   audited: AuditedCall | undefined,
+  sent: unknown,
 ): Promise<Executed> {
   const { signal } = context;
   let release: (() => void) | undefined;
@@ -285,7 +288,7 @@ async function execute<S extends ToolShape>(
     if (policy.approval && !context.readOnly) {
       const { domain: service = "unknown", config } = deps;
       const client = deps.resolveClient();
-      const call = { definition, args, service, client, source: policy.source, config, context };
+      const call = { definition, args, sent, service, client, source: policy.source, config, context };
       const decision = await policy.approval.decide({ call, request: extra });
       if ("answer" in decision) return { answer: decision.answer, approval: decision.asked };
       approved = decision;
@@ -380,7 +383,7 @@ export async function runToolCall<S extends ToolShape>(
         };
         const { answer, approval }: Executed = denial
           ? { answer: denial }
-          : await execute(definition, args, extra, context, policy, deps, audited);
+          : await execute(definition, args, extra, context, policy, deps, audited, sent);
         const { outcome, errorCode } = outcomeOf(answer, denial !== undefined);
         if (outcome === "asked") await audited?.asked(approval);
         else await audited?.end({ failed: outcome !== "success", errorCode, requests: context.requests });

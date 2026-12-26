@@ -5,7 +5,7 @@
  */
 
 import { usedBy, type Arguments } from "../../../core/agent-audit/identifiers.js";
-import { target, type StateReader } from "../../../core/change-plan/state.js";
+import { OTHER_FIELDS_UNKNOWN, target, type StateReader } from "../../../core/change-plan/state.js";
 import { hexText, odataKey } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
 import { defineTool } from "../../../core/tools.js";
@@ -76,7 +76,7 @@ export const partnerDirectoryTools = [
       update_string_parameter: target(),
       delete_string_parameter: target(),
       create_binary_parameter: created((args) => `BinaryParameters${parameterKey(args)}`),
-      update_binary_parameter: target(),
+      update_binary_parameter: target({ note: OTHER_FIELDS_UNKNOWN }),
       delete_binary_parameter: target(),
       delete_partner: partnerState,
     },

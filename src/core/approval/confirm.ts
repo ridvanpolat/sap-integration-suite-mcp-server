@@ -15,7 +15,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { STATE_KEY_BYTES, type ApprovalConfig } from "../../config/approval.js";
 import { classifyAccess, describeAction } from "../access.js";
-import { observe, shownFields } from "../change-plan/plan.js";
+import { observe, shownCall } from "../change-plan/plan.js";
 import {
   CredentialFileError,
   FileSource,
@@ -105,7 +105,7 @@ export class ConfirmCheck implements ApprovalCheck {
       tool: definition.name,
       action: describeAction(definition.access, args),
       access: classifyAccess(definition.access, args),
-      args: shownFields(args, definition),
+      shown: shownCall(call, observation),
       observation,
       impact,
       impactNote: note,

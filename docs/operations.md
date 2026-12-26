@@ -135,16 +135,18 @@ MCP_ALLOWED_TOOLS=sap_cpi_summarize_failures,sap_cpi_get_process_health,sap_cpi_
 | `grant` | an approval signed by an issuer that you trust | agents, production |
 
 **Planning.** In every mode, `sap_plan_change` takes the tool and the arguments of a change and only reads: what is
-in SAP now, what the change would touch, and a `digest` that stands for exactly this change in this state. If
-something of that differs when the change runs, nothing is changed: `[APPROVAL_INVALID]` for another change,
-`[PLAN_STALE]` for another state. So the service key also needs the roles for reading what it changes; the
+in SAP now, what the change would touch, and a `digest` that stands for exactly this change in this state. It also
+shows the request that would go to SAP, with what the tool adds by itself, and names the arguments that the action
+doesn't use. If the change or the state is another one when the change runs, nothing is changed: `[APPROVAL_INVALID]` for
+another change, `[PLAN_STALE]` for another state. So the service key also needs the roles for reading what it changes; the
 [role tables](#roles-at-sap) and [`--check`](#checking-a-deployment) name them. A read-only deployment can plan
-for one that changes, if both have the same `MCP_TENANT` and the same SAP address. Keep a plan confidential if it says
-that arguments are masked: a short secret can be guessed from the digest.
+for one that changes, if both have the same `MCP_TENANT` and the same SAP address. Run the same version of the server in
+both. Keep a plan confidential if it says that arguments are masked: a short secret can be guessed from the digest.
 
 **What can't be approved.** SAP doesn't hand out the content of integration flows in packages that can only be
-configured, and the server reads none of more than 16 MB. Nobody could tell what gets deployed, so with `confirm` and
-`grant` the deployment of such a flow is refused. Deploy it in SAP's web interface. Undeploying works.
+configured, and the server reads none of more than 16 MB, 2,000 files or 100 MB unpacked. Nobody could tell what gets
+deployed, so with `confirm` and `grant` the deployment of such a flow is refused. Deploy it in SAP's web interface.
+Undeploying works.
 
 **`confirm`** needs a client that can show questions (*elicitation*). Others get the protocol error -32021, or
 `[APPROVAL_REQUIRED]` with a revision of MCP before 2026-07-28. A client of an earlier revision can only be asked

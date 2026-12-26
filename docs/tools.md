@@ -767,7 +767,7 @@ Inspect, bundle proxies, set rate limits and quotas, publish, or delete API Prod
 | `name` | string | yes | Technical name of the API Product (e.g. 'Orders_Enterprise_Product') |
 | `title` | string | no | Display title for the API Product |
 | `description` | string | no | Product description |
-| `quotaCount` | integer | no | Allowed requests per quota interval (e.g. 1000) |
+| `quotaCount` | integer | no | Allowed requests per quota interval (1000 if you leave it out) |
 | `quotaInterval` | integer | no | Quota interval (e.g. 1) (default `1`) |
 | `quotaTimeUnit` | `minute` \| `hour` \| `day` \| `month` | no | Quota time unit (default `"month"`) |
 | `scope` | `public` \| `internal` \| `restricted` | no | Access scope (default `"public"`) |
@@ -784,10 +784,10 @@ Inspect, configure, update, or delete backend API Providers (connectivity destin
 | `action` | `get` \| `create` \| `update` \| `delete` | yes | Action to perform on the API Provider |
 | `name` | string | yes | Technical name of the API Provider (e.g. 'S4HANA_Cloud_Backend') |
 | `host` | string | no | Backend host address (e.g. 'my-s4hana.s4hana.ondemand.com') |
-| `port` | integer | no | Backend port (defaults to 443) (default `443`) |
+| `port` | integer | no | Backend port (443 for a new provider if you leave it out) (default `443`) |
 | `pathPrefix` | string | no | Base URL path prefix (e.g. '/sap/opu/odata/sap') |
-| `authType` | `None` \| `Basic` \| `OAuth2` \| `ClientCertificate` | no | Authentication type (default `"Basic"`) |
-| `useSSL` | boolean | no | Whether to enforce SSL/TLS encryption (default `true`) |
+| `authType` | `None` \| `Basic` \| `OAuth2` \| `ClientCertificate` | no | Authentication type (Basic for a new provider if you leave it out) (default `"Basic"`) |
+| `useSSL` | boolean | no | Whether to enforce SSL/TLS encryption (true for a new provider if you leave it out) (default `true`) |
 | `description` | string | no | Description of the API provider destination |
 
 ### `sap_apim_manage_key_value_map`
@@ -854,7 +854,7 @@ Manage Event Mesh message queues: list all queues, inspect queue capacity & unac
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `action` | `list` \| `get` \| `create` \| `update` \| `purge` \| `delete` | yes | Queue management action to execute |
+| `action` | `list` \| `get` \| `create` \| `update` \| `purge` \| `delete` | yes | Queue management action to execute. A new queue gets the access type EXCLUSIVE: one consumer at a time receives its messages |
 | `queueName` | string | no | Technical name of the queue (required for get, create, update, purge, delete) |
 | `maxQueueSizeInBytes` | integer | no | Maximum queue capacity in bytes (e.g. 104857600 for 100MB) |
 | `maxMessageSizeInBytes` | integer | no | Maximum message size in bytes (e.g. 1048576 for 1MB) |
@@ -1124,7 +1124,7 @@ Manage Common Resources (Virtual Data Resources - VDR) and field transformations
 | `vdrId` | string | no | VDR technical ID (required for get, update, delete, clone, list_transformations, create_transformation) |
 | `vdrName` | string | no | Canonical object name (e.g. 'my-contacts', 'my-orders') — required for create or export |
 | `transformationId` | string | no | Transformation ID (required for delete_transformation) |
-| `targetVdrName` | string | no | Target VDR name when cloning |
+| `targetVdrName` | string | no | Target VDR name when cloning (the vdrId with _clone at its end if you leave it out) |
 | `fields` | object[] | no | Field definitions list for VDR creation/update |
 | `transformationPayload` | object | no | Transformation payload mapping vendor fields to VDR fields |
 | `where` | string | no | CEQL search filter |
@@ -1146,11 +1146,11 @@ Manage workflow formulas and automated executions in SAP Open Connectors: list f
 | `executionId` | integer | no | Numeric formula execution ID |
 | `name` | string | no | Formula or instance name |
 | `description` | string | no | Description |
-| `active` | boolean | no | Active status |
+| `active` | boolean | no | Active status (true for a new formula or instance if you leave it out) |
 | `trigger` | object | no | Execution trigger payload |
 | `configuration` | object | no | Configuration variables map |
-| `steps` | object[] | no | Workflow steps list |
-| `triggers` | object[] | no | Workflow triggers list |
+| `steps` | object[] | no | Workflow steps list. An update replaces all steps with it |
+| `triggers` | object[] | no | Workflow triggers list. An update replaces all triggers with it |
 | `where` | string | no | CEQL filter |
 | `pageSize` | integer | no | Max records to return |
 | `nextPage` | string | no | Pagination cursor token |
@@ -1253,7 +1253,7 @@ Inspect, create, update, or delete background and diagnostic jobs and schedules 
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `action` | `list` \| `count` \| `get` \| `create` \| `update` \| `patch` \| `delete` \| `get_schedule` \| `update_schedule` \| `patch_schedule` | yes | Action on background job or schedule |
+| `action` | `list` \| `count` \| `get` \| `create` \| `update` \| `patch` \| `delete` \| `get_schedule` \| `update_schedule` \| `patch_schedule` | yes | Action on background job or schedule. update and update_schedule replace the whole schedule, and update resets every parameter that you leave out to its default. patch and patch_schedule change only what you pass |
 | `jobId` | string | no | Job technical ID |
 | `name` | string | no | Display Name for job creation |
 | `actionId` | `CleanupDiagnostics` \| `CleanupDataStoreEntries` \| `EdgeUpdateExpiringRefreshTokens` \| `CleanupMonitoringData` \| `ConsolidateMPLAggregationData` \| `CleanupTraceEntries` \| `UpdateMplStatus` \| `CALMDataTransferCommand` \| string | no | Action identifier (e.g. 'CleanupDiagnostics', 'CleanupDataStoreEntries') |
@@ -1399,6 +1399,7 @@ Structured result:
     state: { // What the change meets now
       checked: boolean; // False when SAP offers no read for what the change does
       reason?: string; // Why it isn't checked, or what of it isn't
+      object?: string; // What `exists` and `untrusted` are about, if it isn't the object that the change makes or changes
       exists?: boolean; // The object is there. One that would be created isn't yet
       content_hash?: string; // content-hash/v1 of the saved integration flow
       deployed_at?: string; // date-time
@@ -1414,7 +1415,14 @@ Structured result:
     };
     notes?: string[];
     untrusted: {
-      arguments: object; // As the tool would get them, with defaults
+      arguments: object; // Those that the change uses, as the tool would get them, with defaults
+      request: { // The first request with which the tool would change something, with all that it adds by itself
+        method: string;
+        path: string;
+        query?: object;
+        headers?: object;
+        body?: any;
+      };
       unknown_arguments?: string[]; // Sent, but the tool doesn't have them and would drop them
     };
   };

@@ -89,6 +89,8 @@ export interface RequestOptions {
   /** Identifiers for the request log; never sent to SAP. */
   log?: Readonly<Record<string, unknown>>;
   requests?: RequestCounter;
+  /** The change inside this request, where SAP takes it only in an envelope. A plan shows it (ADR 0021). */
+  carries?: { readonly method: HttpMethod; readonly path: string; readonly body: unknown };
 }
 
 /** The requests of one tool call or resource read. Those for tokens are not among them. */

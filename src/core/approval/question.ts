@@ -7,7 +7,8 @@
  */
 
 import type { AccessLevel } from "../access.js";
-import type { Observation, Shown } from "../change-plan/plan.js";
+import type { Observation, ShownCall } from "../change-plan/plan.js";
+import type { ShownRequest } from "../change-plan/shown.js";
 import type { Impact } from "../change-plan/state.js";
 import type { ResultSource } from "../results.js";
 
@@ -16,9 +17,10 @@ const MAX_LINES = 40;
 
 /**
  * Characters that nobody sees, that look like a space, or that change the order or the line of what follows.
- * U+2800 is a letter of Braille without dots.
+ * The numbers are letters and symbols that are blank by design: of Khitan, Braille, music and hieroglyphs.
  */
-const UNSEEN = /(?! )[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u{2800}]/gu;
+const UNSEEN =
+  /(?! )[\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u{2800}\u{1D159}\u{13441}\u{13442}]/gu;
 const escaped = (text: string) =>
   text.replace(UNSEEN, (character) => `\\u{${(character.codePointAt(0) ?? 0).toString(16)}}`);
 
@@ -48,8 +50,19 @@ function section(title: string, fields: Readonly<Record<string, unknown>>): stri
   return shown.length > 0 ? [title, ...shown] : [];
 }
 
+/** What the tool sends, with all that it adds by itself. */
+function requestLines({ method, path, query = {}, headers = {}, body }: ShownRequest): string[] {
+  const isObject = typeof body === "object" && body !== null && !Array.isArray(body);
+  return [
+    `This goes to SAP: ${method} ${quoted(path)}`,
+    ...section("With this query:", query),
+    ...section("With these headers:", headers),
+    ...section("With this content:", isObject ? { ...body } : { content: body }),
+  ];
+}
+
 function stateLines({ state, masked }: Observation): string[] {
-  const { checked, reason, exists, content_hash, deployed_at, untrusted = {} } = state;
+  const { checked, reason, object, exists, content_hash, deployed_at, untrusted = {} } = state;
   const known = {
     ...(exists !== undefined && { exists }),
     ...(content_hash !== undefined && { content_hash }),
@@ -58,7 +71,7 @@ function stateLines({ state, masked }: Observation): string[] {
   return [
     ...(checked ? [] : ["What this meets in SAP can't be checked."]),
     ...(reason === undefined ? [] : [reason]),
-    ...section("In SAP now:", known),
+    ...section(object ? `In SAP now, ${object}:` : "In SAP now:", known),
     // On its own, because a field of the object can have any name.
     ...section("Its fields:", untrusted),
     ...(masked ? ["Secrets in SAP are masked, and nobody notices if they change."] : []),
@@ -71,24 +84,25 @@ export interface AskedChange {
   readonly tool: string;
   readonly action: string | undefined;
   readonly access: AccessLevel;
-  readonly args: Shown;
+  readonly shown: ShownCall;
   readonly observation: Observation;
   readonly impact: Impact;
   readonly impactNote?: string | undefined;
 }
 
 export function questionText(change: AskedChange): string {
-  const { source, service, tool, action, access, args, observation, impact, impactNote } = change;
-  const { unused, ignored } = observation;
+  const { source, service, tool, action, access, shown, observation, impact, impactNote } = change;
+  const { args, ignored, request, masked } = shown;
   const { tenant, landscape } = source ?? {};
-  const used = Object.entries(args.value).filter(([name]) => !unused.includes(name));
   return [
     `Allow this change in SAP?${access === "destructive" ? " It can replace, stop or delete something." : ""}`,
     `Tenant: ${tenant}${landscape ? ` (${landscape})` : ""}, service: ${service}`,
     `Tool: ${tool}${action ? `, action: ${nameOf(action)}` : ""}`,
-    ...section("Arguments:", Object.fromEntries(used)),
+    ...section("Arguments:", args),
     ...(ignored.length > 0 ? [`Not used by this action, whatever they say: ${ignored.map(nameOf).join(", ")}`] : []),
-    ...(args.masked ? ["Secrets in the arguments are masked."] : []),
+    ...requestLines(request),
+    ...(observation.note ? [observation.note] : []),
+    ...(masked ? ["Secrets are masked."] : []),
     ...stateLines(observation),
     ...section("What it touches:", impact),
     ...(impactNote ? [impactNote] : []),

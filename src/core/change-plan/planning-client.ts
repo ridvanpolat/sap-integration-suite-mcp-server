@@ -19,9 +19,9 @@ export class PlanningClient extends RequestVerbs {
   }
 
   async request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
-    const { method = "GET", path } = options;
+    const { method = "GET", path, query, headers, body, carries } = options;
     if (method === "GET") return this.client.request<T>(options);
-    this.change ??= { method, path };
+    this.change ??= carries ?? { method, path, query, headers, body };
     throw new Error("A plan sends no change");
   }
 }

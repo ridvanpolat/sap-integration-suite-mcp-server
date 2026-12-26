@@ -1,8 +1,9 @@
 /**
  * tests/core/unused-arguments.test.ts
  *
- * ADR 0021, section 1: a plan names the arguments that have no effect. Whoever approves a change must not
- * take a text in one of them for a part of it, and nothing that counts may be called unused.
+ * ADR 0021, section 1, for every change of every tool: a plan names the arguments that have no effect, and shows
+ * what the call sends. Whoever approves a change must not take a text for a part of it that isn't one, and
+ * nothing that counts may be missing.
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,11 +12,14 @@ import { parseEnvConfig } from "../../src/config/env.js";
 import { classifyAccess } from "../../src/core/access.js";
 import { watchArguments } from "../../src/core/change-plan/plan.js";
 import { PlanningClient } from "../../src/core/change-plan/planning-client.js";
+import { shownArguments, shownRequest } from "../../src/core/change-plan/shown.js";
 import { errorResult, type McpToolResult } from "../../src/core/errors.js";
 import type { SapClient } from "../../src/core/http/types.js";
+import { REDACTED } from "../../src/core/redaction.js";
 import type { ToolDefinition } from "../../src/core/tools.js";
 import { generateCases, MANUAL_CASES, type ListedTool, type ToolCase } from "../characterization/cases.js";
 import { CHARACTERIZATION_ENV, connectHarness } from "../characterization/harness.js";
+import { AcceptingClient } from "../support/accepting-client.js";
 import { allTools } from "../support/tools.js";
 
 type Fields = Record<string, unknown>;
@@ -72,22 +76,9 @@ async function run({ definition }: Change, args: Fields, client: SapClient) {
   return { refused: answer === undefined || answer.isError === true, unused: watched.unused() };
 }
 
-/** An SAP that accepts everything, and what it got. */
-function acceptingClient() {
-  const sent: unknown[] = [];
-  const answer = { status: 200, statusText: "OK", headers: { "x-message-id": "m-1" }, data: {} };
-  const batchAnswer = { ...answer, status: 202, data: "HTTP/1.1 204 No Content" };
-  const client = new Proxy({} as SapClient, {
-    get:
-      (_target, method) =>
-      (...request: unknown[]) => {
-        sent.push([method, ...request]);
-        return Promise.resolve(JSON.stringify(request).includes("/$batch") ? batchAnswer : answer);
-      },
-  });
-  /** Without the IDs that a tool makes up for each batch. */
-  return { client, sent: () => JSON.stringify(sent).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "") };
-}
+/** What an SAP that accepts everything got, without the IDs that a tool makes up for each batch. */
+const sentTo = ({ requests }: AcceptingClient) =>
+  JSON.stringify(requests).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "");
 
 /** Other values that the tool takes for an argument; undefined leaves it out. */
 function otherValues(value: unknown, schema: z.ZodType | undefined): unknown[] {
@@ -101,7 +92,14 @@ function otherValues(value: unknown, schema: z.ZodType | undefined): unknown[] {
   return others.filter((other) => schema?.safeParse(other).success);
 }
 
-describe("the arguments that a plan calls unused", () => {
+/** The single values in an object or a list, at any depth. An empty one counts as a value. */
+function valuesIn(whole: unknown): unknown[] {
+  if (typeof whole !== "object" || whole === null) return [whole];
+  const parts: unknown[] = Object.values(whole);
+  return parts.length > 0 ? parts.flatMap(valuesIn) : [whole];
+}
+
+describe("every change", () => {
   let changes: Change[];
   let names: string[];
 
@@ -134,7 +132,7 @@ describe("the arguments that a plan calls unused", () => {
     vi.restoreAllMocks();
   });
 
-  it("are those that nobody has read, looked for or listed", () => {
+  it("counts as unused what nobody has read, looked for or listed", () => {
     const watch = (look: (args: Fields) => unknown) => {
       const { args, unused } = watchArguments({ a: 1, b: undefined });
       look(args);
@@ -147,29 +145,95 @@ describe("the arguments that a plan calls unused", () => {
     expect(watch((args) => ({ ...args }))).toEqual([]);
   });
 
-  it("are the same when the tool runs up to its first change and when it runs to its end", async () => {
+  it("has read all it uses, and shows all it sends, when its first request that changes something is due", async () => {
     for (const change of changes) {
-      const { client } = acceptingClient();
-      const planned = await run(change, change.args, new PlanningClient(client));
+      const planning = new PlanningClient(new AcceptingClient());
+      const planned = await run(change, change.args, planning);
+      const client = new AcceptingClient();
       expect(planned.unused, change.id).toEqual((await run(change, change.args, client)).unused);
+      const [first, ...others] = client.changes;
+      const { method, path, query, headers, body, carries } = first ?? {};
+      if (carries) {
+        // The envelope has the change that the plan shows, and nothing else that SAP would do.
+        expect(planning.change, change.id).toEqual(carries);
+        const requests = String(body).match(/^(GET|HEAD|POST|PUT|PATCH|MERGE|DELETE) \S+/gm);
+        expect(requests).toEqual([`${carries.method} ${carries.path.split("/").at(-1)}`]);
+        expect(String(body)).toContain(`\r\n\r\n${JSON.stringify(carries.body)}\r\n`);
+      } else {
+        expect(planning.change, change.id).toEqual(first && { method, path, query, headers, body });
+      }
+      // The only call with a second change says so in an argument (`autoAcknowledge`).
+      if (change.definition.name !== "sap_em_consume_message") expect(others, change.id).toEqual([]);
     }
   });
 
-  it("are exactly those without an effect on what is sent, for every change of every tool", async () => {
+  it("sends with an update only what the caller names", async () => {
+    let updates = 0;
+    for (const change of changes) {
+      const { definition, args, id } = change;
+      if (!("field" in definition.access) || !/^(update|patch)/.test(String(args[definition.access.field]))) continue;
+      // Without all that the tool doesn't insist on.
+      let least = args;
+      for (const name of Object.keys(args)) {
+        const { [name]: _left, ...rest } = least;
+        if (!(await run(change, rest, new AcceptingClient())).refused) least = rest;
+      }
+      const client = new AcceptingClient();
+      await run(change, least, client);
+      const named = JSON.stringify(least);
+      const sent = Object.values(client.changes[0]?.body ?? {}).flatMap(valuesIn);
+      const added = sent.filter((value) => value !== undefined && !named.includes(JSON.stringify(value)));
+      expect(added, id).toEqual([]);
+      updates++;
+    }
+    expect(updates).toBeGreaterThan(20);
+  });
+
+  it("shows nothing in the request that is masked in the arguments", async () => {
+    const SECRET = "s3cret";
+    /** The arguments with a known text in each place that a plan masks. */
+    const marked = (value: unknown, shown: unknown): unknown => {
+      if (shown === REDACTED) return typeof value === "string" ? SECRET : value;
+      if (Array.isArray(value)) return value.map((item, i) => marked(item, (shown as unknown[])[i]));
+      if (typeof value !== "object" || value === null) return value;
+      return Object.fromEntries(Object.entries(value).map(([name, v]) => [name, marked(v, (shown as Fields)[name])]));
+    };
+    const withSecret = new Set<string>();
+    for (const change of changes) {
+      const { definition, args, id } = change;
+      const filled = Object.fromEntries(
+        Object.entries(args).map(([name, value]) => {
+          // Somebody may put a secret into any field of an object that has no form of its own.
+          const isFree = typeof value === "object" && value !== null && !Array.isArray(value);
+          const more = isFree ? { ...value, password: SECRET } : value;
+          return [name, definition.inputSchema[name]?.safeParse(more).success ? more : value];
+        }),
+      );
+      const secret = marked(filled, shownArguments(filled, definition).value) as Fields;
+      const planning = new PlanningClient(new AcceptingClient());
+      await run(change, secret, planning);
+      if (!planning.change || !JSON.stringify(secret).includes(SECRET)) continue;
+      expect(JSON.stringify(shownRequest(planning.change, definition).value), id).not.toContain(SECRET);
+      if (JSON.stringify(planning.change).includes(SECRET)) withSecret.add(definition.name);
+    }
+    expect(withSecret.size).toBeGreaterThan(5);
+  });
+
+  it("names exactly the arguments without an effect on what is sent", async () => {
     const compared = new Set<string>();
     for (const change of changes) {
       const { args, definition } = change;
-      const whole = acceptingClient();
-      const { refused, unused } = await run(change, args, whole.client);
+      const whole = new AcceptingClient();
+      const { refused, unused } = await run(change, args, whole);
       if (refused) continue;
       const withoutEffect: string[] = [];
       for (const name of Object.keys(args)) {
         let counts = false;
         for (const other of otherValues(args[name], definition.inputSchema[name])) {
           const { [name]: _left, ...rest } = args;
-          const changed = acceptingClient();
-          const result = await run(change, other === undefined ? rest : { ...rest, [name]: other }, changed.client);
-          counts ||= result.refused || changed.sent() !== whole.sent();
+          const changed = new AcceptingClient();
+          const result = await run(change, other === undefined ? rest : { ...rest, [name]: other }, changed);
+          counts ||= result.refused || sentTo(changed) !== sentTo(whole);
         }
         if (!counts) withoutEffect.push(name);
       }

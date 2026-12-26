@@ -10,6 +10,13 @@ import { target, unchecked } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { IA_PATHS, NEW_ENTITY, resolveIaPath, formatEntityKey } from "../shared.js";
 
+/** The file in a base64 text, with or without line breaks. Node would skip whatever else is in it. */
+function fileIn(base64: string): Buffer | undefined {
+  const text = base64.replace(/\s/g, "").replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+  const file = Buffer.from(text, "base64");
+  return file.toString("base64").replace(/=+$/, "") === text ? file : undefined;
+}
+
 export const assessmentTools = [
   defineTool({
     name: "sap_ia_manage_request",
@@ -31,6 +38,7 @@ export const assessmentTools = [
       patch: target(),
       create_interface_request: target({
         at: ({ requestId }) => resolveIaPath(`Request${formatEntityKey(String(requestId))}`, IA_PATHS.ENTITIES),
+        object: "the assessment request",
       }),
       delete: target(),
       delete_line_item: target(),
@@ -231,6 +239,7 @@ export const assessmentTools = [
       "Export complete system content (entities & configurations) or import content packages into the Integration Assessment system.",
     access: { field: "action", actions: { export: "read", import: "destructive" } },
     changes: { import: unchecked("SAP says nothing about what an import would overwrite") },
+    fileArguments: ["contentZipBase64"],
     inputSchema: {
       action: z
         .enum(["export", "import"])
@@ -254,9 +263,11 @@ export const assessmentTools = [
           return ctx.fail("INVALID_REQUEST", "contentZipBase64 is required for action: import");
         }
 
+        const file = fileIn(args.contentZipBase64);
+        if (!file) return ctx.fail("INVALID_REQUEST", "contentZipBase64 isn't base64");
+
         const path = resolveIaPath("ImportContent", IA_PATHS.MANAGEMENT);
-        const zipBuffer = Buffer.from(args.contentZipBase64, "base64");
-        const res = await client.post(path, zipBuffer, undefined, {
+        const res = await client.post(path, file, undefined, {
           "Content-Type": "application/zip",
         });
         return ctx.ok(res.data || { success: true, imported: true });

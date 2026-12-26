@@ -165,6 +165,9 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
     }),
   ),
 
+  // Another name alone. The generated case has steps, which SAP replaces together with the rest.
+  call("sap_oc_manage_formula", { action: "update", formulaId: 1, name: "acme" }),
+
   // Both directions of a switch that is no action of its own.
   call("sap_oc_manage_formula", { action: "set_active", formulaId: 1, instanceId: 2, active: false }),
 ];

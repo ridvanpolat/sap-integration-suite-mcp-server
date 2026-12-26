@@ -35,13 +35,19 @@ export const formulasTools = [
       create: NEW_OBJECT,
       update: target(),
       delete: target(),
-      create_instance: target({ at: ({ formulaId }) => resolveOcPath(`formulas/${String(formulaId)}`) }),
+      create_instance: target({
+        at: ({ formulaId }) => resolveOcPath(`formulas/${String(formulaId)}`),
+        object: "the formula",
+      }),
       set_active: target({
         at: ({ formulaId, instanceId }) =>
           resolveOcPath(`formulas/${String(formulaId)}/instances/${String(instanceId)}`),
       }),
       delete_instance: target(),
-      execute: target({ at: ({ instanceId }) => resolveOcPath(`formulas/instances/${String(instanceId)}`) }),
+      execute: target({
+        at: ({ instanceId }) => resolveOcPath(`formulas/instances/${String(instanceId)}`),
+        object: "the formula instance",
+      }),
     },
     openWorld: true,
     inputSchema: {
@@ -66,11 +72,17 @@ export const formulasTools = [
       executionId: z.number().int().optional().describe("Numeric formula execution ID"),
       name: z.string().optional().describe("Formula or instance name"),
       description: z.string().optional().describe("Description"),
-      active: z.boolean().optional().describe("Active status"),
+      active: z.boolean().optional().describe("Active status (true for a new formula or instance if you leave it out)"),
       trigger: z.record(z.string(), z.unknown()).optional().describe("Execution trigger payload"),
       configuration: z.record(z.string(), z.unknown()).optional().describe("Configuration variables map"),
-      steps: z.array(z.record(z.string(), z.unknown())).optional().describe("Workflow steps list"),
-      triggers: z.array(z.record(z.string(), z.unknown())).optional().describe("Workflow triggers list"),
+      steps: z
+        .array(z.record(z.string(), z.unknown()))
+        .optional()
+        .describe("Workflow steps list. An update replaces all steps with it"),
+      triggers: z
+        .array(z.record(z.string(), z.unknown()))
+        .optional()
+        .describe("Workflow triggers list. An update replaces all triggers with it"),
       where: z.string().optional().describe("CEQL filter"),
       pageSize: z.number().int().min(1).max(50).optional().describe("Max records to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),

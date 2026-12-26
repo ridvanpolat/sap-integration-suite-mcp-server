@@ -115,7 +115,7 @@ export class JwtAccessTokenVerifier implements OAuthTokenVerifier {
     }
     const { jwtVerify, errors: joseErrors } = await loadJose();
     let payload: JWTPayload;
-    let typ: string | undefined;
+    let typ: unknown;
     try {
       ({
         payload,
@@ -134,6 +134,7 @@ export class JwtAccessTokenVerifier implements OAuthTokenVerifier {
       throw invalidToken("Invalid access token");
     }
     // One issuer may sign both. Whoever may use an approval for one change must not sign in with it.
+    if (typ !== undefined && typeof typ !== "string") throw invalidToken("Invalid access token");
     if (typ?.toLowerCase().replace(/^application\//, "") === APPROVAL_TYPE) {
       throw invalidToken("An approval isn't an access token");
     }

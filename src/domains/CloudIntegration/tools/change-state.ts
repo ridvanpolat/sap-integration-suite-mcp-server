@@ -28,10 +28,7 @@ const textOf = (args: Arguments, name: string) => {
 const NO_CONTENT =
   "SAP doesn't hand out the content of this integration flow, which is so for packages that can only be configured. Nobody could tell what gets deployed, so this deployment can't be planned or approved here. Deploy it in SAP's web interface.";
 
-/**
- * The hash of what is saved, with its parameters: a flow can be changed without a new version. Without it
- * nobody would know what gets deployed, so there is no plan then.
- */
+/** The hash of what is saved, with its parameters: a flow can be changed without a new version. */
 async function hashOf(client: SapClient, saved: string): Promise<string | undefined> {
   const path = `${saved}/$value`;
   const archive = await ifThere(
@@ -75,6 +72,8 @@ export const deployState: StateReader = async ({ args, client }) => {
     hashOf(client, saved),
     readRunning(client, id),
   ]);
+  // Without the hash nobody would know what gets deployed, so there is no plan then.
+  if (artifact && hash === undefined) throw new ToolInputError(NO_CONTENT, "NOT_AVAILABLE");
   const running = deployment?.data ?? {};
   return {
     state: {

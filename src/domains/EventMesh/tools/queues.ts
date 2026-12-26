@@ -55,7 +55,9 @@ export const queuesTools = [
     inputSchema: {
       action: z
         .enum(["list", "get", "create", "update", "purge", "delete"])
-        .describe("Queue management action to execute"),
+        .describe(
+          "Queue management action to execute. A new queue gets the access type EXCLUSIVE: one consumer at a time receives its messages",
+        ),
       queueName: z
         .string()
         .optional()
@@ -101,9 +103,8 @@ export const queuesTools = [
         }
         case "create":
         case "update": {
-          const payload: Record<string, unknown> = {
-            accessType: "EXCLUSIVE",
-          };
+          // SAP changes only what the request names, so a queue that is there keeps its access type.
+          const payload: Record<string, unknown> = args.action === "create" ? { accessType: "EXCLUSIVE" } : {};
           if (args.maxQueueSizeInBytes !== undefined) payload["maxQueueSizeInBytes"] = args.maxQueueSizeInBytes;
           if (args.maxMessageSizeInBytes !== undefined) payload["maxMessageSizeInBytes"] = args.maxMessageSizeInBytes;
           if (args.maxRedeliveryCount !== undefined) payload["maxRedeliveryCount"] = args.maxRedeliveryCount;

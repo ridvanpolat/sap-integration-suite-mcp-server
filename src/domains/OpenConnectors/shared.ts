@@ -5,6 +5,7 @@
  */
 
 import { unchecked } from "../../core/change-plan/state.js";
+import type { SapClient } from "../../core/http/types.js";
 import type { ToolContext } from "../../core/tools.js";
 import type { McpToolResult } from "../../core/errors.js";
 
@@ -58,6 +59,23 @@ export interface FormulaArgs {
   where?: string;
   pageSize?: number;
   nextPage?: string;
+}
+
+/** What an update with PUT replaces (`UpdateFormula` in SAP's definition). */
+const FORMULA_FIELDS = ["name", "description", "active", "configuration", "steps", "triggers"] as const;
+
+const withoutId = (part: unknown): unknown => {
+  if (typeof part !== "object" || part === null) return part;
+  return Object.fromEntries(Object.entries(part).filter(([field]) => field !== "id"));
+};
+
+/** A formula as SAP has it, in the form that an update takes: the IDs of its parts are no fields there. */
+async function savedFormula(client: SapClient, path: string): Promise<Record<string, unknown>> {
+  const { data } = await client.get<Record<string, unknown> | null>(path);
+  const fields = FORMULA_FIELDS.map((field) => [field, data?.[field]] as const);
+  return Object.fromEntries(
+    fields.map(([field, value]) => [field, Array.isArray(value) ? value.map(withoutId) : (value ?? undefined)]),
+  );
 }
 
 export async function executeFormulaAction(ctx: ToolContext, args: FormulaArgs): Promise<McpToolResult> {
@@ -130,14 +148,18 @@ export async function executeFormulaAction(ctx: ToolContext, args: FormulaArgs):
     }
     case "update": {
       if (!args.formulaId) return ctx.fail("INVALID_REQUEST", "formulaId is required for update");
-      const body: Record<string, unknown> = {};
-      if (args.name !== undefined) body["name"] = args.name;
-      if (args.description !== undefined) body["description"] = args.description;
-      if (args.active !== undefined) body["active"] = args.active;
-      if (args.steps) body["steps"] = args.steps;
-      if (args.triggers) body["triggers"] = args.triggers;
-      const res = await client.put(resolveOcPath(`formulas/${args.formulaId}`), body);
-      return ctx.ok(res.data || { success: true, updatedFormulaId: args.formulaId });
+      const { formulaId, name, description, active, steps, triggers } = args;
+      const path = resolveOcPath(`formulas/${formulaId}`);
+      const named = Object.entries({ name, description, active, steps, triggers }).filter(
+        ([, value]) => value !== undefined,
+      );
+      const body = Object.fromEntries(named);
+      // SAP changes single fields with PATCH, but not the steps and triggers. PUT replaces the whole formula.
+      const res =
+        steps || triggers
+          ? await client.put(path, { ...(await savedFormula(client, path)), ...body })
+          : await client.patch(path, body);
+      return ctx.ok(res.data || { success: true, updatedFormulaId: formulaId });
     }
     case "delete": {
       if (!args.formulaId) return ctx.fail("INVALID_REQUEST", "formulaId is required for delete");

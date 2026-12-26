@@ -8,12 +8,12 @@
 
 import type { Arguments } from "../agent-audit/identifiers.js";
 import { SapApiError } from "../errors.js";
-import type { SapClient } from "../http/types.js";
+import type { RequestOptions, SapClient } from "../http/types.js";
 
 export const PLAN_TOOL_NAME = "sap_plan_change";
 
 /** The first request with which a tool would change something. */
-export interface ChangeRequest {
+export interface ChangeRequest extends Readonly<Pick<RequestOptions, "query" | "headers" | "body">> {
   readonly method: string;
   readonly path: string;
 }
@@ -32,6 +32,8 @@ export interface ChangeState {
   readonly checked: boolean;
   /** Why it isn't checked, or what of it isn't. */
   readonly reason?: string;
+  /** Which object `exists` and `untrusted` are about, if it isn't the one that the call makes or changes. */
+  readonly object?: string;
   readonly exists?: boolean;
   readonly content_hash?: string;
   readonly deployed_at?: string;
@@ -43,6 +45,8 @@ export type Impact = Readonly<Record<string, number | string | undefined>>;
 
 export interface Observed {
   readonly state: ChangeState;
+  /** What the request doesn't tell a person, in this server's words. */
+  readonly note?: string | undefined;
   /** Read only when somebody will see it. */
   readonly impact?: () => Promise<Impact> | Impact;
 }
@@ -98,20 +102,29 @@ interface TargetOptions {
   readonly impact?: Readonly<Record<string, string>>;
   /** For objects whose fields are the business of a running flow: only whether it is there. */
   readonly existenceOnly?: true;
+  /** The object's name in a sentence, for a call that makes or starts something of another kind. */
+  readonly object?: string;
+  /** See `Observed.note`. */
+  readonly note?: string;
 }
+
+/** For an update that names some fields only, where SAP's definition leaves open what happens to the others. */
+export const OTHER_FIELDS_UNKNOWN = "SAP doesn't say whether it keeps the fields that aren't sent.";
 
 /** The object that the change is about. One that a call creates isn't there yet. */
 export function target(options: TargetOptions = {}): StateReader {
-  const { at, without = [], impact = {}, existenceOnly } = options;
+  const { at, without = [], impact = {}, existenceOnly, object, note } = options;
   const leftOut = new Set([...without, ...Object.values(impact)]);
   return async ({ args, change, client }) => {
     const found = await ifThere(client.get<unknown>(at ? at(args, change) : change.path));
-    if (!found) return { state: { checked: true, exists: false } };
+    const about = { checked: true, ...(object && { object }) };
+    if (!found) return { state: { ...about, exists: false }, note };
     const { data } = found;
     const fields = isObject(data) ? data : {};
-    const object = withoutLinks(isObject(data) ? data : { value: data }, leftOut) as Record<string, unknown>;
+    const untrusted = withoutLinks(isObject(data) ? data : { value: data }, leftOut) as Record<string, unknown>;
     return {
-      state: { checked: true, exists: true, ...(!existenceOnly && { untrusted: object }) },
+      state: { ...about, exists: true, ...(!existenceOnly && { untrusted }) },
+      note,
       impact: () =>
         Object.fromEntries(Object.entries(impact).map(([name, field]) => [name, impactValue(fields[field])])),
     };

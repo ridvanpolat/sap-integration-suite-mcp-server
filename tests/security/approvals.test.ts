@@ -106,6 +106,7 @@ describe("confirm, with a client that holds a connection", () => {
         "Arguments:",
         '- action: "delete"',
         '- packageId: "acme"',
+        `This goes to SAP: DELETE "/api/v1/IntegrationPackages('acme')"`,
         "In SAP now:",
         "- exists: true",
         "Its fields:",
@@ -184,6 +185,60 @@ describe("confirm, with a client that holds a connection", () => {
     expect(question).toContain("Not used by this action, whatever they say: name, description");
   });
 
+  it("shows the whole request, with what the tool adds by itself", async () => {
+    const queue = { action: "create", queueName: "orders", maxRedeliveryCount: 5 };
+    expect((await asked("sap_em_manage_queue", queue)).question).toContain(
+      [
+        "- maxRedeliveryCount: 5",
+        'This goes to SAP: PUT "/sap-event-mesh/rest/api/v1/queues/orders"',
+        "With this content:",
+        '- accessType: "EXCLUSIVE"',
+        "- maxRedeliveryCount: 5",
+        "In SAP now:",
+      ].join("\n"),
+    );
+    const message = { destinationType: "topic", destination: "orders", payload: "hello" };
+    expect((await asked("sap_em_publish_message", message)).question).toContain(
+      [
+        'This goes to SAP: POST "/messagingrest/v1/topics/orders/messages"',
+        "With these headers:",
+        '- x-qos: "0"',
+        '- Content-Type: "application/json"',
+        "With this content:",
+        '- content: "hello"',
+        "What this meets in SAP can't be checked.",
+      ].join("\n"),
+    );
+  });
+
+  it("shows the change inside a batch, a file as its hash, and whose state it is", async () => {
+    const { question: product } = await asked("sap_apim_manage_product", { action: "publish", name: "acme" });
+    expect(product).toContain(`This goes to SAP: PUT "/apiportal/api/1.0/Management.svc/APIProducts(name='acme')"`);
+    expect(product).toContain('- status_code: "PUBLISHED"');
+    expect(product).not.toMatch(/batch|changeset/i);
+
+    const zip = zipOf([{ path: "content.json", content: "{}" }]);
+    const file = { action: "import", contentZipBase64: zip.toString("base64") };
+    const { question: content } = await asked("sap_ia_manage_content", file);
+    expect(content).toMatch(new RegExp(`- contentZipBase64: "\\[${zip.length} bytes, SHA-256 [0-9a-f]{64}\\]"`));
+    expect(content).not.toContain(file.contentZipBase64);
+
+    const { question: instance } = await asked("sap_oc_manage_formula", { action: "execute", instanceId: 7 });
+    expect(instance).toContain("In SAP now, the formula instance:");
+  });
+
+  it("says where SAP may change more than the request names", async () => {
+    const job = { action: "update", jobId: "cleanup", schedule: { type: "ONCE" } };
+    expect((await asked("sap_eic_manage_job", job)).question).toContain(
+      "SAP replaces the whole schedule, and resets every parameter that isn't sent to its default.",
+    );
+    const provider = { action: "update", name: "acme", description: "Orders" };
+    const { question } = await asked("sap_apim_manage_provider", provider);
+    expect(question).toContain(
+      'With this content:\n- description: "Orders"\nSAP doesn\'t say whether it keeps the fields',
+    );
+  });
+
   it("shows every field of a payload, whatever its name", async () => {
     const payload = JSON.parse('{"order":1,"__proto__":{"amount":1000000}}') as object;
     const { question } = await asked("sap_em_publish_message", {
@@ -207,7 +262,7 @@ describe("confirm, with a client that holds a connection", () => {
     // Defaults that a deletion doesn't need would only confuse.
     expect(questions.at(-1)).not.toMatch(/qos|exemptHandshake|Not used/);
     await s.call("sap_em_publish_message", { destinationType: "queue", destination: "q", payload: { password: "p" } });
-    expect(questions.at(-1)).toContain("Secrets in the arguments are masked.");
+    expect(questions.at(-1)).toContain("Secrets are masked.");
     s.recorder.respondWith(({ url }) =>
       /IntegrationRuntimeArtifacts\('/.test(decodeURIComponent(url.pathname))
         ? Response.json({ d: { Id: "acme", Version: "1.0.0", Status: "STARTED" } })
@@ -900,6 +955,10 @@ describe("the words of others in the question", () => {
     expect(quoted("a\u202eb\u2028c\u200bd")).toBe(String.raw`"a\u{202e}b\u{2028}c\u{200b}d"`);
     // Letters and spaces that look like nothing.
     expect(quoted("a\u3164b\u2800c\u00a0d\u3000e f")).toBe(String.raw`"a\u{3164}b\u{2800}c\u{a0}d\u{3000}e f"`);
+    const symbols = [0x1d159, 0x13441, 0x13442, 0x16fe4];
+    expect(quoted(String.fromCodePoint(...symbols))).toBe(
+      `"${symbols.map((symbol) => `\\u{${symbol.toString(16)}}`).join("")}"`,
+    );
     expect(quoted("x".repeat(1000))).toBe(`"${"x".repeat(300)}" and 700 more characters`);
     // A long object becomes one string, so that no quotation stays open.
     const long = quoted({ text: `"${"y".repeat(400)}`, other: 1 });

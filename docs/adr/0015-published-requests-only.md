@@ -155,4 +155,7 @@ questions about reads once it has run. Open until then:
 - whether API Management accepts a batch without a CSRF token inside the part;
 - whether Integration Assessment asks for a CSRF token at all;
 - whether the credentials of one service key serve both the local and the cloud access of an edge
-  runtime.
+  runtime;
+- whether SAP keeps the fields that an update of an integration package, an API provider, a common resource
+  (Open Connectors) or a binary parameter doesn't send. The definitions don't say it. The server sends what the
+  caller names, and a plan of such a change says that this is open.

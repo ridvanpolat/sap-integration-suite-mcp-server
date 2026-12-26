@@ -22,9 +22,10 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: nothing. A variable and its file can't both be set, and a service with a file needs all parts of its
   credentials. The report of `--check` has the new field `certificates` when a service signs in with one.
 - **`sap_plan_change`** shows what a change would do before anybody makes it. It takes the tool and the arguments of
-  a call that writes or destroys, and only reads: the object as it is in SAP now, what the change would touch (inbound
-  endpoints, messages in the last 24 hours), and a digest that stands for exactly this change in this state. A read-only
-  deployment offers it too ([ADR 0021](docs/adr/0021-changes-with-approval.md)). It has not run against a tenant.
+  a call that writes or destroys, and only reads: the request that would go to SAP, the object as it is there now, what
+  the change would touch (inbound endpoints, messages in the last 24 hours), and a digest that stands for exactly this
+  change in this state. A read-only deployment offers it too ([ADR 0021](docs/adr/0021-changes-with-approval.md)). It has
+  not run against a tenant.
   *Migrate*: `tools/list` has one tool more, so a client that compares it with a snapshot needs a new one. A plan needs
   the roles for reading what the change touches; `--check` and the
   [role tables](docs/operations.md#roles-at-sap) name them.
@@ -50,6 +51,23 @@ All notable changes to this project are documented in this file. The format foll
 - When SAP stopped accepting an access token before it expired, and a write was the next call, the write failed, and
   so did all others until a call that reads got a new token. The request for the CSRF token, which comes before a
   write, now gets one as well.
+- **Updates changed more than the caller named.** They now send what is named and nothing else. None of this has run
+  against a tenant:
+  - `sap_oc_manage_formula` replaced the whole formula, so another name or description would have removed its steps and
+    triggers. It now uses SAP's `PATCH` for them. With new steps or triggers it reads the formula first and sends it
+    back complete.
+  - `sap_apim_manage_provider` set the port to 443 and the authentication to `Basic` with every update, and never sent
+    `useSSL`.
+  - `sap_em_manage_queue` set the access type of the queue to `EXCLUSIVE`.
+  - `sap_eic_manage_job` sent an empty list when no parameters were named. SAP resets parameters that aren't sent to
+    their defaults either way; the description of the action now says so and points to `patch`.
+
+  *Migrate*: whoever relied on one of these defaults in an update names the value. Updating the steps of a formula takes
+  one more request, which reads it. The descriptions of these parameters say more, so a snapshot of `tools/list` differs.
+- A zero in `quotaCount` of a new API product or in `port` of an API provider was replaced by the default.
+  *Migrate*: nothing.
+- `sap_ia_manage_content` dropped every character of `contentZipBase64` that isn't base64 and sent the rest.
+  *Migrate*: a text that isn't base64 is refused with `INVALID_REQUEST`. Line breaks are allowed.
 
 ### Security
 

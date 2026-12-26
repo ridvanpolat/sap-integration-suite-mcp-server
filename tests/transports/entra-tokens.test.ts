@@ -240,6 +240,23 @@ describe("whom a client acts for", () => {
     }
   });
 
+  it("a type that isn't a text is refused, and isn't a failure of this server", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const claims = {
+      iss: issuer.issuer,
+      aud: authOf().audience[0],
+      sub: "ann",
+      azp: AGENT_APP,
+      iat: now,
+      exp: now + 300,
+    };
+    const verifier = new JwtAccessTokenVerifier(authOf());
+    for (const typ of [1, null, true, ["at+jwt"], {}]) {
+      const token = await issuer.signClaims(claims, { typ } as unknown as { typ: string });
+      await expect(verifier.verifyAccessToken(token)).rejects.toMatchObject({ code: "invalid_token" });
+    }
+  });
+
   it("nobody's name is made up when the token names no client", async () => {
     const verifier = new JwtAccessTokenVerifier({ ...authOf({ MCP_AUTH_ALLOWED_CLIENTS: "" }) });
     const { clientId, extra } = await verifier.verifyAccessToken(

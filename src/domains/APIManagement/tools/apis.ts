@@ -6,7 +6,7 @@
 
 import { hostIn, usedBy, type Arguments } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
-import { target } from "../../../core/change-plan/state.js";
+import { OTHER_FIELDS_UNKNOWN, target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
 import { putInBatch } from "../batch.js";
@@ -27,6 +27,12 @@ const PRODUCT_FIELDS = [
   "quotaInterval",
   "quotaTimeUnit",
 ] as const;
+
+/**
+ * What a new API provider gets when the caller doesn't say otherwise. The input schema only publishes these
+ * values and doesn't apply them, because an update must not set what the caller doesn't name.
+ */
+const NEW_PROVIDER = { port: 443, authType: "Basic", useSSL: true } as const;
 
 /** The object that a call names, for a plan of a change that is sent to another address. */
 const named =
@@ -129,7 +135,11 @@ export const apisTools = [
       name: z.string().describe("Technical name of the API Product (e.g. 'Orders_Enterprise_Product')"),
       title: z.string().optional().describe("Display title for the API Product"),
       description: z.string().optional().describe("Product description"),
-      quotaCount: z.number().int().optional().describe("Allowed requests per quota interval (e.g. 1000)"),
+      quotaCount: z
+        .number()
+        .int()
+        .optional()
+        .describe("Allowed requests per quota interval (1000 if you leave it out)"),
       quotaInterval: z.number().int().optional().default(1).describe("Quota interval (e.g. 1)"),
       quotaTimeUnit: z.enum(["minute", "hour", "day", "month"]).optional().default("month").describe("Quota time unit"),
       scope: z.enum(["public", "internal", "restricted"]).optional().default("public").describe("Access scope"),
@@ -152,8 +162,8 @@ export const apisTools = [
             name: args.name,
             title: args.title || args.name,
             description: args.description || "",
-            quotaCount: args.quotaCount || 1000,
-            quotaInterval: args.quotaInterval || 1,
+            quotaCount: args.quotaCount ?? 1000,
+            quotaInterval: args.quotaInterval,
             quotaTimeUnit: args.quotaTimeUnit || "month",
             scope: args.scope || "public",
             isPublished: false,
@@ -189,19 +199,29 @@ export const apisTools = [
     description:
       "Inspect, configure, update, or delete backend API Providers (connectivity destinations) in SAP API Management.",
     access: { field: "action", actions: { get: "read", create: "write", update: "write", delete: "destructive" } },
-    changes: { create: target({ at: named("APIProviders") }), update: target(), delete: target() },
+    changes: {
+      create: target({ at: named("APIProviders") }),
+      update: target({ note: OTHER_FIELDS_UNKNOWN }),
+      delete: target(),
+    },
     inputSchema: {
       action: z.enum(["get", "create", "update", "delete"]).describe("Action to perform on the API Provider"),
       name: z.string().describe("Technical name of the API Provider (e.g. 'S4HANA_Cloud_Backend')"),
       host: z.string().optional().describe("Backend host address (e.g. 'my-s4hana.s4hana.ondemand.com')"),
-      port: z.number().int().optional().default(443).describe("Backend port (defaults to 443)"),
-      pathPrefix: z.string().optional().describe("Base URL path prefix (e.g. '/sap/opu/odata/sap')"),
-      authType: z
-        .enum(["None", "Basic", "OAuth2", "ClientCertificate"])
+      port: z
+        .number()
+        .int()
         .optional()
-        .default("Basic")
-        .describe("Authentication type"),
-      useSSL: z.boolean().optional().default(true).describe("Whether to enforce SSL/TLS encryption"),
+        .meta({ description: "Backend port (443 for a new provider if you leave it out)", default: NEW_PROVIDER.port }),
+      pathPrefix: z.string().optional().describe("Base URL path prefix (e.g. '/sap/opu/odata/sap')"),
+      authType: z.enum(["None", "Basic", "OAuth2", "ClientCertificate"]).optional().meta({
+        description: "Authentication type (Basic for a new provider if you leave it out)",
+        default: NEW_PROVIDER.authType,
+      }),
+      useSSL: z.boolean().optional().meta({
+        description: "Whether to enforce SSL/TLS encryption (true for a new provider if you leave it out)",
+        default: NEW_PROVIDER.useSSL,
+      }),
       description: z.string().optional().describe("Description of the API provider destination"),
     },
     identifiers: {
@@ -224,25 +244,19 @@ export const apisTools = [
             title: args.name,
             description: args.description || "",
             host: args.host || "",
-            port: args.port || 443,
+            port: args.port ?? NEW_PROVIDER.port,
             pathPrefix: args.pathPrefix || "",
-            authType: args.authType || "Basic",
-            useSSL: args.useSSL !== false,
+            authType: args.authType ?? NEW_PROVIDER.authType,
+            useSSL: args.useSSL ?? NEW_PROVIDER.useSSL,
           };
           const path = resolvePath("APIProviders");
           const res = await client.post(path, payload);
           return ctx.ok(res.data);
         }
         case "update": {
-          const payload: Record<string, unknown> = {};
-          if (args.host) payload["host"] = args.host;
-          if (args.port) payload["port"] = args.port;
-          if (args.pathPrefix !== undefined) payload["pathPrefix"] = args.pathPrefix;
-          if (args.authType) payload["authType"] = args.authType;
-          if (args.description !== undefined) payload["description"] = args.description;
-
+          const { host, port, pathPrefix, authType, useSSL, description } = args;
           const path = resolvePath(`APIProviders${provKey}`);
-          const res = await client.put(path, payload);
+          const res = await client.put(path, { host, port, pathPrefix, authType, useSSL, description });
           return ctx.ok(res.data || { success: true, updatedProvider: args.name });
         }
         case "delete": {
