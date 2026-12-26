@@ -165,6 +165,17 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
     }),
   ),
 
+  // The value of a binary parameter is base64, and the text of a generated case isn't.
+  ...["create", "update"].map((verb) =>
+    call("sap_eic_manage_partner_directory", {
+      action: `${verb}_binary_parameter`,
+      pid: "acme",
+      id: "certificate",
+      contentType: "crt",
+      value: "MIIBIjANBgkq",
+    }),
+  ),
+
   // Another name alone. The generated case has steps, which SAP replaces together with the rest.
   call("sap_oc_manage_formula", { action: "update", formulaId: 1, name: "acme" }),
 

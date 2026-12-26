@@ -20,6 +20,7 @@ import { quoted } from "../../src/core/approval/question.js";
 import type { ChangeCall } from "../../src/core/change-plan/plan.js";
 import { createRuntime, type RuntimeOptions } from "../../src/runtime.js";
 import { generateCases, MANUAL_CASES, type ListedTool } from "../characterization/cases.js";
+import { EXTRA_CASES } from "../conformance/cases.js";
 import { captureStderr, type CapturedStderr } from "../support/capture-stderr.js";
 import { AUDIT_ENV, connectAudited, type Audited, type AuditedOptions } from "../support/audit-records.js";
 import { callModern, type ModernAnswer, type ModernCall } from "../support/modern-call.js";
@@ -911,7 +912,7 @@ describe("every change of every tool", () => {
   async function changeAll(check: (code: string | undefined, id: string) => void): Promise<string[]> {
     const { tools } = await s.client.listTools();
     const seen = new Set<string>();
-    for (const { id, tool, args } of [...generateCases(tools as ListedTool[]), ...MANUAL_CASES]) {
+    for (const { id, tool, args } of [...generateCases(tools as ListedTool[]), ...MANUAL_CASES, ...EXTRA_CASES]) {
       const definition = definitions.find(({ name }) => name === tool);
       if (!definition || classifyAccess(definition.access, args) === "read") continue;
       s.recorder.calls.splice(0);

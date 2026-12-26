@@ -24,6 +24,7 @@ import {
   type StubResponder,
 } from "../characterization/harness.js";
 import { generateCases, MANUAL_CASES, type ListedTool } from "../characterization/cases.js";
+import { EXTRA_CASES } from "../conformance/cases.js";
 import { captureStderr, type CapturedStderr } from "../support/capture-stderr.js";
 import { allTools } from "../support/tools.js";
 import { zipOf } from "../support/zip.js";
@@ -439,7 +440,7 @@ describe("the plan of any change", () => {
   });
 
   it("refuses an answer from the tool that would send no change", async () => {
-    const cases = [...generateCases((await start()).client ? await listed() : []), ...MANUAL_CASES];
+    const cases = [...generateCases((await start()).client ? await listed() : []), ...MANUAL_CASES, ...EXTRA_CASES];
     const definitions = await allTools();
     for (const { tool, args } of cases) {
       const definition = definitions.find(({ name }) => name === tool);
