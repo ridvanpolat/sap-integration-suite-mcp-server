@@ -25,3 +25,4 @@ fixes are described in the [CHANGELOG](../../CHANGELOG.md).
 | [0016](0016-structured-results.md) | Structured results | Accepted |
 | [0017](0017-agent-audit-records.md) | One audit record for every agent call | Accepted |
 | [0018](0018-moving-and-retrying-jms-messages.md) | Moving and retrying JMS messages | Accepted: both stay `write` |
+| [0019](0019-describing-an-integration-flow.md) | Describing an integration flow, and a hash of its content | Accepted |

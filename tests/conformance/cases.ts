@@ -86,6 +86,7 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
   call("sap_cpi_find_messages_by_business_key", { key: "4711", sinceHours: 24 }, failingTenant),
   call("sap_cpi_summarize_failures", { sinceHours: 24 }, failingTenant),
   call("sap_cpi_get_process_health", { integrationFlowId: "acme_orders" }, failingTenant),
+  call("sap_cpi_describe_integration_flow", { integrationFlowId: "acme_orders", version: "1.0.5" }, failingTenant),
   call(
     "sap_cpi_get_inbound_access_log",
     { fileName: "http_access_1_2026-12-19.log", application: "acmetmn" },

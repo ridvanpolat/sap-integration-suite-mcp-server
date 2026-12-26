@@ -36,6 +36,7 @@ export const permissions: readonly SapPermission[] = [
       sap_cpi_get_process_health: "all",
       sap_cpi_check_expiring_security_material: "all",
       sap_cpi_list_recent_changes: "all",
+      sap_cpi_describe_integration_flow: "all",
     },
   },
   {
@@ -57,6 +58,7 @@ export const permissions: readonly SapPermission[] = [
       sap_cpi_find_messages_by_business_key: "all",
       sap_cpi_summarize_failures: "all",
       sap_cpi_get_process_health: "all",
+      sap_cpi_describe_integration_flow: "all",
     },
   },
   {
@@ -68,6 +70,7 @@ export const permissions: readonly SapPermission[] = [
       sap_cpi_get_entity: ["IntegrationPackages", "IntegrationDesigntimeArtifacts"],
       sap_cpi_manage_package: ["get", "list_artifacts"],
       sap_cpi_manage_designtime_artifact: ["list", "get", "configurations"],
+      sap_cpi_describe_integration_flow: "all",
     },
   },
   {

@@ -273,6 +273,13 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
     justification: "sap_cpi_list_recent_changes shows what was last changed on the tenant. Additive, read-only tool.",
     assertedBy: "tests/domains/RecentChanges.test.ts",
   },
+  {
+    id: "flow-description",
+    phase: 11,
+    justification:
+      "sap_cpi_describe_integration_flow shows what a flow is made of and a hash of its content (ADR 0019). Additive, read-only tool.",
+    assertedBy: "tests/domains/FlowDescription.test.ts",
+  },
 ];
 
 /** Tools added after Phase 0: left out of the golden comparison and asserted by their own tests. */
@@ -285,6 +292,7 @@ export const ADDED_TOOLS: Readonly<Record<string, string>> = {
   sap_cpi_get_inbound_access_log: "diagnostic-tools",
   sap_cpi_manage_messaging_queues: "cloud-integration-queues",
   sap_cpi_list_recent_changes: "recent-changes",
+  sap_cpi_describe_integration_flow: "flow-description",
 };
 
 /** Optional parameters added after Phase 0, by tool: left out of schemas and generated arguments. */

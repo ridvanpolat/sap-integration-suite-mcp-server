@@ -257,6 +257,7 @@ closest one.
 | `sap_cpi_check_expiring_security_material` | `MonitoringDataRead` |
 | `sap_cpi_get_inbound_access_log` | `MonitoringDataRead` |
 | `sap_cpi_list_recent_changes` | `MonitoringDataRead` |
+| `sap_cpi_describe_integration_flow` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional); `WorkspacePackagesRead` |
 | `sap_apim_query_entities` | `APIPortal.Guest` |
 | `sap_apim_manage_proxy` | `APIPortal.Guest`: `get`, `list_endpoints`, `list_policies`; `APIPortal.Administrator`: `create`, `delete` |
 | `sap_apim_manage_product` | `APIPortal.Guest`: `get`, `list_proxies`; `APIPortal.Administrator`: `create`, `publish`, `delete` |
@@ -603,6 +604,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Inbound calls to an integration flow are refused, and `sap_cpi_get_inbound_access_log` finds no log | SAP documents its API for these logs for Neo only; on Cloud Foundry it hasn't been tested with this server | open *System Log Files* under *Access Logs* in the monitor, where [SAP has enabled it](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-logs-c1649cd.md). Check the authentication and authorization settings of the sender adapter, and the caller's role: `ESBMessaging.send` unless the adapter names another |
 | Tool result `[INVALID_REQUEST] Say which messages are meant` | a move or a retry of JMS messages without an ID, a filter or `allMessages` | intended: SAP would take such a call for the whole queue. Name the messages, or set `allMessages: true` |
 | `sap_cpi_manage_messaging_queues` answers `[UPSTREAM_NOT_FOUND]` or `[UPSTREAM_FORBIDDEN]` for `broker_status` | the tenant has no messaging instance, or the service key lacks `DataStoresAndQueuesRead` | look at *Message Queues* in the monitor ([SAP's page](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/managing-message-queues-cdcce24.md)); if it shows queues, add the role |
+| `sap_cpi_describe_integration_flow` shows no channels, no `content_hash` or no parameters | `basis.notes` says why: SAP offers no download for flows of configure-only packages, the service key lacks a role, or the archive breaks a limit of [ADR 0019](adr/0019-describing-an-integration-flow.md) | add the [role](#roles-at-sap), or look at the flow in SAP's editor |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
 | Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier and its `Retry-After` has not passed | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |
 | 401 `The token's client application is not allowed` | the token's `azp`/`appid`/`client_id` is not in `MCP_AUTH_ALLOWED_CLIENTS` | add the application, or use the intended client |

@@ -16,7 +16,14 @@ import {
   type AccessSpec,
 } from "../../src/core/access.js";
 import { authorizeCall, DEFAULT_TOOL_POLICY, runToolCall, defineTool } from "../../src/core/tools.js";
-import { REDACTED, isSensitiveKey, redactSensitive, redactUrl, sanitizeHeaders } from "../../src/core/redaction.js";
+import {
+  REDACTED,
+  isSensitiveKey,
+  maskCredentials,
+  redactSensitive,
+  redactUrl,
+  sanitizeHeaders,
+} from "../../src/core/redaction.js";
 import type { SapApiClient } from "../../src/core/apiClient.js";
 
 const actionSpec: AccessSpec = { field: "action", actions: { get: "read", create: "write", delete: "destructive" } };
@@ -164,6 +171,45 @@ describe("redaction", () => {
     expect(out).toEqual({ a: { password: REDACTED, list: [{ value: REDACTED, name: "n" }] }, empty: { secret: "" } });
     expect(input.a.password).toBe("p");
     expect(redactSensitive(input, { enabled: false })).toBe(input);
+  });
+
+  it.each([
+    ["https://jo:hunter2@erp.acme.example/api", "https://…@erp.acme.example/api"],
+    ["amqps://jo:p/w?x@mq.acme.example", "amqps://jo:p/w?…"],
+    ["jo:hunter2@erp.acme.example:22", "…@erp.acme.example:22"],
+    ["https://erp.acme.example/api?sap-client=100&apikey=hunter2", "https://erp.acme.example/api?…"],
+    ["http://<host>:<port>/idoc?key=hunter2", "http://<host>:<port>/idoc?…"],
+    ["/orders?token=hunter2", "/orders?…"],
+    ["Server=db;User=jo;Password=hunter2;Pool=5", `Server=db;User=jo;Password=${REDACTED};Pool=5`],
+    [
+      "Endpoint=sb://acme/;SharedAccessKeyName=root;SharedAccessKey=aHVudGVyMg==",
+      `Endpoint=sb://acme/;SharedAccessKeyName=root;SharedAccessKey=${REDACTED}`,
+    ],
+    [`{"client_secret": "hunter2 and more", "x": 1}`, `{"client_secret": ${REDACTED}, "x": 1}`],
+    ["pwd: hunter2", `pwd: ${REDACTED}`],
+    ["Basic am86aHVudGVyMg==", `Basic ${REDACTED}`],
+    ["Authorization: Bearer hunterTwoHunterTwo", `Authorization: Bearer ${REDACTED}`],
+    ["x eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl y", `x ${REDACTED} y`],
+    ["-----BEGIN PRIVATE KEY-----\nhunter2\n-----END PRIVATE KEY-----", REDACTED],
+  ])("maskCredentials(%s)", (text, expected) => {
+    expect(maskCredentials(text)).toBe(expected);
+    expect(maskCredentials(text)).not.toMatch(/hunter/i);
+  });
+
+  it.each([
+    "https://erp.acme.example:443/sap/opu/odata/{{Entity}}",
+    "https://${header.host}/orders",
+    "Basic Authentication",
+    "Bearer token",
+    "0 0/5 * ? * MON-FRI",
+    "jo@acme.example",
+    "/orders",
+    "ERP_LOGON",
+    "tokenUrl=https://login.acme.example/oauth/token",
+    "C:\\acme\\in",
+    "",
+  ])("leaves %s as it is", (text) => {
+    expect(maskCredentials(text)).toBe(text);
   });
 
   it("redacts URLs and headers", () => {

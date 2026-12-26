@@ -60,6 +60,9 @@ export const EXAMPLES: Readonly<Record<string, readonly Example[]>> = {
   sap_cpi_get_process_health: [
     { from: "sap_cpi_query_entities IntegrationRuntimeArtifacts", take: { integrationFlowId: "Id" } },
   ],
+  sap_cpi_describe_integration_flow: [
+    { from: "sap_cpi_query_entities IntegrationRuntimeArtifacts", take: { integrationFlowId: "Id" } },
+  ],
   sap_cpi_get_message_processing_logs: [
     { from: "sap_cpi_get_message_processing_logs list", take: { messageGuid: "MessageGuid" } },
   ],
