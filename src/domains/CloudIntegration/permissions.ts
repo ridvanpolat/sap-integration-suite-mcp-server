@@ -128,9 +128,10 @@ export const permissions: readonly SapPermission[] = [
     calls: { sap_cpi_manage_package: ["create", "update", "delete"] },
   },
   {
+    // SAP names this role for deploying; for reading how a deployment went it names none.
     name: "WorkspaceArtifactsDeploy",
     opens: "deployment",
-    calls: { sap_cpi_manage_designtime_artifact: ["deploy"] },
+    calls: { sap_cpi_manage_designtime_artifact: ["deploy", "deploy_status"] },
   },
   {
     name: "MonitoringArtifactsDeploy",

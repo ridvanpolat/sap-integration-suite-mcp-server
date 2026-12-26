@@ -294,7 +294,7 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 - `sap_cpi_query_entities`: Generic OData v2 query engine supporting collections: `IntegrationPackages`, `IntegrationDesigntimeArtifacts`, `IntegrationRuntimeArtifacts`, `MessageProcessingLogs`, `DataStores`, `DataStoreEntries`, `Variables`, `KeystoreEntries`, `UserCredentials`, `CertificateUserMappings`, `Partners`, `AuthorizedUsers`, `AlternativePartners`. Supports `$filter`, `$select`, `$orderby`, `$expand`, `$top`, and `$skip`; SAP offers only paging for data stores, their entries and variables, and lists `IntegrationDesigntimeArtifacts` per package (`sap_cpi_manage_package`).
 - `sap_cpi_get_entity`: Retrieve a single CPI entity by ID, or by key predicate where SAP uses several keys.
 - `sap_cpi_manage_package`: Inspect, create, update, or delete Integration Packages.
-- `sap_cpi_manage_designtime_artifact`: Manage iFlows, value mappings, and script collections (get details, list configurations, deploy artifact).
+- `sap_cpi_manage_designtime_artifact`: Manage iFlows, value mappings, and script collections (get details, list configurations, deploy artifact, see how a deployment went).
 - `sap_cpi_manage_runtime_artifact`: Query worker node deployment status, inspect runtime errors, or undeploy artifacts.
 - `sap_cpi_get_message_processing_logs`: List message processing logs (MPL) by status, integration flow and time window, or read one message: summary, error with its text, run steps, attachments and custom header properties.
 - `sap_cpi_manage_data_store`: Query data stores, inspect and delete entries, and manage variables.

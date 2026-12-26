@@ -272,7 +272,7 @@ closest one.
 | Cloud Integration | `AuthGroup_TenantPartnerDirectoryConfigurator` | partner directory, reading and changing | yes |
 | Cloud Integration | `MessagePayloadsRead` | content of JMS messages | with `MCP_ALLOW_PAYLOAD_ACCESS=true` |
 | Cloud Integration | `WorkspacePackagesEdit` | changes to packages | no |
-| Cloud Integration | `WorkspaceArtifactsDeploy` | deployment | no |
+| Cloud Integration | `WorkspaceArtifactsDeploy` | deployment | only for `deploy_status` |
 | Cloud Integration | `MonitoringArtifactsDeploy` | undeployment | no |
 | Cloud Integration | `QueuesRetry` | retrying and moving JMS messages | no |
 | Cloud Integration | `DataStoresAndQueuesDelete` | deletion of data store entries, variables, JMS queues and their messages | no |
@@ -299,7 +299,7 @@ closest one.
 | `sap_cpi_query_entities` | `MonitoringDataRead`: `IntegrationRuntimeArtifacts`, `MessageProcessingLogs`, `KeystoreEntries`, `UserCredentials`, `CertificateUserMappings`; `WorkspacePackagesRead`: `IntegrationPackages`; `DataStoresAndQueuesRead`: `DataStores`, `DataStoreEntries`; `DataStorePayloadsRead`: `Variables`; `AuthGroup_TenantPartnerDirectoryConfigurator`: `Partners`, `AuthorizedUsers`, `AlternativePartners` |
 | `sap_cpi_get_entity` | `MonitoringDataRead`: `IntegrationRuntimeArtifacts`, `MessageProcessingLogs`, `KeystoreEntries`, `UserCredentials`, `CertificateUserMappings`; `WorkspacePackagesRead`: `IntegrationPackages`, `IntegrationDesigntimeArtifacts`; `DataStoresAndQueuesRead`: `DataStores`, `DataStoreEntries`; `DataStorePayloadsRead`: `Variables`; `AuthGroup_TenantPartnerDirectoryConfigurator`: `AuthorizedUsers`, `AlternativePartners` |
 | `sap_cpi_manage_package` | `WorkspacePackagesRead`: `get`, `list_artifacts`; `WorkspacePackagesEdit`: `create`, `update`, `delete` |
-| `sap_cpi_manage_designtime_artifact` | `WorkspacePackagesRead`: `list`, `get`, `configurations`; `WorkspaceArtifactsDeploy`: `deploy` |
+| `sap_cpi_manage_designtime_artifact` | `WorkspacePackagesRead`: `list`, `get`, `configurations`; `WorkspaceArtifactsDeploy`: `deploy`, `deploy_status` |
 | `sap_cpi_manage_runtime_artifact` | `MonitoringDataRead`: `list`, `get_status`, `get_error_info`; `MonitoringArtifactsDeploy`: `undeploy` |
 | `sap_cpi_get_message_processing_logs` | `MonitoringDataRead` |
 | `sap_cpi_manage_data_store` | `DataStoresAndQueuesRead`: `data_store`; `DataStorePayloadsRead`: `variable`; `DataStoresAndQueuesDelete`: `delete_entry` |

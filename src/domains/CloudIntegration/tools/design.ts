@@ -73,10 +73,13 @@ export const designTools = [
     name: "sap_cpi_manage_designtime_artifact",
     description:
       "Inspect, deploy, or view configurations of designtime integration artifacts (iFlows, value mappings, script collections).",
-    access: { field: "action", actions: { list: "read", get: "read", configurations: "read", deploy: "destructive" } },
+    access: {
+      field: "action",
+      actions: { list: "read", get: "read", configurations: "read", deploy: "destructive", deploy_status: "read" },
+    },
     inputSchema: {
       action: z
-        .enum(["list", "get", "deploy", "configurations"])
+        .enum(["list", "get", "deploy", "configurations", "deploy_status"])
         .describe("Operation to perform on the designtime artifact"),
       packageId: z.string().optional().describe("Package ID containing the artifacts (required for list)"),
       artifactId: z
@@ -84,11 +87,18 @@ export const designTools = [
         .optional()
         .describe("Technical ID of the artifact (required for get, deploy, configurations)"),
       version: z.string().optional().default("active").describe("Artifact version (defaults to 'active')"),
+      taskId: z
+        .string()
+        .optional()
+        .describe(
+          "Task ID that deploy returned (required for deploy_status). Status: DEPLOYING, SUCCESS, FAIL or FAIL_ON_LICENSE_ERROR",
+        ),
     },
     identifiers: {
       packageId: usedBy({ action: ["list"] }, sapObject.package),
       artifactId: usedBy({ action: ["get", "deploy", "configurations"] }, sapObject.flow),
       version: usedBy({ action: ["get", "deploy", "configurations"] }, "targets.version"),
+      taskId: usedBy({ action: ["deploy_status"] }, "targets.task"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
@@ -101,6 +111,12 @@ export const designTools = [
           `/api/v1/IntegrationPackages${odataKey(args.packageId)}/IntegrationDesigntimeArtifacts`,
         );
         return ctx.ok(res.data, res.hasMore);
+      }
+
+      if (args.action === "deploy_status") {
+        if (!args.taskId) return ctx.fail("INVALID_REQUEST", "taskId is required for deploy_status: deploy returns it");
+        const res = await client.get(`/api/v1/BuildAndDeployStatus${odataKey({ TaskId: args.taskId })}`);
+        return ctx.ok(res.data);
       }
 
       if (!args.artifactId) {

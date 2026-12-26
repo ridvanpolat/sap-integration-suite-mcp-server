@@ -74,14 +74,15 @@ Inspect, create, update, or delete Integration Packages in SAP Cloud Integration
 Inspect, deploy, or view configurations of designtime integration artifacts (iFlows, value mappings, script collections).
 
 - **Annotations**: mutating, destructive
-- **Access**: read: `list`, `get`, `configurations`; destructive: `deploy`
+- **Access**: read: `list`, `get`, `configurations`, `deploy_status`; destructive: `deploy`
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `action` | `list` \| `get` \| `deploy` \| `configurations` | yes | Operation to perform on the designtime artifact |
+| `action` | `list` \| `get` \| `deploy` \| `configurations` \| `deploy_status` | yes | Operation to perform on the designtime artifact |
 | `packageId` | string | no | Package ID containing the artifacts (required for list) |
 | `artifactId` | string | no | Technical ID of the artifact (required for get, deploy, configurations) |
 | `version` | string | no | Artifact version (defaults to 'active') (default `"active"`) |
+| `taskId` | string | no | Task ID that deploy returned (required for deploy_status). Status: DEPLOYING, SUCCESS, FAIL or FAIL_ON_LICENSE_ERROR |
 
 ### `sap_cpi_manage_runtime_artifact`
 
