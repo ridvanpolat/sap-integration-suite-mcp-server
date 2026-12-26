@@ -91,14 +91,13 @@ function planTool(tools: ReadonlyMap<string, ServiceTool>, policy: ToolPolicy, c
   });
 }
 
-/** Offers the tool when the configured services have something to change. */
+/** Offers the tool when the deployment has something to change: `changing` are the tools that can. */
 export function registerPlanTool(
   server: McpServer,
-  serviceTools: readonly ServiceTool[],
+  changing: readonly ServiceTool[],
   options: { readonly policy: ToolPolicy; readonly telemetry?: ToolTelemetry; readonly config?: EnvConfig },
 ): boolean {
   const { policy, telemetry, config } = options;
-  const changing = serviceTools.filter(({ definition }) => canChange(definition, policy));
   if (changing.length === 0) return false;
   const tools = new Map(changing.map((tool) => [tool.definition.name, tool]));
   const resolveClient = (): SapApiClient => {
