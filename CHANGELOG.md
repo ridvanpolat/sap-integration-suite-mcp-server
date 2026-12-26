@@ -32,7 +32,8 @@ All notable changes to this project are documented in this file. The format foll
   `MCP_APPROVAL=grant` lets a change through only with an approval that an issuer you trust has signed for this change,
   this state and this client. It works once. If SAP has changed since the plan, nothing is changed
   ([runbook](docs/operations.md#changes-with-approval)). New settings: `MCP_STATE_KEY`, `MCP_STATE_KEY_FILE`,
-  `MCP_APPROVAL_ISSUER` and `MCP_APPROVAL_JWKS_URI`. `grant` runs one replica.
+  `MCP_APPROVAL_ISSUER` and `MCP_APPROVAL_JWKS_URI`. `grant` runs one replica. Integration flows whose content SAP
+  doesn't hand out (packages that can only be configured) can't be deployed with an approval.
   *Migrate*: nothing, the default is `off`. With another value, clients that branch on error codes add
   `APPROVAL_REQUIRED`, `APPROVAL_INVALID`, `APPROVAL_DECLINED` and `PLAN_STALE`, and a client that can't show questions
   gets the protocol error -32021. Audit records have the new field `approval`, the new type `approval_requested`, and
@@ -41,6 +42,11 @@ All notable changes to this project are documented in this file. The format foll
   `deploy` returns.
   *Migrate*: the tool has one action and one parameter (`taskId`) more. SAP names no role for this request. It has not
   run against a tenant.
+
+### Fixed
+
+- A field with the name `__proto__` inside an answer of SAP was left out of the result without a word.
+  *Migrate*: nothing.
 
 ### Security
 

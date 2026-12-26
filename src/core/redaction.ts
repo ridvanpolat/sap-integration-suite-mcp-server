@@ -117,13 +117,14 @@ export function redactSensitive<T>(value: T, options: RedactOptions = {}): T {
   const walk = (node: unknown, depth: number): unknown => {
     if (depth > MAX_DEPTH || node === null || typeof node !== "object") return node;
     if (Array.isArray(node)) return node.map((item) => walk(item, depth + 1));
-    const out: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(node as Record<string, unknown>)) {
-      const masked =
-        (isSensitiveKey(key) || extra.has(normalizeKey(key))) && child !== null && child !== undefined && child !== "";
-      out[key] = masked ? REDACTED : walk(child, depth + 1);
-    }
-    return out;
+    // `fromEntries` keeps a field with the name `__proto__`; an assignment would drop it without a trace.
+    return Object.fromEntries(
+      Object.entries(node).map(([key, child]: [string, unknown]) => {
+        const sensitive = isSensitiveKey(key) || extra.has(normalizeKey(key));
+        const masked = sensitive && child !== null && child !== undefined && child !== "";
+        return [key, masked ? REDACTED : walk(child, depth + 1)];
+      }),
+    );
   };
   return walk(value, 0) as T;
 }

@@ -76,7 +76,6 @@ export const permissions: readonly SapPermission[] = [
     plans: {
       sap_cpi_manage_package: ["create", "update", "delete"],
       sap_cpi_manage_designtime_artifact: ["deploy"],
-      sap_cpi_manage_runtime_artifact: ["undeploy"],
     },
   },
   {

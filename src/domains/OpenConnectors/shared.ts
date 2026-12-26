@@ -28,6 +28,17 @@ export const NEW_OBJECT = unchecked(
   "Open Connectors gives a new object its ID, so nothing can be read before it is there",
 );
 
+/** The page of a list that a call asks for. */
+export function pageQuery({
+  pageSize,
+  nextPage,
+}: {
+  readonly pageSize?: number | undefined;
+  readonly nextPage?: string | undefined;
+}): Record<string, string | number> {
+  return { ...(pageSize !== undefined && { pageSize }), ...(nextPage && { nextPage }) };
+}
+
 // ---------------------------------------------------------------------------
 // Formula Helper
 // ---------------------------------------------------------------------------
@@ -51,14 +62,15 @@ export interface FormulaArgs {
 
 export async function executeFormulaAction(ctx: ToolContext, args: FormulaArgs): Promise<McpToolResult> {
   const client = ctx.client;
-  const q: Record<string, string | number | undefined> = {};
-  if (args.where) q["where"] = args.where;
-  if (args.pageSize !== undefined) q["pageSize"] = args.pageSize;
-  if (args.nextPage) q["nextPage"] = args.nextPage;
+  // Only for lists: a change doesn't look at it, so that its plan can say that it doesn't count.
+  const listQuery = () => ({
+    ...(args.where && { where: args.where }),
+    ...pageQuery(args),
+  });
 
   switch (args.action) {
     case "list": {
-      const res = await client.get(resolveOcPath("formulas"), q);
+      const res = await client.get(resolveOcPath("formulas"), listQuery());
       return ctx.ok(res.data, res.hasMore);
     }
     case "create": {
@@ -82,7 +94,7 @@ export async function executeFormulaAction(ctx: ToolContext, args: FormulaArgs):
     }
     case "list_executions": {
       if (!args.instanceId) return ctx.fail("INVALID_REQUEST", "instanceId is required for list_executions");
-      const res = await client.get(resolveOcPath(`formulas/instances/${args.instanceId}/executions`), q);
+      const res = await client.get(resolveOcPath(`formulas/instances/${args.instanceId}/executions`), listQuery());
       return ctx.ok(res.data, res.hasMore);
     }
     case "get_execution": {
@@ -134,7 +146,7 @@ export async function executeFormulaAction(ctx: ToolContext, args: FormulaArgs):
     }
     case "list_instances": {
       if (!args.formulaId) return ctx.fail("INVALID_REQUEST", "formulaId is required for list_instances");
-      const res = await client.get(resolveOcPath(`formulas/${args.formulaId}/instances`), q);
+      const res = await client.get(resolveOcPath(`formulas/${args.formulaId}/instances`), listQuery());
       return ctx.ok(res.data, res.hasMore);
     }
     case "create_instance": {

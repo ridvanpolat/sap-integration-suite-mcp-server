@@ -138,6 +138,8 @@ export const messagingTools = [
     identifiers: { queueName: "targets.queue_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
+      // Read before the first request, so that a plan knows that it counts (docs/adr/0021, section 1).
+      const { autoAcknowledge } = args;
       const encodedQueue = pathSegment(args.queueName);
       const path = resolveEmPath(`queues/${encodedQueue}/messages/consumption`, EM_PATHS.MESSAGING);
 
@@ -145,7 +147,7 @@ export const messagingTools = [
       const messageId = res.headers["x-message-id"];
 
       let ackStatus = "not_acknowledged";
-      if (args.autoAcknowledge && messageId) {
+      if (autoAcknowledge && messageId) {
         const ackPath = resolveEmPath(
           `queues/${encodedQueue}/messages/${pathSegment(messageId)}/acknowledgement`,
           EM_PATHS.MESSAGING,

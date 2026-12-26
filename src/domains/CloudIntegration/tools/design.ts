@@ -9,7 +9,7 @@ import { z } from "zod";
 import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey, odataString } from "../../../core/odata.js";
-import { flowState, packageState } from "./change-state.js";
+import { deployState, packageState } from "./change-state.js";
 
 export const designTools = [
   defineTool({
@@ -84,7 +84,7 @@ export const designTools = [
       field: "action",
       actions: { list: "read", get: "read", configurations: "read", deploy: "destructive", deploy_status: "read" },
     },
-    changes: { deploy: flowState },
+    changes: { deploy: deployState },
     inputSchema: {
       action: z
         .enum(["list", "get", "deploy", "configurations", "deploy_status"])

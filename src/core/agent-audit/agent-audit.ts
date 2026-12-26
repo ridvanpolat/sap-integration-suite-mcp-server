@@ -145,24 +145,30 @@ export class AuditedCall {
   /** Records a change before it starts. Resolves with false when that fails; a call that reads needs none. */
   async announce(approval?: ApprovalRecord): Promise<boolean> {
     if (this.facts.access === "read") return true;
-    this.approval = approval;
-    this.announced = await this.stream.add("change_requested", this.fields(), { flush: true });
+    this.announced = await this.stream.add("change_requested", this.fields({ approval }), { flush: true });
+    // Without that record nothing is changed, and the call ends like one that was refused.
+    if (this.announced) this.approval = approval;
     return this.announced;
   }
 
   /** Writes the record of a call that ended with a question to the user. Nothing was changed. */
   async asked(approval: ApprovalRecord | undefined): Promise<void> {
-    this.approval = approval;
     try {
-      await this.stream.add("approval_requested", this.fields());
+      await this.stream.add("approval_requested", this.fields({ approval }));
     } finally {
       this.onEnd();
     }
   }
 
   /** `clientId`: whose token the call's requests carried. It can change while the call runs. */
-  private fields(clientId?: string): object {
-    return { ...this.facts.fields, sap: this.facts.sap(clientId), approval: this.approval };
+  private fields({
+    clientId,
+    approval,
+  }: {
+    clientId?: string | undefined;
+    approval?: ApprovalRecord | undefined;
+  }): object {
+    return { ...this.facts.fields, sap: this.facts.sap(clientId), approval };
   }
 
   /** Notes how many entries SAP's list has. Something else than a list has no count. */
@@ -175,7 +181,7 @@ export class AuditedCall {
     const { failed, errorCode = "INTERNAL_ERROR" } = end;
     try {
       await this.stream.add(this.announced ? "change_completed" : this.facts.type, {
-        ...this.fields(end.requests?.clientId),
+        ...this.fields({ clientId: end.requests?.clientId, approval: this.approval }),
         outcome: outcomeOf(end),
         error_code: failed ? errorCode : undefined,
         duration_ms: Math.round(performance.now() - this.started),
@@ -302,10 +308,9 @@ export class AgentAudit {
     return typeof name === "string" ? manifestEntry(name)?.key : undefined;
   }
 
-  /** Before anything is sent, the client is the one that would be used now. */
+  /** Without a request that has a token, the client is the one that would sign in now. */
   private sapFields(service: string | undefined, objects: object): CallFacts["sap"] {
-    const expected = service && this.clientIdOf(service);
-    return (clientId = expected) => {
+    return (clientId = service && this.clientIdOf(service)) => {
       const sap = { ...objects, ...(clientId && { client_id: clientId }) };
       return Object.keys(sap).length > 0 ? sap : undefined;
     };

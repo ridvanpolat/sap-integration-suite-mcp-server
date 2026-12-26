@@ -38,6 +38,8 @@ const QUESTION = "approval";
 interface AskedState {
   readonly id: string;
   readonly digest: string;
+  /** In milliseconds. The signature ends at the same time, but doesn't say when that is. */
+  readonly expiresAt: number;
 }
 
 type Key = string | Uint8Array;
@@ -108,8 +110,9 @@ export class ConfirmCheck implements ApprovalCheck {
       impact,
       impactNote: note,
     });
+    const expiresAt = Date.now() + VALID_SECONDS * 1000;
     const answer = inputRequired({
-      requestState: await (await this.currentCodec()).mint({ id: asked.id, digest: asked.digest }, context),
+      requestState: await (await this.currentCodec()).mint({ id: asked.id, digest: asked.digest, expiresAt }, context),
       inputRequests: {
         [QUESTION]: inputRequired.elicit({ message, requestedSchema: { type: "object", properties: {} } }),
       },
@@ -118,20 +121,24 @@ export class ConfirmCheck implements ApprovalCheck {
   }
 
   private async answer({ context }: Dialog, answered: string, request: string): Promise<HeldApproval> {
-    const { id, digest } = await (await this.currentCodec()).verify(answered, context).catch((error: unknown) => {
-      const expired = error instanceof Error && error.message === "expired";
-      throw invalid(
-        expired
-          ? "The question was asked too long ago. Call the tool again without the answer to be asked again."
-          : "The answer doesn't belong to a question that this server asked this caller.",
-      );
-    });
+    const { id, digest, expiresAt } = await (
+      await this.currentCodec()
+    )
+      .verify(answered, context)
+      .catch((error: unknown) => {
+        const expired = error instanceof Error && error.message === "expired";
+        throw invalid(
+          expired
+            ? "The question was asked too long ago. Call the tool again without the answer to be asked again."
+            : "The answer doesn't belong to a question that this server asked this caller.",
+        );
+      });
     if (!digest.startsWith(`${request}.`)) throw invalid("The user was asked about another change.");
     const reservation = this.used.reserve(id, Date.now() + VALID_SECONDS * 1000);
     if (!reservation) throw invalid("The answer was used already. Every change needs its own.");
     const reply = inputResponse(context.mcpReq.inputResponses, QUESTION);
     if (reply.kind === "elicit" && reply.action === "accept") {
-      return { record: { mode: "confirm", id, digest }, reservation };
+      return { record: { mode: "confirm", id, digest }, reservation, expiresAt };
     }
     if (reply.kind !== "elicit") {
       reservation.release();

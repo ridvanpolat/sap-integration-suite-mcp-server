@@ -9,7 +9,7 @@ import { z } from "zod";
 import { target, unchecked } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
-import { EIC_PATHS, ActionIds } from "../shared.js";
+import { EIC_PATHS, ActionIds, queryOptions } from "../shared.js";
 
 /** A job without what its runs write into it. */
 const jobState = target({ without: ["LastExecutionState", "LastExecutionTime", "NextExecutionTime"] });
@@ -100,19 +100,17 @@ export const operationsTools = [
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
-      const q: Record<string, string | number | boolean | undefined> = {};
-      if (args.filter) q["$filter"] = args.filter;
-      if (args.select) q["$select"] = args.select;
-      if (args.expand) q["$expand"] = args.expand;
-      if (args.orderBy) q["$orderby"] = args.orderBy;
-      if (args.top !== undefined) q["$top"] = args.top;
-      if (args.skip !== undefined) q["$skip"] = args.skip;
-      if (args.count !== undefined) q["$count"] = args.count;
-
       const base = EIC_PATHS.COMPONENTS_JOBS;
       const cId = args.componentId ? pathSegment(args.componentId) : "";
-      const pod = args.podName ? pathSegment(args.podName) : "";
 
+      if (args.action === "restart") {
+        if (!cId) return ctx.fail("INVALID_REQUEST", "componentId is required");
+        const { data } = await client.post(`${base}/Components/${cId}/com.sap.eic.api.restart`);
+        return ctx.ok(data || { success: true, restartedComponent: args.componentId });
+      }
+
+      const pod = args.podName ? pathSegment(args.podName) : "";
+      const q = queryOptions(args);
       switch (args.action) {
         case "list":
           return ctx.ok((await client.get(`${base}/Components`, q)).data);
@@ -121,14 +119,6 @@ export const operationsTools = [
         case "get":
           if (!cId) return ctx.fail("INVALID_REQUEST", "componentId is required");
           return ctx.ok((await client.get(`${base}/Components/${cId}`, q)).data);
-        case "restart":
-          if (!cId) return ctx.fail("INVALID_REQUEST", "componentId is required");
-          return ctx.ok(
-            (await client.post(`${base}/Components/${cId}/com.sap.eic.api.restart`)).data || {
-              success: true,
-              restartedComponent: args.componentId,
-            },
-          );
         case "list_pods":
           if (!cId) return ctx.fail("INVALID_REQUEST", "componentId is required");
           return ctx.ok((await client.get(`${base}/Components/${cId}/Pods`, q)).data);
@@ -235,40 +225,32 @@ export const operationsTools = [
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
-      const q: Record<string, string | number | boolean | undefined> = {};
-      if (args.filter) q["$filter"] = args.filter;
-      if (args.select) q["$select"] = args.select;
-      if (args.expand) q["$expand"] = args.expand;
-      if (args.orderBy) q["$orderby"] = args.orderBy;
-      if (args.top !== undefined) q["$top"] = args.top;
-      if (args.skip !== undefined) q["$skip"] = args.skip;
-      if (args.count !== undefined) q["$count"] = args.count;
-
       const base = EIC_PATHS.COMPONENTS_JOBS;
-      const jId = args.jobId ? pathSegment(args.jobId) : "";
 
+      if (args.action === "create") {
+        if (!args.name || !args.actionId) {
+          return ctx.fail("INVALID_REQUEST", "name and actionId are required to create a job");
+        }
+        const body = {
+          Name: args.name,
+          ActionId: args.actionId,
+          Parameters: args.parameters || [],
+          Schedule: args.schedule,
+        };
+        return ctx.ok((await client.post(`${base}/Jobs`, body)).data);
+      }
+
+      const jId = args.jobId ? pathSegment(args.jobId) : "";
       switch (args.action) {
         case "list": {
-          const res = await client.get(`${base}/Jobs`, q);
+          const res = await client.get(`${base}/Jobs`, queryOptions(args));
           return ctx.ok(res.data, res.hasMore);
         }
         case "count":
-          return ctx.ok((await client.get(`${base}/Jobs/$count`, q)).data);
+          return ctx.ok((await client.get(`${base}/Jobs/$count`, queryOptions(args))).data);
         case "get":
           if (!jId) return ctx.fail("INVALID_REQUEST", "jobId is required");
-          return ctx.ok((await client.get(`${base}/Jobs/${jId}`, q)).data);
-        case "create": {
-          if (!args.name || !args.actionId) {
-            return ctx.fail("INVALID_REQUEST", "name and actionId are required to create a job");
-          }
-          const body = {
-            Name: args.name,
-            ActionId: args.actionId,
-            Parameters: args.parameters || [],
-            Schedule: args.schedule,
-          };
-          return ctx.ok((await client.post(`${base}/Jobs`, body)).data);
-        }
+          return ctx.ok((await client.get(`${base}/Jobs/${jId}`, queryOptions(args))).data);
         case "update": {
           if (!jId) return ctx.fail("INVALID_REQUEST", "jobId is required");
           const body = { Parameters: args.parameters || [], Schedule: args.schedule };

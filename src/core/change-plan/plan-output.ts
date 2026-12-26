@@ -77,7 +77,8 @@ export interface PlannedChange {
   readonly impactNote?: string;
 }
 
-const MASKED_ARGUMENTS = "Secrets in the arguments are masked. The digest covers their real values.";
+const MASKED_ARGUMENTS =
+  "Secrets in the arguments are masked. The digest covers their real values, so a short one can be guessed from it: keep the plan confidential.";
 const MASKED_STATE =
   "Secrets in the state are masked and the digest doesn't cover them, so nobody notices if they change.";
 
@@ -86,6 +87,9 @@ export function planData(plan: PlannedChange): PlanData {
   const notes = [
     ...(args.masked ? [MASKED_ARGUMENTS] : []),
     ...(observation.masked ? [MASKED_STATE] : []),
+    ...(observation.ignored.length > 0
+      ? [`This action doesn't use these arguments: ${observation.ignored.join(", ")}.`]
+      : []),
     ...(impactNote ? [impactNote] : []),
   ];
   return {

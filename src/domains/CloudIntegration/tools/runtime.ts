@@ -8,7 +8,7 @@ import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataAnd, odataEq, odataKey } from "../../../core/odata.js";
-import { flowState } from "./change-state.js";
+import { undeployState } from "./change-state.js";
 import { MPL, TEXT_ACCEPT } from "./diagnostics-support.js";
 import { errorExcerpt, errorInformation } from "./message-errors.js";
 import { fromSchema, timeWindow, toSchema } from "./time-window.js";
@@ -36,7 +36,7 @@ export const runtimeTools = [
       field: "action",
       actions: { list: "read", get_status: "read", get_error_info: "read", undeploy: "destructive" },
     },
-    changes: { undeploy: flowState },
+    changes: { undeploy: undeployState },
     idempotent: true,
     inputSchema: {
       action: z

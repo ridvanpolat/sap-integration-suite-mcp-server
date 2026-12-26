@@ -86,10 +86,12 @@ cluster (not included). The NetworkPolicy takes effect only with a network plugi
   filesystem is read-only and a file in `/tmp` ends with the pod. Something has to pick them up on the node:
   [deploy/opentelemetry-collector](../opentelemetry-collector/README.md).
 - **Approvals** are off. With `MCP_APPROVAL: confirm` (`configmap.yaml`) every replica needs the same
-  `MCP_STATE_KEY`, which belongs in the Secret. `MCP_APPROVAL: grant` works for one process: set `replicas: 1` and
-  `strategy: { type: Recreate }`, and leave `poddisruptionbudget.yaml` out, because it would block the draining of the
-  node. The [runbook](../../docs/operations.md#changes-with-approval) says why. The NetworkPolicy already lets the
-  server fetch the issuer's keys over HTTPS.
+  `MCP_STATE_KEY`, which belongs in the Secret. `MCP_STATELESS: "true"`, which this example sets, leaves clients
+  of revisions before 2026-07-28 without a session, so they can't be asked and their changes are refused.
+  `MCP_APPROVAL: grant` works for one process: set `replicas: 1` and `strategy: { type: Recreate }`, and leave
+  `poddisruptionbudget.yaml` out, because it would block the draining of the node. The
+  [runbook](../../docs/operations.md#changes-with-approval) says why. The NetworkPolicy already lets the server
+  fetch the issuer's keys over HTTPS.
 - **NetworkPolicy.** Outbound rules cover IPv4. On IPv6 or dual-stack clusters add an `::/0` rule
   for port 443, and add a rule for an OpenTelemetry collector if tracing is on.
 

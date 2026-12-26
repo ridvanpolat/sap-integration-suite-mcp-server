@@ -6,9 +6,16 @@
  */
 
 import { createHash } from "node:crypto";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { stateReaderOf } from "../../src/core/change-plan/plan.js";
+import { z } from "zod";
 import { classifyAccess } from "../../src/core/access.js";
+import { observe, requestDigest, stateReaderOf, type ChangeCall } from "../../src/core/change-plan/plan.js";
+import { registerPlanTool } from "../../src/core/change-plan/plan-tool.js";
+import { unchecked } from "../../src/core/change-plan/state.js";
+import type { SapApiClient } from "../../src/core/http/client.js";
+import { DEFAULT_TOOL_POLICY, defineTool, type ToolDefinition } from "../../src/core/tools.js";
 import {
   CHARACTERIZATION_ENV,
   connectHarness,
@@ -107,6 +114,7 @@ const archive = (content = "Bundle-Version: 1.0.7") => zipOf([{ path: "META-INF/
 interface Flow {
   readonly saved?: () => Response;
   readonly content?: Buffer;
+  readonly archive?: () => Response;
   readonly runtime?: () => Response;
   readonly messages?: () => Response;
 }
@@ -119,10 +127,10 @@ const DEPLOYED = {
   DeployedBy: "somebody",
 };
 
-const flow = ({ saved, content = archive(), runtime, messages }: Flow = {}) => ({
+const flow = ({ saved, content = archive(), archive: download, runtime, messages }: Flow = {}) => ({
   "/IntegrationDesigntimeArtifacts(Id='acme_orders',Version='active')":
     saved ?? (() => entity({ Id: "acme_orders", Name: "Orders", Version: "1.0.7" })),
-  "/$value": () => new Response(Uint8Array.from(content)),
+  "/$value": download ?? (() => new Response(Uint8Array.from(content))),
   "/IntegrationRuntimeArtifacts('acme_orders')": runtime ?? (() => entity(DEPLOYED)),
   "/ServiceEndpoints": () =>
     list({
@@ -224,9 +232,42 @@ describe("the plan of a deployment", () => {
     ["SAP refuses a part of the state", { runtime: () => Response.json({}, { status: 403 }) }, "UPSTREAM_FORBIDDEN"],
     ["SAP fails", { saved: () => Response.json({}, { status: 500 }) }, "UPSTREAM_ERROR"],
     ["the content can't be read", { content: Buffer.from("<html>") }, "UPSTREAM_INVALID_RESPONSE"],
+    [
+      "SAP doesn't hand out the content, as for packages that can only be configured",
+      { archive: () => Response.json({ error: { message: { value: "Not allowed" } } }, { status: 400 }) },
+      "NOT_AVAILABLE",
+    ],
   ])("doesn't exist when %s", async (_what, changed, code) => {
     await start({ SAP_RETRY_MAX_ATTEMPTS: "1" });
     expect(await refusal("sap_cpi_manage_designtime_artifact", DEPLOY, flow(changed))).toContain(`[${code}]`);
+  });
+});
+
+describe("the plan of an undeployment", () => {
+  const undeploy = (changed: Flow = {}) =>
+    plan("sap_cpi_manage_runtime_artifact", { action: "undeploy", artifactId: "acme_orders" }, flow(changed));
+
+  it("is about what runs, whatever is saved", async () => {
+    const { state, impact, digest } = await undeploy();
+    expect(state).toEqual({
+      checked: true,
+      exists: true,
+      deployed_at: new Date(NOW.getTime() - DAY).toISOString(),
+      untrusted: { deployed_version: "1.0.6" },
+    });
+    expect(impact).toEqual({ status: "STARTED", inbound_endpoints: 1, messages_24h: 1840 });
+    expect(requests().some(({ url }) => url.pathname.includes("Designtime"))).toBe(false);
+
+    const refused = () => Response.json({}, { status: 400 });
+    // Something that runs can always be stopped, also when nobody can read what is saved.
+    for (const other of [{ saved: nothing }, { saved: refused, archive: refused }]) {
+      expect((await undeploy(other)).digest).toBe(digest);
+    }
+    expect((await undeploy({ runtime: () => entity({ ...DEPLOYED, Version: "1.0.5" }) })).digest).not.toBe(digest);
+  });
+
+  it("says when nothing runs", async () => {
+    expect((await undeploy({ runtime: nothing })).state).toEqual({ checked: true, exists: false });
   });
 });
 
@@ -239,6 +280,30 @@ describe("the plan of any change", () => {
       unknown_arguments: ["dryRun"],
     });
     expect(found.state).toEqual({ checked: true, exists: false });
+  });
+
+  it("names arguments that the action doesn't use, because they would only sound important", async () => {
+    const args = { action: "delete", packageId: "acme", name: "Empty, safe to remove" };
+    const { notes } = await plan("sap_cpi_manage_package", args);
+    expect(notes).toEqual(["This action doesn't use these arguments: name."]);
+    expect((await plan("sap_cpi_manage_package", { ...args, action: "create" })).notes).toBeUndefined();
+    // Defaults that the action doesn't need say nothing about what the caller wants.
+    const webhook = { action: "delete", subscriptionName: "orders" };
+    const deletion = await plan("sap_em_manage_webhook_subscription", webhook);
+    expect(deletion.untrusted.arguments).toEqual({ ...webhook, qos: 1, exemptHandshake: false });
+    expect(deletion.notes).toBeUndefined();
+    const { notes: chosen } = await plan("sap_em_manage_webhook_subscription", { ...webhook, qos: 0 });
+    expect(chosen).toEqual(["This action doesn't use these arguments: qos."]);
+  });
+
+  it("notices when somebody else has paused or resumed a webhook", async () => {
+    const webhook = (subscriptionStatus: string) => ({
+      "/subscriptions/orders": () => Response.json({ name: "orders", subscriptionStatus }),
+    });
+    const args = { subscriptionName: "orders", action: "update_state", state: "pause" };
+    const before = await plan("sap_em_manage_webhook_subscription", args, webhook("active"));
+    const after = await plan("sap_em_manage_webhook_subscription", args, webhook("paused"));
+    expect(half(after, STATE)).not.toBe(half(before, STATE));
   });
 
   it("masks secrets, and its digest covers the real ones", async () => {
@@ -461,6 +526,90 @@ describe("who can plan", () => {
     const names = (planner?.inputSchema.properties?.["tool"] as { enum: string[] }).enum;
     expect(names).not.toContain("sap_em_consume_message");
     expect(names).toContain("sap_em_acknowledge_message");
+  });
+
+  it("also a single action of a tool only with it", async () => {
+    // No tool has such an action today. The next one that has mustn't get past the plan.
+    const definition = defineTool({
+      name: "sap_made_up",
+      description: "Takes or drops what is there",
+      access: {
+        field: "action",
+        actions: { take: "destructive", drop: "destructive" },
+        payload: { field: "action", values: ["take"] },
+      },
+      changes: unchecked("SAP offers no read for it"),
+      inputSchema: { action: z.enum(["take", "drop"]) },
+      identifiers: {},
+      handler: async ({ action }, ctx) => ctx.ok((await ctx.client.post(`/${action}`)).data),
+    });
+    const client = { address: "https://em.example.test", withContext: () => ({}) } as unknown as SapApiClient;
+    const tool = { definition: definition as unknown as ToolDefinition, service: "event-mesh", client: () => client };
+    const server = new McpServer({ name: "plans", version: "1.0.0" });
+    registerPlanTool(server, [tool], { policy: DEFAULT_TOOL_POLICY });
+    const [there, here] = InMemoryTransport.createLinkedPair();
+    const planner = new Client({ name: "tests", version: "1.0.0" });
+    await Promise.all([server.connect(there), planner.connect(here)]);
+    const answer = async (action: string) =>
+      textOf(
+        await planner.callTool({ name: "sap_plan_change", arguments: { tool: "sap_made_up", arguments: { action } } }),
+      );
+    expect(await answer("drop")).toContain('"digest"');
+    expect(await answer("take")).toContain("[PAYLOAD_ACCESS_DISABLED]");
+    await planner.close();
+  });
+});
+
+describe("a digest", () => {
+  const base = {
+    definition: { name: "a" },
+    args: { x: 1 },
+    service: "s",
+    client: { address: "https://acme.example.test" },
+    source: { tenant: "acme" },
+  };
+  const requestOf = (more: object) => requestDigest({ ...base, ...more } as unknown as ChangeCall);
+
+  it("is another one for another tool, service, address, tenant or argument", () => {
+    const others = [
+      {},
+      { definition: { name: "b" } },
+      { service: "t" },
+      { client: { address: "https://globex.example.test" } },
+      { source: { tenant: "globex" } },
+      { args: { x: 2 } },
+    ];
+    expect(new Set(others.map(requestOf)).size).toBe(others.length);
+  });
+});
+
+describe("while it plans, a tool", () => {
+  it("can't send a change to SAP, even past the client that stops it", async () => {
+    const seen: Array<boolean | undefined> = [];
+    const client = {
+      address: "https://acme.example.test",
+      withContext: ({ readOnly }: { readOnly?: boolean }) => {
+        seen.push(readOnly);
+        return { request: () => Promise.reject(new Error("nothing to read")) };
+      },
+    };
+    const definition = {
+      name: "a",
+      access: { level: "write" },
+      inputSchema: {},
+      changes: () => Promise.resolve({ state: { checked: true } }),
+      handler: (
+        _args: unknown,
+        ctx: { client: { post: (path: string) => unknown }; request: { readOnly?: boolean } },
+      ) => {
+        seen.push(ctx.request.readOnly);
+        return ctx.client.post("/x");
+      },
+    };
+    const { signal } = new AbortController();
+    const call = { definition, args: {}, service: "s", client, context: { signal } } as unknown as ChangeCall;
+    await observe(call);
+    expect(seen).toEqual([true, true]);
   });
 });
 

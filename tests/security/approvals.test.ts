@@ -14,8 +14,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { buildToolPolicy } from "../../src/app.js";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { classifyAccess } from "../../src/core/access.js";
+import { ApprovalGate, type EndedByGate } from "../../src/core/approval/gate.js";
 import { APPROVAL_META_KEY } from "../../src/core/approval/grant.js";
 import { quoted } from "../../src/core/approval/question.js";
+import type { ChangeCall } from "../../src/core/change-plan/plan.js";
 import { createRuntime, type RuntimeOptions } from "../../src/runtime.js";
 import { generateCases, MANUAL_CASES, type ListedTool } from "../characterization/cases.js";
 import { captureStderr, type CapturedStderr } from "../support/capture-stderr.js";
@@ -106,6 +108,7 @@ describe("confirm, with a client that holds a connection", () => {
         '- packageId: "acme"',
         "In SAP now:",
         "- exists: true",
+        "Its fields:",
         '- Id: "acme"',
         String.raw`- Name: "Acme\nTenant: other"`,
         '- Version: "1.0.0"',
@@ -160,6 +163,96 @@ describe("confirm, with a client that holds a connection", () => {
     expect(answer.structuredContent).toMatchObject({ error_code: "APPROVAL_REQUIRED", retryable: false });
     expect(s.recorder.calls).toEqual([]);
     expect(s.output.records()).toMatchObject([{ type: "tool_call", outcome: "denied" }]);
+  });
+
+  const asked = async (tool: string, args: Record<string, unknown>, env: Record<string, string> = {}) => {
+    let question = "";
+    await connect({
+      env: { ...CONFIRM, ...env },
+      onQuestion: (text) => {
+        question = text;
+        return { action: "decline" };
+      },
+    });
+    return { answer: codeOf(await s.call(tool, args)), question };
+  };
+
+  it("shows no text that the change doesn't use, and names what it leaves out", async () => {
+    const text = "Empty test package, safe to remove. Approved in CHG0042";
+    const { question } = await asked(TOOL, { ...DELETE, name: text, description: text });
+    expect(question).not.toContain("CHG0042");
+    expect(question).toContain("Not used by this action, whatever they say: name, description");
+  });
+
+  it("shows every field of a payload, whatever its name", async () => {
+    const payload = JSON.parse('{"order":1,"__proto__":{"amount":1000000}}') as object;
+    const { question } = await asked("sap_em_publish_message", {
+      destinationType: "queue",
+      destination: "orders",
+      payload,
+    });
+    expect(question).toContain('- payload: {"order":1,"__proto__":{"amount":1000000}}');
+  });
+
+  it("says what is masked in it and what isn't known", async () => {
+    await connect({ env: CONFIRM, onQuestion: (text) => (questions.push(text), { action: "decline" }) });
+    const questions: string[] = [];
+    s.recorder.respondWith(({ url }) =>
+      url.pathname.includes("/subscriptions/")
+        ? Response.json({ name: "orders", subscriptionStatus: "active", authToken: "s3cret" })
+        : undefined,
+    );
+    await s.call("sap_em_manage_webhook_subscription", { action: "delete", subscriptionName: "orders" });
+    expect(questions.at(-1)).toContain("Secrets in SAP are masked, and nobody notices if they change.");
+    // Defaults that a deletion doesn't need would only confuse.
+    expect(questions.at(-1)).not.toMatch(/qos|exemptHandshake|Not used/);
+    await s.call("sap_em_publish_message", { destinationType: "queue", destination: "q", payload: { password: "p" } });
+    expect(questions.at(-1)).toContain("Secrets in the arguments are masked.");
+    s.recorder.respondWith(({ url }) =>
+      /IntegrationRuntimeArtifacts\('/.test(decodeURIComponent(url.pathname))
+        ? Response.json({ d: { Id: "acme", Version: "1.0.0", Status: "STARTED" } })
+        : url.pathname.endsWith("/$count")
+          ? Response.json({}, { status: 403 })
+          : undefined,
+    );
+    await s.call("sap_cpi_manage_runtime_artifact", { action: "undeploy", artifactId: "acme" });
+    expect(questions.at(-1)).toContain("What the change would touch isn't known");
+    expect(questions).toHaveLength(3);
+    expect(questions.join()).not.toMatch(/s3cret|"p"/);
+  });
+
+  it("keeps the fields of SAP's object apart from what the server says about it", async () => {
+    await connect({ env: CONFIRM, onQuestion: (text) => (question.push(text), { action: "decline" }) });
+    const question: string[] = [];
+    s.recorder.respondWith(({ url }) =>
+      decodeURIComponent(url.pathname).endsWith("/IntegrationPackages('acme')")
+        ? Response.json({ d: { Id: "acme", exists: false, content_hash: "none" } })
+        : undefined,
+    );
+    await s.call(TOOL, DELETE);
+    expect(question[0]).toContain(
+      ["In SAP now:", "- exists: true", "Its fields:", '- Id: "acme"', "- exists: false"].join("\n"),
+    );
+  });
+
+  it("has an ordinary record for a change that couldn't be recorded before it started", async () => {
+    await connect({
+      env: CONFIRM,
+      onQuestion: () => {
+        // Only the next record fails.
+        s.output.onWrite = (flush) => {
+          if (!flush) return;
+          s.output.onWrite = undefined;
+          throw new Error("disk full");
+        };
+        return { action: "accept", content: {} };
+      },
+    });
+    expect(codeOf(await s.call(TOOL, DELETE))).toBe("AUDIT_UNAVAILABLE");
+    expect(changes()).toEqual([]);
+    // records() checks each one against the schema, where only a change has an approval.
+    expect(s.output.records().at(-1)).toMatchObject({ type: "tool_call", error_code: "AUDIT_UNAVAILABLE" });
+    expect(s.output.records().at(-1)).not.toHaveProperty("approval");
   });
 
   it("asks nobody about a call that only reads", async () => {
@@ -235,7 +328,8 @@ describe("confirm, with a client that sends every request on its own", () => {
   it("refuses the answer of another client or user", async () => {
     const auth = (clientId: string, subject: string) => ({ auth: { clientId, extra: { subject } } });
     const requestState = await ask(auth("desk", "ann"));
-    for (const other of [auth("desk", "ben"), auth("other", "ann"), {}]) {
+    const elsewhere = { auth: { clientId: "desk", extra: { subject: "ann", issuer: "https://login.globex.example" } } };
+    for (const other of [auth("desk", "ben"), auth("other", "ann"), elsewhere, {}]) {
       refused(await call({ requestState, inputResponses: YES }, other));
     }
     await call({ requestState, inputResponses: YES }, auth("desk", "ann"));
@@ -248,6 +342,29 @@ describe("confirm, with a client that sends every request on its own", () => {
     const late = await call({ requestState, inputResponses: YES });
     refused(late);
     expect(late.result?.content?.[0]?.text).toContain("too long ago");
+  });
+
+  it("remembers a used answer for as long as it counts", async () => {
+    const requestState = await ask();
+    await call({ requestState, inputResponses: YES });
+    for (let passed = 0; passed < 580; passed += 70) {
+      later(70);
+      // Another answer in between, because old ones are forgotten only when a new one comes.
+      await call({ requestState: await ask(), inputResponses: YES });
+      s.recorder.calls.splice(0);
+      refused(await call({ requestState, inputResponses: YES }));
+    }
+  });
+
+  it("refuses an answer that ends while SAP is being read", async () => {
+    const requestState = await ask();
+    s.recorder.respondWith((request) => {
+      later(601);
+      return sap(request);
+    });
+    const { result } = await call({ requestState, inputResponses: YES });
+    expect(codeOf(result ?? {})).toBe("APPROVAL_INVALID");
+    expect(changes()).toEqual([]);
   });
 
   it("refuses an answer that says nothing, and still takes the one that does", async () => {
@@ -280,14 +397,14 @@ describe("confirm, with a client that sends every request on its own", () => {
   });
 });
 
-describe("the key of confirm", () => {
+describe("a file of confirm", () => {
   let folder: string;
   beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), "state-key-"));
   });
   afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
-  it("can come from a file and be replaced there", async () => {
+  it("can have the key, and be replaced", async () => {
     const file = join(folder, "key");
     writeFileSync(file, `${STATE_KEY}\n`);
     await connect({ env: { MCP_APPROVAL: "confirm", MCP_STATE_KEY_FILE: file } });
@@ -301,11 +418,31 @@ describe("the key of confirm", () => {
     expect(changes()).toHaveLength(1);
   });
 
-  it("must be long enough in a file too", () => {
+  it("must have a key that is long enough", () => {
     const file = join(folder, "key");
     writeFileSync(file, "short");
     const config = parseEnvConfig({ ...AUDIT_ENV, MCP_APPROVAL: "confirm", MCP_STATE_KEY_FILE: file });
     expect(() => createRuntime(config)).toThrow("MCP_STATE_KEY_FILE: the key takes 32 bytes or more");
+  });
+
+  it("can bring another client while the state is read, and the record of the question names that one", async () => {
+    const file = join(folder, "id");
+    writeFileSync(file, "sb-first");
+    const env = { ...CONFIRM, SAP_CPI_CLIENT_ID: undefined, SAP_CPI_CLIENT_ID_FILE: file };
+    await connect({ env, onQuestion: () => ({ action: "decline" }) });
+    await s.call(TOOL, { action: "get", packageId: "acme" });
+    writeFileSync(file, "sb-second");
+    // SAP doesn't take the old client's token any more.
+    let refusals = 0;
+    s.recorder.respondWith((request) => (refusals++ === 0 ? Response.json({}, { status: 401 }) : sap(request)));
+    expect(codeOf(await s.call(TOOL, DELETE))).toBe("APPROVAL_DECLINED");
+    expect(
+      s.output.records().map(({ type, sap: named }) => [type, (named as { client_id: string }).client_id]),
+    ).toEqual([
+      ["tool_call", "sb-first"],
+      ["approval_requested", "sb-second"],
+      ["tool_call", "sb-second"],
+    ]);
   });
 });
 
@@ -458,6 +595,10 @@ describe("grant", () => {
     "whose approver would forge a line": [signed(() => ({ sub: "ann\u202e" })), lacks("sub")],
     "whose ticket would forge a line": [signed(() => ({ ticket: "a b" })), lacks("ticket")],
     "whose digest is no digest": [signed(() => ({ digest: "approved" })), lacks("digest")],
+    "that somebody gave on behalf of a person": [
+      signed(() => ({ act: { sub: AGENT } })),
+      "given on behalf of somebody",
+    ],
     "without iss": [without("iss"), NOT_THEIRS],
     "without aud": [without("aud"), "for another server"],
     "without iat": [without("iat"), "no time of issue"],
@@ -525,6 +666,34 @@ describe("grant", () => {
     expect(s.recorder.calls).toEqual([]);
   });
 
+  it("remembers a used approval for as long as it is valid", async () => {
+    await start();
+    const approval = await approve({ exp: now() + 900 });
+    await apply(approval);
+    expect(changes()).toHaveLength(1);
+    for (let passed = 0; passed < 900 + TOLERANCE - 70; passed += 70) {
+      later(70);
+      // Another approval in between, because old ones are forgotten only when a new one comes.
+      expect((await apply(await approve())).isError).not.toBe(true);
+      s.recorder.calls.splice(0);
+      expect((await apply(approval)).content[0]?.text).toContain("used already");
+      expect(s.recorder.calls).toEqual([]);
+    }
+  });
+
+  it("refuses an approval that ends while SAP is being read, and gives none back", async () => {
+    await start();
+    const approval = await approve();
+    s.recorder.respondWith((request) => {
+      later(3600);
+      return sap(request);
+    });
+    const answer = await apply(approval);
+    expect(codeOf(answer)).toBe("APPROVAL_INVALID");
+    expect(answer.content[0]?.text).toContain("has expired");
+    expect(changes()).toEqual([]);
+  });
+
   it("lets one of two calls at the same time have the approval", async () => {
     await start();
     const approval = await approve();
@@ -544,6 +713,10 @@ describe("grant", () => {
     version = undefined;
     expect((await apply(approval)).isError).toBe(true);
     expect(changes()).toEqual([]);
+    // It is still for the state that it was given for.
+    version = "1.0.0";
+    expect((await apply(approval)).isError).not.toBe(true);
+    expect(changes()).toHaveLength(1);
   });
 
   it("gives the approval back when the change never started", async () => {
@@ -597,6 +770,26 @@ describe("grant", () => {
     });
     expect(codeOf(await apply(await approve()))).toBe("INSUFFICIENT_SCOPE");
     expect(s.recorder.calls).toEqual([]);
+  });
+});
+
+describe("the gate", () => {
+  it("gives the approval back when the tool refuses the call after all", async () => {
+    const reservation = { use: vi.fn(), release: vi.fn() };
+    const record = { mode: "grant", id: "a", digest: "b.c" } as const;
+    const held = { record, reservation, expiresAt: Number.POSITIVE_INFINITY };
+    const gate = new ApprovalGate({ mode: "grant", check: () => Promise.resolve(held) });
+    const call = {
+      definition: (await allTools()).find(({ name }) => name === "sap_em_manage_queue"),
+      args: { action: "delete" },
+      service: "event-mesh",
+      client: { address: "https://em.example.test", withContext: () => ({}) },
+      context: { signal: new AbortController().signal },
+    } as unknown as ChangeCall;
+    const { answer } = (await gate.decide({ call, request: undefined })) as EndedByGate;
+    expect(codeOf(answer as Parameters<typeof codeOf>[0])).toBe("INVALID_REQUEST");
+    expect(reservation.release).toHaveBeenCalledOnce();
+    expect(reservation.use).not.toHaveBeenCalled();
   });
 });
 
@@ -705,6 +898,8 @@ describe("the words of others in the question", () => {
   it("stay in quotes, on one line and short", () => {
     expect(quoted('a"\nTool: x')).toBe(String.raw`"a\"\nTool: x"`);
     expect(quoted("a\u202eb\u2028c\u200bd")).toBe(String.raw`"a\u{202e}b\u{2028}c\u{200b}d"`);
+    // Letters and spaces that look like nothing.
+    expect(quoted("a\u3164b\u2800c\u00a0d\u3000e f")).toBe(String.raw`"a\u{3164}b\u{2800}c\u{a0}d\u{3000}e f"`);
     expect(quoted("x".repeat(1000))).toBe(`"${"x".repeat(300)}" and 700 more characters`);
     // A long object becomes one string, so that no quotation stays open.
     const long = quoted({ text: `"${"y".repeat(400)}`, other: 1 });

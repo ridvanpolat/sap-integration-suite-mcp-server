@@ -35,6 +35,8 @@ export interface ProposedChange {
 export interface HeldApproval {
   readonly record: ApprovalRecord;
   readonly reservation: Reservation;
+  /** Reading the state takes time. From this time on, the approval doesn't count any more. */
+  readonly expiresAt: number;
 }
 
 export type ToolAnswer = CallToolResult | InputRequiredResult;
@@ -55,6 +57,10 @@ export interface ApprovalCheck {
   check(change: ProposedChange, request: string): Promise<HeldApproval | EndedByGate>;
 }
 
+const STALE =
+  "SAP has changed since this change was approved, so nothing was changed. It needs a new plan and a new approval.";
+const TOO_LATE = "The approval has expired while SAP was being read. Nothing was changed.";
+
 export class ApprovalGate {
   constructor(private readonly approvals: ApprovalCheck) {}
 
@@ -67,16 +73,17 @@ export class ApprovalGate {
     if ("answer" in held) return held;
     try {
       const observed = await observe(change.call);
-      if (!("refused" in observed) && held.record.digest.endsWith(`.${observed.stateDigest}`)) return held;
-      held.reservation.release();
-      if ("refused" in observed) return { answer: observed.refused };
+      if ("refused" in observed) {
+        held.reservation.release();
+        return { answer: observed.refused };
+      }
+      if (!held.record.digest.endsWith(`.${observed.stateDigest}`)) throw new ToolInputError(STALE, "PLAN_STALE");
+      if (Date.now() >= held.expiresAt) throw new ToolInputError(TOO_LATE, "APPROVAL_INVALID");
+      return held;
     } catch (error) {
       held.reservation.release();
       throw error;
     }
-    const text =
-      "SAP has changed since this change was approved, so nothing was changed. It needs a new plan and a new approval.";
-    throw new ToolInputError(text, "PLAN_STALE");
   }
 
   /** The error of the protocol that a client gets instead of the answer, if it can't be asked. */

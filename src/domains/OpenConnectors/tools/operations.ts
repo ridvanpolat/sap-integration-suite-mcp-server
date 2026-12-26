@@ -9,7 +9,7 @@ import { z } from "zod";
 import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
-import { resolveOcPath } from "../shared.js";
+import { pageQuery, resolveOcPath } from "../shared.js";
 
 /** A job without the times that its schedule sets. */
 const jobState = target({
@@ -103,17 +103,13 @@ export const operationsTools = [
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
-      const query: Record<string, string | number | undefined> = {};
-      if (args.pageSize !== undefined) query["pageSize"] = args.pageSize;
-      if (args.nextPage) query["nextPage"] = args.nextPage;
-
       if (args.action === "list") {
-        const res = await client.get(resolveOcPath("jobs"), query);
+        const res = await client.get(resolveOcPath("jobs"), pageQuery(args));
         return ctx.ok(res.data, res.hasMore);
       }
 
       if (args.action === "list_executions") {
-        const res = await client.get(resolveOcPath("jobs/executions"), query);
+        const res = await client.get(resolveOcPath("jobs/executions"), pageQuery(args));
         return ctx.ok(res.data, res.hasMore);
       }
 
@@ -134,7 +130,7 @@ export const operationsTools = [
           return ctx.ok(res.data);
         }
         case "list_history": {
-          const res = await client.get(resolveOcPath(`jobs/${encodedId}/history`), query);
+          const res = await client.get(resolveOcPath(`jobs/${encodedId}/history`), pageQuery(args));
           return ctx.ok(res.data, res.hasMore);
         }
         case "enable": {

@@ -16,6 +16,7 @@ import type { JWTPayload } from "jose";
 import { requireBearerAuth } from "@modelcontextprotocol/express";
 import { OAuthError, OAuthErrorCode, type AuthInfo, type OAuthTokenVerifier } from "@modelcontextprotocol/server";
 import { expandScopes } from "../../core/access.js";
+import { APPROVAL_TYPE } from "../../core/approval/grant.js";
 import { IssuerKeys, loadJose, type KeySet } from "../../core/issuer-keys.js";
 import type { AuthConfig } from "../../config/http.js";
 
@@ -114,8 +115,12 @@ export class JwtAccessTokenVerifier implements OAuthTokenVerifier {
     }
     const { jwtVerify, errors: joseErrors } = await loadJose();
     let payload: JWTPayload;
+    let typ: string | undefined;
     try {
-      ({ payload } = await jwtVerify(token, keys, {
+      ({
+        payload,
+        protectedHeader: { typ },
+      } = await jwtVerify(token, keys, {
         issuer: this.config.issuer,
         audience: [...this.config.audience],
         algorithms: [...this.config.algorithms],
@@ -127,6 +132,10 @@ export class JwtAccessTokenVerifier implements OAuthTokenVerifier {
         throw verifierUnavailable("Timed out fetching the authorization server's signing keys");
       if (err instanceof joseErrors.JWTExpired) throw invalidToken("Token has expired");
       throw invalidToken("Invalid access token");
+    }
+    // One issuer may sign both. Whoever may use an approval for one change must not sign in with it.
+    if (typ?.toLowerCase().replace(/^application\//, "") === APPROVAL_TYPE) {
+      throw invalidToken("An approval isn't an access token");
     }
     const isName = (v: unknown): v is string => typeof v === "string" && v.length > 0;
     // The client application: `client_id` (RFC 9068), `azp` (OpenID Connect, Entra v2), `appid` (Entra v1).

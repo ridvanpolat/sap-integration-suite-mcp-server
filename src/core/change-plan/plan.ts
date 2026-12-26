@@ -94,6 +94,10 @@ export interface Observation {
   readonly stateDigest: string;
   /** Something in the state is masked, so a change of it goes unnoticed. */
   readonly masked: boolean;
+  /** Names of the arguments that the change doesn't use. */
+  readonly unused: readonly string[];
+  /** Those of them that aren't defaults. The caller wrote them, and could make the change sound better with them. */
+  readonly ignored: readonly string[];
   /** What the change would touch, with a note on what isn't known. */
   impact(): Promise<{ readonly impact: Impact; readonly note?: string }>;
 }
@@ -105,13 +109,41 @@ export function stateReaderOf({ changes }: ToolDefinition, args: Arguments): Sta
   return typeof action === "string" && Object.hasOwn(changes, action) ? changes[action] : undefined;
 }
 
+/** The arguments of a call, and which of them its tool hasn't looked at. */
+export function watchArguments(args: Arguments): { readonly args: Arguments; readonly unused: () => string[] } {
+  const unread = new Set<string | symbol>(Object.keys(args));
+  const watched = new Proxy(args, {
+    get(target, name): unknown {
+      unread.delete(name);
+      return Reflect.get(target, name);
+    },
+    has(target, name) {
+      unread.delete(name);
+      return Reflect.has(target, name);
+    },
+    // Whoever lists them may do anything with them.
+    ownKeys(target) {
+      unread.clear();
+      return Reflect.ownKeys(target);
+    },
+  });
+  return { args: watched, unused: () => Object.keys(args).filter((name) => unread.has(name)) };
+}
+
+/** An argument has the value that the tool gives it when the caller leaves it out. */
+function isDefault(name: string, value: unknown, { inputSchema }: ToolDefinition): boolean {
+  const parsed = inputSchema[name]?.safeParse(undefined);
+  return parsed?.success === true && JSON.stringify(parsed.data) === JSON.stringify(value);
+}
+
 /** Runs the tool up to its first change. An answer instead of a request means that it refuses the call itself. */
 async function firstChange({ definition, args, config, context }: ChangeCall, client: SapClient) {
   const planning = new PlanningClient(client);
+  const watched = watchArguments(args);
   const ctx: ToolContext = {
     client: planning,
     signal: context.signal,
-    request: context,
+    request: { ...context, readOnly: true },
     config,
     ok: () => ({ content: [] }),
     found: () => undefined,
@@ -119,11 +151,11 @@ async function firstChange({ definition, args, config, context }: ChangeCall, cl
   };
   let answer: CallToolResult | undefined;
   try {
-    answer = await definition.handler(args, ctx);
+    answer = await definition.handler(watched.args, ctx);
   } catch (error) {
     if (!planning.change) throw error;
   }
-  if (planning.change) return { change: planning.change };
+  if (planning.change) return { change: planning.change, unused: watched.unused() };
   return { refused: answer?.isError ? answer : errorResult("INVALID_REQUEST", "This call wouldn't change anything.") };
 }
 
@@ -146,11 +178,12 @@ export async function observe(call: ChangeCall): Promise<Observation | { readonl
   const read = stateReaderOf(definition, args);
   if (!read) throw new Error(`${definition.name} doesn't say how to read the state of this change`);
   const client = call.client.withContext({ ...call.context, readOnly: true });
-  const { change, refused } = await firstChange(call, client);
+  const { change, unused, refused } = await firstChange(call, client);
   if (refused) return { refused };
 
   const observed = await read({ args, change, client });
+  const ignored = unused.filter((name) => !isDefault(name, args[name], definition));
   const { value: untrusted, masked } = shownFields(observed.state.untrusted ?? {}, definition);
   const state = { ...observed.state, ...(observed.state.untrusted && { untrusted }) };
-  return { state, stateDigest: canonicalDigest(state), masked, impact: () => readImpact(observed) };
+  return { state, stateDigest: canonicalDigest(state), masked, unused, ignored, impact: () => readImpact(observed) };
 }

@@ -46,7 +46,7 @@ export function recordsIn(text: string): AuditRecord[] {
 export class MemoryOutput implements AuditOutput {
   text = "";
   failure: Error | undefined;
-  /** Called for each write, with whether it has to reach the disk. */
+  /** Called for each write, with whether it has to reach the disk. The write fails if this throws. */
   onWrite: ((flush: boolean) => void) | undefined;
 
   open(): Promise<void> {
@@ -54,7 +54,11 @@ export class MemoryOutput implements AuditOutput {
   }
   write(lines: readonly string[], flush: boolean): Promise<Handover> {
     if (this.failure) return Promise.resolve({ complete: 0, flushed: false, error: this.failure });
-    this.onWrite?.(flush);
+    try {
+      this.onWrite?.(flush);
+    } catch (error) {
+      return Promise.resolve({ complete: 0, flushed: false, error });
+    }
     this.text += lines.join("");
     return Promise.resolve({ complete: lines.length, flushed: true });
   }

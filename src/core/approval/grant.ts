@@ -82,11 +82,13 @@ export class GrantCheck implements ApprovalCheck {
     if (!digest.startsWith(`${change}.`)) {
       throw invalid("The approval is for another change: the tenant, the tool or an argument isn't the one approved.");
     }
-    const reservation = this.used.reserve(jti, (exp + tolerance + 1) * 1000);
+    const expiresAt = (exp + tolerance) * 1000;
+    const reservation = this.used.reserve(jti, expiresAt + 1000);
     if (!reservation) throw invalid("The approval was used already, or another call is using it.");
     return {
       record: { mode: "grant", id: jti, digest, approver: sub, issuer, ...(ticket !== undefined && { ticket }) },
       reservation,
+      expiresAt,
     };
   }
 
@@ -139,6 +141,9 @@ export class GrantCheck implements ApprovalCheck {
       const names = [...new Set(error.issues.map(({ path }) => String(path[0])))];
       throw invalid(`The approval lacks a usable value for ${names.join(", ")}.`);
     }
+    // Somebody who acts for a person isn't that person (https://www.rfc-editor.org/rfc/rfc8693#section-4.1).
+    if (payload["act"] !== undefined)
+      throw invalid("The approval was given on behalf of somebody. A person has to approve.");
     if (data.exp - data.iat > MAX_VALIDITY_SECONDS) throw invalid("The approval is valid for more than 15 minutes.");
     return data;
   }

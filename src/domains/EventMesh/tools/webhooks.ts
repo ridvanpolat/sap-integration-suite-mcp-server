@@ -4,7 +4,7 @@
  * sap_em_manage_webhook_subscription, sap_em_manage_webhook_credentials.
  */
 
-import { hostIn, usedBy } from "../../../core/agent-audit/identifiers.js";
+import { hostIn, usedBy, type Arguments } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
@@ -12,8 +12,9 @@ import { pathSegment } from "../../../core/odata.js";
 import { EM_PATHS, resolveEmPath, checkWebhookEndpoint } from "../shared.js";
 
 /** A webhook subscription without what Event Mesh sets when it can't reach the endpoint. */
-const subscriptionState = target({
-  at: ({ subscriptionName }) => resolveEmPath(`subscriptions/${pathSegment(String(subscriptionName))}`, EM_PATHS.MGMT),
+const subscription = {
+  at: ({ subscriptionName }: Arguments) =>
+    resolveEmPath(`subscriptions/${pathSegment(String(subscriptionName))}`, EM_PATHS.MGMT),
   without: [
     "handshakeStatus",
     "subscriptionStatusReason",
@@ -21,8 +22,10 @@ const subscriptionState = target({
     "lastFailedDelivery",
     "lastFailedDeliveryReason",
   ],
-  impact: { status: "subscriptionStatus" },
-});
+};
+const subscriptionState = target({ ...subscription, impact: { status: "subscriptionStatus" } });
+/** Whether it is paused is what a pause or a resumption changes. */
+const pausedState = target(subscription);
 
 export const webhooksTools = [
   defineTool({
@@ -42,7 +45,7 @@ export const webhooksTools = [
     },
     changes: {
       create: subscriptionState,
-      update_state: subscriptionState,
+      update_state: pausedState,
       handshake: subscriptionState,
       delete: subscriptionState,
     },

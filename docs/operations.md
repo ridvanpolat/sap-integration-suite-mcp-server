@@ -128,7 +128,12 @@ in SAP now, what the change would touch, and a `digest` that stands for exactly 
 something of that differs when the change runs, nothing is changed: `[APPROVAL_INVALID]` for another change,
 `[PLAN_STALE]` for another state. So the service key also needs the roles for reading what it changes; the
 [role tables](#roles-at-sap) and [`--check`](#checking-a-deployment) name them. A read-only deployment can plan
-for one that changes, if both have the same `MCP_TENANT` and the same SAP address.
+for one that changes, if both have the same `MCP_TENANT` and the same SAP address. Keep a plan confidential if it says
+that arguments are masked: a short secret can be guessed from the digest.
+
+**What can't be approved.** SAP doesn't hand out the content of integration flows in packages that can only be
+configured, and the server reads none of more than 16 MB. Nobody could tell what gets deployed, so with `confirm` and
+`grant` the deployment of such a flow is refused. Deploy it in SAP's web interface. Undeploying works.
 
 **`confirm`** needs a client that can show questions (*elicitation*). Others get the protocol error -32021, or
 `[APPROVAL_REQUIRED]` with a revision of MCP before 2026-07-28. A client of an earlier revision can only be asked
@@ -140,9 +145,12 @@ MCP_APPROVAL=confirm
 MCP_STATE_KEY=<output of "openssl rand -base64 48">   # HTTP only: the same on every replica, or MCP_STATE_KEY_FILE
 ```
 
-An answer counts for ten minutes, for the client and the user who were asked, and once on each replica. After a
-change of the key, open questions have to be asked again. This mode protects people from surprises and proves
-nothing, because the client answers for the person. Use `grant` where that isn't enough.
+An answer counts for ten minutes, for the client and the user who were asked, and once. A no is final. Each replica
+only knows the answers that it got itself since it started, so another one, or the same one after a restart, could
+take an answer again. After a change of the key, open questions have to be asked again.
+
+This mode protects people from surprises and proves nothing, because the client answers for the person. Use `grant`
+where that isn't enough.
 
 **`grant`** needs the HTTP transport with authentication.
 
@@ -176,7 +184,7 @@ MCP_APPROVAL_ISSUER=https://approvals.example.com   # its keys come from its met
 - `aud` is `MCP_PUBLIC_URL`, or the first value of `MCP_AUTH_AUDIENCE`, without a slash at its end and nothing else. `client_id` is the
   client in the agent's access token. `iat` and `exp` are 15 minutes apart at most. `ticket` is optional.
 - `sub` is the person. The server refuses the ID of the calling client, and the subject of its token unless the token
-  proves that a person is behind it.
+  proves that a person is behind it. It also refuses an approval with `act`, which somebody gave on behalf of a person.
 - An approval works once. It is used up when the change starts, also if SAP then refuses it.
 - **Run one replica, and stop it before the next one starts** (Kubernetes: `replicas: 1` and `strategy: Recreate`).
   Only this process knows which approvals were used. For the same reason it accepts none that was issued before it
@@ -385,7 +393,7 @@ API; the tables name the closest one. Don't give a key that only reads `Workspac
 | `sap_cpi_get_entity` | `MonitoringDataRead`: `IntegrationRuntimeArtifacts`, `MessageProcessingLogs`, `KeystoreEntries`, `UserCredentials`, `CertificateUserMappings`; `WorkspacePackagesRead`: `IntegrationPackages`, `IntegrationDesigntimeArtifacts`; `DataStoresAndQueuesRead`: `DataStores`, `DataStoreEntries`; `DataStorePayloadsRead`: `Variables`; `AuthGroup_TenantPartnerDirectoryConfigurator`: `AuthorizedUsers`, `AlternativePartners` |
 | `sap_cpi_manage_package` | `WorkspacePackagesRead`: `get`, `list_artifacts`; `WorkspacePackagesEdit`: `create`, `update`, `delete`; `WorkspacePackagesRead` to plan: `create`, `update`, `delete` |
 | `sap_cpi_manage_designtime_artifact` | `WorkspacePackagesRead`: `list`, `get`, `configurations`; `WorkspaceArtifactsDeploy`: `deploy`, `deploy_status`; `MonitoringDataRead` to plan: `deploy`; `WorkspacePackagesRead` to plan: `deploy` |
-| `sap_cpi_manage_runtime_artifact` | `MonitoringDataRead`: `list`, `get_status`, `get_error_info`; `MonitoringArtifactsDeploy`: `undeploy`; `MonitoringDataRead` to plan: `undeploy`; `WorkspacePackagesRead` to plan: `undeploy` |
+| `sap_cpi_manage_runtime_artifact` | `MonitoringDataRead`: `list`, `get_status`, `get_error_info`; `MonitoringArtifactsDeploy`: `undeploy`; `MonitoringDataRead` to plan: `undeploy` |
 | `sap_cpi_get_message_processing_logs` | `MonitoringDataRead` |
 | `sap_cpi_manage_data_store` | `DataStoresAndQueuesRead`: `data_store`; `DataStorePayloadsRead`: `variable`; `DataStoresAndQueuesDelete`: `delete_entry` |
 | `sap_cpi_manage_security_material` | `MonitoringDataRead` |
