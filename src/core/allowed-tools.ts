@@ -7,6 +7,7 @@
 
 import { getActiveDomains, type EnvConfig } from "../config/env.js";
 import type { AllowedTools } from "./access.js";
+import { PLAN_TOOL_NAME } from "./change-plan/state.js";
 import { DOMAIN_MANIFEST } from "./domains.js";
 import { EXPORT_TOOL_NAME } from "./export.js";
 import { loadDomainModule } from "./registry.js";
@@ -19,7 +20,10 @@ import { actionsOf } from "./visibility.js";
 export async function findUnknownTools(tools: AllowedTools, config: EnvConfig): Promise<string[]> {
   const active = new Set(getActiveDomains(config));
   const entries = [...DOMAIN_MANIFEST].sort((a, b) => Number(active.has(b.key)) - Number(active.has(a.key)));
-  const actions = new Map<string, readonly string[]>([[EXPORT_TOOL_NAME, []]]);
+  const actions = new Map<string, readonly string[]>([
+    [EXPORT_TOOL_NAME, []],
+    [PLAN_TOOL_NAME, []],
+  ]);
   for (const entry of entries) {
     if ([...tools.keys()].every((name) => actions.has(name))) break;
     for (const tool of (await loadDomainModule(entry)).tools) actions.set(tool.name, actionsOf(tool));

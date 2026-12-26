@@ -5,9 +5,12 @@
  */
 
 import { usedBy } from "../../../core/agent-audit/identifiers.js";
+import { fileIn } from "../../../core/base64.js";
 import { z } from "zod";
+import { target, unchecked } from "../../../core/change-plan/state.js";
+import { listOf } from "../../../core/schema.js";
 import { defineTool } from "../../../core/tools.js";
-import { IA_PATHS, resolveIaPath, formatEntityKey } from "../shared.js";
+import { IA_PATHS, NEW_ENTITY, resolveIaPath, formatEntityKey } from "../shared.js";
 
 export const assessmentTools = [
   defineTool({
@@ -24,6 +27,17 @@ export const assessmentTools = [
         delete_line_item: "destructive",
       },
     },
+    changes: {
+      create: NEW_ENTITY,
+      update: target(),
+      patch: target(),
+      create_interface_request: target({
+        at: ({ requestId }) => resolveIaPath(`Request${formatEntityKey(String(requestId))}`, IA_PATHS.ENTITIES),
+        object: "the assessment request",
+      }),
+      delete: target(),
+      delete_line_item: target(),
+    },
     inputSchema: {
       action: z
         .enum(["create", "update", "patch", "delete", "create_interface_request", "delete_line_item"])
@@ -36,12 +50,10 @@ export const assessmentTools = [
       status: z.string().optional().describe("Status of the request (e.g. 'IN_PROGRESS', 'COMPLETED')"),
       lineItemId: z.string().optional().describe("Technical ID of the RequestLineItem (required for delete_line_item)"),
       styleId: z.string().optional().describe("Associated Style ID (for create_interface_request)"),
-      sourceApplicationInstanceIds: z
-        .array(z.string())
+      sourceApplicationInstanceIds: listOf(z.string())
         .optional()
         .describe("Source ApplicationInstance IDs (for create_interface_request)"),
-      targetApplicationInstanceIds: z
-        .array(z.string())
+      targetApplicationInstanceIds: listOf(z.string())
         .optional()
         .describe("Target ApplicationInstance IDs (for create_interface_request)"),
       payload: z
@@ -138,6 +150,7 @@ export const assessmentTools = [
     description:
       "Manage ISA-M evaluation criteria including Key Characteristic Groups, Key Characteristics, and Characteristic Values.",
     access: { field: "action", actions: { create: "write", update: "write", delete: "destructive" } },
+    changes: { create: NEW_ENTITY, update: target(), delete: target() },
     inputSchema: {
       entityType: z.enum(["group", "characteristic", "value"]).describe("Evaluation criteria entity type to manage"),
       action: z.enum(["create", "update", "delete"]).describe("Operation to execute"),
@@ -218,6 +231,8 @@ export const assessmentTools = [
     description:
       "Export complete system content (entities & configurations) or import content packages into the Integration Assessment system.",
     access: { field: "action", actions: { export: "read", import: "destructive" } },
+    changes: { import: unchecked("SAP says nothing about what an import would overwrite") },
+    fileArguments: ["contentZipBase64"],
     inputSchema: {
       action: z
         .enum(["export", "import"])
@@ -241,9 +256,11 @@ export const assessmentTools = [
           return ctx.fail("INVALID_REQUEST", "contentZipBase64 is required for action: import");
         }
 
+        const file = fileIn(args.contentZipBase64);
+        if (!file) return ctx.fail("INVALID_REQUEST", "contentZipBase64 isn't base64");
+
         const path = resolveIaPath("ImportContent", IA_PATHS.MANAGEMENT);
-        const zipBuffer = Buffer.from(args.contentZipBase64, "base64");
-        const res = await client.post(path, zipBuffer, undefined, {
+        const res = await client.post(path, file, undefined, {
           "Content-Type": "application/zip",
         });
         return ctx.ok(res.data || { success: true, imported: true });

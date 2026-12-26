@@ -6,6 +6,7 @@
 
 import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { hexText, odataEq, odataKey } from "../../../core/odata.js";
 import { pickFromCollection, readCollection } from "../../../core/odata-pages.js";
@@ -36,6 +37,8 @@ export const storesTools = [
       field: "action",
       actions: { list_stores: "read", list_entries: "read", get_entry: "read", delete_entry: "destructive" },
     },
+    // Flows write entries and variables all the time.
+    changes: { delete_entry: target({ existenceOnly: true }) },
     idempotent: true,
     inputSchema: {
       storeType: z.enum(["data_store", "variable"]).describe("Type of storage component"),
@@ -72,7 +75,7 @@ export const storesTools = [
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
-      const { storeType, action, dataStoreName, integrationFlow, entryId, type = "" } = args;
+      const { storeType, action, integrationFlow, entryId } = args;
 
       if (action === "list_stores" && storeType === "data_store") {
         const res = await client.get("/api/v1/DataStores");
@@ -80,8 +83,9 @@ export const storesTools = [
       }
 
       if (action === "list_stores" || action === "list_entries") {
+        const { dataStoreName, type: Type = "" } = args;
         if (storeType === "data_store" && dataStoreName && integrationFlow) {
-          const store = odataKey({ DataStoreName: dataStoreName, IntegrationFlow: integrationFlow, Type: type });
+          const store = odataKey({ DataStoreName: dataStoreName, IntegrationFlow: integrationFlow, Type });
           const res = await client.get(`/api/v1/DataStores${store}/Entries`);
           return ctx.ok(res.data, res.hasMore);
         }
@@ -114,6 +118,7 @@ export const storesTools = [
         return ctx.ok({ success: true, deletedVariable: entryId });
       }
 
+      const { dataStoreName, type: Type = "" } = args;
       const missing = missingOf({ dataStoreName, entryId, integrationFlow });
       if (missing.length > 0 || !dataStoreName || !entryId || integrationFlow === undefined) {
         return ctx.fail(
@@ -125,7 +130,7 @@ export const storesTools = [
         Id: entryId,
         DataStoreName: dataStoreName,
         IntegrationFlow: integrationFlow,
-        Type: type,
+        Type,
       })}`;
       if (action === "get_entry") {
         const res = await client.get(entry);

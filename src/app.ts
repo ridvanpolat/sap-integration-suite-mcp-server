@@ -8,10 +8,12 @@
 
 import { McpServer, type Transport } from "@modelcontextprotocol/server";
 import { loadEnvConfig, type EnvConfig } from "./config/env.js";
-import { registerActiveDomains } from "./core/registry.js";
+import { registerActiveDomains, toolsToPlan } from "./core/registry.js";
 import { EXPORT_TOOL_NAME, registerExportTool } from "./core/export.js";
+import { registerPlanTool } from "./core/change-plan/plan-tool.js";
 import { DEFAULT_SCOPES, type ScopeNames } from "./core/access.js";
 import { assertToolsExist } from "./core/allowed-tools.js";
+import type { ApprovalGate } from "./core/approval/gate.js";
 import type { AgentAudit } from "./core/agent-audit/agent-audit.js";
 import { auditUnofferedCalls, recordUnreachableCalls } from "./core/refused-calls.js";
 import type { ToolPolicy } from "./core/tools.js";
@@ -143,8 +145,13 @@ export interface CreateServerOptions {
 /** Builds the per-server tool policy from configuration and transport options. */
 export function buildToolPolicy(
   config: EnvConfig,
-  options: Pick<CreateServerOptions, "enforceScopes" | "scopes" | "sessionId" | "grantedScopes"> = {},
+  options: Pick<CreateServerOptions, "enforceScopes" | "scopes" | "sessionId" | "grantedScopes"> & {
+    readonly approval?: ApprovalGate | undefined;
+  } = {},
 ): ToolPolicy {
+  if (config.approval.mode !== "off" && !options.approval) {
+    throw new Error("MCP_APPROVAL asks for approvals, and nothing here can check them");
+  }
   return {
     profile: config.toolProfile,
     enforceScopes: options.enforceScopes ?? false,
@@ -157,6 +164,7 @@ export function buildToolPolicy(
     maxResultBytes: config.maxResultBytes,
     structuredResults: config.structuredResults,
     source: config.deployment,
+    approval: options.approval,
     // One limiter per server instance, i.e. per MCP session.
     concurrency:
       config.maxConcurrentToolCalls > 0
@@ -194,11 +202,13 @@ export async function createServer(options: CreateServerOptions = {}): Promise<M
     log("warn", "No SAP domains are configured. Set at least one SAP_*_URL variable in your .env file.");
   }
 
-  const policy = buildToolPolicy(config, options);
+  const policy = buildToolPolicy(config, { ...options, approval: runtime.approval });
   await registerActiveDomains(server, runtime, policy, log);
+  registerPlanTool(server, await toolsToPlan(runtime), { policy, config, telemetry: toolTelemetry(runtime) });
   if (config.toolProfile === "read-only") {
     log("info", "Tool profile: read-only (write and destructive tool calls are rejected)");
   }
+  if (config.approval.mode !== "off") log("info", `Approvals: every change needs one (${config.approval.mode})`);
   if (config.allowedTools) log("info", `Tools: only the ${config.allowedTools.size} in MCP_ALLOWED_TOOLS`);
 
   if (config.exportTool.enabled && runtime.domains.length > 0) {

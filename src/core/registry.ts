@@ -9,9 +9,10 @@
 
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { DomainEntry } from "./domains.js";
+import { canChange, type ServiceTool } from "./change-plan/plan-tool.js";
 import type { DomainContext, SAPDomainModule } from "./domain.js";
 import type { ToolPolicy } from "./tools.js";
-import { toolTelemetry, type Runtime } from "../runtime.js";
+import { toolTelemetry, type DomainRuntime, type Runtime } from "../runtime.js";
 
 export type { SAPDomainModule } from "./domain.js";
 
@@ -72,4 +73,25 @@ export async function registerActiveDomains(
     }
   }
   return registered;
+}
+
+/** Found once for each service: a server is built for every session, or even every request. */
+const changingTools = new WeakMap<DomainRuntime, readonly ServiceTool[]>();
+
+/** The tools of the registered services that this deployment could make a change with. */
+export async function toolsToPlan({ domains, config }: Runtime): Promise<ServiceTool[]> {
+  const working = domains.filter(({ registrationFailed }) => !registrationFailed);
+  const tools = await Promise.all(
+    working.map(async (domain) => {
+      const known = changingTools.get(domain);
+      if (known) return known;
+      const { entry, client } = domain;
+      const changing = (await loadDomainModule(entry)).tools
+        .filter((definition) => canChange(definition, config))
+        .map((definition) => ({ definition, service: entry.key, client: () => client }));
+      changingTools.set(domain, changing);
+      return changing;
+    }),
+  );
+  return tools.flat();
 }

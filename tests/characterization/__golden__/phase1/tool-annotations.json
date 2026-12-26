@@ -436,6 +436,13 @@
     }
   },
   {
+    "name": "sap_plan_change",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "sap_export_get",
     "annotations": {
       "readOnlyHint": true,

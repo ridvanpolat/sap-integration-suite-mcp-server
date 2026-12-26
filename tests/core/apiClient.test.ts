@@ -29,6 +29,7 @@ import {
   SapApiError,
 } from "../../src/core/apiClient.js";
 import { parseEnvConfig, type EnvConfig } from "../../src/config/env.js";
+import { decodeBody } from "../../src/core/http/codec.js";
 
 const BASE_URL = "https://tenant-tmn.hci.eu10.hana.ondemand.com";
 const TOKEN_URL = "https://oauth.authentication.eu10.hana.ondemand.com/oauth/token";
@@ -537,6 +538,22 @@ describe("Error Handling", () => {
   it("takes neither an empty answer nor a plain ID for a web page, whatever their type", async () => {
     expect(await answer("/api/v1/Deploy", "", "text/html", "POST")).toBe("");
     expect(await answer("/api/v1/Deploy", "task-4711", "text/html", "POST")).toBe("task-4711");
+  });
+
+  it("takes no longer for an error page that is made to be slow", () => {
+    // One pattern looked for the end of a tag, and of the page, anew from every start.
+    const start = performance.now();
+    for (const [page, message] of [
+      [`<body>${"<".repeat(60_000)}</body>`, "<<<"],
+      [`<body>${"<a".repeat(30_000)}</body>`, "<a<a"],
+      ["<body>".repeat(40_000), "HTML Error Page"],
+      ["<BODY><h1>Sorry,</h1> <p>closed</p></BODY></body>", "Sorry,   closed"],
+      ["</body><body>The second one ends</body>", "The second one ends]"],
+    ]) {
+      const { data } = decodeBody(new TextEncoder().encode(`<html>${page}`), "text/html");
+      expect(data).toContain(`[HTML Gateway Response: ${message}`);
+    }
+    expect(performance.now() - start).toBeLessThan(1_000);
   });
 
   it("returns what SAP stores as it is, HTML, broken JSON and envelopes included", async () => {

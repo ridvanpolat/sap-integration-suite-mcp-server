@@ -8,7 +8,7 @@
 
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { SignJWT, exportJWK, generateKeyPair, type JWTPayload } from "jose";
+import { SignJWT, exportJWK, generateKeyPair, type JWTHeaderParameters, type JWTPayload } from "jose";
 
 export interface TestIssuer {
   issuer: string;
@@ -21,6 +21,8 @@ export interface TestIssuer {
   ) => Promise<string>;
   /** Signs with a key that is NOT published in the JWKS. */
   signWithForeignKey: (claims?: JWTPayload) => Promise<string>;
+  /** Signs these claims and no others. `foreign`: with a key that is not published, under the name of the one that is. */
+  signClaims: (claims: JWTPayload, header?: Partial<JWTHeaderParameters>, foreign?: boolean) => Promise<string>;
   close: () => Promise<void>;
 }
 
@@ -87,6 +89,10 @@ export async function startTestIssuer(defaults: { audience: string }): Promise<T
         .setIssuedAt()
         .setExpirationTime("5m")
         .sign(foreign.privateKey),
+    signClaims: (claims, header = {}, useForeign = false) =>
+      new SignJWT(claims)
+        .setProtectedHeader({ alg: "RS256", kid: "test-key-1", ...header })
+        .sign(useForeign ? foreign.privateKey : privateKey),
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }

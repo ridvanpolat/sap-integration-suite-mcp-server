@@ -98,7 +98,10 @@ describe("a deployment that works", () => {
 
   it("is asked only for what it offers", async () => {
     const readOnly = (await run({ ...CPI, MCP_TOOL_PROFILE: "read-only" })).report;
-    expect(readOnly.notChecked).toEqual([]);
+    // SAP names no role for the status of a deployment, so nobody can say that this one is needed.
+    expect(readOnly.notChecked.map(({ tools }) => tools)).toEqual([
+      { sap_cpi_manage_designtime_artifact: ["deploy_status"] },
+    ]);
     expect(names((await run(CPI)).report.notChecked)).toEqual([
       "WorkspacePackagesEdit",
       "WorkspaceArtifactsDeploy",
@@ -127,6 +130,22 @@ describe("a deployment that works", () => {
       ["WorkspacePackagesRead", ["sap_cpi_manage_package"]],
     ]);
     expect(report.works[2]?.tools).toEqual({ sap_cpi_manage_package: ["get"] });
+  });
+
+  it("names the roles that a plan needs, also where only another deployment makes the change", async () => {
+    const MCP_ALLOWED_TOOLS = "sap_plan_change,sap_cpi_manage_designtime_artifact:deploy";
+    const refuse = only(/MessageProcessingLogs$/, () => Response.json({}, { status: 403 }));
+    const { report } = await run({ ...CPI, MCP_ALLOWED_TOOLS, MCP_TOOL_PROFILE: "read-only" }, refuse);
+    const tools = { sap_plan_change: ["sap_cpi_manage_designtime_artifact"] };
+    expect(report).toMatchObject({
+      ok: false,
+      missingRoles: [{ permission: "MonitoringDataRead", tools }],
+      works: [{ permission: "WorkspacePackagesRead", tools }],
+      notChecked: [],
+    });
+    // Without the tool nobody reads the state, so no role is asked for.
+    const without = { ...CPI, MCP_ALLOWED_TOOLS: "sap_cpi_manage_designtime_artifact:deploy" };
+    expect(names((await run(without)).report.works)).toEqual([]);
   });
 
   it("may answer with a list that is too long for this server", async () => {
@@ -398,6 +417,39 @@ describe("the settings", () => {
       expect(reasons(wrong)).toEqual([
         "Inbound authentication: They can't be fetched, so every caller is refused. Check MCP_AUTH_ISSUER and MCP_AUTH_JWKS_URI.",
       ]);
+    });
+
+    it("with approvals, need the signing keys of their issuer as well", async () => {
+      const names = { MCP_TENANT: "acme-test", MCP_CUSTOMER: "acme" };
+      const grant = { ...auth(), ...names, MCP_APPROVAL: "grant", MCP_APPROVAL_ISSUER: issuer.issuer };
+      const fine = await http(grant);
+      expect(fine.ok).toBe(true);
+      expect(fine.works.at(-1)).toEqual({ service: "Approvals", opens: "signing keys of the approval issuer" });
+      expect(fine.unsafe).toEqual([expect.stringMatching(/^MCP_APPROVAL=grant without MCP_AUDIT_OUTPUT/)]);
+      expect((await http({ ...grant, MCP_AUDIT_OUTPUT: "stderr" })).unsafe).toEqual([]);
+
+      const wrong = await http({ ...grant, MCP_APPROVAL_JWKS_URI: `${issuer.issuer}/nowhere` });
+      expect(reasons(wrong)).toEqual([
+        "Approvals: They can't be fetched, so every change is refused. Check MCP_APPROVAL_ISSUER and MCP_APPROVAL_JWKS_URI.",
+      ]);
+    });
+
+    it("with approvals that can't be checked are refused as at the start", async () => {
+      const names = { MCP_TENANT: "acme-test" };
+      const confirm = { ...names, MCP_APPROVAL: "confirm" };
+      expect(reasons(await http({ ...auth(), ...confirm }))).toEqual([
+        "Configuration: MCP_APPROVAL=confirm needs MCP_STATE_KEY or MCP_STATE_KEY_FILE with the HTTP transport",
+      ]);
+      const key = { MCP_STATE_KEY: "k".repeat(32) };
+      expect((await http({ ...auth(), ...confirm, ...key })).ok).toBe(true);
+      const grant = { ...names, MCP_APPROVAL: "grant", MCP_APPROVAL_ISSUER: issuer.issuer };
+      expect(reasons((await run({ ...CPI, ...grant })).report)).toEqual([
+        expect.stringMatching(/^Configuration: MCP_APPROVAL=grant needs the HTTP transport/),
+      ]);
+      // Wrong HTTP settings are named once, and the services are still checked.
+      const open = await http(grant);
+      expect(reasons(open)).toEqual([expect.stringMatching(/^Configuration: Refusing to start/)]);
+      expect(open.works.length).toBeGreaterThan(0);
     });
 
     it("are refused as at the start, and the SAP services are checked all the same", async () => {

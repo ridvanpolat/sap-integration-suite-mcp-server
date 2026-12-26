@@ -22,4 +22,9 @@ data:
   MCP_STATELESS: "true"
   # Only tools that change nothing. Set "full" to allow writes, which still need their scopes.
   MCP_TOOL_PROFILE: read-only
+  # A person approves every change: confirm needs MCP_STATE_KEY in the Secret, grant needs one replica and
+  # strategy Recreate (README.md).
+  # MCP_APPROVAL: confirm
+  # What fits the memory limit of 512Mi (docs/performance.md). Raise both for larger uploads.
+  MCP_MAX_BODY_BYTES: "2097152"
   LOG_LEVEL: info

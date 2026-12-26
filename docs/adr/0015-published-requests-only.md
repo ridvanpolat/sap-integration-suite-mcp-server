@@ -155,4 +155,12 @@ questions about reads once it has run. Open until then:
 - whether API Management accepts a batch without a CSRF token inside the part;
 - whether Integration Assessment asks for a CSRF token at all;
 - whether the credentials of one service key serve both the local and the cloud access of an edge
-  runtime.
+  runtime;
+- whether SAP keeps the fields that an update of an integration package, an API provider, a common resource
+  (Open Connectors) or a binary parameter doesn't send. The definitions don't say it. The server sends what the
+  caller names, and a plan of such a change says that this is open;
+- whether SAP returns `defaultValue` and `required` in the configuration of a formula. The definition has them for an
+  update and not for what a read returns. New steps or triggers go to SAP together with the configuration that the
+  server has read, so what SAP leaves out there is lost;
+- whether API Management takes `Basic`, `OAuth2` and `ClientCertificate` for `authType` of an API provider. The
+  definition lists `NONE` and `BASIC` only.

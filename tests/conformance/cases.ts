@@ -6,6 +6,7 @@
  */
 
 import type { StubResponder } from "../characterization/harness.js";
+import { zipOf } from "../support/zip.js";
 import { CPI_ENTITY_KEYS } from "../../src/domains/CloudIntegration/shared.js";
 import { IA_NAVIGATION } from "../../src/domains/IntegrationAssessment/shared.js";
 
@@ -36,6 +37,8 @@ const failingTenant: StubResponder = ({ url }) => {
   if (/IntegrationRuntimeArtifacts\(/.test(decodeURIComponent(url.pathname))) return entity({ Status: "ERROR" });
   return undefined;
 };
+
+const FLOW_ARCHIVE = zipOf([{ path: "META-INF/MANIFEST.MF", content: "Bundle-Version: 1.0.7" }]);
 
 /** The predicate a caller writes for an entity, with hex digits where SAP asks for them. */
 const predicate = (keys: readonly string[]) =>
@@ -99,6 +102,17 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
     },
   ),
 
+  // The plan of a deployment goes on to the endpoints and messages of the version that runs.
+  call("sap_cpi_manage_designtime_artifact", { action: "deploy", artifactId: "acme_orders" }, ({ url }) => {
+    if (url.pathname.endsWith("/$value")) return new Response(Uint8Array.from(FLOW_ARCHIVE));
+    return failingTenant({ method: "GET", url });
+  }),
+
+  call("sap_plan_change", {
+    tool: "sap_cpi_manage_package",
+    arguments: { action: "delete", packageId: "acme", force: true },
+  }),
+
   // A move or a retry says in one way which messages it means, so a call with every argument is refused.
   ...[
     { jmsMessageId: "x-hex-01" },
@@ -150,6 +164,20 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
       pid: "acme",
     }),
   ),
+
+  // The value of a binary parameter is base64, and the text of a generated case isn't.
+  ...["create", "update"].map((verb) =>
+    call("sap_eic_manage_partner_directory", {
+      action: `${verb}_binary_parameter`,
+      pid: "acme",
+      id: "certificate",
+      contentType: "crt",
+      value: "MIIBIjANBgkq",
+    }),
+  ),
+
+  // Another name alone. The generated case has steps, which SAP replaces together with the rest.
+  call("sap_oc_manage_formula", { action: "update", formulaId: 1, name: "acme" }),
 
   // Both directions of a switch that is no action of its own.
   call("sap_oc_manage_formula", { action: "set_active", formulaId: 1, instanceId: 2, active: false }),

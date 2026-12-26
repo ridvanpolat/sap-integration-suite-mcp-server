@@ -679,8 +679,9 @@ const readable = (text: string) =>
 function callsOf(schemas: ToolShape): Array<Record<string, unknown>> {
   let calls: Array<Record<string, unknown>> = [{}];
   for (const [name, schema] of Object.entries(schemas)) {
-    // SAP takes some keys as hexadecimal text only.
-    const mark = name.startsWith("hex") ? Buffer.from(markOf(name)).toString("hex") : markOf(name);
+    // SAP takes some keys as hexadecimal text only, and files come in base64.
+    const form = name.startsWith("hex") ? "hex" : name.endsWith("Base64") ? "base64" : "utf8";
+    const mark = Buffer.from(markOf(name)).toString(form);
     const candidates = [mark, [mark], `https://${mark}.example.com/hook`, "2026-01-01T00:00:00Z", 1, true, {}];
     const options = optionsOf(schema);
     const values = options ?? [candidates.find((value) => schema.safeParse(value).success)];

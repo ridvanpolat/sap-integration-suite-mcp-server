@@ -34,6 +34,8 @@ export function auditSettings(config: EnvConfig, clientIdOf: ClientIdOf, { trans
     payload_access: config.payloadAccess,
     redact_secrets: config.redactSecrets,
     export_tool: config.exportTool.enabled,
+    approval: config.approval.mode,
+    approval_issuer: config.approval.mode === "grant" ? config.approval.issuer : undefined,
     services: getActiveDomains(config).map((service) => ({
       service,
       host: new URL(domainConfig(config, manifestEntry(service)).url ?? "").host,

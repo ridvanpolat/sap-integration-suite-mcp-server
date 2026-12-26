@@ -13,6 +13,7 @@
 import { z } from "zod";
 import type { BinaryPayload } from "../../../core/apiClient.js";
 import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
+import { messageState, moveState, queueState } from "../../../core/change-plan/jms.js";
 import { ToolInputError } from "../../../core/errors.js";
 import { odataKey } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
@@ -114,6 +115,12 @@ export const queueTools = [
       },
       payload: { field: "action", values: ["get_message_payload"] },
     },
+    changes: {
+      move_messages: moveState("/api/v1"),
+      retry_messages: queueState("/api/v1"),
+      delete_queue: queueState("/api/v1"),
+      delete_message: messageState,
+    },
     inputSchema: {
       action: z
         .enum([
@@ -190,7 +197,7 @@ export const queueTools = [
     },
     handler: async (args, ctx) => {
       const { client } = ctx;
-      const { action, queueName, jmsMessageId } = args;
+      const { action } = args;
 
       if (action === "broker_status") {
         const broker = (await client.get<Record<string, unknown>>(BROKER, { $expand: args.expand })).data;
@@ -209,6 +216,7 @@ export const queueTools = [
         return ctx.ok(...describeChange({ action, queueName: sourceQueue, targetQueue, answer, args }));
       }
 
+      const { queueName } = args;
       if (!queueName) return ctx.fail("INVALID_REQUEST", `queueName is required with ${action}`);
       const queue = `${QUEUES}${odataKey(queueName)}`;
 
@@ -222,7 +230,7 @@ export const queueTools = [
         }
         case "list_messages": {
           const pageSize = Math.max(MIN_PAGE_SIZE, args.top + 1);
-          const query = { ...compact({ jmsMessageId }), ...filtersOf(args), pageSize };
+          const query = { ...compact({ jmsMessageId: args.jmsMessageId }), ...filtersOf(args), pageSize };
           const page = await readCollection<Record<string, unknown>>(client, `${queue}/MessagingMessages`, query);
           return ctx.ok(...queueMessageList(queueName, page, args.top));
         }
@@ -233,6 +241,7 @@ export const queueTools = [
         }
       }
 
+      const { jmsMessageId } = args;
       if (!jmsMessageId) return ctx.fail("INVALID_REQUEST", `jmsMessageId is required with ${action}`);
       const message = `${MESSAGES}${odataKey({ jmsMessageId, queueName })}`;
 

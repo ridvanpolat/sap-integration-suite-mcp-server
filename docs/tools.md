@@ -74,14 +74,15 @@ Inspect, create, update, or delete Integration Packages in SAP Cloud Integration
 Inspect, deploy, or view configurations of designtime integration artifacts (iFlows, value mappings, script collections).
 
 - **Annotations**: mutating, destructive
-- **Access**: read: `list`, `get`, `configurations`; destructive: `deploy`
+- **Access**: read: `list`, `get`, `configurations`, `deploy_status`; destructive: `deploy`
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `action` | `list` \| `get` \| `deploy` \| `configurations` | yes | Operation to perform on the designtime artifact |
+| `action` | `list` \| `get` \| `deploy` \| `configurations` \| `deploy_status` | yes | Operation to perform on the designtime artifact |
 | `packageId` | string | no | Package ID containing the artifacts (required for list) |
 | `artifactId` | string | no | Technical ID of the artifact (required for get, deploy, configurations) |
 | `version` | string | no | Artifact version (defaults to 'active') (default `"active"`) |
+| `taskId` | string | no | Task ID that deploy returned (required for deploy_status). Status: DEPLOYING, SUCCESS, FAIL or FAIL_ON_LICENSE_ERROR |
 
 ### `sap_cpi_manage_runtime_artifact`
 
@@ -766,7 +767,7 @@ Inspect, bundle proxies, set rate limits and quotas, publish, or delete API Prod
 | `name` | string | yes | Technical name of the API Product (e.g. 'Orders_Enterprise_Product') |
 | `title` | string | no | Display title for the API Product |
 | `description` | string | no | Product description |
-| `quotaCount` | integer | no | Allowed requests per quota interval (e.g. 1000) |
+| `quotaCount` | integer | no | Allowed requests per quota interval (1000 if you leave it out) |
 | `quotaInterval` | integer | no | Quota interval (e.g. 1) (default `1`) |
 | `quotaTimeUnit` | `minute` \| `hour` \| `day` \| `month` | no | Quota time unit (default `"month"`) |
 | `scope` | `public` \| `internal` \| `restricted` | no | Access scope (default `"public"`) |
@@ -783,10 +784,10 @@ Inspect, configure, update, or delete backend API Providers (connectivity destin
 | `action` | `get` \| `create` \| `update` \| `delete` | yes | Action to perform on the API Provider |
 | `name` | string | yes | Technical name of the API Provider (e.g. 'S4HANA_Cloud_Backend') |
 | `host` | string | no | Backend host address (e.g. 'my-s4hana.s4hana.ondemand.com') |
-| `port` | integer | no | Backend port (defaults to 443) (default `443`) |
+| `port` | integer | no | Backend port (443 for a new provider if you leave it out) |
 | `pathPrefix` | string | no | Base URL path prefix (e.g. '/sap/opu/odata/sap') |
-| `authType` | `None` \| `Basic` \| `OAuth2` \| `ClientCertificate` | no | Authentication type (default `"Basic"`) |
-| `useSSL` | boolean | no | Whether to enforce SSL/TLS encryption (default `true`) |
+| `authType` | `None` \| `Basic` \| `OAuth2` \| `ClientCertificate` | no | Authentication type (Basic for a new provider if you leave it out) |
+| `useSSL` | boolean | no | Whether to enforce SSL/TLS encryption (true for a new provider if you leave it out) |
 | `description` | string | no | Description of the API provider destination |
 
 ### `sap_apim_manage_key_value_map`
@@ -853,7 +854,7 @@ Manage Event Mesh message queues: list all queues, inspect queue capacity & unac
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `action` | `list` \| `get` \| `create` \| `update` \| `purge` \| `delete` | yes | Queue management action to execute |
+| `action` | `list` \| `get` \| `create` \| `update` \| `purge` \| `delete` | yes | Queue management action to execute. A new queue gets the access type EXCLUSIVE: one consumer at a time receives its messages |
 | `queueName` | string | no | Technical name of the queue (required for get, create, update, purge, delete) |
 | `maxQueueSizeInBytes` | integer | no | Maximum queue capacity in bytes (e.g. 104857600 for 100MB) |
 | `maxMessageSizeInBytes` | integer | no | Maximum message size in bytes (e.g. 1048576 for 1MB) |
@@ -1123,7 +1124,7 @@ Manage Common Resources (Virtual Data Resources - VDR) and field transformations
 | `vdrId` | string | no | VDR technical ID (required for get, update, delete, clone, list_transformations, create_transformation) |
 | `vdrName` | string | no | Canonical object name (e.g. 'my-contacts', 'my-orders') — required for create or export |
 | `transformationId` | string | no | Transformation ID (required for delete_transformation) |
-| `targetVdrName` | string | no | Target VDR name when cloning |
+| `targetVdrName` | string | no | Target VDR name when cloning (the vdrId with _clone at its end if you leave it out) |
 | `fields` | object[] | no | Field definitions list for VDR creation/update |
 | `transformationPayload` | object | no | Transformation payload mapping vendor fields to VDR fields |
 | `where` | string | no | CEQL search filter |
@@ -1145,11 +1146,11 @@ Manage workflow formulas and automated executions in SAP Open Connectors: list f
 | `executionId` | integer | no | Numeric formula execution ID |
 | `name` | string | no | Formula or instance name |
 | `description` | string | no | Description |
-| `active` | boolean | no | Active status |
+| `active` | boolean | no | Active status (true for a new formula or instance if you leave it out) |
 | `trigger` | object | no | Execution trigger payload |
 | `configuration` | object | no | Configuration variables map |
-| `steps` | object[] | no | Workflow steps list |
-| `triggers` | object[] | no | Workflow triggers list |
+| `steps` | object[] | no | Workflow steps list. An update replaces all steps with it |
+| `triggers` | object[] | no | Workflow triggers list. An update replaces all triggers with it |
 | `where` | string | no | CEQL filter |
 | `pageSize` | integer | no | Max records to return |
 | `nextPage` | string | no | Pagination cursor token |
@@ -1252,7 +1253,7 @@ Inspect, create, update, or delete background and diagnostic jobs and schedules 
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `action` | `list` \| `count` \| `get` \| `create` \| `update` \| `patch` \| `delete` \| `get_schedule` \| `update_schedule` \| `patch_schedule` | yes | Action on background job or schedule |
+| `action` | `list` \| `count` \| `get` \| `create` \| `update` \| `patch` \| `delete` \| `get_schedule` \| `update_schedule` \| `patch_schedule` | yes | Action on background job or schedule. update and update_schedule replace the whole schedule, and update resets every parameter that you leave out to its default. patch and patch_schedule change only what you pass |
 | `jobId` | string | no | Job technical ID |
 | `name` | string | no | Display Name for job creation |
 | `actionId` | `CleanupDiagnostics` \| `CleanupDataStoreEntries` \| `EdgeUpdateExpiringRefreshTokens` \| `CleanupMonitoringData` \| `ConsolidateMPLAggregationData` \| `CleanupTraceEntries` \| `UpdateMplStatus` \| `CALMDataTransferCommand` \| string | no | Action identifier (e.g. 'CleanupDiagnostics', 'CleanupDataStoreEntries') |
@@ -1362,13 +1363,71 @@ Manage B2B Partner Directory entities (Partners, Alternative Partners, Authorize
 | `hexagency` | string | no | Hexagency key, as list_alternative_partners shows it |
 | `hexscheme` | string | no | Hexscheme key, as list_alternative_partners shows it |
 | `hexid` | string | no | Hexid key, as list_alternative_partners shows it |
-| `value` | string | no | Parameter value |
+| `value` | string | no | Parameter value. For a binary parameter, its content in base64 |
 | `contentType` | string | no | Content type for binary parameter |
 | `filter` | string | no | OData $filter expression |
 | `select` | string | no | OData $select property names |
 | `orderBy` | string | no | OData $orderby expression |
 | `top` | integer | no | Max items to return |
 | `skip` | integer | no | Items to skip |
+
+## Planning a change
+
+### `sap_plan_change`
+
+Shows what a change would do before anybody makes it, and changes nothing: the object as it is in SAP now, what the change would touch, and a digest that stands for exactly this change in this state. Use it before a write or destructive call, and to get the plan that a person approves.
+
+- **Annotations**: read-only
+- **Access**: read
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `tool` | `sap_cpi_manage_package` \| `sap_cpi_manage_designtime_artifact` \| `sap_cpi_manage_runtime_artifact` \| `sap_cpi_manage_data_store` \| `sap_cpi_manage_messaging_queues` \| `sap_apim_manage_proxy` \| `sap_apim_manage_product` \| `sap_apim_manage_provider` \| `sap_apim_manage_key_value_map` \| `sap_em_manage_queue` \| `sap_em_manage_queue_subscription` \| `sap_em_publish_message` \| `sap_em_consume_message` \| `sap_em_acknowledge_message` \| `sap_em_manage_webhook_subscription` \| `sap_em_manage_webhook_credentials` \| `sap_ia_manage_application` \| `sap_ia_manage_technology` \| `sap_ia_manage_request` \| `sap_ia_manage_characteristic` \| `sap_ia_manage_content` \| `sap_oc_manage_instance` \| `sap_oc_manage_vdr` \| `sap_oc_manage_formula` \| `sap_oc_manage_job` \| `sap_eic_manage_component` \| `sap_eic_manage_job` \| `sap_eic_manage_messaging_queues` \| `sap_eic_manage_partner_directory` | yes | The tool that would make the change |
+| `arguments` | object | yes | Its arguments, exactly as the call would have them |
+
+Structured result:
+
+```ts
+{
+  item: {
+    schema: string;
+    tool: string;
+    action?: string;
+    access: "write" | "destructive";
+    service: string; // The service of SAP Integration Suite that would change
+    digest: string; // What an approval is for: SHA-256 of this change, a dot, and SHA-256 of `state`. The second part differs once SAP has changed
+    state: { // What the change meets now
+      checked: boolean; // False when SAP offers no read for what the change does
+      reason?: string; // Why it isn't checked, or what of it isn't
+      object?: string; // What `exists` and `untrusted` are about, if it isn't the object that the change makes or changes
+      exists?: boolean; // The object is there. One that would be created isn't yet
+      content_hash?: string; // content-hash/v1 of the saved integration flow
+      deployed_at?: string; // date-time
+      untrusted?: object;
+    };
+    impact: { // What the change would touch. It changes all the time, so the digest doesn't cover it
+      inbound_endpoints?: number;
+      messages_24h?: number; // Messages that the integration flow processed in the last 24 hours
+      messages?: number; // Messages in the queue
+      target_messages?: number; // Messages in the queue that would get the messages
+      size_bytes?: number; // Size of the queue
+      status?: string; // Status of the object at runtime, in SAP's word
+    };
+    notes?: string[];
+    untrusted: {
+      arguments: object; // Those that the change uses, as the tool would get them, with defaults
+      request: { // The first request with which the tool would change something, with all that it adds by itself
+        method: string;
+        path: string;
+        query?: object;
+        headers?: object;
+        body?: any;
+      };
+      unknown_arguments?: string[]; // Sent, but the tool doesn't have them and would drop them
+    };
+  };
+}
+```
 
 ## Export (opt-in)
 
@@ -1377,7 +1436,7 @@ Manage B2B Partner Directory entities (Partners, Alternative Partners, Authorize
 Read-only raw GET export for automated pipelines. Returns untruncated JSON bodies with an absolute 'nextLink' for pagination, or binary bodies (e.g. artifact ZIPs via $value) as base64 resource blobs. Paths are relative to the configured domain base URL.
 
 - **Annotations**: read-only
-- **Access**: read (export tool)
+- **Access**: read
 - **Payload access**: `$value` paths of messages, attachments, stored entries and log files
 
 | Parameter | Type | Required | Description |

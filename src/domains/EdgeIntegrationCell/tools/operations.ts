@@ -6,9 +6,15 @@
 
 import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { target, unchecked } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
-import { EIC_PATHS, ActionIds } from "../shared.js";
+import { listOf } from "../../../core/schema.js";
+import { EIC_PATHS, ActionIds, queryOptions } from "../shared.js";
+
+/** What a job's runs write into it. */
+const RUNS = ["LastExecutionState", "LastExecutionTime", "NextExecutionTime"] as const;
+const jobState = target({ without: RUNS });
 
 export const operationsTools = [
   defineTool({
@@ -32,6 +38,13 @@ export const operationsTools = [
         count_runtime_parameters: "read",
         restart: "destructive",
       },
+    },
+    changes: {
+      restart: target({
+        at: ({ componentId }) => `${EIC_PATHS.COMPONENTS_JOBS}/Components/${pathSegment(String(componentId))}`,
+        without: ["Pods"],
+        impact: { status: "OverallStatus" },
+      }),
     },
     inputSchema: {
       action: z
@@ -89,19 +102,17 @@ export const operationsTools = [
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
-      const q: Record<string, string | number | boolean | undefined> = {};
-      if (args.filter) q["$filter"] = args.filter;
-      if (args.select) q["$select"] = args.select;
-      if (args.expand) q["$expand"] = args.expand;
-      if (args.orderBy) q["$orderby"] = args.orderBy;
-      if (args.top !== undefined) q["$top"] = args.top;
-      if (args.skip !== undefined) q["$skip"] = args.skip;
-      if (args.count !== undefined) q["$count"] = args.count;
-
       const base = EIC_PATHS.COMPONENTS_JOBS;
       const cId = args.componentId ? pathSegment(args.componentId) : "";
-      const pod = args.podName ? pathSegment(args.podName) : "";
 
+      if (args.action === "restart") {
+        if (!cId) return ctx.fail("INVALID_REQUEST", "componentId is required");
+        const { data } = await client.post(`${base}/Components/${cId}/com.sap.eic.api.restart`);
+        return ctx.ok(data || { success: true, restartedComponent: args.componentId });
+      }
+
+      const pod = args.podName ? pathSegment(args.podName) : "";
+      const q = queryOptions(args);
       switch (args.action) {
         case "list":
           return ctx.ok((await client.get(`${base}/Components`, q)).data);
@@ -110,14 +121,6 @@ export const operationsTools = [
         case "get":
           if (!cId) return ctx.fail("INVALID_REQUEST", "componentId is required");
           return ctx.ok((await client.get(`${base}/Components/${cId}`, q)).data);
-        case "restart":
-          if (!cId) return ctx.fail("INVALID_REQUEST", "componentId is required");
-          return ctx.ok(
-            (await client.post(`${base}/Components/${cId}/com.sap.eic.api.restart`)).data || {
-              success: true,
-              restartedComponent: args.componentId,
-            },
-          );
         case "list_pods":
           if (!cId) return ctx.fail("INVALID_REQUEST", "componentId is required");
           return ctx.ok((await client.get(`${base}/Components/${cId}/Pods`, q)).data);
@@ -175,6 +178,17 @@ export const operationsTools = [
         delete: "destructive",
       },
     },
+    changes: {
+      create: unchecked("SAP gives a new job its ID, so nothing can be read before it is there"),
+      update: target({
+        without: RUNS,
+        note: "SAP replaces the whole schedule, and resets every parameter that isn't sent to its default.",
+      }),
+      patch: jobState,
+      update_schedule: target({ note: "SAP replaces the whole schedule." }),
+      patch_schedule: target(),
+      delete: jobState,
+    },
     inputSchema: {
       action: z
         .enum([
@@ -189,7 +203,9 @@ export const operationsTools = [
           "update_schedule",
           "patch_schedule",
         ])
-        .describe("Action on background job or schedule"),
+        .describe(
+          "Action on background job or schedule. update and update_schedule replace the whole schedule, and update resets every parameter that you leave out to its default. patch and patch_schedule change only what you pass",
+        ),
       jobId: z.string().optional().describe("Job technical ID"),
       name: z.string().optional().describe("Display Name for job creation"),
       actionId: z
@@ -197,7 +213,7 @@ export const operationsTools = [
         .or(z.string())
         .optional()
         .describe("Action identifier (e.g. 'CleanupDiagnostics', 'CleanupDataStoreEntries')"),
-      parameters: z.array(z.record(z.string(), z.unknown())).optional().describe("Job parameters array"),
+      parameters: listOf(z.record(z.string(), z.unknown())).optional().describe("Job parameters array"),
       schedule: z.record(z.string(), z.unknown()).optional().describe("Job schedule configuration object"),
       filter: z.string().optional().describe("OData $filter expression"),
       select: z.string().optional().describe("OData $select property names"),
@@ -216,43 +232,35 @@ export const operationsTools = [
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
-      const q: Record<string, string | number | boolean | undefined> = {};
-      if (args.filter) q["$filter"] = args.filter;
-      if (args.select) q["$select"] = args.select;
-      if (args.expand) q["$expand"] = args.expand;
-      if (args.orderBy) q["$orderby"] = args.orderBy;
-      if (args.top !== undefined) q["$top"] = args.top;
-      if (args.skip !== undefined) q["$skip"] = args.skip;
-      if (args.count !== undefined) q["$count"] = args.count;
-
       const base = EIC_PATHS.COMPONENTS_JOBS;
-      const jId = args.jobId ? pathSegment(args.jobId) : "";
 
+      if (args.action === "create") {
+        if (!args.name || !args.actionId) {
+          return ctx.fail("INVALID_REQUEST", "name and actionId are required to create a job");
+        }
+        const body = {
+          Name: args.name,
+          ActionId: args.actionId,
+          Parameters: args.parameters || [],
+          Schedule: args.schedule,
+        };
+        return ctx.ok((await client.post(`${base}/Jobs`, body)).data);
+      }
+
+      const jId = args.jobId ? pathSegment(args.jobId) : "";
       switch (args.action) {
         case "list": {
-          const res = await client.get(`${base}/Jobs`, q);
+          const res = await client.get(`${base}/Jobs`, queryOptions(args));
           return ctx.ok(res.data, res.hasMore);
         }
         case "count":
-          return ctx.ok((await client.get(`${base}/Jobs/$count`, q)).data);
+          return ctx.ok((await client.get(`${base}/Jobs/$count`, queryOptions(args))).data);
         case "get":
           if (!jId) return ctx.fail("INVALID_REQUEST", "jobId is required");
-          return ctx.ok((await client.get(`${base}/Jobs/${jId}`, q)).data);
-        case "create": {
-          if (!args.name || !args.actionId) {
-            return ctx.fail("INVALID_REQUEST", "name and actionId are required to create a job");
-          }
-          const body = {
-            Name: args.name,
-            ActionId: args.actionId,
-            Parameters: args.parameters || [],
-            Schedule: args.schedule,
-          };
-          return ctx.ok((await client.post(`${base}/Jobs`, body)).data);
-        }
+          return ctx.ok((await client.get(`${base}/Jobs/${jId}`, queryOptions(args))).data);
         case "update": {
           if (!jId) return ctx.fail("INVALID_REQUEST", "jobId is required");
-          const body = { Parameters: args.parameters || [], Schedule: args.schedule };
+          const body = { Parameters: args.parameters, Schedule: args.schedule };
           return ctx.ok(
             (await client.put(`${base}/Jobs/${jId}`, body)).data || {
               success: true,

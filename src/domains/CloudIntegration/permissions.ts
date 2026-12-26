@@ -38,6 +38,7 @@ export const permissions: readonly SapPermission[] = [
       sap_cpi_list_recent_changes: "all",
       sap_cpi_describe_integration_flow: "all",
     },
+    plans: { sap_cpi_manage_designtime_artifact: ["deploy"], sap_cpi_manage_runtime_artifact: ["undeploy"] },
   },
   {
     // SAP names the role for the page of the monitor; the API is documented for Neo only.
@@ -72,6 +73,10 @@ export const permissions: readonly SapPermission[] = [
       sap_cpi_manage_designtime_artifact: ["list", "get", "configurations"],
       sap_cpi_describe_integration_flow: "all",
     },
+    plans: {
+      sap_cpi_manage_package: ["create", "update", "delete"],
+      sap_cpi_manage_designtime_artifact: ["deploy"],
+    },
   },
   {
     name: "DataStoresAndQueuesRead",
@@ -92,6 +97,7 @@ export const permissions: readonly SapPermission[] = [
     calls: {
       sap_cpi_manage_messaging_queues: ["broker_status", "list_queues", "get_queue", "list_messages", "get_message"],
     },
+    plans: { sap_cpi_manage_messaging_queues: ["move_messages", "retry_messages", "delete_queue", "delete_message"] },
   },
   {
     name: "DataStorePayloadsRead",
@@ -128,9 +134,10 @@ export const permissions: readonly SapPermission[] = [
     calls: { sap_cpi_manage_package: ["create", "update", "delete"] },
   },
   {
+    // SAP names this role for deploying; for reading how a deployment went it names none.
     name: "WorkspaceArtifactsDeploy",
     opens: "deployment",
-    calls: { sap_cpi_manage_designtime_artifact: ["deploy"] },
+    calls: { sap_cpi_manage_designtime_artifact: ["deploy", "deploy_status"] },
   },
   {
     name: "MonitoringArtifactsDeploy",

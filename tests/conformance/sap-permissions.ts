@@ -12,8 +12,9 @@
  *   ISuite_Integrations_APIs/accessing-api-management-apis-programmatically-24a2c37.md
  *   ISuite_Event_Mesh/service-descriptor-syntax-b70eaad.md
  *
- * SAP names no role for: the endpoints of deployed flows (taken for reading the flows), the log files as an API (the role is that of the monitor's page), moving JMS
- * messages (taken for retrying them), and the content of a JMS message (a role collection only).
+ * SAP names no role for: the endpoints of deployed flows (taken for reading the flows), the status of a
+ * deployment (taken for starting it), the log files as an API (the role is that of the monitor's page),
+ * moving JMS messages (taken for retrying them), and the content of a JMS message (a role collection only).
  */
 
 type Rule = readonly [request: RegExp, permission: string];
@@ -26,7 +27,10 @@ const RULES: Readonly<Record<string, readonly Rule[]>> = {
   CloudIntegration: [
     [/^GET \/api\/v1\/Integration(?:Packages|DesigntimeArtifacts)\b/, "WorkspacePackagesRead"],
     [/^(?:POST|PUT|DELETE) \/api\/v1\/IntegrationPackages\b/, "WorkspacePackagesEdit"],
-    [/^POST \/api\/v1\/DeployIntegrationDesigntimeArtifact\b/, "WorkspaceArtifactsDeploy"],
+    [
+      /^(?:POST \/api\/v1\/DeployIntegrationDesigntimeArtifact|GET \/api\/v1\/BuildAndDeployStatus)\b/,
+      "WorkspaceArtifactsDeploy",
+    ],
     [/^DELETE \/api\/v1\/IntegrationRuntimeArtifacts\b/, "MonitoringArtifactsDeploy"],
     [
       /^GET \/api\/v1\/(?:IntegrationRuntimeArtifacts|ServiceEndpoints|MessageProcessingLog\w*|KeystoreEntries|UserCredentials|OAuth2ClientCredentials|CertificateUserMappings|LogFiles)\b/,

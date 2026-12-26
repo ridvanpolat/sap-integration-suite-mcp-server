@@ -6,9 +6,11 @@
 
 import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { messageState, moveState, queueState } from "../../../core/change-plan/jms.js";
 import { ToolInputError } from "../../../core/errors.js";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
+import { listOf } from "../../../core/schema.js";
 import { EIC_PATHS } from "../shared.js";
 
 interface SelectionArgs {
@@ -245,6 +247,12 @@ export const messagesTools = [
       },
       payload: { field: "action", values: ["get_message_payload"] },
     },
+    changes: {
+      move_messages: moveState(EIC_PATHS.LOCAL_CORE),
+      retry_messages: queueState(EIC_PATHS.LOCAL_CORE),
+      delete_queue: queueState(EIC_PATHS.LOCAL_CORE),
+      delete_message: messageState,
+    },
     inputSchema: {
       action: z
         .enum([
@@ -265,7 +273,7 @@ export const messagesTools = [
       forceDelete: z.boolean().optional().describe("Force queue deletion"),
       sourceQueue: z.string().optional().describe("Source queue name"),
       targetQueue: z.string().optional().describe("Target queue name"),
-      messageIds: z.array(z.string()).optional().describe("Array of JMS message IDs"),
+      messageIds: listOf(z.string()).optional().describe("Array of JMS message IDs"),
       correlationId: z.string().optional().describe("Correlation ID filter"),
       sender: z.string().optional().describe("Sender filter"),
       receiver: z.string().optional().describe("Receiver filter"),
@@ -310,8 +318,16 @@ export const messagesTools = [
     handler: async (args, ctx) => {
       const client = ctx.client;
       const base = EIC_PATHS.LOCAL_CORE;
+
+      if (args.action === "move_messages") {
+        if (!args.sourceQueue || !args.targetQueue)
+          return ctx.fail("INVALID_REQUEST", "sourceQueue and targetQueue required");
+        const body = { sourceQueue: args.sourceQueue, targetQueue: args.targetQueue, ...selectionOf(args) };
+        return ctx.ok((await client.post(`${base}/MoveMessagingMessages`, body)).data);
+      }
+
       const qName = args.queueName ?? "";
-      const jmsId = args.jmsMessageId ?? "";
+      const messageKey = () => odataKey({ jmsMessageId: args.jmsMessageId ?? "", queueName: qName });
 
       switch (args.action) {
         case "broker_status": {
@@ -344,26 +360,15 @@ export const messagesTools = [
           return ctx.ok(res.data, res.hasMore);
         }
         case "get_message":
-          if (!qName || !jmsId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
-          return ctx.ok(
-            (await client.get(`${base}/MessagingMessages${odataKey({ jmsMessageId: jmsId, queueName: qName })}`)).data,
-          );
+          if (!qName || !args.jmsMessageId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
+          return ctx.ok((await client.get(`${base}/MessagingMessages${messageKey()}`)).data);
         case "delete_message":
-          if (!qName || !jmsId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
-          await client.delete(`${base}/MessagingMessages${odataKey({ jmsMessageId: jmsId, queueName: qName })}`);
+          if (!qName || !args.jmsMessageId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
+          await client.delete(`${base}/MessagingMessages${messageKey()}`);
           return ctx.ok({ success: true, deletedMessageId: args.jmsMessageId });
         case "get_message_payload":
-          if (!qName || !jmsId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
-          return ctx.ok(
-            (await client.get(`${base}/MessagingMessages${odataKey({ jmsMessageId: jmsId, queueName: qName })}/$value`))
-              .data,
-          );
-        case "move_messages": {
-          if (!args.sourceQueue || !args.targetQueue)
-            return ctx.fail("INVALID_REQUEST", "sourceQueue and targetQueue required");
-          const body = { sourceQueue: args.sourceQueue, targetQueue: args.targetQueue, ...selectionOf(args) };
-          return ctx.ok((await client.post(`${base}/MoveMessagingMessages`, body)).data);
-        }
+          if (!qName || !args.jmsMessageId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
+          return ctx.ok((await client.get(`${base}/MessagingMessages${messageKey()}/$value`)).data);
         case "retry_messages": {
           if (!args.queueName) return ctx.fail("INVALID_REQUEST", "queueName is required");
           const body = { queueName: args.queueName, ...selectionOf(args) };

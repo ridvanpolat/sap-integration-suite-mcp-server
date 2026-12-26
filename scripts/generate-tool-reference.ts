@@ -14,6 +14,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { createServer } from "../src/app.js";
 import { parseEnvConfig } from "../src/config/env.js";
+import { PLAN_TOOL_NAME } from "../src/core/change-plan/state.js";
 import { DOMAIN_MANIFEST } from "../src/core/domains.js";
 import type { SAPDomainModule } from "../src/core/domain.js";
 import type { AccessSpec } from "../src/core/access.js";
@@ -70,7 +71,7 @@ const COMMON_FIELDS = new Set([
 ]);
 
 function describeAccess(spec: AccessSpec | undefined): string {
-  if (!spec) return "read (export tool)";
+  if (!spec) return "read";
   if ("level" in spec) return spec.level;
   if ("field" in spec) {
     const byLevel = new Map<string, string[]>();
@@ -142,7 +143,7 @@ async function main(): Promise<void> {
   ];
   let currentDomain = "";
   for (const tool of tools) {
-    const domain = domainOf.get(tool.name) ?? "Export (opt-in)";
+    const domain = domainOf.get(tool.name) ?? (tool.name === PLAN_TOOL_NAME ? "Planning a change" : "Export (opt-in)");
     if (domain !== currentDomain) {
       lines.push(`## ${domain}`, "");
       currentDomain = domain;

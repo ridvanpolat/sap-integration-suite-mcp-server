@@ -172,6 +172,11 @@ export class SapApiClient extends RequestVerbs {
     return this.breaker.state;
   }
 
+  /** The tenant's address without the parts that belong to a service, however it was configured. */
+  get address(): string {
+    return this.baseUrl;
+  }
+
   /** The OAuth2 client of the access token in use, as long as there is one. */
   get clientId(): string | undefined {
     return this.authProvider.clientId;
@@ -180,6 +185,14 @@ export class SapApiClient extends RequestVerbs {
   /** Request-scoped view: same state, caller's signal and headers. */
   withContext(context: RequestContext): SapClient {
     return new ScopedClient(this, context);
+  }
+
+  /** Where a request goes. Throws when the configured address doesn't offer that. */
+  urlOf({ method, path, query }: Pick<RequestOptions, "method" | "path" | "query">): string {
+    const url = buildRequestUrl(this.baseUrl, path, query, method);
+    const notOffered = this.published && whyNotOffered(url, this.published);
+    if (notOffered) throw new ToolInputError(notOffered, "NOT_AVAILABLE", { quoted: true });
+    return url;
   }
 
   /** OAuth2 access token (compatibility helper). */
@@ -192,9 +205,7 @@ export class SapApiClient extends RequestVerbs {
 
   async request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
     const method = (options.method ?? "GET").toUpperCase() as HttpMethod;
-    const url = buildRequestUrl(this.baseUrl, options.path, options.query, method);
-    const notOffered = this.published && whyNotOffered(url, this.published);
-    if (notOffered) throw new ToolInputError(notOffered, "NOT_AVAILABLE", { quoted: true });
+    const url = this.urlOf({ ...options, method });
     let release: () => void;
     try {
       release = await this.bulkhead.acquire(options.signal);

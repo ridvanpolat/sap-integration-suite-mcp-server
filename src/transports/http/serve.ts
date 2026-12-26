@@ -8,7 +8,7 @@
 
 import type { Server } from "node:http";
 import { createServer as createMcpServer } from "../../app.js";
-import { loadEnvConfig } from "../../config/env.js";
+import { loadEnvConfig, type EnvConfig } from "../../config/env.js";
 import { assertAuthenticationConfigured, parseHttpConfig, type HttpConfig } from "../../config/http.js";
 import { assertFilesAnswer } from "../../core/credentials/service.js";
 import { watchCertificates } from "../../core/credentials/watch.js";
@@ -25,8 +25,13 @@ const MCP_PATH = "/mcp";
 const LABEL = "Streamable HTTP";
 
 /** Start-up warnings for settings that reduce protection; logged at every start. */
-function startupWarnings(http: HttpConfig): string[] {
+function startupWarnings(http: HttpConfig, { approval }: EnvConfig): string[] {
   const warnings: string[] = [];
+  if (approval.mode === "grant") {
+    warnings.push(
+      "MCP_APPROVAL=grant: this process remembers which approvals were used, and no other process does. Run one replica, and stop it before the next one starts (Kubernetes: replicas 1, strategy Recreate).",
+    );
+  }
   if (!http.auth) {
     warnings.push(
       "MCP_ALLOW_UNAUTHENTICATED=true: inbound authentication is disabled; every client that can reach this port can call every tool with the server's SAP identity.",
@@ -47,9 +52,9 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
   const config = loadEnvConfig();
   await assertFilesAnswer(config);
   // One runtime per process: domain clients, token caches and breakers are shared by all sessions.
-  const runtime = createRuntime(config);
+  const runtime = createRuntime(config, { inbound: { transport: HTTP_TRANSPORT, auth: http.auth } });
   const log = runtime.logger;
-  for (const warning of startupWarnings(http))
+  for (const warning of startupWarnings(http, runtime.config))
     log.warn("server.startup_warning", { transport: HTTP_TRANSPORT, message: warning });
 
   const options: HttpAppOptions = {

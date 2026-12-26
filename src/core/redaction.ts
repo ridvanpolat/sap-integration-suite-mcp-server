@@ -88,6 +88,10 @@ const SENSITIVE_SUFFIXES = ["secret", "password", "passphrase", "privatekey", "a
 const NON_SECRET_TOKEN_KEYS =
   /(tokenurl|tokenendpoint|tokentype|tokenexpiry|tokenexpiresat|tokenexpiration|tokenlifetime|tokenvalidity|skiptoken|pagetoken|nexttoken|continuationtoken|cursortoken)$/;
 
+/** Names that denote a secret most of the time. Results show such fields, and plans don't (`strict`). */
+const STRICT_KEYS =
+  /(?:secret|access|account|shared|signing|encryption)key$|(?:secrets|tokens|passwords)$|^(?:pass|jwt|assertion|signature)$/;
+
 function normalizeKey(key: string): string {
   return key.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
@@ -106,6 +110,8 @@ export interface RedactOptions {
   enabled?: boolean;
   /** Additional property names (exact, case-insensitive) to mask, e.g. KVM `value`. */
   extraKeys?: readonly string[];
+  /** Mask more names, for something that is made to be passed on. A number or a boolean is no secret. */
+  strict?: boolean;
 }
 
 const MAX_DEPTH = 64;
@@ -114,16 +120,22 @@ const MAX_DEPTH = 64;
 export function redactSensitive<T>(value: T, options: RedactOptions = {}): T {
   if (options.enabled === false) return value;
   const extra = new Set((options.extraKeys ?? []).map((k) => normalizeKey(k)));
+  const isStrict = (key: string, child: unknown) =>
+    options.strict === true &&
+    typeof child !== "number" &&
+    typeof child !== "boolean" &&
+    STRICT_KEYS.test(normalizeKey(key));
   const walk = (node: unknown, depth: number): unknown => {
     if (depth > MAX_DEPTH || node === null || typeof node !== "object") return node;
     if (Array.isArray(node)) return node.map((item) => walk(item, depth + 1));
-    const out: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(node as Record<string, unknown>)) {
-      const masked =
-        (isSensitiveKey(key) || extra.has(normalizeKey(key))) && child !== null && child !== undefined && child !== "";
-      out[key] = masked ? REDACTED : walk(child, depth + 1);
-    }
-    return out;
+    // `fromEntries` keeps a field with the name `__proto__`; an assignment would drop it without a trace.
+    return Object.fromEntries(
+      Object.entries(node).map(([key, child]: [string, unknown]) => {
+        const sensitive = isSensitiveKey(key) || extra.has(normalizeKey(key)) || isStrict(key, child);
+        const masked = sensitive && child !== null && child !== undefined && child !== "";
+        return [key, masked ? REDACTED : walk(child, depth + 1)];
+      }),
+    );
   };
   return walk(value, 0) as T;
 }

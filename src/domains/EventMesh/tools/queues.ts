@@ -6,9 +6,33 @@
 
 import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { target, type StateReader } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
+import { readCollection } from "../../../core/odata-pages.js";
 import { EM_PATHS, resolveEmPath } from "../shared.js";
+
+const queuePath = (name: unknown) => resolveEmPath(`queues/${pathSegment(String(name))}`, EM_PATHS.MGMT);
+
+/** A queue without what its messages change. */
+const queueState = target({
+  at: ({ queueName }) => queuePath(queueName),
+  without: ["unacknowledgedMessageCount"],
+  impact: { messages: "messageCount", size_bytes: "queueSizeInBytes" },
+});
+
+/** Whether the queue has the topic. SAP offers no read for one subscription. */
+const topicState: StateReader = async ({ args, client }) => {
+  const { items, complete } = await readCollection<{ topicPattern?: unknown }>(
+    client,
+    `${queuePath(args["queueName"])}/subscriptions`,
+  );
+  const exists = items.some(({ topicPattern }) => topicPattern === args["topicPattern"]);
+  if (exists || complete) return { state: { checked: true, exists } };
+  return {
+    state: { checked: false, reason: "The queue has more topics than were read, and this one isn't among them" },
+  };
+};
 
 export const queuesTools = [
   defineTool({
@@ -26,11 +50,14 @@ export const queuesTools = [
         delete: "destructive",
       },
     },
+    changes: { create: queueState, update: queueState, purge: queueState, delete: queueState },
     idempotent: true,
     inputSchema: {
       action: z
         .enum(["list", "get", "create", "update", "purge", "delete"])
-        .describe("Queue management action to execute"),
+        .describe(
+          "Queue management action to execute. A new queue gets the access type EXCLUSIVE: one consumer at a time receives its messages",
+        ),
       queueName: z
         .string()
         .optional()
@@ -76,9 +103,8 @@ export const queuesTools = [
         }
         case "create":
         case "update": {
-          const payload: Record<string, unknown> = {
-            accessType: "EXCLUSIVE",
-          };
+          // SAP changes only what the request names, so a queue that is there keeps its access type.
+          const payload: Record<string, unknown> = args.action === "create" ? { accessType: "EXCLUSIVE" } : {};
           if (args.maxQueueSizeInBytes !== undefined) payload["maxQueueSizeInBytes"] = args.maxQueueSizeInBytes;
           if (args.maxMessageSizeInBytes !== undefined) payload["maxMessageSizeInBytes"] = args.maxMessageSizeInBytes;
           if (args.maxRedeliveryCount !== undefined) payload["maxRedeliveryCount"] = args.maxRedeliveryCount;
@@ -109,6 +135,7 @@ export const queuesTools = [
     description:
       "Manage topic subscriptions on a queue: bind a queue to topic patterns (supporting wildcards like 'sales/orders/*'), list existing subscriptions, or unsubscribe.",
     access: { field: "action", actions: { list: "read", subscribe: "write", unsubscribe: "destructive" } },
+    changes: { subscribe: topicState, unsubscribe: topicState },
     idempotent: true,
     inputSchema: {
       action: z.enum(["list", "subscribe", "unsubscribe"]).describe("Subscription operation to perform"),

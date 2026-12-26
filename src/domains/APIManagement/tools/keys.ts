@@ -6,6 +6,7 @@
 
 import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
 import { listLinked, resolvePath } from "../shared.js";
@@ -18,6 +19,13 @@ export const keysTools = [
     access: {
       field: "action",
       actions: { list_entries: "read", get_entry: "read", create_entry: "write", delete_entry: "destructive" },
+    },
+    changes: {
+      create_entry: target({
+        at: ({ mapName, keyName }) =>
+          resolvePath(`KeyMapEntryValues${odataKey({ map_name: String(mapName), name: String(keyName) })}`),
+      }),
+      delete_entry: target(),
     },
     redactKeys: ["value"],
     inputSchema: {

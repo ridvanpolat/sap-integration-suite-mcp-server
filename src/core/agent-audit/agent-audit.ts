@@ -17,6 +17,7 @@ import type { RequestCounter } from "../http/types.js";
 import type { ToolShape } from "../visibility.js";
 import { asArguments, identifiersOf, oneWord, type Arguments, type Identifiers } from "./identifiers.js";
 import type { AuditOutput } from "./output.js";
+import type { ApprovalRecord } from "../approval/gate.js";
 import type { AuditSettings, ClientIdOf } from "./settings.js";
 import { AuditStream, type StreamReport } from "./stream.js";
 
@@ -42,6 +43,9 @@ const REFUSALS: ReadonlySet<string> = new Set([
   "CONCURRENCY_LIMIT",
   "RATE_LIMITED",
   "AUDIT_UNAVAILABLE",
+  "APPROVAL_REQUIRED",
+  "APPROVAL_INVALID",
+  "APPROVAL_DECLINED",
   "NOT_OFFERED",
   "UNKNOWN_TOOL",
   "UNKNOWN_RESOURCE",
@@ -127,6 +131,7 @@ interface CallFacts {
 export class AuditedCall {
   private readonly started = performance.now();
   private announced = false;
+  private approval: ApprovalRecord | undefined;
   private entries: number | undefined;
 
   constructor(
@@ -138,15 +143,32 @@ export class AuditedCall {
   ) {}
 
   /** Records a change before it starts. Resolves with false when that fails; a call that reads needs none. */
-  async announce(): Promise<boolean> {
+  async announce(approval?: ApprovalRecord): Promise<boolean> {
     if (this.facts.access === "read") return true;
-    this.announced = await this.stream.add("change_requested", this.fields(), { flush: true });
+    this.announced = await this.stream.add("change_requested", this.fields({ approval }), { flush: true });
+    // Without that record nothing is changed, and the call ends like one that was refused.
+    if (this.announced) this.approval = approval;
     return this.announced;
   }
 
+  /** Writes the record of a call that ended with a question to the user. Nothing was changed. */
+  async asked(approval: ApprovalRecord | undefined): Promise<void> {
+    try {
+      await this.stream.add("approval_requested", this.fields({ approval }));
+    } finally {
+      this.onEnd();
+    }
+  }
+
   /** `clientId`: whose token the call's requests carried. It can change while the call runs. */
-  private fields(clientId?: string): object {
-    return { ...this.facts.fields, sap: this.facts.sap(clientId) };
+  private fields({
+    clientId,
+    approval,
+  }: {
+    clientId?: string | undefined;
+    approval?: ApprovalRecord | undefined;
+  }): object {
+    return { ...this.facts.fields, sap: this.facts.sap(clientId), approval };
   }
 
   /** Notes how many entries SAP's list has. Something else than a list has no count. */
@@ -159,7 +181,7 @@ export class AuditedCall {
     const { failed, errorCode = "INTERNAL_ERROR" } = end;
     try {
       await this.stream.add(this.announced ? "change_completed" : this.facts.type, {
-        ...this.fields(end.requests?.clientId),
+        ...this.fields({ clientId: end.requests?.clientId, approval: this.approval }),
         outcome: outcomeOf(end),
         error_code: failed ? errorCode : undefined,
         duration_ms: Math.round(performance.now() - this.started),
