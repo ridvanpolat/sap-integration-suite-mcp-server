@@ -14,7 +14,7 @@ import {
 } from "../../config/env.js";
 import { manifestEntry, type DomainEntry, type DomainKey } from "../domains.js";
 import type { DomainAuthConfig, OAuthClient, OpenConnectorsSecrets } from "../http/auth.js";
-import { clientCertificate, type ClientCertificate } from "./certificate.js";
+import { certificateState, clientCertificate, type ClientCertificate } from "./certificate.js";
 import {
   CredentialFileError,
   FileSource,
@@ -28,7 +28,7 @@ import {
 export interface ServiceCredentials {
   /** Undefined when a part is missing: requests then carry no credentials. */
   readonly auth: DomainAuthConfig | undefined;
-  /** As it is now. Open Connectors has none. */
+  /** As the next sign-in uses it. Open Connectors has none. */
   clientId(): string | undefined;
   /** As it is now; undefined for a service with a client secret. */
   certificate(): ClientCertificate | undefined;
@@ -39,7 +39,7 @@ export interface ServiceCredentials {
 /** Values from the environment are used as they are, others through a source that reads their files. */
 function sourceOf<T>(
   files: Readonly<Record<string, string | undefined>>,
-  parse: (texts: FileTexts) => T,
+  parse: (texts: FileTexts, current?: T) => T,
   report?: CredentialReport,
 ): CredentialSource<T> {
   const paths = new Map(Object.entries(files).flatMap(([name, path]) => (path ? [[name, path] as const] : [])));
@@ -70,11 +70,20 @@ function oauthCredentials(prefix: string, config: OAuthDomainConfig, report?: Cr
     [names.cert]: clientCertFile,
     [names.key]: clientKeyFile,
   };
-  const parse = (texts: FileTexts): OAuthClient => {
+  const parse = (texts: FileTexts, current?: OAuthClient): OAuthClient => {
     const id = singleLine(texts, names.id) ?? clientId ?? "";
     const [cert, key] = [texts.get(names.cert), texts.get(names.key)];
     if (cert !== undefined && key !== undefined) {
       const certificate = clientCertificate({ variable: names.cert, text: cert }, { variable: names.key, text: key });
+      const [now, inUse] = [Date.now(), current?.certificate];
+      if (
+        inUse &&
+        certificateState(certificate, now) === "not_yet_valid" &&
+        certificateState(inUse, now) !== "expired"
+      ) {
+        const from = certificate.validFrom.toISOString();
+        throw new CredentialFileError([`${names.cert}: the certificate isn't valid before ${from}`]);
+      }
       return { clientId: id, certificate };
     }
     return { clientId: id, clientSecret: singleLine(texts, names.secret) ?? clientSecret ?? "" };

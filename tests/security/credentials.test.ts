@@ -9,12 +9,16 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createServer } from "../../src/app.js";
 import { check, formatReport } from "../../src/check.js";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { createApiClient } from "../../src/core/apiClient.js";
+import { watchCertificates } from "../../src/core/credentials/watch.js";
 import { createLogger } from "../../src/core/logger.js";
-import { createRuntime, startAudit } from "../../src/runtime.js";
+import { createRuntime, startAudit, type Runtime } from "../../src/runtime.js";
 import { MemoryOutput } from "../support/audit-records.js";
 import { daysFromNow, makeCertificate, type TestCertificate } from "../support/certificates.js";
 import { startTokenServer, type TokenServer } from "../support/token-server.js";
@@ -99,6 +103,15 @@ function start(env: Env, answer: (sent: Sent) => Response | undefined = () => un
   return { runtime, client: service, read, sent, written, auditOutput };
 }
 
+async function connectTo(runtime: Runtime) {
+  await startAudit(runtime, { transport: "stdio" });
+  const server = await createServer({ runtime });
+  const [there, here] = InMemoryTransport.createLinkedPair();
+  const connected = new Client({ name: "tests", version: "1.0.0" });
+  await Promise.all([server.connect(there), connected.connect(here)]);
+  return { client: connected, server };
+}
+
 const basic = (secret: string, id = "sb-acme") => `Basic ${Buffer.from(`${id}:${secret}`).toString("base64")}`;
 
 describe("a client certificate", () => {
@@ -137,6 +150,36 @@ describe("a client certificate", () => {
     });
     expect(tokens.requests).toEqual([]);
   });
+
+  it.each([
+    ["an authority that the server doesn't trust", { trusted: false }],
+    ["another host", { host: "acme.authentication.example.test" }],
+  ])("isn't used with a token server whose certificate is from %s", async (_what, options) => {
+    const wrong = await startTokenServer(options);
+    try {
+      // The server would let this client in. It is the client that has to notice.
+      const known = makeCertificate({ commonName: "acme-client", issuer: wrong.authority });
+      write("cert", known.cert);
+      write("key", known.key);
+      const { client: service } = start({ ...withCertificate(), SAP_CPI_TOKEN_URL: wrong.url });
+      await expect(service.get(PACKAGES)).rejects.toMatchObject({ code: "UPSTREAM_NETWORK_ERROR" });
+      expect(wrong.requests).toEqual([]);
+    } finally {
+      await wrong.close();
+    }
+  });
+
+  it("gets over an answer that changes the protocol", async () => {
+    const raw = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n";
+    const { client: service } = start({
+      ...withCertificate(),
+      SAP_TIMEOUT_MS: "1000",
+      SAP_RETRY_MAX_ATTEMPTS: "1",
+    });
+    tokens.answer({ status: 101, raw });
+    await expect(service.getAccessToken()).rejects.toMatchObject({ code: "UPSTREAM_NETWORK_ERROR" });
+    expect(await service.getAccessToken()).toBe("token-2");
+  }, 5_000);
 
   it("keeps deadline, repeats and size limit of a token request, and follows no redirect", async () => {
     const token = async (env: Env = {}) => start({ ...withCertificate(), ...env }).client.getAccessToken();
@@ -223,6 +266,57 @@ describe("a secret from a file", () => {
     await call.end({ failed: false });
     expect(clientId()).toBe("sb-second");
     await runtime.agentAudit!.stop();
+  });
+
+  it("changes the client in the audit record of a call exactly when the call's token does", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const { SAP_CPI_CLIENT_ID: _value, ...rest } = withCertificate();
+    const env = { ...rest, MCP_AUDIT_OUTPUT: "stderr", MCP_CUSTOMER: "acme", SAP_CPI_CLIENT_ID_FILE: at("id") };
+    const use = (id: string) => {
+      const next = makeCertificate({ commonName: id, issuer: tokens.authority });
+      write("id", id);
+      write("cert", next.cert);
+      write("key", next.key);
+    };
+    use("sb-first");
+    let refuse: string | undefined;
+    const { runtime, sent, auditOutput } = start(env, ({ authorization }) =>
+      authorization === refuse ? new Response(null, { status: 401 }) : undefined,
+    );
+    const reads = vi.spyOn(runtime.credentials.get("cloud-integration")!, "refresh");
+    const stop = watchCertificates(runtime.credentials, runtime.logger);
+    try {
+      const { client: sap, server } = await connectTo(runtime);
+      /** A call through the server: the client in its record, and the one that its last token is for. */
+      const call = async () => {
+        const args = { action: "get", packageId: "acme" };
+        const { isError } = await sap.callTool({ name: "sap_cpi_manage_package", arguments: args });
+        expect(isError ?? false).toBe(false);
+        const { sap: named } = auditOutput.records().at(-1) as { sap?: { client_id: string } };
+        const number = Number(/^Bearer token-(\d+)$/.exec(sent.at(-1)?.authorization ?? "")?.[1]);
+        return [named?.client_id, tokens.requests[number - 1]?.form.get("client_id")];
+      };
+      expect(await call()).toEqual(["sb-first", "sb-first"]);
+      // The hourly look at the files finds the new key, but the token of the old one is still in use.
+      use("sb-second");
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+      await reads.mock.results[0]?.value;
+      expect(runtime.credentials.get("cloud-integration")?.clientId()).toBe("sb-second");
+      expect(await call()).toEqual(["sb-first", "sb-first"]);
+      await sap.callTool({ name: "sap_cpi_manage_package", arguments: { action: "delete", packageId: "acme" } });
+      const change = auditOutput.records().slice(-2) as unknown as Array<{ type: string; sap: { client_id: string } }>;
+      expect(change.map(({ type, sap: { client_id: id } }) => [type, id])).toEqual([
+        ["change_requested", "sb-first"],
+        ["change_completed", "sb-first"],
+      ]);
+      // SAP stops taking it in the middle of a call.
+      refuse = sent.at(-1)?.authorization ?? undefined;
+      expect(await call()).toEqual(["sb-second", "sb-second"]);
+      await server.close();
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
   });
 
   it("of Open Connectors is used from the next request on", async () => {
@@ -341,6 +435,10 @@ describe("--check", () => {
     const { report } = await run({ ...withCertificate(), SAP_RETRY_MAX_ATTEMPTS: "1" });
     expect([report.ok, report.certificates?.[0]?.state]).toEqual([false, "expired"]);
     expect(report.failed[0]?.reason).toMatch(/^The client certificate expired on \d{4}-/);
+    use(daysFromNow(1), daysFromNow(8));
+    const early = (await run({ ...withCertificate(), SAP_RETRY_MAX_ATTEMPTS: "1" })).report;
+    expect([early.ok, early.certificates?.[0]?.state]).toEqual([false, "not_yet_valid"]);
+    expect(early.failed[0]?.reason).toMatch(/^The client certificate isn't valid before \d{4}-/);
   });
 
   it("names the files that can't be used, and asks no service", async () => {

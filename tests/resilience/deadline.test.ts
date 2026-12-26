@@ -55,4 +55,24 @@ describe("R1: deadlines cover headers and body", () => {
     expect(outcome.error).toBeInstanceOf(Error);
     expect(Date.now() - started).toBeLessThan(2_000);
   });
+
+  it("fails a call whose connection ignores the end of the deadline or the caller's cancellation", async () => {
+    const deaf = createApiClient({
+      baseUrl: "https://acme.example.test",
+      timeoutMs: 100,
+      csrfEnabled: false,
+      fetch: () => new Promise(() => undefined),
+    });
+    const late = await settleWithin(deaf.get("/api/v1/IntegrationPackages"), 1_000);
+    expect(late).toMatchObject({ settled: true, error: { code: "UPSTREAM_TIMEOUT" } });
+    const controller = new AbortController();
+    const patient = createApiClient({
+      baseUrl: "https://acme.example.test",
+      csrfEnabled: false,
+      fetch: () => new Promise(() => undefined),
+    }).withContext({ signal: controller.signal });
+    setTimeout(() => controller.abort(), 50);
+    const cancelled = await settleWithin(patient.get("/api/v1/IntegrationPackages"), 1_000);
+    expect(cancelled.settled).toBe(true);
+  });
 });

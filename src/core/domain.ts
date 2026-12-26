@@ -128,7 +128,7 @@ export function defineDomain(definition: {
               const data = await resource.load(ctx.client.withContext(request));
               const text = JSON.stringify(redactSensitive(data, { enabled: policy.redactSecrets }), null, 2);
               audited?.found(data);
-              await audited?.end({ failed: false });
+              await audited?.end({ failed: false, requests: request.requests });
               return { contents: [{ uri: uri.href, mimeType: "application/json", text }] };
             } catch (err) {
               const errorCode = errorCodeOf(toErrorResult(err));

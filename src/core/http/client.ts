@@ -143,7 +143,7 @@ export class SapApiClient extends RequestVerbs {
     const services = options.csrfEnabled === false ? [] : (this.published?.services ?? ONE_SERVICE);
     this.csrf = new CsrfTokens(this.baseUrl, services, {
       timeoutMs: this.timeoutMs,
-      authorization: () => this.authProvider.authorization(),
+      authorization: async () => (await this.authProvider.signIn()).authorization,
       fetchImpl: this.fetchImpl,
       log,
       onRefresh: (outcome) => this.telemetry.onCsrfRefresh?.(outcome),
@@ -176,6 +176,11 @@ export class SapApiClient extends RequestVerbs {
   /** The tenant's address without the parts that belong to a service, however it was configured. */
   get address(): string {
     return this.baseUrl;
+  }
+
+  /** The OAuth2 client of the access token in use, as long as there is one. */
+  get clientId(): string | undefined {
+    return this.authProvider.clientId;
   }
 
   /** Request-scoped view: same state, caller's signal and headers. */
@@ -249,7 +254,7 @@ export class SapApiClient extends RequestVerbs {
 
   private async buildHeaders(options: RequestOptions, csrf: ServiceCsrf | undefined, isBinary: boolean) {
     const headers: Record<string, string> = { Accept: isBinary ? "*/*" : "application/json" };
-    const authorization = await this.authProvider.authorization(options.signal);
+    const { authorization, clientId } = await this.authProvider.signIn(options.signal);
     if (authorization) headers["Authorization"] = authorization;
     if (options.headers) Object.assign(headers, options.headers);
     let csrfToken: string | undefined;
@@ -259,7 +264,7 @@ export class SapApiClient extends RequestVerbs {
       headers["X-CSRF-Token"] = state.token;
       if (state.cookies.length > 0) headers["Cookie"] = state.cookies.join("; ");
     }
-    return { headers, authorization, csrfToken };
+    return { headers, authorization, clientId, csrfToken };
   }
 
   private async execute<T>(options: RequestOptions, method: HttpMethod, url: string): Promise<ApiResponse<T>> {
@@ -276,7 +281,8 @@ export class SapApiClient extends RequestVerbs {
     const change = MUTATING.has(method) ? requests : undefined;
 
     for (;;) {
-      const { headers, authorization, csrfToken } = await this.buildHeaders(options, plan.csrf, plan.isBinary);
+      const signedIn = await this.buildHeaders(options, plan.csrf, plan.isBinary);
+      const { headers, authorization, csrfToken } = signedIn;
       const body = encodeBody(options.body, headers);
       this.log("debug", `HTTP ${method} ${redactUrl(url)} [Headers: ${JSON.stringify(sanitizeHeaders(headers))}]`);
 
@@ -296,7 +302,10 @@ export class SapApiClient extends RequestVerbs {
       }
 
       let result: AttemptResult;
-      if (requests) requests.sent++;
+      if (requests) {
+        requests.sent++;
+        requests.clientId = signedIn.clientId;
+      }
       if (change) change.changes++;
       try {
         result = await this.attemptOnce(plan, headers, body, ++state.attempts, options);

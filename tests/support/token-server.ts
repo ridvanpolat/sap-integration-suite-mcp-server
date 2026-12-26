@@ -5,6 +5,7 @@
  * authorization service does.
  */
 
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { getCACertificates, setDefaultCACertificates, type TLSSocket } from "node:tls";
@@ -23,6 +24,15 @@ interface TokenAnswer {
   readonly body?: string;
   /** Sends the headers and the body, and never ends. */
   readonly stall?: boolean;
+  /** Sent as it is, in place of everything else. */
+  readonly raw?: string;
+}
+
+interface TokenServerOptions {
+  /** False: no client trusts the authority that signed the server's certificate. */
+  readonly trusted?: boolean;
+  /** The host that the server's certificate is for (default: localhost). */
+  readonly host?: string;
 }
 
 export interface TokenServer {
@@ -37,11 +47,12 @@ export interface TokenServer {
   close(): Promise<void>;
 }
 
-/** The process trusts the server's certificate from now on. */
-export async function startTokenServer(): Promise<TokenServer> {
-  const authority = makeCertificate({ commonName: "Test authority" });
-  const { cert, key } = makeCertificate({ commonName: "localhost", issuer: authority });
-  setDefaultCACertificates([...getCACertificates("default"), authority.cert]);
+/** The process trusts the server's certificate from now on, unless told otherwise. */
+export async function startTokenServer({ trusted = true, host }: TokenServerOptions = {}): Promise<TokenServer> {
+  // Clients find the authority of a certificate by its name, so two of them must not share one.
+  const authority = makeCertificate({ commonName: `Test authority ${randomUUID()}` });
+  const { cert, key } = makeCertificate({ commonName: "localhost", issuer: authority, host });
+  if (trusted) setDefaultCACertificates([...getCACertificates("default"), authority.cert]);
 
   const requests: TokenRequest[] = [];
   const next: TokenAnswer[] = [];
@@ -53,7 +64,8 @@ export async function startTokenServer(): Promise<TokenServer> {
       const form = new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
       requests.push({ client: String(CN), form, authorization: req.headers.authorization });
       const token = JSON.stringify({ access_token: `token-${requests.length}`, expires_in: 3600 });
-      const { status, headers, body = token, stall } = next.shift() ?? { status: 200 };
+      const { status, headers, body = token, stall, raw } = next.shift() ?? { status: 200 };
+      if (raw !== undefined) return void req.socket.write(raw);
       res.writeHead(status, { "content-type": "application/json", ...headers });
       if (stall) res.write(body);
       else res.end(body);

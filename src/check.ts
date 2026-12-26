@@ -56,6 +56,8 @@ interface Findings {
 interface CheckedCertificate {
   readonly service: string;
   readonly state: CertificateState;
+  /** Only for one that isn't valid yet. */
+  readonly starts?: string;
   readonly expires: string;
 }
 
@@ -66,7 +68,7 @@ export interface CheckReport extends Findings {
   readonly checkedAt: string;
   /** Settings that reduce protection. They don't affect `ok`. */
   readonly unsafe: readonly string[];
-  /** Missing when no service signs in with a certificate. An expired one is also in `failed`. */
+  /** Missing when no service signs in with a certificate. One that has expired or isn't valid yet is also in `failed`. */
   readonly certificates?: readonly CheckedCertificate[];
 }
 
@@ -201,7 +203,8 @@ function checkCertificates(runtime: Runtime): CheckedCertificate[] {
     const certificate = runtime.credentials.get(entry.key)?.certificate();
     if (!certificate) return [];
     const state = certificateState(certificate, Date.now());
-    return [{ service: entry.displayName, state, expires: certificate.validTo.toISOString() }];
+    const [starts, expires] = [certificate.validFrom.toISOString(), certificate.validTo.toISOString()];
+    return [{ service: entry.displayName, state, ...(state === "not_yet_valid" && { starts }), expires }];
   });
 }
 
@@ -295,9 +298,11 @@ export async function check(env: Env, options: CheckOptions = {}): Promise<Check
       });
     }
     certificates = checkCertificates(runtime);
-    for (const { service, state, expires } of certificates) {
+    for (const { service, state, starts, expires } of certificates) {
       if (state === "expired")
         settings.failed.push({ service, reason: `The client certificate expired on ${expires}.` });
+      if (state === "not_yet_valid")
+        settings.failed.push({ service, reason: `The client certificate isn't valid before ${starts}.` });
     }
     for (const domain of runtime.domains) {
       const withCertificate = runtime.credentials.get(domain.entry.key)?.certificate() !== undefined;

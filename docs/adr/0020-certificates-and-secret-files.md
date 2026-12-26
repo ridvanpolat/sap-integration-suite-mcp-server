@@ -40,7 +40,7 @@ its chain, and the private key. Every service with OAuth has them.
 - Deadline, repeats, size limit and metrics are those of today's token request. A redirect isn't followed.
 - In a service key, line breaks are written as `\n`. The files may have them in that form too.
 - A private key with a passphrase stops the start.
-- `SAP_<SERVICE>_TOKEN_URL` has to be the address for certificates. When SAP refuses the sign-in, `--check` names
+- `SAP_<SERVICE>_TOKEN_URL` has to be the address for certificates, and starts with `https://`. When SAP refuses the sign-in, `--check` names
   this as a possible cause.
 
 ### 2. Secrets can come from files
@@ -58,7 +58,8 @@ The path is absolute, and a line break at the end of the file is ignored. The se
 
 - a file is missing, empty or unreadable,
 - a value and its file are both set, or a secret and a certificate,
-- the private key doesn't belong to the certificate.
+- a file is set, and another part of the credentials is missing,
+- the private key doesn't belong to the certificate, or the chain is damaged or cut off.
 
 The message names the variable and never the content.
 
@@ -69,8 +70,12 @@ The message names the variable and never the content.
 - **Certificates** also once an hour, so that the warning and the metric are right on a server that has nothing to do.
 - **After a 401 from the token endpoint** the files are read once more. If they have changed, the request is
   repeated once.
-- **While the server runs, a bad file replaces nothing.** If one is missing or empty, or if key and certificate
-  don't belong together, the last good values stay in use. The log says so once, and once that it works again.
+- **While the server runs, a bad file replaces nothing.** If one is missing, empty or cut off, or if key and
+  certificate don't belong together, the last good values stay in use. The same goes for a certificate that isn't
+  valid yet, unless the one in use has expired. The log says so once, and once that it works again.
+- **A drive that hangs** holds up the first request for five seconds. Until it answers, the last good values stay in
+  use and the files aren't read again. Each read that hangs keeps one of the four threads with which Node reads files
+  and looks up host names, so at most two of them read credentials.
 
 Nothing watches the files. Kubernetes swaps them through a symbolic link and network drives don't report changes,
 so a watcher would miss exactly the cases that count.
@@ -78,6 +83,8 @@ so a watcher would miss exactly the cases that count.
 An access token stays in use until it expires, for Cloud Integration
 [after 12 hours](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/40-RemoteSystems/creating-service-instance-and-service-key-for-inbound-authentication-19af5e2.md)
 by default. When SAP refuses it earlier, the server gets a new one, with the credentials that the files hold by then.
+So after a rotation the client in the files and the client of the token can differ. Audit records name the one of the
+token.
 
 ### 4. A warning before a certificate ends
 
@@ -87,9 +94,9 @@ that is always there.
 
 | Where | What |
 |---|---|
-| Log | `sap.certificate` at level `warn`, once a day; at level `error` once it has expired |
+| Log | `sap.certificate` at level `warn`, once a day; at level `error` once it has expired, or as long as it isn't valid yet |
 | Metric | `sap_client_certificate_expiry_timestamp_seconds{domain}`, always there, so an alert can have its own limit |
-| `--check` | the service and the date; an expired certificate fails the check |
+| `--check` | the service and the date; a certificate that has expired or isn't valid yet fails the check |
 
 They name the service and the date, and not the certificate's subject, which contains IDs of the subaccount.
 

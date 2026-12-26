@@ -125,6 +125,11 @@ export async function fetchAttempt(options: AttemptOptions): Promise<AttemptResu
   if (options.signal?.aborted) throw new RequestCancelledError();
 
   const controller = new AbortController();
+  // The end doesn't depend on whether the connection takes notice of the signal.
+  const ended = new Promise<never>((_resolve, reject) => {
+    controller.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+  });
+  ended.catch(() => undefined);
   let reason: "deadline" | "cancelled" | undefined;
   const timer = setTimeout(() => {
     reason = "deadline";
@@ -135,18 +140,22 @@ export async function fetchAttempt(options: AttemptOptions): Promise<AttemptResu
     controller.abort();
   };
   options.signal?.addEventListener("abort", onCancel, { once: true });
+  let answer: Promise<Response> | undefined;
 
   try {
     assertSendable(options.init.headers);
-    const response = await fetchImpl(options.url, { ...options.init, signal: controller.signal });
+    answer = fetchImpl(options.url, { ...options.init, signal: controller.signal });
+    const response = await Promise.race([answer, ended]);
     if (options.read === "headers") {
       discardBody(response);
       return { response, body: new Uint8Array(0) };
     }
-    const body = await readLimited(response, options.maxBytes);
+    const body = await Promise.race([readLimited(response, options.maxBytes), ended]);
     return { response, body };
   } catch (err) {
     if (err instanceof BodyTooLargeError) throw err;
+    // An answer that comes after all isn't needed any more.
+    if (reason) answer?.then(discardBody, () => undefined);
     if (reason === "deadline") throw new DeadlineExceededError(options.timeoutMs);
     if (reason === "cancelled") throw new RequestCancelledError();
     throw new NetworkError(err);

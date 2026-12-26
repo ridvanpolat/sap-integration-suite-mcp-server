@@ -40,6 +40,8 @@ export function mutualTlsFetch({ cert, key }: { readonly cert: string; readonly 
         }
       });
       sent.once("error", reject);
+      // After an answer with status 101 there is neither an answer nor an error.
+      sent.once("close", () => reject(new Error("The connection was closed without an answer")));
       sent.end(typeof body === "string" ? body : undefined);
     });
 }

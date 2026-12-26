@@ -99,9 +99,11 @@ function clientTelemetry(key: DomainKey, instruments: ServerMetrics, logger: Log
   };
 }
 
+/** The client of the token in use. Without a token, the one that would ask for it. */
 const clientIdOf =
-  (credentials: Runtime["credentials"]): ClientIdOf =>
+  ({ credentials, domains }: Pick<Runtime, "credentials" | "domains">): ClientIdOf =>
   (service) =>
+    domains.find(({ entry }) => entry.key === service)?.client.clientId ??
     credentials.get(service as DomainKey)?.clientId();
 
 /** Throws when a file can't be used: the server must not start with half of its credentials. */
@@ -120,7 +122,7 @@ function readCredentials(config: EnvConfig, instruments: ServerMetrics, logger: 
 
 function createAgentAudit(
   config: EnvConfig,
-  credentials: Runtime["credentials"],
+  signsInAs: ClientIdOf,
   output: AuditOutput | undefined,
   instruments: ServerMetrics,
   logger: Logger,
@@ -132,7 +134,7 @@ function createAgentAudit(
   return new AgentAudit({
     output: output ?? auditOutput(target),
     source: deployment,
-    clientIdOf: clientIdOf(credentials),
+    clientIdOf: signsInAs,
     report: {
       record: (result) => instruments.auditRecords.inc({ result }),
       state: (state, { lost, error }) => {
@@ -174,7 +176,13 @@ export function createRuntime(config: EnvConfig, options: RuntimeOptions = {}): 
     credentials,
     logger,
     audit: (fields) => auditLogger.info("audit", fields),
-    agentAudit: createAgentAudit(config, credentials, options.auditOutput, instruments, logger),
+    agentAudit: createAgentAudit(
+      config,
+      clientIdOf({ credentials, domains }),
+      options.auditOutput,
+      instruments,
+      logger,
+    ),
     approval: createApprovalGate(config, options.inbound ?? { transport: "stdio" }, logger),
     metrics,
     instruments,
@@ -194,7 +202,7 @@ export function toolTelemetry(runtime: Runtime): ToolTelemetry {
  */
 export async function startAudit(runtime: Runtime, inbound: Inbound): Promise<void> {
   try {
-    await runtime.agentAudit?.start(auditSettings(runtime.config, clientIdOf(runtime.credentials), inbound));
+    await runtime.agentAudit?.start(auditSettings(runtime.config, clientIdOf(runtime), inbound));
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`The audit records can't be written to MCP_AUDIT_OUTPUT: ${reason}`, { cause: error });

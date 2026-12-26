@@ -123,6 +123,8 @@ interface CallFacts {
   readonly access: AccessLevel | undefined;
   /** Fields of every record of the call. */
   readonly fields: object;
+  /** Names the objects in SAP, and the client with which this server signs in there. */
+  readonly sap: (clientId: string | undefined) => object | undefined;
 }
 
 /** The record or the two records of one call. */
@@ -158,8 +160,9 @@ export class AuditedCall {
     }
   }
 
-  private fields(): object {
-    return { ...this.facts.fields, approval: this.approval };
+  /** `clientId`: whose token the call's requests carried. It can change while the call runs. */
+  private fields(clientId?: string): object {
+    return { ...this.facts.fields, sap: this.facts.sap(clientId), approval: this.approval };
   }
 
   /** Notes how many entries SAP's list has. Something else than a list has no count. */
@@ -172,7 +175,7 @@ export class AuditedCall {
     const { failed, errorCode = "INTERNAL_ERROR" } = end;
     try {
       await this.stream.add(this.announced ? "change_completed" : this.facts.type, {
-        ...this.fields(),
+        ...this.fields(end.requests?.clientId),
         outcome: outcomeOf(end),
         error_code: failed ? errorCode : undefined,
         duration_ms: Math.round(performance.now() - this.started),
@@ -263,13 +266,12 @@ export class AgentAudit {
     const fields = {
       actor: actorOf(auth),
       operation: { tool: tool?.name, action, access, service },
-      sap: this.sapFields(service, sap),
       targets: Object.keys(targets).length > 0 ? targets : undefined,
       targets_left_out: leftOut > 0 ? leftOut : undefined,
       arguments_sha256: digest,
       ...idsOf(ids),
     };
-    return this.begin({ type: "tool_call", access, fields }, refusal);
+    return this.begin({ type: "tool_call", access, fields, sap: this.sapFields(service, sap) }, refusal);
   }
 
   /** Starts the record of a resource read. */
@@ -285,10 +287,9 @@ export class AgentAudit {
     const fields = {
       actor: actorOf(read.auth),
       operation: uri === undefined ? {} : { resource: uri, access, service },
-      sap: this.sapFields(service, {}),
       ...idsOf(read.ids),
     };
-    return this.begin({ type: "resource_read", access, fields });
+    return this.begin({ type: "resource_read", access, fields, sap: this.sapFields(service, {}) });
   }
 
   private begin(facts: CallFacts, refusal?: McpToolResult): AuditedCall {
@@ -301,9 +302,12 @@ export class AgentAudit {
     return typeof name === "string" ? manifestEntry(name)?.key : undefined;
   }
 
-  private sapFields(service: string | undefined, objects: object): object | undefined {
-    const clientId = service && this.clientIdOf(service);
-    const sap = { ...objects, ...(clientId && { client_id: clientId }) };
-    return Object.keys(sap).length > 0 ? sap : undefined;
+  /** Before anything is sent, the client is the one that would be used now. */
+  private sapFields(service: string | undefined, objects: object): CallFacts["sap"] {
+    const expected = service && this.clientIdOf(service);
+    return (clientId = expected) => {
+      const sap = { ...objects, ...(clientId && { client_id: clientId }) };
+      return Object.keys(sap).length > 0 ? sap : undefined;
+    };
   }
 }
