@@ -47,7 +47,8 @@ export async function runStdioServer(): Promise<void> {
   );
 
   const metricsServer = await startMetricsServer(runtime);
-  const shutdown = installShutdown("STDIO", 5_000, async () => {
+  const { auditOutput } = runtime.config;
+  const shutdown = installShutdown("STDIO", { graceMs: 5_000, auditOutput }, async () => {
     runtime.lifecycle.draining = true;
     await connection.close();
     await runtime.agentAudit?.stop();
@@ -55,7 +56,7 @@ export async function runStdioServer(): Promise<void> {
   });
   process.stdin.once("end", () => shutdown("stdin closed by the client"));
   // The SDK stops reading stdin then, so nobody would see its end.
-  process.stdout.once("error", () => shutdown("stdout closed by the client"));
+  process.stdout.on("error", () => shutdown("stdout closed by the client"));
 
   runtime.logger.info("server.started", connected);
 }

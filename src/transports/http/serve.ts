@@ -83,7 +83,7 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
   });
   // Shutdown handling is in place before readiness is announced (no SIGTERM race).
   const ops: { metricsServer?: Server } = {};
-  installShutdown(LABEL, http.shutdownGraceMs, async () => {
+  installShutdown(LABEL, { graceMs: http.shutdownGraceMs, auditOutput: config.auditOutput }, async () => {
     // 1. Fail readiness and stop accepting connections; 2. let in-flight tool calls finish
     // within most of the grace period; 3. close the sessions, which aborts what is left.
     runtime.lifecycle.draining = true;
