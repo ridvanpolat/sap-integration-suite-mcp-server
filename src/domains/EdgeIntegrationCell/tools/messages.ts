@@ -10,6 +10,7 @@ import { messageState, moveState, queueState } from "../../../core/change-plan/j
 import { ToolInputError } from "../../../core/errors.js";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
+import { listOf } from "../../../core/schema.js";
 import { EIC_PATHS } from "../shared.js";
 
 interface SelectionArgs {
@@ -272,7 +273,7 @@ export const messagesTools = [
       forceDelete: z.boolean().optional().describe("Force queue deletion"),
       sourceQueue: z.string().optional().describe("Source queue name"),
       targetQueue: z.string().optional().describe("Target queue name"),
-      messageIds: z.array(z.string()).optional().describe("Array of JMS message IDs"),
+      messageIds: listOf(z.string()).optional().describe("Array of JMS message IDs"),
       correlationId: z.string().optional().describe("Correlation ID filter"),
       sender: z.string().optional().describe("Sender filter"),
       receiver: z.string().optional().describe("Receiver filter"),

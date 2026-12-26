@@ -34,7 +34,8 @@ All notable changes to this project are documented in this file. The format foll
   this state and this client. It works once. If SAP has changed since the plan, nothing is changed
   ([runbook](docs/operations.md#changes-with-approval)). New settings: `MCP_STATE_KEY`, `MCP_STATE_KEY_FILE`,
   `MCP_APPROVAL_ISSUER` and `MCP_APPROVAL_JWKS_URI`. `grant` runs one replica. Integration flows whose content SAP
-  doesn't hand out (packages that can only be configured) can't be deployed with an approval.
+  doesn't hand out (packages that can only be configured) can't be deployed with an approval. Neither can a call with
+  more than 20,000 values in its arguments be approved; a large message can go as one text.
   *Migrate*: nothing, the default is `off`. With another value, clients that branch on error codes add
   `APPROVAL_REQUIRED`, `APPROVAL_INVALID`, `APPROVAL_DECLINED` and `PLAN_STALE`, and a client that can't show questions
   gets the protocol error -32021. Audit records have the new field `approval`, the new type `approval_requested`, and
@@ -74,6 +75,13 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: a text that isn't base64 is refused with `INVALID_REQUEST`. Line breaks are allowed.
 - An error page with very many tags, from SAP or from a gateway in front of it, kept the server busy for seconds.
   *Migrate*: nothing.
+- A list in the arguments of a call has at most 10,000 entries, and so has `query` of `sap_export_get`. An error about
+  arguments names the first 20 problems and counts the others.
+  *Migrate*: a longer list goes in several calls. The input schemas name the limit (`maxItems`, `maxProperties`), so a
+  snapshot of `tools/list` differs.
+- The Kubernetes example limits a request to 2 MiB, which fits its memory limit of 512 MiB
+  ([capacity model](docs/performance.md#capacity-model-per-instance)).
+  *Migrate*: with less than 1 GiB of memory set `MCP_MAX_BODY_BYTES` lower than its default of 10 MiB.
 - A STDIO server ends whenever its client is gone. If the client closed `stdout` before `stdin` and `MCP_METRICS_PORT`
   was set, the server stayed for good. If the client crashed, the last audit records were missing.
   *Migrate*: nothing.

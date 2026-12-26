@@ -9,6 +9,7 @@ import { z } from "zod";
 import { target, unchecked } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
+import { listOf } from "../../../core/schema.js";
 import { EIC_PATHS, ActionIds, queryOptions } from "../shared.js";
 
 /** What a job's runs write into it. */
@@ -212,7 +213,7 @@ export const operationsTools = [
         .or(z.string())
         .optional()
         .describe("Action identifier (e.g. 'CleanupDiagnostics', 'CleanupDataStoreEntries')"),
-      parameters: z.array(z.record(z.string(), z.unknown())).optional().describe("Job parameters array"),
+      parameters: listOf(z.record(z.string(), z.unknown())).optional().describe("Job parameters array"),
       schedule: z.record(z.string(), z.unknown()).optional().describe("Job schedule configuration object"),
       filter: z.string().optional().describe("OData $filter expression"),
       select: z.string().optional().describe("OData $select property names"),

@@ -715,6 +715,9 @@ instance: about 90 MiB RSS idle plus 0.3 MiB per open session; tool-pipeline ove
 - Limits (stateful): `MCP_MAX_SESSIONS` (1000) per process, `MCP_MAX_SESSIONS_PER_CLIENT` (20),
   `MCP_SESSION_IDLE_MS` (30 min), `MCP_RATE_LIMIT_PER_MINUTE` (600 per client),
   `MCP_MAX_BODY_BYTES` (10 MiB). For a 256 MiB memory limit set `MCP_MAX_SESSIONS` to about 400.
+- **The largest request has to fit the memory**: the default of 10 MiB fits a container with 1 GiB. With 512 MiB set
+  `MCP_MAX_BODY_BYTES=2097152`, as the [Kubernetes example](../deploy/kubernetes/README.md) does.
+- A list in the arguments of a call has at most 10,000 entries.
 
 ## 8. Shutdown
 
@@ -748,7 +751,7 @@ the example in [deploy/kubernetes](../deploy/kubernetes/README.md)):
 
 ```bash
 docker run --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
-  --memory 512m -p 3000:3000 --env-file .env ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:<version>
+  --memory 512m -e MCP_MAX_BODY_BYTES=2097152 -p 3000:3000 --env-file .env ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:<version>
 ```
 
 A derived image that needs npm, for example to install the tracing preload of section 6, installs

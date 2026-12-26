@@ -35,6 +35,8 @@ node --expose-gc --import tsx scripts/perf/load-test.ts --seconds 10 --clients 1
   plan for about 400 MiB; a 512 MiB container limit leaves headroom for in-flight bodies
   (`SAP_MAX_RESPONSE_BYTES` caps each upstream body at 16 MiB, `SAP_MAX_CONCURRENCY` caps how many
   are in flight per domain). For a 256 MiB limit set `MCP_MAX_SESSIONS` to about 400.
+- **Request bodies**: `MCP_MAX_BODY_BYTES` is 10 MiB by default, which fits 1 GiB of memory; for 512 MiB set 2 MiB.
+  Measured on 2026-12-26.
 - **CPU**: at most ≈ 2.8 ms per call in an open session and ≈ 6.6 ms per request of MCP
   2026-07-28, measured end to end on shared vCPUs. A 2026-07-28 request costs more because the
   server that answers it is built for that request; it needs no session memory in exchange. Either

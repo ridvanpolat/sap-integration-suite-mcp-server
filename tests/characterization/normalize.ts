@@ -308,6 +308,13 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
       "An update sends what the caller names and nothing that the tool makes up. A formula gets another name with SAP's PATCH, because PUT replaces all of it, and with new steps or triggers as a whole. The descriptions say so. Defaults that only a new object gets aren't published any more, because a client that fills in a form with them would send them with every update.",
     assertedBy: "tests/regression/updates.test.ts",
   },
+  {
+    id: "entry-limits",
+    phase: 12,
+    justification:
+      "Lists, and objects whose values are checked, have a limit, because every entry is looked at. No real call comes near it. The input schemas name it.",
+    assertedBy: "tests/core/schema.test.ts",
+  },
 ];
 
 /** Tools added after Phase 0: left out of the golden comparison and asserted by their own tests. */
@@ -393,6 +400,23 @@ export const DROPPED_DEFAULTS: Readonly<Record<string, Readonly<Record<string, s
   },
 };
 
+/** Parameters whose number of entries got a limit since Phase 0. */
+export const ADDED_LIMITS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  sap_ia_manage_request: { sourceApplicationInstanceIds: "entry-limits", targetApplicationInstanceIds: "entry-limits" },
+  sap_oc_manage_instance: { tags: "entry-limits" },
+  sap_oc_manage_vdr: { fields: "entry-limits" },
+  sap_oc_manage_formula: { steps: "entry-limits", triggers: "entry-limits" },
+  sap_eic_manage_job: { parameters: "entry-limits" },
+  sap_eic_manage_messaging_queues: { messageIds: "entry-limits" },
+  sap_export_get: { query: "entry-limits" },
+};
+
+/** A published parameter without the limit that it got since Phase 0. */
+export function withoutLimit(tool: string, name: string, parameter: Record<string, unknown> = {}) {
+  const { maxItems: _items, maxProperties: _properties, ...rest } = parameter;
+  return ADDED_LIMITS[tool]?.[name] ? rest : parameter;
+}
+
 /**
  * Records (tool cases, resource URIs, prompt names) that intentionally differ from Phase 0. `*` stands
  * for any text; a record that matches and doesn't differ is reported, so a pattern can't hide one.
@@ -476,7 +500,7 @@ export function withoutDialect(schema: unknown): Record<string, unknown> {
  * tools/list entry without the fields added or dropped after Phase 0 ("tool-annotations",
  * "tool-execution-field"), without the dialect declaration ("json-schema-dialect"), without the
  * parameter changed by "event-mesh-consume-default", without ADDED_PARAMETERS, the values of
- * EXTENDED_ENUMS, the descriptions of REWORDED_PARAMETERS and the values of DROPPED_DEFAULTS.
+ * EXTENDED_ENUMS, the descriptions of REWORDED_PARAMETERS, the values of DROPPED_DEFAULTS and the ADDED_LIMITS.
  */
 export function normalizeTool(tool: Record<string, unknown>): Record<string, unknown> {
   const rest = structuredClone(tool);
@@ -499,6 +523,9 @@ export function comparableSchema(tool: string, inputSchema: unknown): Record<str
   for (const name of Object.keys(ADDED_PARAMETERS[tool] ?? {})) delete schema.properties?.[name];
   for (const name of Object.keys(REWORDED_PARAMETERS[tool] ?? {})) delete schema.properties?.[name]?.["description"];
   for (const name of Object.keys(DROPPED_DEFAULTS[tool] ?? {})) delete schema.properties?.[name]?.["default"];
+  for (const name of Object.keys(ADDED_LIMITS[tool] ?? {})) {
+    if (schema.properties?.[name]) schema.properties[name] = withoutLimit(tool, name, schema.properties[name]);
+  }
   for (const [name, { values }] of Object.entries(EXTENDED_ENUMS[tool] ?? {})) {
     const parameter = schema.properties?.[name];
     if (parameter) parameter["enum"] = (parameter["enum"] as string[]).filter((value) => !values.includes(value));
