@@ -95,6 +95,10 @@ All notable changes to this project are documented in this file. The format foll
   differs.
 - A zero in `quotaCount` of a new API product or in `port` of an API provider was replaced by the default.
   *Migrate*: nothing.
+- After SAP had answered with 429, all requests that waited for the end of the pause started together, and those that
+  were already waiting for their turn didn't wait for its end. Both now keep to the pause and then to
+  `SAP_RATE_LIMIT_PER_MINUTE` and `SAP_RATE_LIMIT_BURST`.
+  *Migrate*: nothing.
 - `sap_ia_manage_content` dropped every character of `contentZipBase64` that isn't base64 and sent the rest.
   `sap_eic_manage_partner_directory` sent any text as the value of a binary parameter, for which SAP takes base64 only.
   *Migrate*: a text that isn't base64 is refused with `INVALID_REQUEST`. Line breaks are allowed.
