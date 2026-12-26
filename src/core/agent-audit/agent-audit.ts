@@ -17,7 +17,7 @@ import type { RequestCounter } from "../http/types.js";
 import type { ToolShape } from "../visibility.js";
 import { asArguments, identifiersOf, oneWord, type Arguments, type Identifiers } from "./identifiers.js";
 import type { AuditOutput } from "./output.js";
-import type { AuditSettings } from "./settings.js";
+import type { AuditSettings, ClientIdOf } from "./settings.js";
 import { AuditStream, type StreamReport } from "./stream.js";
 
 const SCHEMA = "agent-audit/v1";
@@ -174,20 +174,20 @@ export interface AgentAuditOptions {
   /** The deployment that a record comes from. */
   readonly source: object;
   /** The client ID of each service's key. SAP's own logs name it, and it is no secret. */
-  readonly clientIds: ReadonlyMap<string, string>;
+  readonly clientIdOf: ClientIdOf;
 }
 
 export class AgentAudit {
   private readonly stream: AuditStream;
-  private readonly clientIds: ReadonlyMap<string, string>;
+  private readonly clientIdOf: ClientIdOf;
   private settings: AuditSettings | undefined;
   private heartbeat: NodeJS.Timeout | undefined;
   private open = 0;
 
-  constructor({ output, report, source, clientIds }: AgentAuditOptions) {
+  constructor({ output, report, source, clientIdOf }: AgentAuditOptions) {
     const common = { product: PRODUCT_NAME, product_version: packageVersion(), channel: "mcp", source };
     this.stream = new AuditStream(output, report, { schema: SCHEMA, common });
-    this.clientIds = clientIds;
+    this.clientIdOf = clientIdOf;
   }
 
   /** False while records are lost and changes are refused. */
@@ -282,7 +282,7 @@ export class AgentAudit {
   }
 
   private sapFields(service: string | undefined, objects: object): object | undefined {
-    const clientId = service && this.clientIds.get(service);
+    const clientId = service && this.clientIdOf(service);
     const sap = { ...objects, ...(clientId && { client_id: clientId }) };
     return Object.keys(sap).length > 0 ? sap : undefined;
   }

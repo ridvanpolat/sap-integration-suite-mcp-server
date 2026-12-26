@@ -10,6 +10,7 @@ import type { Server } from "node:http";
 import { createServer as createMcpServer } from "../../app.js";
 import { loadEnvConfig } from "../../config/env.js";
 import { assertAuthenticationConfigured, parseHttpConfig, type HttpConfig } from "../../config/http.js";
+import { watchCertificates } from "../../core/credentials/watch.js";
 import { createRuntime, startAudit } from "../../runtime.js";
 import { checkRequested, installShutdown, runEntry } from "../lifecycle.js";
 import { readiness, startMetricsServer } from "../metrics-server.js";
@@ -68,6 +69,7 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
   // first session does not pay the module-loading cost and a broken domain is reported at start.
   await (await createMcpServer({ runtime })).close();
   await startAudit(runtime, { transport: HTTP_TRANSPORT, issuer: http.auth?.issuer });
+  watchCertificates(runtime.credentials, log);
 
   const server = await new Promise<Server>((resolve, reject) => {
     const s = created.app.listen(http.port, http.host, () => resolve(s));

@@ -1,15 +1,20 @@
 /**
  * src/core/http/auth.ts
  *
- * Upstream authentication providers: OAuth2 client credentials, Open
- * Connectors header secrets and static bearer tokens. The OAuth2 provider
- * refreshes single-flight, never caches a failure, invalidates only the
- * credential that failed, and runs its token call under the same deadline
- * and retry policy as API calls.
+ * Upstream authentication providers: OAuth2 client credentials with a secret
+ * or a client certificate, Open Connectors header secrets and static bearer
+ * tokens. The OAuth2 provider refreshes single-flight, never caches a failure,
+ * invalidates only the credential that failed, and runs its token call under
+ * the same deadline and retry policy as API calls. Credentials from files are
+ * read again when they are needed (docs/adr/0020).
  */
+
+import type { ClientCertificate } from "../credentials/certificate.js";
+import { fixedSource, type CredentialSource } from "../credentials/source.js";
 
 import { SapApiError, errorCodeForStatus } from "../errors.js";
 import { truncateText } from "../redaction.js";
+import { mutualTlsFetch } from "./mutual-tls.js";
 import { DeadlineExceededError, NetworkError, fetchAttempt, type FetchLike } from "./transport.js";
 import {
   RETRYABLE_STATUSES,
@@ -28,10 +33,33 @@ export interface OAuth2AuthConfig {
   scope?: string;
 }
 
-export interface OpenConnectorsAuthConfig {
+/** A client signs in with its secret or with a certificate. */
+export type OAuthClient = { readonly clientId: string } & (
+  | { readonly clientSecret: string; readonly certificate?: undefined }
+  | { readonly certificate: ClientCertificate; readonly clientSecret?: undefined }
+);
+
+/** As OAuth2AuthConfig, for credentials that can change while the server runs. */
+export interface OAuth2SourceAuthConfig {
+  type: "oauth2";
+  tokenUrl: string;
+  client: CredentialSource<OAuthClient>;
+  scope?: string;
+}
+
+export interface OpenConnectorsSecrets {
+  readonly userSecret: string;
+  readonly orgSecret: string;
+}
+
+export interface OpenConnectorsAuthConfig extends OpenConnectorsSecrets {
   type: "open-connectors";
-  userSecret: string;
-  orgSecret: string;
+}
+
+/** As OpenConnectorsAuthConfig, for secrets that can change while the server runs. */
+export interface OpenConnectorsSourceAuthConfig {
+  type: "open-connectors";
+  secrets: CredentialSource<OpenConnectorsSecrets>;
 }
 
 export interface BearerAuthConfig {
@@ -39,7 +67,12 @@ export interface BearerAuthConfig {
   token: string;
 }
 
-export type DomainAuthConfig = OAuth2AuthConfig | OpenConnectorsAuthConfig | BearerAuthConfig;
+export type DomainAuthConfig =
+  | OAuth2AuthConfig
+  | OAuth2SourceAuthConfig
+  | OpenConnectorsAuthConfig
+  | OpenConnectorsSourceAuthConfig
+  | BearerAuthConfig;
 
 export interface AuthProvider {
   /** Authorization header value; undefined when no authentication is configured. */
@@ -67,18 +100,33 @@ class StaticAuthProvider implements AuthProvider {
   }
 }
 
+class OpenConnectorsAuthProvider implements AuthProvider {
+  constructor(private readonly secrets: CredentialSource<OpenConnectorsSecrets>) {}
+  /** The secrets go out with every request, so the files are looked at before each one. */
+  async authorization(signal?: AbortSignal): Promise<string> {
+    await raceSignal(this.secrets.refresh({ ifChanged: true }), signal);
+    const { userSecret, orgSecret } = this.secrets.current;
+    return `User ${userSecret}, Organization ${orgSecret}`;
+  }
+  invalidate(): boolean {
+    return false;
+  }
+}
+
 const TOKEN_BODY_LIMIT = 1024 * 1024;
 
 export class OAuth2ClientCredentialsProvider implements AuthProvider {
   private cached?: { token: string; refreshAt: number };
   private inflight?: Promise<string>;
   private readonly now: () => number;
+  private readonly client: CredentialSource<OAuthClient>;
 
   constructor(
-    private readonly config: OAuth2AuthConfig,
+    private readonly config: OAuth2AuthConfig | OAuth2SourceAuthConfig,
     private readonly deps: AuthProviderDeps,
   ) {
     this.now = deps.now ?? Date.now;
+    this.client = "client" in config ? config.client : fixedSource(config);
   }
 
   async authorization(signal?: AbortSignal): Promise<string> {
@@ -99,31 +147,44 @@ export class OAuth2ClientCredentialsProvider implements AuthProvider {
     return true;
   }
 
-  private async fetchToken(): Promise<string> {
-    const { tokenUrl, clientId, clientSecret, scope } = this.config;
+  /** The token request of this client, and what sends it: a certificate belongs to the connection. */
+  private tokenRequest({ clientId, clientSecret, certificate }: OAuthClient): {
+    init: RequestInit;
+    fetchImpl?: FetchLike;
+  } {
+    const { scope } = this.config;
     const form = new URLSearchParams({ grant_type: "client_credentials" });
     if (scope) form.append("scope", scope);
-    const init: RequestInit = {
-      method: "POST",
-      headers: {
-        Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-        Accept: "application/json",
-      },
-      body: form.toString(),
+    const headers: Record<string, string> = {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/json",
     };
+    if (certificate) {
+      // RFC 8705, section 2: the server finds the client by its ID and compares the certificate.
+      form.append("client_id", clientId);
+      return { init: { method: "POST", headers, body: form.toString() }, fetchImpl: mutualTlsFetch(certificate) };
+    }
+    headers["Authorization"] = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`;
+    return { init: { method: "POST", headers, body: form.toString() }, fetchImpl: this.deps.fetchImpl };
+  }
+
+  private async fetchToken(): Promise<string> {
+    const { tokenUrl } = this.config;
+    await this.client.refresh();
+    let client = this.client.current;
+    let request = this.tokenRequest(client);
+    let readAgain = false;
 
     for (let attempt = 1; ; attempt++) {
       const canRetry = attempt < this.deps.retry.maxAttempts;
       let result;
       try {
         result = await fetchAttempt({
+          ...request,
           url: tokenUrl,
-          init,
           timeoutMs: this.deps.timeoutMs,
           read: "body",
           maxBytes: TOKEN_BODY_LIMIT,
-          fetchImpl: this.deps.fetchImpl,
         });
       } catch (err) {
         if (err instanceof NetworkError && canRetry) {
@@ -145,6 +206,17 @@ export class OAuth2ClientCredentialsProvider implements AuthProvider {
 
       const { response, body } = result;
       const text = new TextDecoder().decode(body);
+      if (response.status === 401 && !readAgain) {
+        // A rotation may have replaced the files since they were read.
+        readAgain = true;
+        await this.client.refresh();
+        if (this.client.current !== client) {
+          client = this.client.current;
+          request = this.tokenRequest(client);
+          attempt--;
+          continue;
+        }
+      }
       if (!response.ok) {
         const retryAfter = parseRetryAfter(response.headers.get("retry-after"), this.now());
         if (
@@ -201,7 +273,7 @@ export function createAuthProvider(auth: DomainAuthConfig | undefined, deps: Aut
     case "oauth2":
       return new OAuth2ClientCredentialsProvider(auth, deps);
     case "open-connectors":
-      return new StaticAuthProvider(`User ${auth.userSecret}, Organization ${auth.orgSecret}`);
+      return new OpenConnectorsAuthProvider("secrets" in auth ? auth.secrets : fixedSource(auth));
     case "bearer":
       return new StaticAuthProvider(`Bearer ${auth.token}`);
   }

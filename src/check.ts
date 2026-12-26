@@ -22,8 +22,9 @@ import type { FetchLike } from "./core/http/transport.js";
 import { createLogger, type Logger } from "./core/logger.js";
 import { offeredCalls, type PermissionCalls, type SapPermission } from "./core/permissions.js";
 import { loadDomainModule } from "./core/registry.js";
+import { certificateState, type CertificateState } from "./core/credentials/certificate.js";
 import { accessLimits } from "./core/tools.js";
-import { createRuntime, type DomainRuntime } from "./runtime.js";
+import { createRuntime, type DomainRuntime, type Runtime } from "./runtime.js";
 import { packageVersion } from "./version.js";
 
 export interface CheckItem {
@@ -50,6 +51,12 @@ interface Findings {
   readonly works: CheckItem[];
 }
 
+interface CheckedCertificate {
+  readonly service: string;
+  readonly state: CertificateState;
+  readonly expires: string;
+}
+
 export interface CheckReport extends Findings {
   /** False when a setting is wrong, a service fails or a required role is missing. */
   readonly ok: boolean;
@@ -57,6 +64,8 @@ export interface CheckReport extends Findings {
   readonly checkedAt: string;
   /** Settings that reduce protection. They don't affect `ok`. */
   readonly unsafe: readonly string[];
+  /** Missing when no service signs in with a certificate. An expired one is also in `failed`. */
+  readonly certificates?: readonly CheckedCertificate[];
 }
 
 export interface CheckOptions {
@@ -68,9 +77,13 @@ export interface CheckOptions {
 
 type Env = Record<string, string | undefined>;
 
+/** What a service signs in with. One setting of a group is enough; without any, the first is named. */
 const CREDENTIALS = {
-  oauth2: ["TOKEN_URL", "CLIENT_ID", "CLIENT_SECRET"],
-  "open-connectors": ["USER_SECRET", "ORG_SECRET"],
+  oauth2: [["TOKEN_URL"], ["CLIENT_ID", "CLIENT_ID_FILE"], ["CLIENT_SECRET", "CLIENT_SECRET_FILE", "CLIENT_CERT_FILE"]],
+  "open-connectors": [
+    ["USER_SECRET", "USER_SECRET_FILE"],
+    ["ORG_SECRET", "ORG_SECRET_FILE"],
+  ],
 } as const;
 
 /** What to look at for the errors that a whole service has: address, network, load. `URL` is its setting. */
@@ -99,11 +112,22 @@ function sectionFor(error: unknown, permission: SapPermission, answered: boolean
   return absent && permission.onSomeTenants && answered ? "notOnTenant" : "failed";
 }
 
-async function checkService(domain: DomainRuntime, config: EnvConfig, env: Env, logger: Logger): Promise<Findings> {
+interface ServiceToCheck {
+  readonly domain: DomainRuntime;
+  readonly config: EnvConfig;
+  readonly env: Env;
+  readonly withCertificate: boolean;
+}
+
+async function checkService(checked: ServiceToCheck, logger: Logger): Promise<Findings> {
+  const { domain, config, env, withCertificate } = checked;
   const { entry, client } = domain;
   const service = entry.displayName;
   const found = findings();
-  const credentials = CREDENTIALS[entry.auth].map((name) => `${entry.envPrefix}_${name}`);
+  const credentials = CREDENTIALS[entry.auth].map((group) => {
+    const settings = group.map((name) => `${entry.envPrefix}_${name}`);
+    return settings.find((name) => env[name]) ?? `${entry.envPrefix}_${group[0]}`;
+  });
   const unset = credentials.filter((name) => !env[name]);
   /** Set when the other reads would fail the same way. */
   let failed = false;
@@ -137,7 +161,10 @@ async function checkService(domain: DomainRuntime, config: EnvConfig, env: Env, 
     failed = true;
   } else if (unset.length === 0 && entry.auth === "oauth2") {
     await client.getAccessToken().catch((error: unknown) => {
-      fail(error, `No access token. Check ${credentials.join(", ")}.`);
+      const address = withCertificate
+        ? ` With a certificate, ${entry.envPrefix}_TOKEN_URL is SAP's address for certificates, which has another host.`
+        : "";
+      fail(error, `No access token. Check ${credentials.join(", ")}.${address}`);
     });
   }
 
@@ -167,6 +194,15 @@ async function checkService(domain: DomainRuntime, config: EnvConfig, env: Env, 
   return found;
 }
 
+function checkCertificates(runtime: Runtime): CheckedCertificate[] {
+  return runtime.domains.flatMap(({ entry }) => {
+    const certificate = runtime.credentials.get(entry.key)?.certificate();
+    if (!certificate) return [];
+    const state = certificateState(certificate, Date.now());
+    return [{ service: entry.displayName, state, expires: certificate.validTo.toISOString() }];
+  });
+}
+
 /** Without the issuer's signing keys the server refuses every caller. */
 async function checkIssuer(auth: AuthConfig, logger: Logger): Promise<Findings> {
   const found = findings();
@@ -188,6 +224,7 @@ export async function check(env: Env, options: CheckOptions = {}): Promise<Check
   const settings = findings();
   const unsafe: string[] = [];
   const parts: Array<Promise<Findings>> = [];
+  let certificates: CheckedCertificate[] = [];
   const wrongSetting = (reason: string) => settings.failed.push({ service: "Configuration", reason });
   /** The start-up errors name each setting on a line of its own, without its value. */
   const read = <T>(parse: () => T): T | undefined => {
@@ -203,8 +240,11 @@ export async function check(env: Env, options: CheckOptions = {}): Promise<Check
 
   const config = read(() => parseEnvConfig(env));
   const logger = options.logger ?? createLogger({ level: config?.logLevel ?? "info" });
-  if (config) {
-    const runtime = createRuntime(config, { logger, metrics: false, ...(options.fetch && { fetch: options.fetch }) });
+  const runtime =
+    config &&
+    read(() => createRuntime(config, { logger, metrics: false, ...(options.fetch && { fetch: options.fetch }) }));
+  if (runtime) {
+    const { config } = runtime;
     unsafe.push(...unsafeSettings(config, env));
     if (runtime.domains.length === 0)
       wrongSetting("No SAP service is configured, so no tool is offered. Set a SAP_*_URL.");
@@ -216,7 +256,15 @@ export async function check(env: Env, options: CheckOptions = {}): Promise<Check
         wrongSetting("MCP_AUDIT_OUTPUT: this user can't write to that file, so the server doesn't start.");
       });
     }
-    for (const domain of runtime.domains) parts.push(checkService(domain, config, env, logger));
+    certificates = checkCertificates(runtime);
+    for (const { service, state, expires } of certificates) {
+      if (state === "expired")
+        settings.failed.push({ service, reason: `The client certificate expired on ${expires}.` });
+    }
+    for (const domain of runtime.domains) {
+      const withCertificate = runtime.credentials.get(domain.entry.key)?.certificate() !== undefined;
+      parts.push(checkService({ domain, config, env, withCertificate }, logger));
+    }
     const exports = config.exportTool.enabled && isAllowed(config.allowedTools, EXPORT_TOOL_NAME);
     if (exports && runtime.domains.length > 0) {
       const reason = "It needs the permission of whatever its path reads.";
@@ -244,6 +292,7 @@ export async function check(env: Env, options: CheckOptions = {}): Promise<Check
     failed,
     missingRoles,
     unsafe,
+    ...(certificates.length > 0 && { certificates }),
     notOnTenant: section("notOnTenant"),
     notChecked: section("notChecked"),
     works: section("works"),

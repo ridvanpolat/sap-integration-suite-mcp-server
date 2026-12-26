@@ -11,7 +11,8 @@
 import { getActiveDomains, type EnvConfig } from "./config/env.js";
 import { AgentAudit } from "./core/agent-audit/agent-audit.js";
 import { auditOutput, type AuditOutput } from "./core/agent-audit/output.js";
-import { auditSettings, serviceClientIds, type Inbound } from "./core/agent-audit/settings.js";
+import { auditSettings, type ClientIdOf, type Inbound } from "./core/agent-audit/settings.js";
+import { loadCredentials, type ServiceCredentials } from "./core/credentials/service.js";
 import { manifestEntry, type DomainEntry, type DomainKey } from "./core/domains.js";
 import { createDomainApiClient, type ClientTelemetry, type SapApiClient } from "./core/apiClient.js";
 import type { FetchLike } from "./core/http/transport.js";
@@ -40,6 +41,8 @@ export interface Runtime {
   /** Configured domains in manifest order. */
   readonly domains: readonly DomainRuntime[];
   domain(key: DomainKey): DomainRuntime | undefined;
+  /** How each configured service is signed in to; they can change while the server runs. */
+  readonly credentials: ReadonlyMap<DomainKey, ServiceCredentials>;
   readonly logger: Logger;
   /** The `audit` event for write and destructive calls; never filtered by LOG_LEVEL. */
   readonly audit: (fields: LogFields) => void;
@@ -59,7 +62,7 @@ export interface RuntimeOptions {
   readonly auditOutput?: AuditOutput;
   /** Force metrics on or off (default: on when MCP_METRICS_PORT is configured). */
   readonly metrics?: boolean;
-  /** fetch implementation for every domain client (tests, custom dispatchers). */
+  /** fetch implementation for every domain client (tests, custom dispatchers). Token requests with a certificate don't use it. */
   readonly fetch?: FetchLike;
   /** Pre-built clients, e.g. fakes in tests. */
   readonly clients?: Partial<Record<DomainKey, SapApiClient>>;
@@ -91,8 +94,28 @@ function clientTelemetry(key: DomainKey, instruments: ServerMetrics, logger: Log
   };
 }
 
+const clientIdOf =
+  (credentials: Runtime["credentials"]): ClientIdOf =>
+  (service) =>
+    credentials.get(service as DomainKey)?.clientId();
+
+/** Throws when a file can't be used: the server must not start with half of its credentials. */
+function readCredentials(config: EnvConfig, instruments: ServerMetrics, logger: Logger): Runtime["credentials"] {
+  const showExpiry = (domain: DomainKey) => {
+    const ends = credentials.get(domain)?.certificate()?.validTo;
+    if (ends) instruments.certificateExpiry.set({ domain }, ends.getTime() / 1000);
+  };
+  const credentials = loadCredentials(config, (domain) => (state, message) => {
+    logger[state === "replaced" ? "info" : "warn"]("sap.credentials", { domain, state, message });
+    showExpiry(domain);
+  });
+  for (const key of credentials.keys()) showExpiry(key);
+  return credentials;
+}
+
 function createAgentAudit(
   config: EnvConfig,
+  credentials: Runtime["credentials"],
   output: AuditOutput | undefined,
   instruments: ServerMetrics,
   logger: Logger,
@@ -104,7 +127,7 @@ function createAgentAudit(
   return new AgentAudit({
     output: output ?? auditOutput(target),
     source: deployment,
-    clientIds: serviceClientIds(config),
+    clientIdOf: clientIdOf(credentials),
     report: {
       record: (result) => instruments.auditRecords.inc({ result }),
       state: (state, { lost, error }) => {
@@ -123,6 +146,8 @@ export function createRuntime(config: EnvConfig, options: RuntimeOptions = {}): 
   const { customer = "", tenant = "", landscape = "" } = config.deployment;
   instruments.info.set({ version: packageVersion(), customer, tenant, landscape }, 1);
 
+  const credentials = readCredentials(config, instruments, logger);
+
   const domains: DomainRuntime[] = getActiveDomains(config).map((key) => {
     const domainLogger = logger.child({ domain: key });
     return {
@@ -130,6 +155,7 @@ export function createRuntime(config: EnvConfig, options: RuntimeOptions = {}): 
       client:
         options.clients?.[key] ??
         createDomainApiClient(key, config, legacyLogFunction(domainLogger, "sap.http"), {
+          auth: credentials.get(key)?.auth,
           ...(options.fetch ? { fetch: options.fetch } : {}),
           telemetry: clientTelemetry(key, instruments, domainLogger),
         }),
@@ -140,9 +166,10 @@ export function createRuntime(config: EnvConfig, options: RuntimeOptions = {}): 
     config,
     domains,
     domain: (key) => byKey.get(key),
+    credentials,
     logger,
     audit: (fields) => auditLogger.info("audit", fields),
-    agentAudit: createAgentAudit(config, options.auditOutput, instruments, logger),
+    agentAudit: createAgentAudit(config, credentials, options.auditOutput, instruments, logger),
     metrics,
     instruments,
     lifecycle: { draining: false, inFlight: 0 },
@@ -161,7 +188,7 @@ export function toolTelemetry(runtime: Runtime): ToolTelemetry {
  */
 export async function startAudit(runtime: Runtime, inbound: Inbound): Promise<void> {
   try {
-    await runtime.agentAudit?.start(auditSettings(runtime.config, inbound));
+    await runtime.agentAudit?.start(auditSettings(runtime.config, clientIdOf(runtime.credentials), inbound));
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`The audit records can't be written to MCP_AUDIT_OUTPUT: ${reason}`, { cause: error });

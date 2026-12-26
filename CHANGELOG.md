@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Client certificates in place of client secrets**: `SAP_<SERVICE>_CLIENT_CERT_FILE` and
+  `SAP_<SERVICE>_CLIENT_KEY_FILE`, for every service with a client ID. The request for the access token then uses
+  mutual TLS; calls to SAP carry the token as before
+  ([ADR 0020](docs/adr/0020-certificates-and-secret-files.md), [runbook](docs/operations.md#credentials-from-files)).
+  The log, a new metric (`sap_client_certificate_expiry_timestamp_seconds`) and `--check` say when a certificate
+  ends. It has not run against a tenant.
+  *Migrate*: nothing. A service key with a certificate has another token address, which goes into
+  `SAP_<SERVICE>_TOKEN_URL`.
+- **Secrets from files**: a `_FILE` variant for `SAP_<SERVICE>_CLIENT_ID`, `SAP_<SERVICE>_CLIENT_SECRET`,
+  `SAP_OC_USER_SECRET` and `SAP_OC_ORG_SECRET`. The server reads the files again while it runs, so a new secret needs
+  no restart.
+  *Migrate*: nothing. A variable and its file can't both be set. The report of `--check` has the new field
+  `certificates` when a service signs in with one.
+
+### Security
+
+- A secret with a line break or another character that HTTP doesn't allow in a header was repeated in the error text
+  of the failed request, and so reached the client and the log. This concerned `SAP_OC_USER_SECRET` and
+  `SAP_OC_ORG_SECRET`, whose requests never worked with such a value. The error now names the header only.
+
 ## [3.3.0] - 2026-12-26
 
 For finding out why a document didn't arrive: the JMS queues of Cloud Integration, what changed before a failure,

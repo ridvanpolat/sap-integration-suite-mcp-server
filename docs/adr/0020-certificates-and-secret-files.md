@@ -1,6 +1,6 @@
 # ADR 0020 — Client certificates, and secrets that change while the server runs
 
-- Status: Proposed
+- Status: Accepted
 - Related: ADR 0006 (observability), ADR 0011 (technical identity), ADR 0017 (audit records)
 
 ## Context
@@ -66,6 +66,7 @@ The message names the variable and never the content.
 
 - **OAuth**: before each token request.
 - **Open Connectors**: before a request, if the file has changed. Its secrets go out with every request.
+- **Certificates** also once an hour, so that the warning and the metric are right on a server that has nothing to do.
 - **After a 401 from the token endpoint** the files are read once more. If they have changed, the request is
   repeated once.
 - **While the server runs, a bad file replaces nothing.** If one is missing or empty, or if key and certificate

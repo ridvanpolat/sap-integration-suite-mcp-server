@@ -9,6 +9,7 @@
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createServer, createSessionLogger } from "../app.js";
 import { loadEnvConfig } from "../config/env.js";
+import { watchCertificates } from "../core/credentials/watch.js";
 import { createRuntime, startAudit } from "../runtime.js";
 import { installShutdown } from "./lifecycle.js";
 import { startMetricsServer } from "./metrics-server.js";
@@ -18,6 +19,7 @@ export async function runStdioServer(): Promise<void> {
   // Loads and registers every configured domain once, so a broken domain is reported at start.
   await (await createServer({ runtime })).close();
   await startAudit(runtime, { transport: "stdio" });
+  watchCertificates(runtime.credentials, runtime.logger);
 
   // The opening message of the client selects the protocol era; one server instance then serves
   // the connection. A `server/discover` probe is answered by an instance of its own.

@@ -51,6 +51,23 @@ export class NetworkError extends Error {
   }
 }
 
+/** A header value that HTTP doesn't allow, such as one with a line break. */
+class UnsendableHeaderError extends Error {}
+
+/** `fetch` repeats a value that it can't send in its error, and that can be a secret. This names the header only. */
+function assertSendable(headers: RequestInit["headers"]): void {
+  if (headers === undefined || headers instanceof Headers) return;
+  for (const [name, value] of Array.isArray(headers) ? headers : Object.entries(headers)) {
+    try {
+      new Headers([[name ?? "", value ?? ""]]);
+    } catch {
+      throw new UnsendableHeaderError(
+        `The value for the header ${name} has a line break or another character that can't be sent`,
+      );
+    }
+  }
+}
+
 export interface AttemptOptions {
   readonly url: string;
   readonly init: RequestInit;
@@ -120,6 +137,7 @@ export async function fetchAttempt(options: AttemptOptions): Promise<AttemptResu
   options.signal?.addEventListener("abort", onCancel, { once: true });
 
   try {
+    assertSendable(options.init.headers);
     const response = await fetchImpl(options.url, { ...options.init, signal: controller.signal });
     if (options.read === "headers") {
       discardBody(response);

@@ -202,6 +202,11 @@ export function serverMetrics(registry: MetricsRegistry) {
       "domain",
       "outcome",
     ]),
+    certificateExpiry: registry.gauge(
+      "sap_client_certificate_expiry_timestamp_seconds",
+      "End of the client certificate in use (SAP_<SERVICE>_CLIENT_CERT_FILE), in seconds since 1970.",
+      ["domain"],
+    ),
     csrfRefresh: registry.counter("sap_csrf_token_refresh_total", "CSRF handshakes by outcome.", ["domain", "outcome"]),
     circuitState: registry.gauge("sap_circuit_state", "Circuit state per domain: 0 closed, 1 half-open, 2 open.", [
       "domain",

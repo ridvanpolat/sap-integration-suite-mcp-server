@@ -36,6 +36,60 @@ rule applies to the SAP and token URLs the server calls.
   containers and orchestrators pass variables from the secret store instead; never bake secrets
   into images.
 
+### Credentials from files
+
+Secrets can come from files instead of variables ([ADR 0020](adr/0020-certificates-and-secret-files.md)). The
+server reads them again while it runs, so a new secret needs no restart. The path is absolute.
+
+| File | In place of |
+|---|---|
+| `SAP_<SERVICE>_CLIENT_SECRET_FILE`, `SAP_<SERVICE>_CLIENT_ID_FILE` | the variable without `_FILE` |
+| `SAP_OC_USER_SECRET_FILE`, `SAP_OC_ORG_SECRET_FILE` | the variable without `_FILE` |
+| `SAP_<SERVICE>_CLIENT_CERT_FILE` with `SAP_<SERVICE>_CLIENT_KEY_FILE` | the client secret |
+
+**A client certificate** signs in without sending a secret: the private key never leaves the server. SAP documents
+such service keys for
+[Cloud Integration](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/40-RemoteSystems/service-key-types-0fc1446.md)
+and [API Management](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/accessing-api-management-apis-programmatically-24a2c37.md).
+
+1. Create the service key with a certificate. Put its `certificate` and its private key into one file each. Line
+   breaks may stay as `\n`, as they are in the key. A passphrase isn't supported.
+2. Set `SAP_<SERVICE>_TOKEN_URL` to the token address for certificates, which has another host than the one for
+   secrets. For API Management, SAP's page builds it from `certurl` in the service key.
+3. Run [`--check`](#checking-a-deployment). It has not run against a tenant with a certificate yet.
+
+Only the request for the access token uses the certificate. The local API of an edge runtime wants it with every
+call, which this server can't do.
+
+**To rotate**, create the new service key, replace the files, look for `sap.credentials` with `state: "replaced"` in
+the log or run `--check`, and delete the old key at SAP last. The files are read before each request for a token, and
+again if SAP refuses one. A token that is in use stays valid until it expires, for Cloud Integration after 12 hours by
+default. If a file is missing or bad while the server runs, the last good values stay in use and the log says so
+(`state: "failing"`); at the start it stops the server.
+
+**Before a certificate ends** the log warns once a day (`sap.certificate`), from 30 days before or when a third of its
+validity is left, whichever is later. The metric `sap_client_certificate_expiry_timestamp_seconds` is always there.
+
+On Kubernetes, mount a Secret as a volume and name its files:
+
+```yaml
+env:
+  - name: SAP_CPI_CLIENT_CERT_FILE
+    value: /etc/sap/cpi/tls.crt
+  - name: SAP_CPI_CLIENT_KEY_FILE
+    value: /etc/sap/cpi/tls.key
+volumeMounts:
+  - name: sap-cpi
+    mountPath: /etc/sap/cpi # not with subPath: such a file never changes
+    readOnly: true
+volumes:
+  - name: sap-cpi
+    secret:
+      secretName: sap-cpi-client
+```
+
+Whoever can write these files decides as whom the server signs in at SAP.
+
 ### Offering only some tools
 
 `MCP_ALLOWED_TOOLS` narrows a deployment to the tools it is for: a comma-separated list of `<tool>` (with
@@ -138,6 +192,7 @@ never a configured value; what SAP said about an error is in the log on stderr.
 | `failed` | settings that can't be read, services that gave no token or no usable answer, and what to check |
 | `missingRoles` | what SAP refused with 403, and the tools that need it. A key that has fewer roles on purpose ends up here too |
 | `unsafe` | settings that reduce protection. They don't change the exit code |
+| `certificates` | when each [client certificate](#credentials-from-files) ends, and whether that is soon. An expired one is in `failed` as well. Missing without certificates |
 | `notOnTenant` | what SAP doesn't offer on this tenant, such as log files, External Logging or JMS queues. The tools say so when they are called |
 | `notChecked` | permissions that only a change or the reading of a message would show |
 | `works` | permissions whose read SAP answered |
@@ -336,6 +391,7 @@ format on `/metrics`. Metrics are not collected when the port is not set.
 | `sap_upstream_retries_total` | counter | `domain`, `reason` (`status` for 429/502/503/504, `network`, `unauthorized`, `csrf`) |
 | `sap_rate_limit_events_total` | counter | `domain`, `event` (`delayed`: a request waited for its slot; `rejected`: refused without calling SAP; `paused`: SAP answered 429) |
 | `sap_oauth_token_refresh_total` | counter | `domain`, `outcome` |
+| `sap_client_certificate_expiry_timestamp_seconds` | gauge | `domain`; when the [client certificate](#credentials-from-files) in use ends. Only for services that have one |
 | `sap_csrf_token_refresh_total` | counter | `domain`, `outcome` |
 | `sap_circuit_state` | gauge | `domain` (0 closed, 1 half-open, 2 open) |
 | `mcp_sessions_active` | gauge | `transport` |
@@ -350,6 +406,8 @@ Suggested alerts:
 - `sap_circuit_state == 2` for more than 5 minutes: SAP domain unavailable or credentials broken.
 - `rate(mcp_tool_errors_total{code=~"UPSTREAM_(UNAUTHORIZED|FORBIDDEN)"}[5m]) > 0`: SAP credentials
   or roles changed.
+- `sap_client_certificate_expiry_timestamp_seconds - time() < 3 * 86400`: a client certificate ends within three days.
+  Choose the time so that it fits how long your certificates are valid.
 - `rate(sap_upstream_retries_total{reason="status"}[5m])` rising: SAP throttling (429) or gateway
   errors (502–504); lower `SAP_MAX_CONCURRENCY` or spread load.
 - `increase(sap_rate_limit_events_total{event="paused"}[15m]) > 0`: SAP throttled the tenant; lower
@@ -385,6 +443,8 @@ session id, or `local` for STDIO.
 | `audit.output` | error, then warn | the [audit records](#audit-records-of-agent-calls) can't be written (`state: "failing"`, `message`), or can be again (`state: "working"`); `lost` is how many were lost until then |
 | `sap.rate_limit` | warn | `domain`, `state: "paused"`: SAP answered 429 and requests to the domain are held back |
 | `sap.circuit` | warn | `domain`, `state` (open, half-open, closed) |
+| `sap.credentials` | warn, info for `replaced` | `domain`, `state`: the [files](#credentials-from-files) have new values (`replaced`), can't be used, so the last good values stay (`failing`, with the variable and the reason in `message`), or can be used again (`working`) |
+| `sap.certificate` | warn, error once expired | `domain`, `state` (`ends_soon`, `expired`), `expires`; once a day |
 | `sap.http` | debug (warn for refreshes) | SAP method, path with masked query, sanitized headers; token and CSRF refreshes |
 | `http.error` | error (warn with `protocol: "2026-07-28"`) | unexpected transport error |
 | `http.rejected` | info | a request refused as malformed (4xx) by the MCP 2026-07-28 handler before any tool code ran: headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject`; `protocol`, `message` |
@@ -590,6 +650,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Start-up fails: `Refusing to start an HTTP transport without inbound authentication` | fail-closed default | configure `MCP_AUTH_ISSUER`/`MCP_AUTH_AUDIENCE`, or opt out explicitly |
 | Start-up fails: `… must use https://` | `http://` SAP or token URL | use `https://` (plain http only for loopback) |
 | Start-up fails: `Environment validation failed` | invalid variable | fix the listed variables; see `.env.example` |
+| Start-up fails: `Credentials can't be read from their files` | the listed files are missing, empty or unreadable for this user, or a private key doesn't belong to its certificate | fix them; see [Credentials from files](#credentials-from-files) |
 | Start-up fails: `MCP_ALLOWED_TOOLS names what this server doesn't have` | a typing error, or a tool of a newer version | compare the names with [tools.md](tools.md) |
 | Start-up fails: `The audit records can't be written to MCP_AUDIT_OUTPUT` | the directory is missing, this user may not write there, or the path is a link or a directory | fix it, or turn the records off on purpose |
 | `No SAP domains are configured` warning, no tools | no `SAP_*_URL` set | set at least one domain URL |
@@ -620,7 +681,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Tool result `[UPSTREAM_TIMEOUT]` | SAP slower than `SAP_TIMEOUT_MS` | narrow the query or raise the timeout |
 | Tool result `[PAYLOAD_TOO_LARGE]` | SAP response above `SAP_MAX_RESPONSE_BYTES` | use `$select`/`$top`, or raise the limit |
 | Tool result `[UPSTREAM_URL_REJECTED]` | SAP returned a link to another origin | intended: credentials are never sent to other origins |
-| Tool result `[UPSTREAM_UNAUTHORIZED]` after a token refresh | wrong client credentials or token URL | check the service key |
+| Tool result `[UPSTREAM_UNAUTHORIZED]` after a token refresh | wrong client credentials or token URL | check the service key. With a client certificate, `SAP_<SERVICE>_TOKEN_URL` has to be the address for certificates |
 | Tool result `[UPSTREAM_FORBIDDEN]` | the service key lacks the role for this call | [`--check`](#checking-a-deployment) names it; add the [role](#roles-at-sap) to the service key |
 | Tool result `[UPSTREAM_INVALID_RESPONSE]` that names a web page | a wrong `SAP_*_URL`, or a logon page in front of the API | take the address from the service key |
 | A diagnostic tool shows other field names in another client | one client gives the model the text, the other the structured form | intended, both say the same; see [Results for programs](#results-for-programs) |
@@ -687,7 +748,7 @@ What the reference architecture asks of an MCP server, and where this server sta
 | Never pass the caller's token on to a downstream API | yes: the token is validated and never forwarded |
 | Call SAP as the user, through token exchange (RFC 8693) | **no**: the server calls SAP with one technical user per SAP service ([ADR 0011](adr/0011-per-user-identity-toward-sap.md)). The caller is in this server's logs, not in SAP's. Give the service key only the roles the callers are allowed to use, or run one deployment per group of callers |
 | TLS 1.2 or later | outbound to SAP: yes. Inbound: terminate TLS at your gateway or ingress |
-| Secrets in a secret store | read from environment variables; fill them from your secret store |
+| Secrets in a secret store | read from environment variables or [files](#credentials-from-files); fill them from your secret store |
 | Validate input | yes: schemas for every tool, OData values encoded |
 | Rate limits within SAP's API limits, timeouts, circuit breaker | yes (ADR 0005); the default rate is above SAP's limits for some APIs, so set it from [SAP's figures](sap-api-policy.md#2-saps-rate-limits) |
 | Log every tool invocation, with tracing | yes (ADR 0006); [audit records](#audit-records-of-agent-calls) for a SIEM on request (ADR 0017) |
