@@ -4,7 +4,11 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.3.0] - 2026-12-26
+
+For finding out why a document didn't arrive: the JMS queues of Cloud Integration, what changed before a failure,
+what an integration flow is made of, and where else a document went. No tool, parameter or action is removed or
+renamed. Nothing here has run against an SAP tenant.
 
 ### Added
 
