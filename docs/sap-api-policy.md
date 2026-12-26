@@ -60,8 +60,8 @@ SAP_RATE_LIMIT_PER_MINUTE=300
 SAP_RATE_LIMIT_BURST=5
 ```
 
-This sends at most 10 requests in any second. Each replica has its own budget, so divide the rate by
-the number of replicas. For the other SAP services, look for limits in the product documentation.
+This sends at most 10 requests in any second. Each replica has its own budget, so divide both numbers
+by the number of replicas. For the other SAP services, look for limits in the product documentation.
 
 ### A deployment that only watches messages
 
@@ -70,8 +70,8 @@ two of these APIs and nothing else:
 
 | API | What for |
 |---|---|
-| Message processing logs | Messages, their error texts and custom header properties. Also whether External Logging is active, at most every ten minutes: SAP's table doesn't name this request, but it belongs to the same [API definition](../specs/CloudIntegration/MessageProcessingLogs.yaml) |
-| Runtime artifacts | The deployment in a health report: one request, and a second one for the error of a flow that isn't started |
+| Message processing logs | Messages, their error texts and custom header properties. Also whether External Logging is active, about every ten minutes: SAP's table doesn't name this request, but it belongs to the same [API definition](../specs/CloudIntegration/MessageProcessingLogs.yaml) |
+| Runtime artifacts | The deployment in a health report: one request, and a second one for the error of a flow that is deployed and not started |
 
 If [`MCP_ALLOWED_TOOLS`](operations.md#offering-only-some-tools) names only these tools, the rate can be higher:
 
@@ -81,8 +81,9 @@ SAP_RATE_LIMIT_BURST=20
 ```
 
 This sends at most 40 requests in any second. SAP allows one user more than that for each of the two APIs, 50
-for runtime artifacts and 100 for message logs. Divide by the number of replicas here too, and leave room for
-other programs that use the same service key. How many requests a call sends is in the
+for runtime artifacts and 100 for message logs. `sap_cpi_manage_runtime_artifact:list` reads runtime artifacts, so it
+can be among the tools as well. Divide both numbers by the number of replicas here too, and leave room for other
+programs that use the same service key. How many requests a call sends is in the
 [tool reference](tools.md#sap_cpi_get_process_health).
 
 ## 3. Agents: which route

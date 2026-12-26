@@ -26,7 +26,6 @@ import {
   epochMs,
   flowOf,
   iso,
-  latestMessages,
   newestFirst,
   summarizeMessage,
   type MplRecord,
@@ -34,7 +33,7 @@ import {
 import { failureList, failureListOutput, messageList, messageListOutput } from "./diagnostics-output.js";
 import { STATE_REQUEST, describeBasis, externalLogging, failureRate, logLevelsOf, withNotes } from "./message-basis.js";
 import { messageError } from "./message-errors.js";
-import { selectMessages } from "./message-selection.js";
+import { findMessages, selectMessages } from "./message-selection.js";
 import { withRelated, type Followed } from "./related-messages.js";
 import { describeWindow, fromSchema, sinceHoursSchema, timeWindow, toSchema } from "./time-window.js";
 
@@ -316,7 +315,8 @@ export const messageDiagnosticsTools = [
     sapRequests: {
       "One integration flow with at most 200 messages in the window": "1",
       "One with more messages, or all integration flows": "4",
-      "In addition, for each integration flow whose error texts are read": "1 to 3",
+      "In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default)":
+        "1 to 3",
       ...STATE_REQUEST,
     },
     handler: async (args, ctx) => {
@@ -329,9 +329,8 @@ export const messageDiagnosticsTools = [
       // status right away: SAP documents no "or" for this list.
       const ofFlow = args.integrationFlowId ? await selectMessages(ctx.client, scope) : undefined;
       const latest = (status: string) =>
-        ofFlow
-          ? ofFlow.inStatus(status, args.maxMessages)
-          : latestMessages(ctx.client, odataAnd(odataEq("Status", status), scope), args.maxMessages);
+        ofFlow?.inStatus(status, args.maxMessages) ??
+        findMessages(ctx.client, odataAnd(odataEq("Status", status), scope), args.maxMessages);
       const [failed, escalated, retry, allMessages, external] = await Promise.all([
         latest("FAILED"),
         latest("ESCALATED"),
@@ -340,11 +339,10 @@ export const messageDiagnosticsTools = [
         externalLogging(ctx),
       ]);
 
-      const count = ({ total, items }: Collection<MplRecord>) => total ?? items.length;
-      const withError = count(failed) + count(escalated) + count(retry);
+      const withError = failed.total + escalated.total + retry.total;
       const logLevels = logLevelsOf([...failed.items, ...escalated.items, ...retry.items]);
       const { rate, note } = failureRate({
-        failed: count(failed),
+        failed: failed.total,
         total: Math.max(allMessages, withError),
         withError,
         logLevels,
@@ -358,9 +356,9 @@ export const messageDiagnosticsTools = [
 
       const result = {
         window: describeWindow(window),
-        failed: count(failed),
-        escalated: count(escalated),
-        retry: count(retry),
+        failed: failed.total,
+        escalated: escalated.total,
+        retry: retry.total,
         allMessages,
         failureRate: rate,
         analysed: failed.items.length,

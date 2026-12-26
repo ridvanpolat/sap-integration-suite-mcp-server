@@ -189,16 +189,47 @@ describe.each(ways)("a flow with %s", (_name, history) => {
     expect((await health()).item.messages).toMatchObject({ other: 3, cancelled: 1, discarded: 0, abandoned: 0 });
   });
 
-  it("gives no number of completed messages where the log keeps failures only", async () => {
+  it("claims nothing about successes after an error where the log keeps failures only", async () => {
     const failed = ended(2 * HOUR, { guid: "AGfailed", status: "FAILED", error: "Refused", level: "ERROR" });
-    await tenant({ runs: [...history, failed, ended(HOUR, { level: "ERROR" })] });
+    // The flow works: SAP's log doesn't hold the second one, so the first would pass for the last success.
+    await tenant({ runs: [...history, ended(9 * HOUR), failed, ended(HOUR, { level: "ERROR" })] });
     const { item, basis, body } = await health();
     expect(item.newest_error).toMatchObject({ message_guid: "AGfailed", completed_since: null });
-    expect(JSON.parse(body)).toMatchObject({ newestError: { messageGuid: "AGfailed", completedSince: null } });
+    expect(item).not.toHaveProperty("last_completed_at");
+    const text = JSON.parse(body) as Record<string, unknown>;
+    expect(text).toMatchObject({ newestError: { messageGuid: "AGfailed", completedSince: null } });
+    expect(text).not.toHaveProperty("lastCompleted");
     expect(basis.notes?.[0]).toContain("How many succeeded isn't known");
+
+    // A success after the error is a fact, however many are missing.
+    await tenant({ runs: [...history, failed, ended(HOUR)] });
+    expect((await health()).item).toMatchObject({
+      newest_error: { completed_since: null },
+      last_completed_at: iso(NOW - HOUR),
+    });
   });
 
-  it("asks for a number that SAP leaves out of a list, and takes nothing else for one", async () => {
+  it("goes by the log level of the newest error, not of older ones", async () => {
+    const failed = (msAgo: number, level: string | null) =>
+      ended(msAgo, { guid: `AGfailed${msAgo}`, status: "FAILED", error: "Refused", level });
+    for (const level of ["INFO", "debug"]) {
+      await tenant({ runs: [...history, failed(9 * HOUR, "ERROR"), failed(3 * HOUR, level), ended(HOUR)] });
+      expect((await health()).item).toMatchObject({
+        failure_rate: null,
+        newest_error: { at: iso(NOW - 3 * HOUR), completed_since: 1 },
+        last_completed_at: iso(NOW - HOUR),
+      });
+    }
+    // One without a level is judged by the rest of the log.
+    await tenant({ runs: [...history, ended(9 * HOUR), failed(3 * HOUR, null)] });
+    expect((await health()).item).toMatchObject({ newest_error: { completed_since: 0 } });
+    await tenant({ runs: [...history, ended(9 * HOUR), failed(8 * HOUR, "ERROR"), failed(3 * HOUR, null)] });
+    const { item } = await health();
+    expect(item).toMatchObject({ newest_error: { completed_since: null } });
+    expect(item).not.toHaveProperty("last_completed_at");
+  });
+
+  it("asks for a number that a list leaves out or disproves", async () => {
     const log = {
       runs: [...history, ...runs(3), ended(5 * HOUR, { status: "FAILED", guid: "AGfailed", error: "Refused" })],
     };
@@ -206,7 +237,7 @@ describe.each(ways)("a flow with %s", (_name, history) => {
     const { item } = await health();
     expect(requests("/$count")).toEqual([]);
 
-    for (const inlineCount of [null, "many"]) {
+    for (const inlineCount of [null, "many", "", "0"]) {
       await tenant({ ...log, inlineCount });
       expect((await health()).item).toEqual(item);
       expect(requests("/$count")).not.toEqual([]);
@@ -221,18 +252,36 @@ describe.each(ways)("a flow with %s", (_name, history) => {
   });
 });
 
-it("counts what completed after an error that is older than the latest messages, to the millisecond", async () => {
-  const error = 2 * HOUR + 500;
-  const sameSecond = [499, 100, 1, 0, -1, -400].map((before) => ended(error + before, { guid: `same${before}` }));
-  await tenant({
-    runs: [
-      ended(error, { guid: "AGfailed", status: "FAILED", error: "Refused" }),
-      ...sameSecond,
-      ...runs(ONE_LIST + 30),
-    ],
-  });
-  expect((await health()).item.newest_error).toMatchObject({ completed_since: ONE_LIST + 32 });
+it("doesn't take the number of a full list for all there are", async () => {
+  // SAP's API definition says "retrieved entries". If a tenant counted those, the older failures would go unnoticed.
+  const failed = runs(300, { status: "FAILED", hoursAgo: 20, error: "Refused" });
+  const log = { runs: [...runs(1200), ...failed, ...runs(1, { status: "PROCESSING" })] };
+  await tenant(log);
+  const { item } = await health();
+  expect(item).toMatchObject({ verdict: "degraded", messages: { failed: 300, processing: 1, total: 1501 } });
+  expect(requests("/$count")).toEqual([]);
+  await tenant({ ...log, inlineCount: String });
+  expect((await health()).item).toEqual(item);
 });
+
+it.each([false, true])(
+  "counts what completed after an error that is older than the latest messages, to the millisecond (SAP compares whole seconds: %s)",
+  async (wholeSeconds) => {
+    const error = 2 * HOUR + 500;
+    const sameSecond = [499, 100, 1, 0, -1, -400].map((before) => ended(error + before, { guid: `same${before}` }));
+    await tenant({
+      runs: [
+        ended(error, { guid: "AGfailed", status: "FAILED", error: "Refused" }),
+        ...sameSecond,
+        ...runs(ONE_LIST + 30),
+        // These ended later as well, but nothing was delivered.
+        ...runs(3, { status: "DISCARDED" }),
+      ],
+      wholeSeconds,
+    });
+    expect((await health()).item.newest_error).toMatchObject({ completed_since: ONE_LIST + 32 });
+  },
+);
 
 it("goes by the start of an error that SAP's log has no end for, wherever SAP lists it", async () => {
   const waiting = ended(3 * HOUR, { guid: "AGretry", status: "RETRY", ranMs: null, error: "Timeout" });
@@ -245,16 +294,68 @@ it("goes by the start of an error that SAP's log has no end for, wherever SAP li
   });
 });
 
-it("counts a cancelled message although a new one arrives between two requests", async () => {
-  const before = [...runs(ONE_LIST + 30, { hoursAgo: 2 }), ended(HOUR, { status: "CANCELLED" })];
-  await tenant({ runs: before });
-  const [first, later] = [before, [...before, ended(0)]].map((all) => sapMessageLog({ runs: all }));
-  h!.recorder.respondWith((request) =>
-    (request.url.searchParams.get("$filter")?.includes("Status eq") ? later! : first!)(request),
-  );
-  const { item } = await health();
-  const none = { failed: 0, retry: 0, escalated: 0, processing: 0, discarded: 0, abandoned: 0 };
-  expect(item.messages).toEqual({ completed: ONE_LIST + 31, ...none, other: 1, cancelled: 1, total: ONE_LIST + 32 });
+describe("messages that arrive while a report is made", () => {
+  const LATEST = runs(ONE_LIST + 30, { hoursAgo: 2 });
+  const NONE = { failed: 0, retry: 0, escalated: 0, processing: 0, discarded: 0, abandoned: 0 };
+
+  it.each<[string, Partial<Run>]>([
+    ["completed", {}],
+    ["failed", { status: "FAILED" }],
+    ["retry", { status: "RETRY", ranMs: null }],
+    ["processing", { status: "PROCESSING", ranMs: null }],
+  ])("don't hide a cancelled one, wherever that stands: %s", async (count, arrived) => {
+    // Others in process don't show that a message has arrived. SAP doesn't say where the list has them. If they come
+    // first, it can be full of them.
+    for (const processing of [3, ONE_LIST + 10]) {
+      const waiting = Array.from({ length: processing }, (_, n) =>
+        ended(5 * HOUR, { guid: `waiting${n}`, status: "PROCESSING", ranMs: null }),
+      );
+      for (const withoutEnd of ["first", "last"] as const) {
+        for (const hoursAgo of [1, 20]) {
+          const before = [...LATEST, ...waiting, ended(hoursAgo * HOUR, { status: "CANCELLED" })];
+          await tenant({ runs: before, arriving: [ended(0, { guid: "AGnew", ...arrived })], withoutEnd });
+          const messages: Record<string, number> = { completed: LATEST.length, ...NONE, processing };
+          messages[count]! += 1;
+          const total = before.length + 1;
+          expect((await health()).item.messages).toEqual({ ...messages, other: 1, cancelled: 1, total });
+        }
+      }
+    }
+  });
+
+  it("don't hide it either when one completes that was in process before", async () => {
+    const before = [...LATEST, ended(20 * HOUR, { status: "CANCELLED" })];
+    const inProcess = ended(HOUR, { guid: "AGmoving", status: "PROCESSING", ranMs: null });
+    await tenant({ runs: before });
+    // The one answer says that it is in process, the next one that it has completed.
+    const [first, later] = [inProcess, { ...inProcess, status: "COMPLETED", ranMs: HOUR }].map((run) =>
+      sapMessageLog({ runs: [...before, run] }),
+    );
+    h!.recorder.respondWith((request) =>
+      (request.url.searchParams.get("$filter")?.includes("Status eq 'COMPLETED'") ? later! : first!)(request),
+    );
+    expect((await health()).item.messages).toMatchObject({ completed: ONE_LIST + 31, other: 1, cancelled: 1 });
+  });
+
+  it("take no requests for other statuses as long as none arrives", async () => {
+    const waiting = runs(3, { status: "PROCESSING", ranMs: null, hoursAgo: 5 });
+    for (const withoutEnd of ["first", "last"] as const) {
+      await tenant({ runs: [...LATEST, ...waiting], withoutEnd });
+      expect((await health()).item.messages).toEqual({
+        ...{ completed: ONE_LIST + 30, failed: 0, retry: 0, escalated: 0, processing: 3, total: ONE_LIST + 33 },
+      });
+    }
+    expect(requests("CANCELLED")).toEqual([]);
+  });
+
+  it("count as completed since the newest error when they are named as the last success", async () => {
+    const failed = ended(60_000, { guid: "AGfailed", status: "FAILED", error: "Refused" });
+    await tenant({ runs: [...LATEST, failed], arriving: [ended(0)] });
+    expect((await health()).item).toMatchObject({
+      newest_error: { at: iso(NOW - 60_000), completed_since: 1 },
+      last_completed_at: iso(NOW),
+    });
+  });
 });
 
 describe("a report on any log", () => {
@@ -307,13 +408,15 @@ describe("a report on any log", () => {
     const completed = fc
       .constantFrom(...lengths)
       .chain((length) => fc.array(time, { minLength: length, maxLength: length }));
+    // Where SAP doesn't document what it does.
+    const behaviour = fc.record({ withoutEnd: fc.constantFrom("first", "last"), wholeSeconds: fc.boolean() });
     await fc.assert(
-      fc.asyncProperty(completed, rest, async (delivered, others) => {
+      fc.asyncProperty(completed, rest, behaviour, async (delivered, others, sap) => {
         const all = [
           ...delivered.map(({ msAgo, ranMs }) => ({ msAgo, ranMs, status: "COMPLETED" })),
           ...others.map(({ time, status, hasEnd }) => ({ ...time, ranMs: hasEnd ? time.ranMs : null, status })),
         ].map(({ msAgo, ranMs, status }, n) => ended(msAgo, { guid: `AG${n}`, ranMs, status }));
-        await tenant({ runs: all });
+        await tenant({ runs: all, ...sap });
         const facts = factsOf(all);
         fc.pre(facts.messages.total > ONE_LIST === (size === "many"));
 

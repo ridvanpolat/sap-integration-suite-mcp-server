@@ -313,7 +313,7 @@ Find message processing logs by a business key: the application message ID, a co
 | By a custom header property, depending on the number of hits | 1 to 5 |
 | In addition, with `includeRelated`, for each correlation ID of the messages found (up to 10) | 1 |
 | In addition, with `includeRelated`, for each message with an error (up to 20) | 1 |
-| In addition, at most every ten minutes: the state of External Logging | 1 |
+| In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -389,8 +389,8 @@ Summarize the messages with errors in a time window: how many failed, were escal
 |---|---|
 | One integration flow with at most 200 messages in the window | 1 |
 | One with more messages, or all integration flows | 4 |
-| In addition, for each integration flow whose error texts are read | 1 to 3 |
-| In addition, at most every ten minutes: the state of External Logging | 1 |
+| In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default) | 1 to 3 |
+| In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -466,9 +466,9 @@ Health of one integration flow: deployment status, message counts by status for 
 | A flow with more messages, none with an error | 7 |
 | A flow with more messages, the newest error among the latest 200 | 8 |
 | A flow with more messages, the newest error before the latest 200 | 9 |
-| In addition, if the flow isn't started | 1 |
-| In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones | 3 |
-| In addition, at most every ten minutes: the state of External Logging | 1 |
+| In addition, if the flow is deployed and not started | 1 |
+| In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones, or new ones may have arrived during the call | 3 |
+| In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -530,9 +530,9 @@ Structured result:
       message_guid?: string;
       status: "FAILED" | "ESCALATED" | "RETRY";
       at?: string; // date-time. When it ended, or started if SAP's log has no end for it
-      completed_since?: number | null; // Messages of the window that completed after that. Null when SAP's log can't carry the number; basis.notes says why
+      completed_since?: number | null; // Messages of the window that completed after that, as far as SAP's log holds them. Null when it keeps failures only; basis.notes says why
     };
-    last_completed_at?: string; // date-time. When the newest completed message of the window ended
+    last_completed_at?: string; // date-time. When the newest completed message of the window ended. Left out when an error came later and SAP's log keeps failures only
     untrusted: {
       integration_flow_id?: string;
     };

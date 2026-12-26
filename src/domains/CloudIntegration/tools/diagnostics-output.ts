@@ -294,12 +294,16 @@ const healthSchema = itemSchema(
           .nullable()
           .optional()
           .describe(
-            "Messages of the window that completed after that. Null when SAP's log can't carry the number; basis.notes says why",
+            "Messages of the window that completed after that, as far as SAP's log holds them. Null when it keeps failures only; basis.notes says why",
           ),
       })
       .optional()
       .describe("The newest message with an error, whichever of FAILED, ESCALATED and RETRY it has"),
-    last_completed_at: timeSchema().optional().describe("When the newest completed message of the window ended"),
+    last_completed_at: timeSchema()
+      .optional()
+      .describe(
+        "When the newest completed message of the window ended. Left out when an error came later and SAP's log keeps failures only",
+      ),
     untrusted: untrustedSchema("integration_flow_id"),
   }),
   { basis: basisSchema },

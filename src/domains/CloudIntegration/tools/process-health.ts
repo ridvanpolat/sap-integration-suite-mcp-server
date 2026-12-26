@@ -22,7 +22,14 @@ import {
   iso,
   newestFirst,
 } from "./diagnostics-support.js";
-import { STATE_REQUEST, describeBasis, externalLogging, failureRate, logLevelsOf } from "./message-basis.js";
+import {
+  STATE_REQUEST,
+  describeBasis,
+  externalLogging,
+  failureRate,
+  keepsSuccesses,
+  logLevelsOf,
+} from "./message-basis.js";
 import { errorExcerpt, messageError } from "./message-errors.js";
 import { selectMessages, type Found } from "./message-selection.js";
 import { describeWindow, fromSchema, sinceHoursSchema, timeWindow, toSchema } from "./time-window.js";
@@ -101,8 +108,9 @@ export const processHealthTools = [
       "A flow with more messages, none with an error": "7",
       "A flow with more messages, the newest error among the latest 200": "8",
       "A flow with more messages, the newest error before the latest 200": "9",
-      "In addition, if the flow isn't started": "1",
-      "In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones": "3",
+      "In addition, if the flow is deployed and not started": "1",
+      "In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones, or new ones may have arrived during the call":
+        "3",
       ...STATE_REQUEST,
     },
     handler: async (args, ctx) => {
@@ -120,12 +128,16 @@ export const processHealthTools = [
         messages.inStatus("FAILED", LEVEL_SAMPLE),
         messages.inStatus("ESCALATED", LEVEL_SAMPLE),
         messages.inStatus("RETRY", LEVEL_SAMPLE),
-        messages.inStatus("PROCESSING", 1),
+        // Those in process may have no end yet.
+        messages.inStatus("PROCESSING", 1, "LogStart desc"),
       ]);
-      const counted = sum([completed, failed, escalated, retry, processing]);
-      // A message that arrives between two requests must not take the place of one in another status.
+      const five = [completed, failed, escalated, retry, processing];
+      const counted = sum(five);
+      // `counted` can have a message that arrived meanwhile, or one twice. Neither may hide one in another status.
       const others =
-        messages.total > counted || messages.items.some(({ Status }) => OTHERS.includes(Status ?? ""))
+        messages.total > counted ||
+        messages.items.some(({ Status }) => OTHERS.includes(Status ?? "")) ||
+        five.some(({ items }) => items.some(messages.mayBeNew))
           ? await Promise.all(OTHERS.map((status) => messages.inStatus(status, 1)))
           : [];
       const [cancelled, discarded, abandoned] = others.map((found) => found.total);
@@ -141,11 +153,14 @@ export const processHealthTools = [
       // The latest message in the most serious status explains the verdict; the newest error says how old it is.
       const [latest] = samples;
       const [newest] = [...samples].sort((a, b) => newestFirst(a.message, b.message));
+      // Where the log keeps failures only, "0 completed since" and an old last success would read as an outage.
+      const successesKept = !newest || keepsSuccesses(newest.message, rate);
       const [error, completedSince] = await Promise.all([
         latest && messageError(client, latest.message),
-        // Where the log keeps failures only, "0 completed" would read as an outage.
-        newest && rate !== null ? messages.completedAfter(newest.message) : null,
+        newest && successesKept ? messages.completedAfter(newest.message, completed.items) : null,
       ]);
+      const [lastCompleted] = completed.items;
+      const isLast = successesKept || (endOf(lastCompleted) ?? 0) > (endOf(newest?.message) ?? 0);
 
       const result = {
         integrationFlow: args.integrationFlowId,
@@ -180,7 +195,7 @@ export const processHealthTools = [
             completedSince,
           },
         }),
-        ...(completed.total > 0 && { lastCompleted: iso(endOf(completed.items[0])) }),
+        ...(lastCompleted && isLast && { lastCompleted: iso(endOf(lastCompleted)) }),
         basis: describeBasis({ window, externalLogging: external, logLevels, note }),
       };
       return ctx.ok(result, { structured: health(result) });

@@ -517,9 +517,10 @@ describe("lists that SAP cuts", () => {
 
   it("a summary reads on where SAP cuts a page", async () => {
     await tenant({});
-    h!.recorder.respondWith(({ url }) => {
-      if (url.pathname.endsWith("/$count")) return new Response("4", { headers: { "content-type": "text/plain" } });
-      if (!(url.searchParams.get("$filter") ?? "").includes("'FAILED'")) return undefined;
+    const otherwise = sapMessageLog({});
+    h!.recorder.respondWith((request) => {
+      const { url } = request;
+      if (!(url.searchParams.get("$filter") ?? "").includes("'FAILED'")) return otherwise(request);
       const rest = url.searchParams.has("$skiptoken");
       const results = [1, 2].map((n) => ({
         MessageGuid: `${rest ? "b" : "a"}${n}`,

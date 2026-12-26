@@ -20,7 +20,9 @@ export type ExternalLoggingState = "active" | "inactive" | "not_available" | "un
 
 const STATE_TTL_MS = 10 * 60_000;
 /** For `sapRequests` of the tools that ask for the state. */
-export const STATE_REQUEST = { "In addition, at most every ten minutes: the state of External Logging": "1" };
+export const STATE_REQUEST = {
+  "In addition, if no call has read the state of External Logging in the last ten minutes": "1",
+};
 /** Per configuration, of which a process has one. Holds SAP's answers, not failures. */
 const states = new WeakMap<object, { readonly until: number; readonly state: ExternalLoggingState }>();
 
@@ -35,7 +37,7 @@ export function externalLoggingPath(config: EnvConfig | undefined): string {
   return `/api/v1/ExternalLoggingActivationStatus${odataKey(host?.split(".")[0] || "tenant")}`;
 }
 
-/** Asks SAP whether messages are logged outside SAP, at most every ten minutes. Never fails a diagnosis. */
+/** Asks SAP whether messages are logged outside SAP, unless it said so in the last ten minutes. Never fails a diagnosis. */
 export async function externalLogging(ctx: ToolContext): Promise<ExternalLoggingState> {
   const known = ctx.config && states.get(ctx.config);
   if (known && known.until > Date.now()) return known.state;
@@ -96,6 +98,15 @@ export function failureRate({ failed, total, withError, logLevels }: RateFacts):
   // Other messages in the log, or a log level, show that SAP keeps the successful ones too.
   if (withError >= total && logLevels.length === 0) return { rate: null, note: LEVEL_UNKNOWN };
   return { rate: Math.round((failed / total) * 10_000) / 10_000 };
+}
+
+/**
+ * Whether the log holds the messages that completed after this one. Its own log level tells; where SAP names none, the
+ * log does if it can carry a failure rate. A level that was changed afterwards leaves no trace.
+ */
+export function keepsSuccesses(message: MplRecord, rate: number | null): boolean {
+  const [level] = logLevelsOf([message]);
+  return level ? !KEEPS_FAILURES_ONLY.has(level) : rate !== null;
 }
 
 export interface BasisFacts {

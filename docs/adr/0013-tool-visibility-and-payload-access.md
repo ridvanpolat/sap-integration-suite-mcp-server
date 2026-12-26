@@ -108,10 +108,9 @@ input.
 
 SAP limits the requests per second, and a program that watches several integration flows makes many calls, so
 the message tools send few requests. A list of SAP's message log also says how many messages match, and takes the
-place of a count. For one integration flow, the first list holds the 200 newest messages in any status. If SAP
-has no more than these, it answers every question about them. Otherwise SAP is asked for each status, because it
-documents no "or" for this list. The [tool reference](../tools.md) says how many requests a call sends, and a test
-counts them.
+place of a count. For one integration flow, the first list holds the newest messages in any status. If there are no
+more than 200, it answers every question about them. Otherwise SAP is asked for each status, because it documents no
+"or" for this list. The [tool reference](../tools.md) says how many requests a call sends, and a test counts them.
 
 ### 6. A deployment can be narrowed to the tools it is for
 
@@ -173,4 +172,7 @@ its actions; an action is a value of the tool's `action` parameter.
   custom header search uses the entity set `MessageProcessingLogCustomHeaderProperties`, which SAP
   documents for the message processing log API but which is not in the bundled definition, and the
   availability of the log file API differs between tenant types. Both fail with SAP's own error
-  when the tenant does not offer them. `scripts/verify-tenant.ts` answers both once it has run.
+  when the tenant does not offer them. A third point is what the number in a list counts. SAP's documentation
+  says [the records of the collection](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/query-options-99f4b70.md),
+  its definition says "retrieved entries". So a list that is full, and whose number is no larger than the list, is
+  counted by a request of its own. `scripts/verify-tenant.ts` answers all three once it has run.

@@ -50,11 +50,13 @@ All notable changes to this project are documented in this file. The format foll
   message in the most serious status, so it can be an older one. Cancelled, discarded and abandoned messages are now
   counted by themselves too, and still in `other`
   ([runbook](docs/operations.md#what-the-message-diagnostics-rest-on)).
-  *Migrate*: nothing is renamed or removed. The output schema has new fields, so a snapshot of `tools/list` differs.
+  *Migrate*: nothing is renamed or removed. The output schema has new fields and the description mentions them, so a
+  snapshot of `tools/list` differs. A program that adds up the fields of `messages` leaves out `cancelled`, `discarded`
+  and `abandoned`: they are part of `other`.
 - `sap_cpi_describe_integration_flow` says how many of the latest 100 messages have an application message ID
   (`latest_messages`), and so whether the flow can be searched by a document number.
-  *Migrate*: the output schema has one field more, so a snapshot of `tools/list` differs. `basis.log_levels` covers these
-  100 messages, not only the latest five. One call sends as many requests as before.
+  *Migrate*: the output schema has one field more and the description mentions it, so a snapshot of `tools/list` differs.
+  `basis.log_levels` covers these 100 messages, not only the latest five. One call sends as many requests as before.
 - The [tool reference](docs/tools.md) says how many requests one call of `sap_cpi_get_process_health`,
   `sap_cpi_summarize_failures` and `sap_cpi_find_messages_by_business_key` sends to SAP, and
   [sap-api-policy.md](docs/sap-api-policy.md#a-deployment-that-only-watches-messages) has a request rate for a
@@ -65,10 +67,12 @@ All notable changes to this project are documented in this file. The format foll
 ### Changed
 
 - **Fewer requests to SAP.** For an integration flow with up to 200 messages in the window, a health report sends 2 to
-  4 requests (before: 7 to 12) and a failure summary 1 to 4 (before: 4 to 7). For one with more messages and errors, a
-  health report sends 8 to 10 (before: 9 to 12), and 3 more if messages were cancelled, discarded or abandoned. A
-  summary reads up to 1,000 messages of a status with one request; it used to take one for every 100.
-  *Migrate*: nothing.
+  4 requests (before: 7 to 12) and a failure summary 1 to 4 (before: 4 to 7). For one with more messages, a health
+  report sends 8 to 10 if some have an error (before: 9 to 12), otherwise 7 or 8 as before. It sends 3 more than that if
+  messages were cancelled, discarded or abandoned, or if new ones may have arrived during the call. A summary reads up to
+  1,000 messages of a status with one request; it used to take one for every 100.
+  *Migrate*: one answer of SAP can be larger now, about 200 KB for a health report and 1 MB for a summary with
+  `maxMessages: 1000`. If you have set `SAP_MAX_RESPONSE_BYTES` lower than that, raise it.
 
 ### Fixed
 
@@ -94,6 +98,8 @@ All notable changes to this project are documented in this file. The format foll
   reads it. The descriptions of these parameters say more and three defaults are gone, so a snapshot of `tools/list`
   differs.
 - A zero in `quotaCount` of a new API product or in `port` of an API provider was replaced by the default.
+  *Migrate*: nothing.
+- A health report could lack `other`, or show a wrong number there, when a message arrived during the call.
   *Migrate*: nothing.
 - After SAP had answered with 429, all requests that waited for the end of the pause started together, and those that
   were already waiting for their turn didn't wait for its end. Both now keep to the pause and then to

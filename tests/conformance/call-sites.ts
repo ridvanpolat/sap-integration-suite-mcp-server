@@ -15,8 +15,8 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..")
 /** A request on a client, or a call that hands the client (or its context) to a helper that sends one. */
 const CALLS = [
   /\bclient\s*\.\s*(?<at>get|post|put|patch|delete|request)\b/dg,
-  // Type arguments hold no "=", so a return type in the line before isn't taken for the name of the call.
-  /\b(?<at>\w+)(?:<[^;()=]*>)?\(\s*(?:ctx\.)?client\b(?!\s*[.:?])/dg,
+  // Type arguments hold no "=" and no "return", so a return type in the line before isn't taken for the name of the call.
+  /\b(?<at>\w+)(?:<(?:(?!\breturn\b)[^;()=])*>)?\(\s*(?:ctx\.)?client\b(?!\s*[.:?])/dg,
   /\b(?<at>listLinked)\(\s*ctx\b(?!\s*[.:?])/dg,
 ];
 

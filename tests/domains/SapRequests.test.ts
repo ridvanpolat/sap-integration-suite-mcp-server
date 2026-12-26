@@ -16,7 +16,7 @@ import {
 import { NOW, runs, sapMessageLog, type MessageLogOptions, type Run } from "../support/sap-message-log.js";
 
 const REFERENCE = readFileSync(new URL("../../docs/tools.md", import.meta.url), "utf8");
-const LOGGING = "In addition, at most every ten minutes: the state of External Logging";
+const LOGGING = "In addition, if no call has read the state of External Logging in the last ten minutes";
 
 /** What docs/tools.md says about a tool: a kind of call, and its number of requests. */
 function documented(tool: string): Record<string, string> {
@@ -56,7 +56,7 @@ afterEach(async () => {
 const withError = (hoursAgo: number): Run[] =>
   ["FAILED", "ESCALATED", "RETRY"].flatMap((status) => runs(1, { status, hoursAgo, error: `${status}: Refused` }));
 const FEW = runs(197);
-const MANY = runs(201, { hoursAgo: 2 });
+const MANY = [...runs(249, { hoursAgo: 2 }), ...runs(1, { status: "PROCESSING", hoursAgo: 2 })];
 
 describe("sap_cpi_get_process_health", () => {
   const TOOL = "sap_cpi_get_process_health";
@@ -64,16 +64,19 @@ describe("sap_cpi_get_process_health", () => {
     ["A flow with at most 200 messages in the window, none with an error", 2, { runs: runs(200) }],
     ["A flow with at most 200 messages in the window, some with an error", 3, { runs: [...FEW, ...withError(1)] }],
     ["A flow with more messages, none with an error", 7, { runs: MANY }],
-    ["A flow with more messages, the newest error among the latest 200", 8, { runs: [...MANY, ...withError(1)] }],
+    [
+      "A flow with more messages, the newest error among the latest 200",
+      8,
+      { runs: [...MANY, ...withError(1), ...runs(5, { hoursAgo: 0.5 }, "later")] },
+    ],
     ["A flow with more messages, the newest error before the latest 200", 9, { runs: [...MANY, ...withError(20)] }],
   ];
+  const OTHERS =
+    "In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones, or new ones may have arrived during the call";
   const MORE: ReadonlyArray<[string, number, MessageLogOptions]> = [
-    ["In addition, if the flow isn't started", 1, { runs: MANY, deployment: "ERROR" }],
-    [
-      "In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones",
-      3,
-      { runs: [...MANY, ...runs(2, { status: "DISCARDED" })] },
-    ],
+    ["In addition, if the flow is deployed and not started", 1, { runs: MANY, deployment: "ERROR" }],
+    [OTHERS, 3, { runs: [...MANY, ...runs(2, { status: "DISCARDED" })] }],
+    [OTHERS, 3, { runs: MANY, arriving: runs(1, { hoursAgo: 0 }, "new") }],
   ];
   const count = (log: MessageLogOptions) => requestsOf(TOOL, { integrationFlowId: "acme_orders" }, log);
 
@@ -88,11 +91,8 @@ describe("sap_cpi_get_process_health", () => {
   });
 
   it("docs/tools.md names no other number", () => {
-    expect(Object.keys(documented(TOOL))).toEqual([
-      ...ALL.map(([call]) => call),
-      ...MORE.map(([call]) => call),
-      LOGGING,
-    ]);
+    const calls = new Set([...ALL, ...MORE].map(([call]) => call));
+    expect(Object.keys(documented(TOOL))).toEqual([...calls, LOGGING]);
   });
 });
 
@@ -104,7 +104,8 @@ describe("sap_cpi_summarize_failures", () => {
     expect(documented(TOOL)).toEqual({
       "One integration flow with at most 200 messages in the window": "1",
       "One with more messages, or all integration flows": "4",
-      "In addition, for each integration flow whose error texts are read": "1 to 3",
+      "In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default)":
+        "1 to 3",
       [LOGGING]: "1",
     });
     expect(await requestsOf(TOOL, ONE, { runs: runs(200) })).toBe(1);

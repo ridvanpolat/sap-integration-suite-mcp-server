@@ -286,6 +286,29 @@ describe("sap_cpi_summarize_failures", () => {
     });
   });
 
+  it.each([
+    ["one flow with few messages", 60, { integrationFlowId: "Orders_Inbound" }],
+    ["one flow with many messages", 300, { integrationFlowId: "Orders_Inbound" }],
+    ["all flows", 60, {}],
+  ])("analyses no more than maxMessages, and says that there are more: %s", async (_name, count, args) => {
+    const flow = "Orders_Inbound";
+    await start(sapMessageLog({ runs: [...runs(count, { status: "FAILED", flow }), ...runs(count, { flow })] }));
+    const res = await call("sap_cpi_summarize_failures", { ...args, maxMessages: 50, errorSamples: 0 });
+    expect(res.json()).toMatchObject({ failed: count, analysed: 50, complete: false, failureRate: 0.5 });
+    expect(res.json().byIntegrationFlow[0]).toMatchObject({ failed: 50, lastMessageGuid: "FAILED0" });
+  });
+
+  it("doesn't take the number of a full list for all failures there are", async () => {
+    const flow = "Orders_Inbound";
+    const log = { runs: [...runs(500, { status: "FAILED", flow }), ...runs(500, { flow })] };
+    // A tenant that counts the entries of the list alone, as SAP's API definition can be read.
+    await start(sapMessageLog({ ...log, inlineCount: String }));
+    for (const args of [{}, { integrationFlowId: flow }]) {
+      const res = await call("sap_cpi_summarize_failures", { ...args, errorSamples: 0 });
+      expect(res.json()).toMatchObject({ failed: 500, analysed: 200, complete: false, failureRate: 0.5 });
+    }
+  });
+
   it("reads failures up to maxMessages with one request, and says when the analysis is partial", async () => {
     const flow = "Orders_Inbound";
     await start(sapMessageLog({ runs: [...runs(500, { status: "FAILED", flow }), ...runs(500, { flow })] }));

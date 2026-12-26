@@ -190,6 +190,24 @@ describe("a run on a tenant that has everything", () => {
   });
 });
 
+describe("the number in a list of messages", () => {
+  it.each([
+    ["4711", "Both give the same number."],
+    ["1", "The list counts its own entries only."],
+    ["12", "The list gives another number."],
+    [undefined, "The list has no number."],
+  ])("is compared with a count: %s of 4711", async (count, fact) => {
+    const { fetch } = tenant((at) =>
+      at.endsWith("/api/v1/MessageProcessingLogs")
+        ? Response.json({ d: { results: [ENTRY], ...(count && { __count: count }) } })
+        : undefined,
+    );
+    const report = await verifyTenant(CPI, { fetch });
+    expect(report).toContain(`- ${fact}`);
+    expect(report).not.toMatch(VALUES);
+  });
+});
+
 describe("the content hash of a flow", () => {
   const flow = (at: string) =>
     at.endsWith("/IntegrationRuntimeArtifacts")

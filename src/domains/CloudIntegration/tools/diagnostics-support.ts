@@ -138,24 +138,25 @@ export function summarizeMessage(m: MplRecord) {
 export const endOf = (m: MplRecord | undefined) => epochMs(m?.LogEnd) ?? epochMs(m?.LogStart);
 export const newestFirst = (a: MplRecord, b: MplRecord) => (endOf(b) ?? 0) - (endOf(a) ?? 0);
 
+export type MessageOrder = "LogEnd desc" | "LogEnd" | "LogStart desc";
+
 /**
- * The latest messages that match, up to `max` (at most 1,000, which is all that SAP returns at once), and
- * how many SAP has. `complete` is false when it has more than were read.
+ * The latest messages that match, up to `max` (at most 1,000, which is all that SAP returns at once), and the
+ * number that SAP gives with them. See `findMessages` for what that is worth.
  */
-export async function latestMessages(
+export function latestMessages(
   client: SapClient,
   filter: string | undefined,
   max: number,
-  order: "LogEnd desc" | "LogEnd" = "LogEnd desc",
+  order: MessageOrder = "LogEnd desc",
 ): Promise<Collection<MplRecord>> {
-  const { items, total, complete } = await readCollection<MplRecord>(client, MPL, {
+  return readCollection<MplRecord>(client, MPL, {
     $filter: filter,
     $orderby: order,
     $top: max,
     $inlinecount: "allpages",
     $select: MPL_SELECT,
   });
-  return { items, total, complete: complete && (total === undefined ? items.length < max : items.length >= total) };
 }
 
 /** Number of messages that match. Anything but a number is an error: taken as 0 it would read as "nothing failed". */

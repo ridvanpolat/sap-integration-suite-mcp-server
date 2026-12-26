@@ -33,13 +33,20 @@ export interface Run {
 export interface MessageLogOptions {
   /** Everything that ran, whether SAP's log holds it or not. */
   readonly runs?: readonly Run[];
+  /** Runs that arrive while a report is made: SAP's log has them from the first request for a status on. */
+  readonly arriving?: readonly Run[];
   readonly logLevel?: string | null;
   /** State of External Logging, or the answer of a tenant that doesn't tell. */
   readonly externalLogging?: boolean | Response | (() => Response);
   /** Status of the deployed integration flows; null: none is deployed. */
   readonly deployment?: string | null;
   /** What a list gives as the number of all matches, for a tenant that leaves it out or says something else. */
-  readonly inlineCount?: string | null;
+  readonly inlineCount?: string | null | ((entries: number) => string);
+  // SAP doesn't document the next two.
+  /** Where a list of the latest has the runs without an end; first when omitted. Among them the oldest leads. */
+  readonly withoutEnd?: "first" | "last";
+  /** Compares the times in a filter by the second, not by the millisecond. */
+  readonly wholeSeconds?: boolean;
 }
 
 /** Statuses SAP gives a message after an error. */
@@ -47,7 +54,7 @@ const WITH_ERROR = new Set(["FAILED", "RETRY", "ESCALATED"]);
 
 const json = (d: unknown) => Response.json({ d });
 const list = (results: readonly unknown[], count?: string | null) =>
-  json({ results, ...(count && { __count: count }) });
+  json({ results, ...(typeof count === "string" && { __count: count }) });
 const text = (body: string) => new Response(body, { headers: { "content-type": "text/plain" } });
 export const sapError = (status: number, message = "Refused") =>
   Response.json({ error: { code: String(status), message: { lang: "en", value: message } } }, { status });
@@ -81,20 +88,21 @@ function record(run: Run, logLevel: string | null) {
 
 /** What SAP keeps of the runs. */
 function kept(options: MessageLogOptions): Run[] {
-  return (options.runs ?? []).filter((run) => {
+  return [...(options.runs ?? []), ...(options.arriving ?? [])].filter((run) => {
     const level = (run.level ?? options.logLevel ?? "INFO").toUpperCase();
     return level !== "NONE" && (level !== "ERROR" || WITH_ERROR.has(run.status ?? "COMPLETED"));
   });
 }
 
-function matches(run: Run, filter: string): boolean {
+function matches(run: Run, filter: string, wholeSeconds = false): boolean {
+  const compared = (ms: number) => (wholeSeconds ? Math.floor(ms / 1000) * 1000 : ms);
   return filter.split(" and ").every((clause) => {
     const [property, , literal = ""] = clause.split(" ");
     const value = literal.replace(/^(?:datetime)?'|'$/g, "");
     const limit = Date.parse(`${value}Z`);
-    if (clause.startsWith("LogStart ge ")) return startOf(run) >= limit;
-    if (clause.startsWith("LogStart lt ")) return startOf(run) < limit;
-    if (clause.startsWith("LogEnd gt ")) return run.ranMs !== null && endOf(run) > limit;
+    if (clause.startsWith("LogStart ge ")) return compared(startOf(run)) >= limit;
+    if (clause.startsWith("LogStart lt ")) return compared(startOf(run)) < limit;
+    if (clause.startsWith("LogEnd ge ")) return run.ranMs !== null && compared(endOf(run)) >= limit;
     if (property === "Status") return (run.status ?? "COMPLETED") === value;
     if (property === "IntegrationFlowName") return (run.flow ?? "acme_orders") === value;
     if (property === "MessageGuid") return run.guid === value;
@@ -104,16 +112,17 @@ function matches(run: Run, filter: string): boolean {
   });
 }
 
-/** SAP doesn't say where runs without an end stand. Here they come first when the latest do. */
-const endInOrder = (run: Run) => (run.ranMs === null ? Number.MAX_SAFE_INTEGER : endOf(run));
-
 /** The orders of SAP's definition that the tools use. */
-const ORDERS: Readonly<Record<string, (a: Run, b: Run) => number>> = {
-  LogStart: (a, b) => startOf(a) - startOf(b),
-  "LogStart desc": (a, b) => startOf(b) - startOf(a),
-  LogEnd: (a, b) => endInOrder(a) - endInOrder(b),
-  "LogEnd desc": (a, b) => endInOrder(b) - endInOrder(a),
-};
+function orders({ withoutEnd = "first" }: MessageLogOptions): Readonly<Record<string, (a: Run, b: Run) => number>> {
+  const noEnd = withoutEnd === "first" ? Number.MAX_SAFE_INTEGER : 0;
+  const end = (run: Run) => (run.ranMs === null ? noEnd : endOf(run));
+  return {
+    LogStart: (a, b) => startOf(a) - startOf(b),
+    "LogStart desc": (a, b) => startOf(b) - startOf(a),
+    LogEnd: (a, b) => end(a) - end(b) || startOf(a) - startOf(b),
+    "LogEnd desc": (a, b) => end(b) - end(a) || startOf(a) - startOf(b),
+  };
+}
 
 export function sapMessageLog(options: MessageLogOptions): StubResponder {
   const logLevel = options.logLevel === undefined ? "INFO" : options.logLevel;
@@ -132,14 +141,16 @@ export function sapMessageLog(options: MessageLogOptions): StubResponder {
       return state instanceof Response ? state.clone() : json({ Id: "TENANT", Active: state });
     }
     if (path.endsWith("/MessageProcessingLogs") || path.endsWith("/MessageProcessingLogs/$count")) {
-      const filter = option("$filter");
-      const found = filter ? log.filter((run) => matches(run, filter)) : log;
+      const filter = option("$filter") ?? "";
+      const known = filter.includes("Status eq ") ? log : log.filter((run) => !options.arriving?.includes(run));
+      const found = filter ? known.filter((run) => matches(run, filter, options.wholeSeconds)) : known;
       if (path.endsWith("/$count")) return text(String(found.length));
-      const order = ORDERS[option("$orderby") ?? "LogStart desc"];
+      const order = orders(options)[option("$orderby") ?? "LogStart desc"];
       if (!order) throw new Error(`The stub does not know the order: ${option("$orderby")}`);
       const entries = page([...found].sort(order)).map((run) => record(run, logLevel));
       const { inlineCount = String(found.length) } = options;
-      return list(entries, option("$inlinecount") && inlineCount);
+      const count = typeof inlineCount === "function" ? inlineCount(entries.length) : inlineCount;
+      return list(entries, option("$inlinecount") && count);
     }
     if (path.endsWith("/MessageProcessingLogCustomHeaderProperties")) {
       const wanted = /^Name eq '(.*)' and Value eq '(.*)'$/.exec(option("$filter") ?? "");
