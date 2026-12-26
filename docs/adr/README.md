@@ -26,3 +26,4 @@ fixes are described in the [CHANGELOG](../../CHANGELOG.md).
 | [0017](0017-agent-audit-records.md) | One audit record for every agent call | Accepted |
 | [0018](0018-moving-and-retrying-jms-messages.md) | Moving and retrying JMS messages | Accepted: both stay `write` |
 | [0019](0019-describing-an-integration-flow.md) | Describing an integration flow, and a hash of its content | Accepted |
+| [0020](0020-certificates-and-secret-files.md) | Client certificates, and secrets that change while the server runs | Accepted |

@@ -44,6 +44,10 @@ cluster (not included). The NetworkPolicy takes effect only with a network plugi
    kubectl -n sap-mcp create secret generic sap-integration-suite-mcp-server --from-env-file=sap.env
    ```
 
+   A Secret that is read as variables needs a restart after every change. To replace secrets without one, or to
+   sign in at SAP with a client certificate, mount them as files:
+   [Credentials from files](../../docs/operations.md#credentials-from-files).
+
 4. **Apply and wait for the rollout.**
 
    ```bash

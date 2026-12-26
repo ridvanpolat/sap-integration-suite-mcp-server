@@ -26,12 +26,12 @@ function auditOn(output: MemoryOutput) {
   const states: string[] = [];
   const report = { record: () => undefined, state: (state: string) => void states.push(state) };
   const source = { customer: "acme", tenant: "acme-test" };
-  return { audit: new AgentAudit({ output, report, source, clientIds: new Map() }), states };
+  return { audit: new AgentAudit({ output, report, source, clientIdOf: () => undefined }), states };
 }
 
 describe("a process", () => {
   const settings = (env: Record<string, string | undefined> = {}) =>
-    auditSettings(parseEnvConfig({ ...AUDIT_ENV, ...env }), { transport: "stdio" });
+    auditSettings(parseEnvConfig({ ...AUDIT_ENV, ...env }), () => undefined, { transport: "stdio" });
 
   it("records its start and its stop with the settings that matter for security, and no secret", async () => {
     const output = new MemoryOutput();

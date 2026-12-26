@@ -14,18 +14,10 @@ export interface Inbound {
   readonly issuer?: string;
 }
 
-/** Client IDs of the configured service keys. Open Connectors has none. */
-export function serviceClientIds(config: EnvConfig): Map<string, string> {
-  return new Map(
-    getActiveDomains(config).flatMap((key) => {
-      const service = domainConfig(config, manifestEntry(key));
-      return "clientId" in service && service.clientId ? [[key, service.clientId] as const] : [];
-    }),
-  );
-}
+/** The client ID with which a service is called now. Open Connectors has none. */
+export type ClientIdOf = (service: string) => string | undefined;
 
-export function auditSettings(config: EnvConfig, { transport, issuer }: Inbound) {
-  const clientIds = serviceClientIds(config);
+export function auditSettings(config: EnvConfig, clientIdOf: ClientIdOf, { transport, issuer }: Inbound) {
   const { allowedTools } = config;
   return {
     transport,
@@ -45,7 +37,7 @@ export function auditSettings(config: EnvConfig, { transport, issuer }: Inbound)
     services: getActiveDomains(config).map((service) => ({
       service,
       host: new URL(domainConfig(config, manifestEntry(service)).url ?? "").host,
-      client_id: clientIds.get(service),
+      client_id: clientIdOf(service),
     })),
   };
 }

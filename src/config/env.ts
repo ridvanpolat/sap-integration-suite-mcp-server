@@ -21,12 +21,20 @@ export interface OAuthDomainConfig {
   tokenUrl?: string;
   clientId?: string;
   clientSecret?: string;
+  /** Files that take the place of the values above (docs/adr/0020). Reading them isn't part of parsing. */
+  clientIdFile?: string;
+  clientSecretFile?: string;
+  /** PEM files that take the place of the client secret. */
+  clientCertFile?: string;
+  clientKeyFile?: string;
 }
 
 export interface OpenConnectorsDomainConfig {
   url?: string;
   userSecret?: string;
   orgSecret?: string;
+  userSecretFile?: string;
+  orgSecretFile?: string;
 }
 
 /** `cpi`, `apim`, `em`, `ia`, `oc`, `eic` — keyed by the manifest's configKey. */
@@ -34,26 +42,92 @@ export type DomainConfigs = {
   [E in DomainEntry as E["configKey"]]: E["auth"] extends "oauth2" ? OAuthDomainConfig : OpenConnectorsDomainConfig;
 };
 
-const oauthBlock = (label: string) =>
-  z.object({
-    url: secureUrl(`${label} base API URL`).optional(),
-    tokenUrl: secureUrl(`${label} OAuth2 token endpoint`).optional(),
-    clientId: z.string().optional().describe(`${label} OAuth2 client ID`),
-    clientSecret: z.string().optional().describe(`${label} OAuth2 client secret`),
-  });
+const secretFile = (variable: string) =>
+  z.string().refine(isAbsolute, `${variable} takes the absolute path of a file`).optional();
 
-const openConnectorsBlock = (label: string) =>
-  z.object({
-    url: secureUrl(`${label} base API URL`).optional(),
-    userSecret: z.string().optional().describe(`${label} User secret`),
-    orgSecret: z.string().optional().describe(`${label} Organization secret`),
-  });
+type Issue = readonly [applies: unknown, field: string, message: string];
+
+const report = (ctx: z.RefinementCtx, issues: readonly Issue[]) => {
+  for (const [applies, field, message] of issues) {
+    if (applies) ctx.addIssue({ code: "custom", path: [field], message });
+  }
+};
+
+/** Whoever names a file wants the server to sign in with it. Without files it may go without, as ever. */
+const incomplete = (url: string | undefined, files: readonly unknown[], parts: ReadonlyArray<[unknown, string]>) =>
+  url !== undefined && files.some(Boolean)
+    ? parts.flatMap(([value, names]): Issue[] => (value ? [] : [[true, "url", `${names} is missing`]]))
+    : [];
+
+const oauthBlock = ({ displayName: label, envPrefix }: DomainEntry) => {
+  const [id, secret] = [`${envPrefix}_CLIENT_ID`, `${envPrefix}_CLIENT_SECRET`];
+  const [cert, key] = [`${envPrefix}_CLIENT_CERT_FILE`, `${envPrefix}_CLIENT_KEY_FILE`];
+  return z
+    .object({
+      url: secureUrl(`${label} base API URL`).optional(),
+      tokenUrl: secureUrl(`${label} OAuth2 token endpoint`).optional(),
+      clientId: z.string().optional().describe(`${label} OAuth2 client ID`),
+      clientSecret: z.string().optional().describe(`${label} OAuth2 client secret`),
+      clientIdFile: secretFile(`${id}_FILE`),
+      clientSecretFile: secretFile(`${secret}_FILE`),
+      clientCertFile: secretFile(cert),
+      clientKeyFile: secretFile(key),
+    })
+    .superRefine((v, ctx) => {
+      const withCertificate = v.clientCertFile ?? v.clientKeyFile;
+      const files = [v.clientIdFile, v.clientSecretFile, withCertificate];
+      report(ctx, [
+        ...incomplete(v.url, files, [
+          [v.tokenUrl, `${envPrefix}_TOKEN_URL`],
+          [v.clientId || v.clientIdFile, `${id} or ${id}_FILE`],
+          [v.clientSecret || v.clientSecretFile || withCertificate, `${secret}, ${secret}_FILE or ${cert}`],
+        ]),
+        [
+          withCertificate && /^http:/i.test(v.tokenUrl ?? ""),
+          "tokenUrl",
+          `${envPrefix}_TOKEN_URL has to start with https:// for a certificate`,
+        ],
+        [v.clientId && v.clientIdFile, "clientIdFile", `Set either ${id} or ${id}_FILE`],
+        [v.clientSecret && v.clientSecretFile, "clientSecretFile", `Set either ${secret} or ${secret}_FILE`],
+        [withCertificate && !v.clientKeyFile, "clientKeyFile", `${cert} needs ${key} as well`],
+        [withCertificate && !v.clientCertFile, "clientCertFile", `${key} needs ${cert} as well`],
+        [
+          withCertificate && (v.clientSecret || v.clientSecretFile),
+          "clientCertFile",
+          `A service signs in with a certificate or with a secret: unset ${cert} and ${key}, or ${secret} and ${secret}_FILE`,
+        ],
+      ]);
+    });
+};
+
+const openConnectorsBlock = ({ displayName: label, envPrefix }: DomainEntry) => {
+  const [user, org] = [`${envPrefix}_USER_SECRET`, `${envPrefix}_ORG_SECRET`];
+  return z
+    .object({
+      url: secureUrl(`${label} base API URL`).optional(),
+      userSecret: z.string().optional().describe(`${label} User secret`),
+      orgSecret: z.string().optional().describe(`${label} Organization secret`),
+      userSecretFile: secretFile(`${user}_FILE`),
+      orgSecretFile: secretFile(`${org}_FILE`),
+    })
+    .superRefine((v, ctx) =>
+      report(ctx, [
+        ...incomplete(
+          v.url,
+          [v.userSecretFile, v.orgSecretFile],
+          [
+            [v.userSecret || v.userSecretFile, `${user} or ${user}_FILE`],
+            [v.orgSecret || v.orgSecretFile, `${org} or ${org}_FILE`],
+          ],
+        ),
+        [v.userSecret && v.userSecretFile, "userSecretFile", `Set either ${user} or ${user}_FILE`],
+        [v.orgSecret && v.orgSecretFile, "orgSecretFile", `Set either ${org} or ${org}_FILE`],
+      ]),
+    );
+};
 
 const domainShape: Record<string, z.ZodTypeAny> = Object.fromEntries(
-  DOMAIN_MANIFEST.map((d) => [
-    d.configKey,
-    d.auth === "oauth2" ? oauthBlock(d.displayName) : openConnectorsBlock(d.displayName),
-  ]),
+  DOMAIN_MANIFEST.map((d) => [d.configKey, d.auth === "oauth2" ? oauthBlock(d) : openConnectorsBlock(d)]),
 );
 
 // ---------------------------------------------------------------------------
@@ -193,11 +267,17 @@ function mapEnv(e: Record<string, string | undefined>): Record<string, unknown> 
             tokenUrl: e[`${d.envPrefix}_TOKEN_URL`],
             clientId: e[`${d.envPrefix}_CLIENT_ID`],
             clientSecret: e[`${d.envPrefix}_CLIENT_SECRET`],
+            clientIdFile: e[`${d.envPrefix}_CLIENT_ID_FILE`] || undefined,
+            clientSecretFile: e[`${d.envPrefix}_CLIENT_SECRET_FILE`] || undefined,
+            clientCertFile: e[`${d.envPrefix}_CLIENT_CERT_FILE`] || undefined,
+            clientKeyFile: e[`${d.envPrefix}_CLIENT_KEY_FILE`] || undefined,
           }
         : {
             url: e[`${d.envPrefix}_URL`],
             userSecret: e[`${d.envPrefix}_USER_SECRET`],
             orgSecret: e[`${d.envPrefix}_ORG_SECRET`],
+            userSecretFile: e[`${d.envPrefix}_USER_SECRET_FILE`] || undefined,
+            orgSecretFile: e[`${d.envPrefix}_ORG_SECRET_FILE`] || undefined,
           },
     ]),
   );
