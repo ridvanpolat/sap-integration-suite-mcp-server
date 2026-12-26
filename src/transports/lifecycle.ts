@@ -11,6 +11,12 @@ import { createLogger } from "../core/logger.js";
 
 export type ShutdownHandler = (reason: string) => Promise<void>;
 
+export interface ShutdownOptions {
+  readonly graceMs: number;
+  /** MCP_AUDIT_OUTPUT. A server whose audit records go to stderr refuses changes without it, and goes on. */
+  readonly auditOutput: string | undefined;
+}
+
 const log = createLogger({ level: "info" });
 
 /**
@@ -32,7 +38,11 @@ export async function endProcess(code: number): Promise<void> {
  * The process is terminated with exit code 1 if shutdown exceeds `graceMs`. It also
  * ends with 1 once its log can't be written any more: a server doesn't go on without one.
  */
-export function installShutdown(label: string, graceMs: number, handler: ShutdownHandler): (reason: string) => void {
+export function installShutdown(
+  label: string,
+  { graceMs, auditOutput }: ShutdownOptions,
+  handler: ShutdownHandler,
+): (reason: string) => void {
   let stopping = false;
   const shutdown = (reason: string, code = 0) => {
     if (stopping) return;
@@ -57,8 +67,9 @@ export function installShutdown(label: string, graceMs: number, handler: Shutdow
   };
   process.once("SIGINT", () => shutdown("SIGINT received"));
   process.once("SIGTERM", () => shutdown("SIGTERM received"));
-  // Audit records on stderr have a listener of their own: without them the server refuses changes and goes on.
-  if (process.stderr.listenerCount("error") === 0) {
+  // Whether somebody listens already says nothing: Node does as soon as the process has a thread, such as the one
+  // of a tracing preload, and stops at the first error.
+  if (auditOutput !== "stderr") {
     process.stderr.on("error", () => shutdown("the log can't be written any more", 1));
   }
   return shutdown;
