@@ -38,9 +38,12 @@ describe("a log line", () => {
     const targets = { ids: Array.from({ length: 50 }, (_, i) => `id-${i}`) };
     const record = JSON.parse(lineOf({ message: "m".repeat(20_000), targets })) as Record<string, unknown>;
     expect(record).toMatchObject({ message: `${"m".repeat(4_000)}…`, targets });
-    const paths = { paths: Array.from({ length: 50 }, () => "p".repeat(900)) };
-    const { targets: shorter } = JSON.parse(lineOf({ targets: paths })) as { targets: typeof paths };
-    expect(shorter.paths).toEqual(Array.from({ length: 20 }, () => `${"p".repeat(100)}…`));
+    const kept = (count: number, length: number) => {
+      const ids = Array.from({ length: count }, () => "p".repeat(length));
+      return (JSON.parse(lineOf({ targets: { ids } })) as { targets: typeof targets }).targets.ids;
+    };
+    expect(kept(25, 900)).toEqual(Array.from({ length: 25 }, () => `${"p".repeat(500)}…`));
+    expect(kept(50, 900)).toEqual(Array.from({ length: 20 }, () => `${"p".repeat(100)}…`));
   });
 
   const CALL = { subject: "ann@acme.example", toolName: "sap_em_manage_queue", outcome: "success", durationMs: 12.5 };
@@ -68,22 +71,37 @@ describe("a log line", () => {
     }
   });
 
-  // Else a caller could fill the other arguments and hide from which queue it moves the messages.
-  it("names every target of a call, however long the caller makes all of them", async () => {
+  // Else a caller could fill the other arguments and hide from which queue it moves which messages. A call that is
+  // refused can have a list in place of each.
+  it.each([
+    { answer: "serves", least: 10 },
+    { answer: "refuses", least: 1 },
+  ])("names every target of a call that the server $answer, whatever is in them", async ({ answer, least }) => {
     const long = "\u0001".repeat(5_000);
     const tools = await allTools();
     for (const { name, inputSchema } of tools) {
       const args = Object.entries(inputSchema).map(([argument, schema]) => {
-        const isList = [["x"], [1]].some((list) => schema.safeParse(list).success);
+        const isList = answer === "refuses" || [["x"], [1]].some((list) => schema.safeParse(list).success);
         return [argument, isList ? ten(long) : long];
       });
       const targets = auditTargets(Object.fromEntries(args) as Record<string, unknown>);
-      const line = lineOf({ ...CALL, ...APPROVAL, requestId: long, correlationId: long, action: long, targets });
+      const ids = { subject: long, clientId: long, requestId: long, correlationId: long, action: long };
+      const line = lineOf({ ...CALL, ...APPROVAL, ...ids, targets });
       expect(Buffer.byteLength(line), name).toBeLessThanOrEqual(MAX_LINE_BYTES);
-      const written = (JSON.parse(line) as { targets: object }).targets;
+      const written = (JSON.parse(line) as { targets: Record<string, unknown> }).targets;
       expect(Object.keys(written), name).toEqual(Object.keys(targets));
+      const lists = Object.values(written).filter((value) => Array.isArray(value));
+      expect(Math.min(10, ...lists.map((list) => list.length)), name).toBeGreaterThanOrEqual(least);
     }
     expect(tools.length).toBeGreaterThan(50);
+  });
+
+  it("fits with objects inside of objects as well", () => {
+    const nested = (depth: number): unknown =>
+      depth === 0 ? "x".repeat(50) : Object.fromEntries(["a", "b", "c"].map((name) => [name, nested(depth - 1)]));
+    const line = lineOf({ ...CALL, details: nested(7) });
+    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(MAX_LINE_BYTES);
+    expect(JSON.parse(line)).toMatchObject({ ...CALL, details: { a: {} }, shortened: true });
   });
 
   it("has no character that strict JSON readers refuse", () => {
@@ -108,13 +126,20 @@ describe("a log line", () => {
 
   const SECRET = "Zm9v".repeat(10);
 
-  it.each([`Bearer ${SECRET}`, `User ${SECRET}, Organization ${SECRET}`, `JSESSIONID=${SECRET}`])(
+  const CREDENTIALS = [`Bearer ${SECRET}`, `basic ${SECRET}`, `User ${SECRET}, Organization ${SECRET}`];
+  it.each([...CREDENTIALS, `JSESSIONID=${SECRET}`])(
     "shows no part of a credential that a cut goes through: %s",
     (credential) => {
       for (let before = 0; before <= 200; before++) {
         const id = `${"x".repeat(before)} ${credential} ${"y".repeat(200)}`;
         const targets = auditTargets({ packageId: id, tags: [id] });
         expect(lineOf({ targets }), `${before} characters before it`).not.toContain(SECRET.slice(0, 3));
+      }
+      // Only the first 20,000 characters are looked at. Another credential before it brings their end into the line.
+      for (let left = 0; left <= credential.length; left++) {
+        const id = `Bearer ${"a".repeat(20_000 - 14 - left)} - - - ${credential} ${"y".repeat(200)}`;
+        const line = lineOf({ requestId: id, targets: auditTargets({ packageId: id, tags: [id] }) });
+        expect(line, `${left} characters of it`).not.toMatch(/Zm9|aaa/);
       }
     },
   );
@@ -131,6 +156,8 @@ describe("a log line", () => {
     const [whole, cut] = ["x".repeat(200), "x".repeat(201)];
     const targets = auditTargets({ packageId: whole, name: cut, tags: [whole, cut, 7], count: 201 });
     expect(targets).toEqual({ packageId: whole, name: `${whole}…`, tags: [whole, `${whole}…`, 7], count: 201 });
+    const ids = Array.from({ length: 11 }, (_, i) => `id-${i}`);
+    expect(auditTargets({ ids })).toEqual({ ids: ids.slice(0, 10) });
   });
 
   it("masks the message of an error", () => {

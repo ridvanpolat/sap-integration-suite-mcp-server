@@ -65,20 +65,23 @@ const MAX_LINE_BYTES = 16_000;
 interface Limit {
   /** Characters of a text. */
   readonly text: number;
-  /** Entries of a list, and fields of an object inside the record. */
+  /** Fields of an object inside the record. */
+  readonly fields: number;
+  /** Entries of a list. */
   readonly entries: number;
 }
 
 /**
  * How much of its values a line keeps if it is too long: less and less, until it fits. No tool has more than 20
- * arguments, so only a call with invented ones gets to the last step and loses some.
+ * arguments, so a line names all of a call. Only objects inside of objects could need the last step.
  */
 const LIMITS: readonly Limit[] = [
-  { text: 4_000, entries: 50 },
-  { text: 500, entries: 50 },
-  { text: 100, entries: 20 },
-  { text: 30, entries: 20 },
-  { text: 30, entries: 3 },
+  { text: 4_000, fields: 50, entries: 50 },
+  { text: 500, fields: 50, entries: 50 },
+  { text: 100, fields: 20, entries: 20 },
+  { text: 30, fields: 20, entries: 20 },
+  { text: 30, fields: 20, entries: 1 },
+  { text: 30, fields: 1, entries: 1 },
 ];
 /** At least this much stays of a text that is a field of the record, such as who approved a change. */
 const FIELD_TEXT = 200;
@@ -87,7 +90,7 @@ function shortened(value: unknown, limit: Limit): unknown {
   if (typeof value === "string") return cutText(value, limit.text);
   if (typeof value !== "object" || value === null) return value;
   if (Array.isArray(value)) return value.slice(0, limit.entries).map((entry) => shortened(entry, limit));
-  const fields = Object.entries(value).slice(0, limit.entries);
+  const fields = Object.entries(value).slice(0, limit.fields);
   return Object.fromEntries(fields.map(([name, field]) => [shortened(name, limit), shortened(field, limit)]));
 }
 
@@ -96,15 +99,17 @@ const REFUSED_ESCAPES = /\\u(?:0000|d[89a-f][0-9a-f]{2})(?<=(?<!\\)(?:\\\\)*\\u.
 
 /** The record as JSON. All of its fields stay, whatever a caller put into one, and `shortened` says that some are cut. */
 function lineOf(record: LogRecord): string {
-  let line = JSON.stringify(record);
+  let kept: Readonly<Record<string, unknown>> = record;
+  let line = JSON.stringify(kept);
   for (const limit of LIMITS) {
     if (Buffer.byteLength(line) <= MAX_LINE_BYTES) break;
     const ofText = { ...limit, text: Math.max(limit.text, FIELD_TEXT) };
-    const fields = Object.entries(record).map(([name, value]) => [
+    const fields = Object.entries(kept).map(([name, value]): [string, unknown] => [
       name,
       shortened(value, typeof value === "string" ? ofText : limit),
     ]);
-    line = JSON.stringify({ ...Object.fromEntries(fields), shortened: true });
+    kept = { ...Object.fromEntries(fields), shortened: true };
+    line = JSON.stringify(kept);
   }
   return line.replace(REFUSED_ESCAPES, "\\ufffd");
 }

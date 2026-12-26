@@ -191,12 +191,17 @@ const LOGGED_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
 /** No line of the log shows more of a text, and the patterns take memory for each of its characters. */
 const MAX_LOGGED = 20_000;
 
+/** What a cut at that length leaves of a credential can be too little for the patterns above. */
+const UNFINISHED = /\b(Bearer|Basic|User)\s+(?:\S+\s+){0,2}\S*$/i;
+
 export const cutText = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
 /** A text for the log. Its credentials are masked before it is cut, because no pattern finds a part of one. */
 export function loggedText(text: string, max = MAX_LOGGED): string {
-  const masked = LOGGED_FORMS.reduce((out, [form, by]) => out.replace(form, by), text.slice(0, MAX_LOGGED));
-  return text.length > MAX_LOGGED || masked.length > max ? `${masked.slice(0, max)}…` : masked;
+  const isLong = text.length > MAX_LOGGED;
+  const start = isLong ? text.slice(0, MAX_LOGGED).replace(UNFINISHED, `$1 ${REDACTED}`) : text;
+  const masked = LOGGED_FORMS.reduce((out, [form, by]) => out.replace(form, by), start);
+  return isLong || masked.length > max ? `${masked.slice(0, max)}…` : masked;
 }
 
 const shortTarget = (value: unknown) => (typeof value === "string" ? loggedText(value, 200) : value);
