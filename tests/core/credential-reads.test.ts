@@ -99,6 +99,17 @@ describe("a process that has to end", () => {
     return ends;
   };
 
+  it("waits for a file that is read at that moment", async () => {
+    const source = open("secret");
+    const ends = watch();
+    drive.before = () => new Promise((resolve) => setTimeout(resolve, 100));
+    const reading = source.refresh();
+    await vi.waitFor(() => expect(drive.reads).toBeGreaterThan(0));
+    installShutdown("tests", 1_000, () => Promise.resolve())("a test");
+    await vi.waitFor(() => expect(ends).toEqual([0]));
+    await reading;
+  });
+
   it.each([
     ["when its shutdown is done", () => Promise.resolve(), 0],
     ["when its shutdown takes too long", () => new Promise<void>(() => undefined), 1],

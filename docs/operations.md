@@ -83,7 +83,7 @@ server.
 **If the drive with the files hangs**, the server goes on with the last good values, and uses the files again once the
 drive answers. At the start it waits for them for 30 seconds and then ends with an error. A process that ends while
 the drive hangs needs a signal for it, so its exit code on Linux is 137 and not 0 or 1. On Kubernetes that can look
-like a lack of memory. The log has the reason.
+like a lack of memory. The log says that it was the drive (`server.killed`).
 
 **Before a certificate ends** the log warns once a day (`sap.certificate`), from 30 days before or when a third of its
 validity is left, whichever is later. The metric `sap_client_certificate_expiry_timestamp_seconds` is always there.
@@ -565,7 +565,9 @@ session id, or `local` for STDIO.
 | `stdio.error` | warn | STDIO transport error reported by the SDK |
 | `sdk.diagnostic` | debug/warn | diagnostics of the MCP SDK, which would otherwise go to the console |
 | `server.shutdown`, `server.draining` | info | shutdown reason; in-flight calls left after the drain wait |
-| `server.shutdown_timeout`, `server.shutdown_error`, `server.fatal` | error | shutdown overran the grace period, failed, or start-up failed |
+| `server.shutdown_timeout`, `server.shutdown_error` | error | shutdown overran the grace period, or failed |
+| `server.killed` | warn | the process ends itself with a signal, because a [file with credentials](#credentials-from-files) doesn't answer |
+| `server.fatal` | error | start-up failed, or nobody caught an error; `message`, with the stack in the second case. The process exits with code 1 |
 
 The event `audit` is written regardless of `LOG_LEVEL`. Ship stderr to a store with retention that
 matches your audit requirements; the server keeps no audit history of its own. For a SIEM there is a
@@ -725,9 +727,12 @@ On SIGTERM or SIGINT the HTTP server:
    operations listener, and exit with code 0.
 
 If shutdown takes longer than `MCP_SHUTDOWN_GRACE_MS`, the process exits with code 1
-(`server.shutdown_timeout`). STDIO exits when the client closes stdin or on a signal (5 s grace).
+(`server.shutdown_timeout`). STDIO exits when the client closes stdin or stdout, or on a signal (5 s grace).
 Set the orchestrator's termination grace period above `MCP_SHUTDOWN_GRACE_MS`. While a drive with
 [credentials](#credentials-from-files) hangs, the exit code is 137.
+
+A server that can't write its log any more, because nobody reads `stderr` or the disk is full, shuts down in the
+same way, with exit code 1. With `MCP_AUDIT_OUTPUT=stderr` it goes on instead, and refuses changes.
 
 ## 9. Container hardening
 

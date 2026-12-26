@@ -74,6 +74,15 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: a text that isn't base64 is refused with `INVALID_REQUEST`. Line breaks are allowed.
 - An error page with very many tags, from SAP or from a gateway in front of it, kept the server busy for seconds.
   *Migrate*: nothing.
+- A STDIO server ends whenever its client is gone. If the client closed `stdout` before `stdin` and `MCP_METRICS_PORT`
+  was set, the server stayed for good. If the client crashed, the last audit records were missing.
+  *Migrate*: nothing.
+- A server that can't write its log any more, because nobody reads it or the disk is full, still finishes its calls
+  and audit records before it ends. It used to stop in the middle of them. The exit code is 1 as before.
+  *Migrate*: nothing.
+- An error that nobody caught is one line in the log like everything else, as `server.fatal` with the stack. Node used
+  to print it over several lines, with whatever the error held.
+  *Migrate*: a rule that looks for such an error in the log now looks for `server.fatal`. The exit code is 1 as before.
 
 ### Security
 
