@@ -12,7 +12,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { spawnEntry, type SpawnedEntry } from "../support/spawn-entry.js";
@@ -41,15 +41,16 @@ function expectJsonLines(text: string): Array<Record<string, unknown>> {
   });
 }
 
-async function waitFor<T>(probe: () => T | undefined, timeoutMs = 10_000): Promise<T> {
-  const started = Date.now();
-  for (;;) {
-    const value = probe();
-    if (value !== undefined) return value;
-    if (Date.now() - started > timeoutMs) throw new Error("timed out");
-    await new Promise((r) => setTimeout(r, 25));
-  }
-}
+/** Tries again as well if the probe fails: a long answer arrives in pieces, and half a line is no JSON yet. */
+const waitFor = <T>(probe: () => T | undefined): Promise<T> =>
+  vi.waitFor(
+    () => {
+      const value = probe();
+      if (value === undefined) throw new Error("timed out");
+      return value;
+    },
+    { timeout: 10_000, interval: 25 },
+  );
 
 describe("STDIO transport (subprocess)", () => {
   it("speaks JSON-RPC on stdout only, logs JSON on stderr and exits when stdin closes", async () => {
