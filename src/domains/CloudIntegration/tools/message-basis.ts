@@ -119,3 +119,8 @@ export function describeBasis(facts: BasisFacts) {
     notes: notes.length > 0 ? notes : undefined,
   });
 }
+
+/** The basis with more notes, which come first: they are about this result, the others about SAP's log. */
+export function withNotes(basis: ReturnType<typeof describeBasis>, notes: readonly string[]) {
+  return notes.length > 0 ? { ...basis, notes: [...notes, ...(basis.notes ?? [])] } : basis;
+}

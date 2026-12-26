@@ -20,9 +20,10 @@ import {
   untrustedTexts,
   type DataFor,
 } from "../../../core/results.js";
-import { UNKNOWN_FLOW, type summarizeMessage } from "./diagnostics-support.js";
+import { UNKNOWN_FLOW } from "./diagnostics-support.js";
 import type { AccessLogEntry } from "./diagnostics-tenant.js";
 import type { describeBasis } from "./message-basis.js";
+import type { FoundMessage } from "./related-messages.js";
 import type { describeWindow } from "./time-window.js";
 
 export const windowSchema = z.object({ from: timeSchema().optional(), to: timeSchema(), hours: z.number().optional() });
@@ -51,22 +52,32 @@ const numeric = (value: unknown) => (Number.isFinite(value) ? (value as number) 
 // sap_cpi_find_messages_by_business_key
 // ---------------------------------------------------------------------------
 
+const messageSchema = z.object({
+  message_guid: z.string().optional(),
+  status: z.string().optional(),
+  started_at: timeSchema().optional(),
+  ended_at: timeSchema().optional(),
+  duration_ms: z.number().optional(),
+  untrusted: untrustedSchema(
+    "integration_flow_id",
+    "custom_status",
+    "application_message_id",
+    "application_message_type",
+    "correlation_id",
+    "sender",
+    "receiver",
+    "error",
+  ),
+});
+
 const messageListSchema = listSchema(
-  z.object({
-    message_guid: z.string().optional(),
-    status: z.string().optional(),
-    started_at: timeSchema().optional(),
-    ended_at: timeSchema().optional(),
-    duration_ms: z.number().optional(),
-    untrusted: untrustedSchema(
-      "integration_flow_id",
-      "custom_status",
-      "application_message_id",
-      "application_message_type",
-      "correlation_id",
-      "sender",
-      "receiver",
-    ),
+  messageSchema.extend({
+    related: z
+      .array(messageSchema)
+      .optional()
+      .describe(
+        "With includeRelated: other messages with the same correlation ID, the earliest first. Listed once, with the first message found of that ID",
+      ),
   }),
   {
     summary: z.object({
@@ -79,10 +90,28 @@ const messageListSchema = listSchema(
 
 export const messageListOutput = toolOutputSchema(messageListSchema);
 
+const messageRow = (message: FoundMessage) => ({
+  message_guid: sapGuid(message.messageGuid),
+  status: sapCode(message.status),
+  started_at: message.start,
+  ended_at: message.end,
+  duration_ms: numeric(message.durationMs),
+  untrusted: untrustedTexts({
+    integration_flow_id: flowName(message.integrationFlow),
+    custom_status: message.customStatus,
+    application_message_id: message.applicationMessageId,
+    application_message_type: message.applicationMessageType,
+    correlation_id: message.correlationId,
+    sender: message.sender,
+    receiver: message.receiver,
+    error: message.error,
+  }),
+});
+
 export function messageList(found: {
   searchedIn: z.input<typeof messageListSchema>["summary"]["searched_in"];
   found: number;
-  messages: ReadonlyArray<ReturnType<typeof summarizeMessage>>;
+  messages: readonly FoundMessage[];
   hitsRead?: number;
   /** False when the number found is a lower limit. */
   counted: boolean;
@@ -91,22 +120,7 @@ export function messageList(found: {
 }): DataFor<typeof messageListSchema> {
   return {
     summary: { searched_in: found.searchedIn, hits_read: found.hitsRead },
-    items: found.messages.map((message) => ({
-      message_guid: sapGuid(message.messageGuid),
-      status: sapCode(message.status),
-      started_at: message.start,
-      ended_at: message.end,
-      duration_ms: numeric(message.durationMs),
-      untrusted: untrustedTexts({
-        integration_flow_id: flowName(message.integrationFlow),
-        custom_status: message.customStatus,
-        application_message_id: message.applicationMessageId,
-        application_message_type: message.applicationMessageType,
-        correlation_id: message.correlationId,
-        sender: message.sender,
-        receiver: message.receiver,
-      }),
-    })),
+    items: found.messages.map((message) => ({ ...messageRow(message), related: message.related?.map(messageRow) })),
     truncated: !found.complete,
     total: found.counted ? found.found : undefined,
     basis: basisOf(found.basis),

@@ -300,7 +300,7 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 
 Diagnostic tools answer an operations question in one call with a short, structured result. They only read, and they never return message bodies:
 
-- `sap_cpi_find_messages_by_business_key`: Find messages by application message ID, correlation ID, message GUID, or the value of a custom header property such as an order number.
+- `sap_cpi_find_messages_by_business_key`: Find messages by application message ID, correlation ID, message GUID, or the value of a custom header property such as an order number. With `includeRelated` it follows a document into the other flows that processed it, with status and error.
 - `sap_cpi_summarize_failures`: Messages of a time window that failed, were escalated or are being retried, grouped by integration flow, with counts, failure rate, first and last failure and the distinct errors, each with a fingerprint.
 - `sap_cpi_get_process_health`: Deployment status, message counts by status, failure rate, latest error and a verdict (`healthy`, `degraded`, `failing`, `no_messages`, `not_deployed`) for one integration flow.
 - `sap_cpi_check_expiring_security_material`: Keystore entries and certificate-to-user mappings that have expired or expire within a number of days.

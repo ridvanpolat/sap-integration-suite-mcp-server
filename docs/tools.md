@@ -297,7 +297,7 @@ Structured result:
 
 ### `sap_cpi_find_messages_by_business_key`
 
-Find message processing logs by a business key: the application message ID, a correlation ID, a message GUID, or the value of a custom header property (for example an order number). Returns a short list with status, integration flow and timing; use it instead of building an OData filter. `basis` says when SAP's log can't show every message.
+Find message processing logs by a business key: the application message ID, a correlation ID, a message GUID, or the value of a custom header property (for example an order number). Returns a short list with status, integration flow and timing; use it instead of building an OData filter. With includeRelated it follows the document into other integration flows. `basis` says when SAP's log can't show every message.
 
 - **Annotations**: read-only
 - **Access**: read
@@ -313,6 +313,7 @@ Find message processing logs by a business key: the application message ID, a co
 | `from` | string | no | Start of the time window, ISO 8601 with a zone, e.g. 2026-12-24T08:00:00Z or 2026-12-24T09:00:00+01:00 |
 | `to` | string | no | End of the time window (exclusive), ISO 8601 with a zone; now when omitted |
 | `top` | integer | no | Maximum messages to return (1-50) (default `10`) |
+| `includeRelated` | boolean | no | Also list, for each message found, the other messages with the same correlation ID in time order, and the error text of those that failed. Use it when a document may have failed in a later flow than the one that logged its key (default `false`) |
 
 Structured result:
 
@@ -341,7 +342,25 @@ Structured result:
       correlation_id?: string;
       sender?: string;
       receiver?: string;
+      error?: string;
     };
+    related?: { // With includeRelated: other messages with the same correlation ID, the earliest first. Listed once, with the first message found of that ID
+      message_guid?: string;
+      status?: string;
+      started_at?: string; // date-time
+      ended_at?: string; // date-time
+      duration_ms?: number;
+      untrusted: {
+        integration_flow_id?: string;
+        custom_status?: string;
+        application_message_id?: string;
+        application_message_type?: string;
+        correlation_id?: string;
+        sender?: string;
+        receiver?: string;
+        error?: string;
+      };
+    }[];
   }[];
 }
 ```

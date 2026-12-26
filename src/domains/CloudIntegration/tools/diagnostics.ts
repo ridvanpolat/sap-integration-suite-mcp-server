@@ -40,8 +40,9 @@ import {
   messageList,
   messageListOutput,
 } from "./diagnostics-output.js";
-import { describeBasis, externalLogging, failureRate, logLevelsOf } from "./message-basis.js";
+import { describeBasis, externalLogging, failureRate, logLevelsOf, withNotes } from "./message-basis.js";
 import { errorExcerpt, messageError } from "./message-errors.js";
+import { withRelated, type Followed } from "./related-messages.js";
 import { describeWindow, fromSchema, sinceHoursSchema, timeWindow, toSchema } from "./time-window.js";
 
 /** Hits of a custom header search that are read, and how many SAP is asked for at a time. */
@@ -225,7 +226,7 @@ export const messageDiagnosticsTools = [
   defineTool({
     name: "sap_cpi_find_messages_by_business_key",
     description:
-      "Find message processing logs by a business key: the application message ID, a correlation ID, a message GUID, or the value of a custom header property (for example an order number). Returns a short list with status, integration flow and timing; use it instead of building an OData filter. `basis` says when SAP's log can't show every message.",
+      "Find message processing logs by a business key: the application message ID, a correlation ID, a message GUID, or the value of a custom header property (for example an order number). Returns a short list with status, integration flow and timing; use it instead of building an OData filter. With includeRelated it follows the document into other integration flows. `basis` says when SAP's log can't show every message.",
     access: { level: "read" },
     inputSchema: {
       key: z.string().min(1).max(512).describe("The key value to look for, e.g. an order or document number"),
@@ -254,12 +255,23 @@ export const messageDiagnosticsTools = [
       from: fromSchema,
       to: toSchema,
       top: z.number().int().min(1).max(50).optional().default(10).describe("Maximum messages to return (1-50)"),
+      includeRelated: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe(
+          "Also list, for each message found, the other messages with the same correlation ID in time order, and the error text of those that failed. Use it when a document may have failed in a later flow than the one that logged its key",
+        ),
     },
     outputSchema: messageListOutput,
     identifiers: { integrationFlowId: sapObject.flow },
     handler: async (args, ctx) => {
       const window = timeWindow(args);
       const searchedIn = args.searchIn;
+      const describe = async (logs: readonly MplRecord[]): Promise<Followed> =>
+        args.includeRelated
+          ? withRelated(ctx.client, logs)
+          : { messages: logs.map(summarizeMessage), complete: true, notes: [] };
 
       if (searchedIn === "custom_header") {
         if (!args.headerName) {
@@ -277,15 +289,17 @@ export const messageDiagnosticsTools = [
           .filter((log) => !window.from || start(log) >= window.from.getTime())
           .filter((log) => !args.to || start(log) < window.to.getTime())
           .sort((a, b) => start(b) - start(a));
+        const { messages, complete, notes } = await describe(logs.slice(0, args.top));
+        const basis = describeBasis({ window, externalLogging: external, nothingFound: logs.length === 0 });
         const result = {
           searchedIn,
           headerName: args.headerName,
           key: args.key,
           found: logs.length,
-          messages: logs.slice(0, args.top).map(summarizeMessage),
+          messages,
           hitsRead: hits.items.length,
-          complete: hits.complete && logs.length <= args.top,
-          basis: describeBasis({ window, externalLogging: external, nothingFound: logs.length === 0 }),
+          complete: complete && hits.complete && logs.length <= args.top,
+          basis: withNotes(basis, notes),
         };
         return ctx.ok(result, { structured: messageList({ ...result, counted: hits.complete }) });
       }
@@ -310,15 +324,16 @@ export const messageDiagnosticsTools = [
         }),
         externalLogging(ctx),
       ]);
-      const messages = page.items.map(summarizeMessage);
+      const { messages, complete, notes } = await describe(page.items);
       const found = page.total ?? messages.length;
+      const basis = describeBasis({ window, externalLogging: external, nothingFound: found === 0 });
       const result = {
         searchedIn,
         key: args.key,
         found,
         messages,
-        complete: page.complete && found <= messages.length,
-        basis: describeBasis({ window, externalLogging: external, nothingFound: found === 0 }),
+        complete: complete && page.complete && found <= messages.length,
+        basis: withNotes(basis, notes),
       };
       const counted = page.total !== undefined || page.complete;
       return ctx.ok(result, { structured: messageList({ ...result, counted }) });

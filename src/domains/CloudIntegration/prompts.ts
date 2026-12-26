@@ -10,8 +10,9 @@ import { definePrompt } from "../../core/domain.js";
 const ONE_MESSAGE = (messageGuid: string) => `Message: "${messageGuid}"
 
 1. Read its error with 'sap_cpi_get_message_processing_logs' (detail: 'error_info') and the message itself with detail: 'summary'. Detail 'runs' shows the steps it went through.
-2. Check with 'sap_cpi_get_process_health' whether only this message or its whole integration flow is affected.
-3. Report the root cause, the evidence for it and the next step.`;
+2. Follow its document with 'sap_cpi_find_messages_by_business_key' (key: the message GUID, searchIn: 'message_guid', includeRelated: true): it can have gone wrong in another integration flow, before or after this one.
+3. Check with 'sap_cpi_get_process_health' whether only this message or its whole integration flow is affected.
+4. Report the root cause, the evidence for it and the next step.`;
 
 const RECENT_FAILURES = `1. Start with 'sap_cpi_summarize_failures': it shows which integration flows have messages that failed, were escalated or are being retried, and their distinct errors.
 2. Check the flows most affected with 'sap_cpi_get_process_health'.

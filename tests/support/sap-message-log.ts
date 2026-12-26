@@ -20,6 +20,8 @@ export interface Run {
   readonly hoursAgo?: number;
   readonly flow?: string;
   readonly error?: string;
+  readonly correlationId?: string;
+  readonly orderNumber?: string;
   /** Log level of this message; the level of the tenant when omitted. */
   readonly level?: string | null;
   readonly headers?: Readonly<Record<string, string>>;
@@ -51,6 +53,8 @@ function record(run: Run, logLevel: string | null) {
   const flow = run.flow ?? "acme_orders";
   return {
     MessageGuid: run.guid,
+    ...(run.correlationId && { CorrelationId: run.correlationId }),
+    ...(run.orderNumber && { ApplicationMessageId: run.orderNumber }),
     IntegrationFlowName: flow,
     IntegrationArtifact: { Id: flow, Name: flow, PackageId: "acme" },
     Status: run.status ?? "COMPLETED",
@@ -79,6 +83,8 @@ function matches(run: Run, filter: string): boolean {
     if (property === "Status") return (run.status ?? "COMPLETED") === value;
     if (property === "IntegrationFlowName") return (run.flow ?? "acme_orders") === value;
     if (property === "MessageGuid") return run.guid === value;
+    if (property === "CorrelationId") return run.correlationId === value;
+    if (property === "ApplicationMessageId") return run.orderNumber === value;
     throw new Error(`The stub does not know the clause: ${clause}`);
   });
 }
@@ -103,7 +109,8 @@ export function sapMessageLog(options: MessageLogOptions): StubResponder {
       const filter = option("$filter");
       const found = filter ? log.filter((run) => matches(run, filter)) : log;
       if (path.endsWith("/$count")) return text(String(found.length));
-      const entries = page(found).map((run) => record(run, logLevel));
+      const ordered = option("$orderby") === "LogStart" ? [...found].reverse() : found;
+      const entries = page(ordered).map((run) => record(run, logLevel));
       return list(entries, option("$inlinecount") ? found.length : undefined);
     }
     if (path.endsWith("/MessageProcessingLogCustomHeaderProperties")) {

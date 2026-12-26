@@ -42,11 +42,19 @@ All notable changes to this project are documented in this file. The format foll
   for programs that compute it themselves, with test vectors in
   [schemas/content-hash](schemas/content-hash/v1-vectors.json). Not confirmed on a tenant: that SAP exports one
   version twice with the same hash.
+- **`includeRelated`** on `sap_cpi_find_messages_by_business_key` follows a document across integration flows: each
+  message found comes with the other messages of its correlation ID in time order, and those that failed with
+  their error text. A document often fails in a later flow than the one that logged its number. One call reads up
+  to 10 correlation IDs, 50 messages of each and 20 error texts, and says what it left out. It has not run
+  against a tenant.
+  *Migrate*: nothing. The option is off by default, and its fields (`related`, and `error` in `untrusted`) are
+  declared in the output schema of the tool, so a client that compares `tools/list` with a snapshot needs a new one.
 
 ### Changed
 
-- The prompt `cpi-troubleshoot-failed-messages` looks for recent changes before it goes into single messages.
-  *Migrate*: nothing. A deployment whose `MCP_ALLOWED_TOOLS` leaves out `sap_cpi_list_recent_changes` skips that step.
+- The prompt `cpi-troubleshoot-failed-messages` looks for recent changes before it goes into single messages, and
+  for one message it follows the document into the other flows.
+  *Migrate*: nothing. A deployment whose `MCP_ALLOWED_TOOLS` leaves out one of these tools skips that step.
 
 ## [3.2.1] - 2026-12-25
 

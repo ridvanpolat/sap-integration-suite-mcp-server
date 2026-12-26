@@ -17,7 +17,7 @@ import { compact, countMessages, isMissing, latestMessages, MPL } from "./diagno
 import { deploymentOf } from "./diagnostics.js";
 import { describeParameter, MAX_ARCHIVE_BYTES, namesSecret, readFlowContent } from "./flow-content.js";
 import { flow, flowOutput, type FlowDescription } from "./flow-output.js";
-import { describeBasis, externalLogging, logLevelsOf } from "./message-basis.js";
+import { describeBasis, externalLogging, logLevelsOf, withNotes } from "./message-basis.js";
 import { DAY_MS } from "./time-window.js";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -208,7 +208,7 @@ export const flowDescriptionTools = [
         parameters: rows?.flatMap((row) => describeParameter(row) ?? []),
         customHeaders: messages.value?.headers,
         messagesPerDay: messages.value?.perDay,
-        basis: { ...basis, notes: [...notes, ...(basis.notes ?? [])] },
+        basis: withNotes(basis, notes),
       };
       return ctx.ok(textOf(described), { structured: flow(described) });
     },
