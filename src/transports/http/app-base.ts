@@ -4,9 +4,9 @@
  * Express application of the Streamable HTTP transport, without its MCP routes.
  * Middleware order: CORS (allowlist only) → probes (/health, /livez, /readyz)
  * → Host validation → Origin guard → RFC 9728 metadata → bearer
- * authentication → rate limit → JSON body parser (per route) → answers to
- * errors. Creating an app without authentication and without the explicit
- * opt-out throws (fail closed).
+ * authentication → rate limit → JSON body parser and the limit for its values
+ * (per route) → answers to errors. Creating an app without authentication and
+ * without the explicit opt-out throws (fail closed).
  */
 
 import express, { type ErrorRequestHandler, type RequestHandler } from "express";
@@ -95,7 +95,7 @@ const limitValues: RequestHandler = (req, _res, next) => {
 /** Why the body of a request can't be read. The codes, and the words before the colon, are those of the MCP SDK. */
 function whyUnreadable(status: number, type: unknown, maxBytes: number): readonly [code: number, message: string] {
   if (type === TOO_MANY_VALUES) {
-    const limit = `A message must not have more than ${MAX_VALUES} values besides the arguments of its call`;
+    const limit = `Request must not have more than ${MAX_VALUES} values besides the arguments of its calls`;
     return [-32000, `Payload Too Large: ${limit}`];
   }
   if (status === 413) return [-32000, `Payload Too Large: Request body must not exceed ${maxBytes} bytes`];

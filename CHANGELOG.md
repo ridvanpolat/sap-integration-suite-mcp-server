@@ -84,12 +84,12 @@ All notable changes to this project are documented in this file. The format foll
 - A request over HTTP whose body can't be read (too large, no JSON, an unknown encoding) gets a JSON-RPC error and
   one line in the log, `http.rejected`. It used to get a web page, and the log got many lines that weren't JSON.
   *Migrate*: the status codes are the same (400, 413 and 415). `mcp_http_rejections_total` has the new reason `body`.
-- An argument that is a list has at most 10,000 entries, and so has `query` of `sap_export_get`. An error about
-  arguments names the first 20 problems and counts the others.
+- An argument that its tool declares as a list has at most 10,000 entries, and so has `query` of `sap_export_get`. An
+  error about arguments names the first 20 problems and counts the others.
   *Migrate*: a longer list goes in several calls. The input schemas name the limit (`maxItems`, `maxProperties`), so a
   snapshot of `tools/list` differs.
-- Besides the arguments of its call, a message over HTTP has at most 10,000 values, for example in the capabilities of
-  the client. One with more gets the status 413.
+- Besides the arguments of its calls, a request over HTTP has at most 10,000 values, for example in the capabilities of
+  the client. One with more gets the status 413 ([what counts](docs/operations.md#7-capacity-and-scaling)).
   *Migrate*: nothing. No client that we know comes near that.
 - The Kubernetes example limits a request to 2 MiB, which fits its memory limit of 512 MiB
   ([capacity model](docs/performance.md#capacity-model-per-instance)).
@@ -109,8 +109,8 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: a rule that looks for such an error in the log now looks for `server.fatal`. The exit code is 1 as before.
 - A warning of Node itself is one line in the log as well, as `node.warning`. It used to be plain text, for example when
   a client over STDIO doesn't read its answers.
-  *Migrate*: nothing. `NODE_NO_WARNINGS=1` still switches warnings off, but Node's other options for them, such as
-  `--redirect-warnings`, have no effect any more.
+  *Migrate*: `NODE_NO_WARNINGS=1` still switches warnings off. Node's options `--disable-warning`, `--redirect-warnings`
+  and `--trace-warnings` have no effect on them any more.
 - `sap_cpi_describe_integration_flow` masks more in long values of parameters and channels.
   *Migrate*: nothing.
 

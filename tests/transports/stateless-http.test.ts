@@ -142,6 +142,13 @@ describe("stateless Streamable HTTP (MCP_STATELESS=true)", () => {
     }
   });
 
+  it("answers a message whose params are null, which MCP doesn't have", async () => {
+    const [a] = replicas as [Replica];
+    const token = await issuer.sign({ sub: "alice", scope: "sap.read" });
+    const answer = await post(a, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping", params: null }), token);
+    expect(answer.status).toBe(400);
+  });
+
   it("works with the SDK client, which has no session to keep", async () => {
     const [a] = replicas as [Replica];
     const transport = new StreamableHTTPClientTransport(new URL(`${a.url}/mcp`), {

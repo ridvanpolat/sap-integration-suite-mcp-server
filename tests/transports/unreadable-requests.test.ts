@@ -16,7 +16,7 @@ import { createStreamableHttpApp } from "../../src/transports/http/streamable-ap
 
 const LIMIT = 100_000;
 const TOO_LARGE = `Payload Too Large: Request body must not exceed ${LIMIT} bytes`;
-const TOO_MANY = "Payload Too Large: A message must not have more than 10000 values besides the arguments of its call";
+const TOO_MANY = "Payload Too Large: Request must not have more than 10000 values besides the arguments of its calls";
 const UNKNOWN_FORM = "Unsupported Media Type: Unknown charset or encoding of the request body";
 
 /** A message that opens a session. It has nine values, itself included, besides those in the two objects. */
@@ -26,6 +26,7 @@ const opening = (experimental: object, clientInfo: object = {}) => ({
   method: "initialize",
   params: { protocolVersion: "2025-11-25", capabilities: { experimental }, clientInfo },
 });
+const calling = (params: object) => ({ jsonrpc: "2.0", id: 1, method: "tools/call", params });
 const lists = (count: number) => Array.from({ length: count }, () => []);
 
 // As in the image. With the value of Vitest, Express would print nothing.
@@ -68,7 +69,6 @@ describe.each<[string, Record<string, string>, "serve" | "reject"]>([
   });
 
   const records = () => lines.map((line) => JSON.parse(line) as Record<string, unknown>);
-  const rejectedAs = (message: string) => records().some((record) => record["message"] === message);
   const rejected = () =>
     Number(/^mcp_http_rejections_total\{reason="body"\} (\d+)$/m.exec(registry.render())?.[1] ?? 0);
 
@@ -123,18 +123,22 @@ describe.each<[string, Record<string, string>, "serve" | "reject"]>([
     expect(console.error).not.toHaveBeenCalled();
   });
 
-  it.each<[string, object, number]>([
-    ["with as many values as are allowed", opening({ x: lists(9_990) }), 200],
-    ["with one more", opening({ x: lists(9_991) }), 413],
-    ["with a long text", opening({}, { icons: [{ src: `data:image/png;base64,${"A".repeat(90_000)}` }] }), 200],
-    ["with a call's many arguments", { method: "tools/call", params: { arguments: { x: lists(30_000) } } }, 200],
-  ])("looks at the values of a message %s", async (_, message, status) => {
+  it.each<[string, object, boolean]>([
+    ["with as many as are allowed", opening({ x: lists(9_990) }), false],
+    ["with one more", opening({ x: lists(9_991) }), true],
+    ["with one more in the answer of a client", { jsonrpc: "2.0", id: 1, result: { x: lists(9_996) } }, true],
+    ["with too many in its _meta", calling({ _meta: { x: lists(10_000) }, arguments: {} }), true],
+    ["with a long text", opening({}, { icons: [{ src: `data:image/png;base64,${"A".repeat(90_000)}` }] }), false],
+    ["with a call's many arguments", calling({ arguments: { x: lists(30_000) } }), false],
+    ["with two calls' many arguments", [1, 2].map(() => calling({ arguments: { x: lists(15_000) } })), false],
+  ])("looks at the values of a request %s", async (_, message, refused) => {
     const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
     const body = JSON.stringify(message);
     const answer = await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers, body });
-    // What isn't refused here goes on, and finds no server behind it in this test.
-    expect(answer.status === 413).toBe(status === 413);
-    expect(rejectedAs(TOO_MANY)).toBe(status === 413);
+    expect(answer.status === 413).toBe(refused);
+    // What isn't refused goes on, to a server that isn't there in this test.
+    const messages = records().flatMap(({ message }) => (message === "secret-marker" ? [] : [message]));
+    expect(messages).toEqual(refused ? [TOO_MANY] : []);
   });
 
   it("notes a client that goes away during its request", async () => {
