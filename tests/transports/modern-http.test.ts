@@ -52,7 +52,7 @@ const envelope = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-const request = (id: number, method: string, params: Record<string, unknown> = {}, meta = envelope()) => ({
+const request = (id: number | string, method: string, params: Record<string, unknown> = {}, meta = envelope()) => ({
   jsonrpc: "2.0",
   id,
   method,
@@ -246,6 +246,20 @@ describe("MCP 2026-07-28 over HTTP", () => {
     expect(rejected.at(-1)).toMatchObject({ level: "info", protocol: MODERN_PROTOCOL_VERSION });
   });
 
+  it("masks a credential in the reason of a refusal before it cuts the reason", async () => {
+    const secret = "Zm9v".repeat(10);
+    const token = await admin();
+    for (let before = 0; before < 300; before += 20) {
+      const name = `${"x".repeat(before)} Bearer ${secret}`;
+      const res = await post(endpoint, request(8, "tools/call", packageCall("get")), token, { "mcp-name": name });
+      expect(res.status).toBe(400);
+      const { event, message } = endpoint.records().at(-1) ?? {};
+      expect(event).toBe("http.rejected");
+      expect(message).toContain("Mcp-Name");
+      expect(message, `${before} characters before it`).not.toContain(secret.slice(0, 3));
+    }
+  });
+
   it("requires a bearer token and checks the scope of each call", async () => {
     const anonymous = await post(endpoint, request(9, "tools/list"), undefined);
     expect(anonymous.status).toBe(401);
@@ -270,6 +284,21 @@ describe("MCP 2026-07-28 over HTTP", () => {
     const allowed = await post(endpoint, request(11, "tools/call", packageCall("delete")), await admin());
     expect((await json(allowed)).result?.isError).toBe(false);
     expect(apiCalls(endpoint).map((c) => c.method)).toContain("DELETE");
+  });
+
+  it("records a refused call, however long the ID of its request is", async () => {
+    const before = endpoint.records().length;
+    const id = `Bearer ${"a".repeat(6_000_000)}`;
+    const res = await post(endpoint, request(id, "tools/call", packageCall("delete")), await reader());
+    await res.text();
+    const audits = endpoint
+      .records()
+      .slice(before)
+      .filter((r) => r["event"] === "audit");
+    expect(audits).toMatchObject([
+      { toolName: "sap_cpi_manage_package", action: "delete", outcome: "denied", subject: "reader" },
+    ]);
+    expect(audits[0]?.["requestId"]).toBe("Bearer [REDACTED]…");
   });
 
   it("answers a revision it does not serve with the revisions it does", async () => {

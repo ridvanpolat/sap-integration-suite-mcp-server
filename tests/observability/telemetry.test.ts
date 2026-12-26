@@ -228,6 +228,25 @@ describe("audit records", () => {
     expect(out.lines.join("\n")).not.toContain("do-not-log");
   });
 
+  it("keeps the line short when a caller sends long IDs", async () => {
+    const out = captureStderr();
+    const long = "x".repeat(100_000);
+    try {
+      h = await connectHarness({ ...CHARACTERIZATION_ENV, LOG_LEVEL: "info" });
+      const args = { action: "create", name: "acme", sourceApplicationInstanceIds: [long, "erp"] };
+      await h.client.callTool({ name: "sap_ia_manage_request", arguments: args });
+      await h.client.callTool({ name: "sap_cpi_manage_package", arguments: { action: "get", packageId: long } });
+    } finally {
+      out.restore();
+    }
+    const events = (name: string) => out.records().filter((r) => r["event"] === name);
+    const ids = [`${"x".repeat(200)}…`, "erp"];
+    expect(events("audit")).toMatchObject([{ targets: { name: "acme", sourceApplicationInstanceIds: ids } }]);
+    const read = { toolName: "sap_cpi_manage_package", status: 200, shortened: true };
+    expect(events("sap.request").at(-1)).toMatchObject(read);
+    expect(Math.max(...out.lines.map((line) => Buffer.byteLength(line)))).toBeLessThan(16_000);
+  });
+
   it("records calls denied by the read-only profile", async () => {
     const out = captureStderr();
     try {

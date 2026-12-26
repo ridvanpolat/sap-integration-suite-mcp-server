@@ -57,6 +57,10 @@ export function addResourceToCatalogue(server: McpServer, entry: ResourceEntry):
 /** A URI as the protocol layer compares it. */
 const normalized = (uri: unknown) => (typeof uri === "string" && URL.canParse(uri) ? new URL(uri).href : "");
 
+/** The arguments that the tool has. Others name no target, and a caller could push these out of the log with them. */
+const knownArguments = ({ inputSchema }: ToolDefinition, args: Arguments): Arguments =>
+  Object.fromEntries(Object.keys(inputSchema).map((name) => [name, args[name]]));
+
 /** The code of the check that refuses a call which isn't offered. */
 function refusalCode({ definition, policy }: CatalogueEntry, args: Arguments, scopes?: readonly string[]): string {
   const level = classifyAccess(definition.access, args);
@@ -117,7 +121,7 @@ export function auditUnofferedCalls(
       toolName: definition.name,
       action: describeAction(definition.access, args),
       access: classifyAccess(definition.access, args),
-      targets: auditTargets(args, dispatchField(definition.access)),
+      targets: auditTargets(knownArguments(definition, args), dispatchField(definition.access)),
       outcome: "denied",
       errorCode: refusalCode(entry, args, authInfo?.scopes),
       domain,
