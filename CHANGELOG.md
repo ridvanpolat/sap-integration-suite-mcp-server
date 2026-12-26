@@ -83,10 +83,13 @@ All notable changes to this project are documented in this file. The format foll
 - A request over HTTP whose body can't be read (too large, no JSON, an unknown encoding) gets a JSON-RPC error and
   one line in the log, `http.rejected`. It used to get a web page, and the log got many lines that weren't JSON.
   *Migrate*: the status codes are the same (400, 413 and 415). `mcp_http_rejections_total` has the new reason `body`.
-- A list in the arguments of a call has at most 10,000 entries, and so has `query` of `sap_export_get`. An error about
+- An argument that is a list has at most 10,000 entries, and so has `query` of `sap_export_get`. An error about
   arguments names the first 20 problems and counts the others.
   *Migrate*: a longer list goes in several calls. The input schemas name the limit (`maxItems`, `maxProperties`), so a
   snapshot of `tools/list` differs.
+- Besides the arguments of its call, a message over HTTP has at most 10,000 values, for example in the capabilities of
+  the client. One with more gets the status 413.
+  *Migrate*: nothing. No client that we know comes near that.
 - The Kubernetes example limits a request to 2 MiB, which fits its memory limit of 512 MiB
   ([capacity model](docs/performance.md#capacity-model-per-instance)).
   *Migrate*: with less than 1 GiB of memory set `MCP_MAX_BODY_BYTES` lower than its default of 10 MiB.

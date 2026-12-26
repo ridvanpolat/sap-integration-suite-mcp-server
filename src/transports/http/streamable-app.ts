@@ -82,7 +82,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
     // Servers of the requests in progress; closed when their response ends, or at shutdown.
     const open = new Set<StreamableSession>();
 
-    app.post("/mcp", ...protect, jsonBody, async (req: Request, res: Response): Promise<void> => {
+    app.post("/mcp", ...protect, ...jsonBody, async (req: Request, res: Response): Promise<void> => {
       try {
         if (await modern.claims(req)) {
           await modern.handle(req, res);
@@ -134,7 +134,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
     return { app, sessions, close };
   }
 
-  app.post("/mcp", ...protect, jsonBody, async (req: Request, res: Response): Promise<void> => {
+  app.post("/mcp", ...protect, ...jsonBody, async (req: Request, res: Response): Promise<void> => {
     const sessionId = req.headers["mcp-session-id"];
     try {
       if (await modern.claims(req)) {

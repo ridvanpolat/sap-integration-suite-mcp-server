@@ -13,9 +13,19 @@ import { createLogger } from "../../src/core/logger.js";
 import { createMetrics, serverMetrics } from "../../src/core/metrics.js";
 import { createStreamableHttpApp } from "../../src/transports/http/streamable-app.js";
 
-const LIMIT = 2_000;
+const LIMIT = 100_000;
 const TOO_LARGE = `Payload Too Large: Request body must not exceed ${LIMIT} bytes`;
+const TOO_MANY = "Payload Too Large: A message must not have more than 10000 values besides the arguments of its call";
 const UNKNOWN_FORM = "Unsupported Media Type: Unknown charset or encoding of the request body";
+
+/** A message that opens a session. It has nine values, itself included, besides those in the two objects. */
+const opening = (experimental: object, clientInfo: object = {}) => ({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: { protocolVersion: "2025-11-25", capabilities: { experimental }, clientInfo },
+});
+const lists = (count: number) => Array.from({ length: count }, () => []);
 
 describe.each<[string, Record<string, string>, "serve" | "reject"]>([
   ["with sessions", {}, "serve"],
@@ -53,11 +63,21 @@ describe.each<[string, Record<string, string>, "serve" | "reject"]>([
   });
 
   const records = () => lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+  const rejectedAs = (message: string) => records().some((record) => record["message"] === message);
   const rejected = () =>
     Number(/^mcp_http_rejections_total\{reason="body"\} (\d+)$/m.exec(registry.render())?.[1] ?? 0);
 
   it.each<[string, string, Record<string, string>, number, number, string]>([
     ["is too large", JSON.stringify({ x: "y".repeat(LIMIT) }), {}, 413, -32000, TOO_LARGE],
+    ["has too many values", JSON.stringify(opening({ x: lists(10_000) })), {}, 413, -32000, TOO_MANY],
+    [
+      "has too many of them in all",
+      JSON.stringify(Array(3).fill(opening({ x: lists(4_000) }))),
+      {},
+      413,
+      -32000,
+      TOO_MANY,
+    ],
     [
       "isn't JSON",
       'secret-marker\n{"event":"audit"}',
@@ -96,6 +116,20 @@ describe.each<[string, Record<string, string>, "serve" | "reject"]>([
     ]);
     expect(rejected()).toBe(before + 1);
     expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, object, number]>([
+    ["with as many values as are allowed", opening({ x: lists(9_990) }), 200],
+    ["with one more", opening({ x: lists(9_991) }), 413],
+    ["with a long text", opening({}, { icons: [{ src: `data:image/png;base64,${"A".repeat(90_000)}` }] }), 200],
+    ["with a call's many arguments", { method: "tools/call", params: { arguments: { x: lists(30_000) } } }, 200],
+  ])("looks at the values of a message %s", async (_, message, status) => {
+    const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+    const body = JSON.stringify(message);
+    const answer = await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers, body });
+    // What isn't refused here goes on, and finds no server behind it in this test.
+    expect(answer.status === 413).toBe(status === 413);
+    expect(rejectedAs(TOO_MANY)).toBe(status === 413);
   });
 
   it("notes a client that goes away during its request", async () => {

@@ -561,7 +561,7 @@ session id, or `local` for STDIO.
 | `sap.certificate` | warn, error for `expired` and `not_yet_valid` | `domain`, `state` (`ends_soon`, `expired`, `not_yet_valid` with `starts`), `expires`; once a day |
 | `sap.http` | debug (warn for refreshes) | SAP method, path with masked query, sanitized headers; token and CSRF refreshes |
 | `http.error` | error (warn with `protocol: "2026-07-28"`) | unexpected transport error |
-| `http.rejected` | info | a request refused as malformed (4xx) before any tool code ran, with the reason in `message`. Either its body can't be read: it is larger than `MCP_MAX_BODY_BYTES`, isn't JSON, has an unknown encoding, or the client went away. Or the MCP 2026-07-28 handler refused it (`protocol`): headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject` |
+| `http.rejected` | info | a request refused as malformed (4xx) before any tool code ran, with the reason in `message`. Either its body can't be read: it is larger than `MCP_MAX_BODY_BYTES`, has too many values, isn't JSON, has an unknown encoding, or the client went away. Or the MCP 2026-07-28 handler refused it (`protocol`): headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject` |
 | `stdio.error` | warn | STDIO transport error reported by the SDK, such as a message that is too large |
 | `sdk.diagnostic` | debug/warn | diagnostics of the MCP SDK, which would otherwise go to the console |
 | `server.shutdown`, `server.draining` | info | shutdown reason; in-flight calls left after the drain wait |
@@ -722,8 +722,12 @@ instance: about 90 MiB RSS idle plus 0.3 MiB per open session; tool-pipeline ove
   `MCP_SESSION_IDLE_MS` (30 min), `MCP_RATE_LIMIT_PER_MINUTE` (600 per client),
   `MCP_MAX_BODY_BYTES` (10 MiB). For a 256 MiB memory limit set `MCP_MAX_SESSIONS` to about 400.
 - **The largest request has to fit the memory**: the default of 10 MiB fits a container with 1 GiB. With 512 MiB set
-  `MCP_MAX_BODY_BYTES=2097152`, as the [Kubernetes example](../deploy/kubernetes/README.md) does.
-- A list in the arguments of a call has at most 10,000 entries.
+  `MCP_MAX_BODY_BYTES=2097152`, as the [Kubernetes example](../deploy/kubernetes/README.md) does. Several large
+  requests at the same moment add up, so allow for more memory if clients send them often.
+- An argument that is a list has at most 10,000 entries. A list inside a free value, such as the `payload` of a
+  message, has no limit of its own.
+- Besides the arguments of its call, a message over HTTP has at most 10,000 values, for example in the capabilities
+  of the client. One with more gets the status 413.
 
 ## 8. Shutdown
 
