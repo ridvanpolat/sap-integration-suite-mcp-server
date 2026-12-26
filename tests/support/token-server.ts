@@ -5,6 +5,7 @@
  * authorization service does.
  */
 
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { getCACertificates, setDefaultCACertificates, type TLSSocket } from "node:tls";
@@ -48,7 +49,8 @@ export interface TokenServer {
 
 /** The process trusts the server's certificate from now on, unless told otherwise. */
 export async function startTokenServer({ trusted = true, host }: TokenServerOptions = {}): Promise<TokenServer> {
-  const authority = makeCertificate({ commonName: "Test authority" });
+  // Clients find the authority of a certificate by its name, so two of them must not share one.
+  const authority = makeCertificate({ commonName: `Test authority ${randomUUID()}` });
   const { cert, key } = makeCertificate({ commonName: "localhost", issuer: authority, host });
   if (trusted) setDefaultCACertificates([...getCACertificates("default"), authority.cert]);
 
