@@ -11,7 +11,7 @@
  * IDs in it.
  */
 
-import { isSensitiveKey, REDACTED, truncateText } from "./redaction.js";
+import { cutText, isSensitiveKey, loggedText, REDACTED } from "./redaction.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 export type LogFields = Readonly<Record<string, unknown>>;
@@ -40,23 +40,11 @@ export interface LoggerOptions {
 
 const SEVERITY: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
-const CREDENTIAL_PATTERNS: Array<[RegExp, string]> = [
-  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 [REDACTED]"],
-  [/\bUser\s+[^,\s]{8,},\s*Organization\s+[^,\s]{8,}/g, "User [REDACTED], Organization [REDACTED]"],
-  [/\b(JSESSIONID|__VCAP_ID__|SAP_SESSIONID_[A-Z0-9_]+)=[^;\s"]+/g, "$1=[REDACTED]"],
-];
-
-function scrubString(value: string): string {
-  let out = value;
-  for (const [pattern, replacement] of CREDENTIAL_PATTERNS) out = out.replace(pattern, replacement);
-  return out;
-}
-
 /** Masks credential-like keys and scrubs credential patterns, at any depth. */
 export function sanitizeLogValue(value: unknown, depth = 0): unknown {
   if (depth > 8) return "[depth limit]";
-  if (typeof value === "string") return scrubString(value);
-  if (value instanceof Error) return { name: value.name, message: scrubString(value.message) };
+  if (typeof value === "string") return loggedText(value);
+  if (value instanceof Error) return { name: value.name, message: loggedText(value.message) };
   if (Array.isArray(value)) return value.slice(0, 50).map((v) => sanitizeLogValue(v, depth + 1));
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
@@ -92,7 +80,7 @@ const LIMITS: readonly Limit[] = [
 const FIELD_TEXT = 200;
 
 function shortened(value: unknown, limit: Limit): unknown {
-  if (typeof value === "string") return truncateText(value, limit.text);
+  if (typeof value === "string") return cutText(value, limit.text);
   if (typeof value !== "object" || value === null) return value;
   if (Array.isArray(value)) return value.slice(0, limit.entries).map((entry) => shortened(entry, limit));
   const fields = Object.entries(value).slice(0, limit.entries);
@@ -126,13 +114,14 @@ export function createLogger(options: LoggerOptions): Logger {
 
   const emit = (level: LogLevel, event: string, fields: LogFields = {}) => {
     if (SEVERITY[level] < threshold) return;
-    const record = sanitizeLogValue({ ...bindings, ...fields }) as Record<string, unknown>;
-    const ordered: LogRecord = { timestamp: now().toISOString(), level, event, ...record };
+    const head = { timestamp: now().toISOString(), level, event };
+    let ordered: LogRecord = head;
     let line: string;
     try {
+      ordered = { ...head, ...(sanitizeLogValue({ ...bindings, ...fields }) as LogFields) };
       line = lineOf(ordered);
     } catch {
-      line = JSON.stringify({ timestamp: ordered["timestamp"], level, event, message: "[unserializable log record]" });
+      line = JSON.stringify({ ...head, message: "[unserializable log record]" });
     }
     try {
       sink(line);

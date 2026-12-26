@@ -571,7 +571,7 @@ session id, or `local` for STDIO.
 
 A line is never longer than 16 KB, where container runtimes split it. If a caller sends an ID or a list that would
 make it longer, long texts in the line are cut, lists and objects lose their last entries, and it has
-`shortened: true`.
+`shortened: true`. Credentials are masked before a text is cut.
 
 The event `audit` is written regardless of `LOG_LEVEL`. Ship stderr to a store with retention that
 matches your audit requirements; the server keeps no audit history of its own. For a SIEM there is a

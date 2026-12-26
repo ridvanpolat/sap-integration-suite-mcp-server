@@ -16,6 +16,7 @@ import type { Request, Response } from "express";
 import { createMcpHandler, isLegacyRequest } from "@modelcontextprotocol/server";
 import { toNodeHandler, toWebRequest } from "@modelcontextprotocol/node";
 import { sdkDiagnostics } from "../../core/logger.js";
+import { loggedText } from "../../core/redaction.js";
 import { HTTP_TRANSPORT, type BaseApp, type HttpAppOptions } from "./app-base.js";
 import { jsonRpcError } from "./security.js";
 
@@ -49,7 +50,7 @@ export function createModernLeg(
     const fields = {
       transport: HTTP_TRANSPORT,
       protocol: MODERN_PROTOCOL_VERSION,
-      message: error.message.slice(0, 300),
+      message: loggedText(error.message, 300),
     };
     // A request the protocol validation refused (answered 4xx) is the client's error, not the server's.
     if (CLIENT_ERROR.test(error.message)) {

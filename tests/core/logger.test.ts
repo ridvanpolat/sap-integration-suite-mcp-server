@@ -1,11 +1,13 @@
 /**
  * tests/core/logger.test.ts
  *
- * A log line stays below 16 KB, where container runtimes split it, whatever a caller puts into an ID.
+ * A log line stays below 16 KB, where container runtimes split it, whatever a caller puts into an ID. What is cut
+ * off can't show a part of a credential, and no text is so long that its line is missing.
  */
 
 import { describe, expect, it } from "vitest";
 import { createLogger } from "../../src/core/logger.js";
+import { auditTargets } from "../../src/core/redaction.js";
 
 const MAX_LINE_BYTES = 16_000;
 
@@ -34,10 +36,10 @@ describe("a log line", () => {
   it("loses no more than it has to", () => {
     const targets = { ids: Array.from({ length: 50 }, (_, i) => `id-${i}`) };
     const record = JSON.parse(lineOf({ message: "m".repeat(20_000), targets })) as Record<string, unknown>;
-    expect(record).toMatchObject({ message: `${"m".repeat(4_000)}… [truncated 16000 characters]`, targets });
+    expect(record).toMatchObject({ message: `${"m".repeat(4_000)}…`, targets });
     const paths = { paths: Array.from({ length: 50 }, () => "p".repeat(900)) };
     const { targets: shorter } = JSON.parse(lineOf({ targets: paths })) as { targets: typeof paths };
-    expect(shorter.paths).toEqual(Array.from({ length: 10 }, () => `${"p".repeat(100)}… [truncated 800 characters]`));
+    expect(shorter.paths).toEqual(Array.from({ length: 10 }, () => `${"p".repeat(100)}…`));
   });
 
   const CALL = { subject: "ann@acme.example", toolName: "sap_em_manage_queue", outcome: "success", durationMs: 12.5 };
@@ -62,5 +64,50 @@ describe("a log line", () => {
       expect(Object.keys(record)).toEqual(["timestamp", "level", "event", ...Object.keys(fields), "shortened"]);
       expect(record).toMatchObject({ ...CALL, ...APPROVAL, shortened: true });
     }
+  });
+
+  const SECRET = "Zm9v".repeat(10);
+
+  it.each([`Bearer ${SECRET}`, `User ${SECRET}, Organization ${SECRET}`, `JSESSIONID=${SECRET}`])(
+    "shows no part of a credential that a cut goes through: %s",
+    (credential) => {
+      for (let before = 0; before <= 200; before++) {
+        const id = `${"x".repeat(before)} ${credential} ${"y".repeat(200)}`;
+        const targets = auditTargets({ packageId: id, tags: [id] });
+        expect(lineOf({ targets }), `${before} characters before it`).not.toContain(SECRET.slice(0, 3));
+      }
+    },
+  );
+
+  // Far more than the patterns that mask credentials get to see.
+  it.each(["Bearer ", "User ", "User aaaaaaaa, Organization "])("is written for a text of any length: %s", (start) => {
+    const long = start + "a".repeat(6_000_000);
+    const line = lineOf({ ...CALL, requestId: long, targets: auditTargets({ packageId: long, tags: [long] }) });
+    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(MAX_LINE_BYTES);
+    expect(JSON.parse(line)).toMatchObject({ ...CALL, requestId: expect.stringMatching(/…$/) as string });
+  });
+
+  it("names a target with 200 characters at most", () => {
+    const [whole, cut] = ["x".repeat(200), "x".repeat(201)];
+    const targets = auditTargets({ packageId: whole, name: cut, tags: [whole, cut, 7], count: 201 });
+    expect(targets).toEqual({ packageId: whole, name: `${whole}…`, tags: [whole, `${whole}…`, 7], count: 201 });
+  });
+
+  it("masks the message of an error", () => {
+    const error = new Error("Authorization: Bearer token-marker-123");
+    expect(JSON.parse(lineOf({ error }))).toMatchObject({
+      error: { name: "Error", message: "Authorization: Bearer [REDACTED]" },
+    });
+  });
+
+  it("never fails its caller", () => {
+    const broken = {
+      get message(): string {
+        throw new RangeError("Maximum call stack size exceeded");
+      },
+    };
+    const kept = { level: "info", event: "audit", message: "[unserializable log record]" };
+    expect(JSON.parse(lineOf(broken))).toMatchObject(kept);
+    expect(JSON.parse(lineOf({ count: 1n }))).toMatchObject(kept);
   });
 });

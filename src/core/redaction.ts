@@ -181,8 +181,25 @@ export function maskCredentials(text: string): string {
   return CREDENTIAL_FORMS.reduce((masked, [form, by]) => masked.replace(form, by), withoutQueries);
 }
 
-const shortTarget = (value: unknown) =>
-  typeof value === "string" && value.length > 200 ? `${value.slice(0, 200)}…` : value;
+/** Credentials as headers and cookies hold them. They are masked in every text of the log. */
+const LOGGED_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, `$1 ${REDACTED}`],
+  [/\bUser\s+[^,\s]{8,},\s*Organization\s+[^,\s]{8,}/g, `User ${REDACTED}, Organization ${REDACTED}`],
+  [/\b(JSESSIONID|__VCAP_ID__|SAP_SESSIONID_[A-Z0-9_]+)=[^;\s"]+/g, `$1=${REDACTED}`],
+];
+
+/** No line of the log shows more of a text, and the patterns take memory for each of its characters. */
+const MAX_LOGGED = 20_000;
+
+export const cutText = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
+
+/** A text for the log. Its credentials are masked before it is cut, because no pattern finds a part of one. */
+export function loggedText(text: string, max = MAX_LOGGED): string {
+  const masked = LOGGED_FORMS.reduce((out, [form, by]) => out.replace(form, by), text.slice(0, MAX_LOGGED));
+  return text.length > MAX_LOGGED || masked.length > max ? `${masked.slice(0, max)}…` : masked;
+}
+
+const shortTarget = (value: unknown) => (typeof value === "string" ? loggedText(value, 200) : value);
 
 /** Target identifiers for `audit` events: primitive identifiers only, never payloads or secrets. */
 export function auditTargets(args: Readonly<Record<string, unknown>>, dispatchField?: string): Record<string, unknown> {
