@@ -62,8 +62,9 @@ All notable changes to this project are documented in this file. The format foll
   - `sap_eic_manage_job` sent an empty list when no parameters were named. SAP resets parameters that aren't sent to
     their defaults either way; the description of the action now says so and points to `patch`.
 
-  *Migrate*: whoever relied on one of these defaults in an update names the value. Updating the steps of a formula takes
-  one more request, which reads it. The descriptions of these parameters say more, so a snapshot of `tools/list` differs.
+  *Migrate*: look at the formulas, API providers, queues and jobs that an earlier version has updated. Whoever relied
+  on one of these defaults in an update names the value. Updating the steps of a formula takes one more request, which
+  reads it. The descriptions of these parameters say more, so a snapshot of `tools/list` differs.
 - A zero in `quotaCount` of a new API product or in `port` of an API provider was replaced by the default.
   *Migrate*: nothing.
 - `sap_ia_manage_content` dropped every character of `contentZipBase64` that isn't base64 and sent the rest.
