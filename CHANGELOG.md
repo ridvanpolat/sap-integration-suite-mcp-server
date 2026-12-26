@@ -96,6 +96,8 @@ All notable changes to this project are documented in this file. The format foll
 - A server that can't write its log any more, because nobody reads it or the disk is full, still finishes its calls
   and audit records before it ends. It used to stop in the middle of them. The exit code is 1 as before.
   *Migrate*: nothing.
+- The operations listener (`MCP_METRICS_PORT`) answers an address that can't be parsed with 404.
+  *Migrate*: nothing.
 - An error that nobody caught is one line in the log like everything else, as `server.fatal` with the stack. Node used
   to print it over several lines, with whatever the error held.
   *Migrate*: a rule that looks for such an error in the log now looks for `server.fatal`. The exit code is 1 as before.
