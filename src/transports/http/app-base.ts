@@ -92,7 +92,7 @@ const limitValues: RequestHandler = (req, _res, next) => {
   else next(Object.assign(new Error("too many values"), { status: 413, type: TOO_MANY_VALUES }));
 };
 
-/** Why the body of a request can't be read, in the words that the MCP SDK has for it. */
+/** Why the body of a request can't be read. The codes, and the words before the colon, are those of the MCP SDK. */
 function whyUnreadable(status: number, type: unknown, maxBytes: number): readonly [code: number, message: string] {
   if (type === TOO_MANY_VALUES) {
     const limit = `A message must not have more than ${MAX_VALUES} values besides the arguments of its call`;

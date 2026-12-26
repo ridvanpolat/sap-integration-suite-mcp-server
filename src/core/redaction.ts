@@ -184,11 +184,14 @@ export function maskCredentials(text: string): string {
   return CREDENTIAL_FORMS.reduce((masked, [form, by]) => masked.replace(form, by), withoutQueries);
 }
 
-/** Credentials as headers and cookies hold them. They are masked in every text of the log. */
+/**
+ * Credentials as headers and cookies hold them. They are masked in every text of the log. One that was cut before
+ * keeps the sign for it, the last character.
+ */
 const LOGGED_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, `$1 ${REDACTED}`],
-  [/\bUser\s+[^,\s]{8,},\s*Organization\s+[^,\s]{8,}/g, `User ${REDACTED}, Organization ${REDACTED}`],
-  [/\b(JSESSIONID|__VCAP_ID__|SAP_SESSIONID_[A-Z0-9_]+)=[^;\s"]+/g, `$1=${REDACTED}`],
+  [/\bUser\s+[^,\s]{8,},\s*Organization\s+(?:(?!…$)[^,\s]){8,}/g, `User ${REDACTED}, Organization ${REDACTED}`],
+  [/\b(JSESSIONID|__VCAP_ID__|SAP_SESSIONID_[A-Z0-9_]+)=(?:(?!…$)[^;\s"])+/g, `$1=${REDACTED}`],
 ];
 
 /** No line of the log shows more of a text, and the patterns take memory for each of its characters. */

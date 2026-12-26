@@ -77,7 +77,7 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: nothing.
 - A log line got as long as a caller made it, for example with a long ID or a list of them. Container runtimes split
   a line of more than 16 KB, so a program couldn't read it any more. Such a line is now shortened, after the
-  credentials in it are masked. It keeps all its fields and still names every target of a call. In every line,
+  credentials in it are masked. It keeps all its fields, and all names in `targets`. In every line,
   `U+FFFD` takes the place of a NUL or half of a surrogate pair, which strict JSON readers refuse.
   *Migrate*: nothing. A shortened line has the new field `shortened`. The `targets` of a refused call no longer show
   arguments that the tool doesn't have.

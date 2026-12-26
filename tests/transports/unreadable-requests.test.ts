@@ -198,9 +198,17 @@ describe("an error that no handler expects", () => {
     await expect(fetch(`${address}/begun`).then((answer) => answer.text())).rejects.toThrow();
   });
 
-  it.each(["200", "1000", '"400"', "null"])("is an error of the server if its status is %s", async (status) => {
+  it.each([
+    ["200", 500],
+    ["399", 500],
+    ["599", 599],
+    ["600", 500],
+    ["1000", 500],
+    ['"400"', 500],
+    ["null", 500],
+  ])("is an error of the server if its status is %s", async (status, expected) => {
     const answer = await fetch(`${address}/status?is=${status}`);
-    expect(answer.status).toBe(500);
+    expect(answer.status).toBe(expected);
     const error = { code: -32603, message: "Internal server error" };
     expect(await answer.json()).toEqual({ jsonrpc: "2.0", error, id: null });
   });

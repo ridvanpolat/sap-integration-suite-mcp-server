@@ -572,10 +572,10 @@ session id, or `local` for STDIO.
 
 A line is never longer than 16 KB, where container runtimes split it. If a caller sends an ID or a list that would
 make it longer, long texts in the line are cut, and it has `shortened: true`. If that isn't enough, lists lose their
-last entries. The fields of the line all stay, and so do the names in `targets`. Those are the arguments that the tool
-has; of a list, `targets` shows the first 10 entries. A text with more than 20,000 characters is cut in any case and
-ends with `…`. Credentials are masked, also one that such a cut goes through. Strict JSON readers refuse a line with a
-NUL or half of a surrogate pair, so the character `U+FFFD` takes their place.
+last entries. The fields of the line all stay, and so do the names in `targets`. These are arguments that the tool
+has, without payloads, secrets and objects; of a list, `targets` shows the first 10 entries. A text with more than
+20,000 characters is cut in any case and ends with `…`. Credentials are masked, also one that such a cut goes through.
+Strict JSON readers refuse a line with a NUL or half of a surrogate pair, so the character `U+FFFD` takes their place.
 
 The event `audit` is written regardless of `LOG_LEVEL`. Ship stderr to a store with retention that
 matches your audit requirements; the server keeps no audit history of its own. For a SIEM there is a
