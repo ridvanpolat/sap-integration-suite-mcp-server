@@ -504,12 +504,12 @@ describe("the request in a plan", () => {
     expect(await refusal("sap_ia_manage_content", { ...args, contentZipBase64: "Ïmport ïs harmless" })).toContain(
       "isn't base64",
     );
-    // The same file in another form.
-    const lines = file.toString("base64url").replace(/.{20}/g, "$&\n");
-    expect((await plan("sap_ia_manage_content", { ...args, contentZipBase64: lines })).untrusted.arguments).toEqual({
-      action: "import",
-      contentZipBase64: shown,
-    });
+    // The other alphabet, with line breaks. This file has all of its letters.
+    const other = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+    const lines = other.toString("base64url").replace(/.{20}/g, "$&\n");
+    expect(lines).toMatch(/-.*_/s);
+    const { untrusted } = await plan("sap_ia_manage_content", { ...args, contentZipBase64: lines });
+    expect(untrusted.request.body).toBe(`[256 bytes, SHA-256 ${createHash("sha256").update(other).digest("hex")}]`);
   });
 
   it("shows a binary parameter as a file as well, and a string parameter as its text", async () => {
@@ -533,6 +533,7 @@ describe("the request in a plan", () => {
       expect(await refusal(tool, { action, ...parameter, value: text })).toContain("has to be base64");
     }
     const named = await plan(tool, { action: "create_string_parameter", ...parameter, value: text });
+    expect(named.untrusted.arguments["value"]).toBe(text);
     expect(named.untrusted.request.body).toMatchObject({ Value: text });
   });
 

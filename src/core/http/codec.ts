@@ -25,7 +25,7 @@ const isPage = (text: string, contentType: string) =>
  */
 function bodyOf(page: string): string | undefined {
   const start = page.search(/<body>/i);
-  const rest = start < 0 ? "" : page.slice(start + "<body>".length);
+  const rest = start < 0 ? "" : page.slice(start);
   const end = rest.search(/<\/body>/i);
   if (end < 0) return undefined;
   return rest

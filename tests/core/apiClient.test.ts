@@ -548,7 +548,7 @@ describe("Error Handling", () => {
       [`<body>${"<a".repeat(30_000)}</body>`, "<a<a"],
       ["<body>".repeat(40_000), "HTML Error Page"],
       ["<BODY><h1>Sorry,</h1> <p>closed</p></BODY></body>", "Sorry,   closed"],
-      ["</body><body>second</body>", "second"],
+      ["</body><body>The second one ends</body>", "The second one ends]"],
     ]) {
       const { data } = decodeBody(new TextEncoder().encode(`<html>${page}`), "text/html");
       expect(data).toContain(`[HTML Gateway Response: ${message}`);
