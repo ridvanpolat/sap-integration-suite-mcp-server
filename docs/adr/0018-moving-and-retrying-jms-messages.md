@@ -1,0 +1,79 @@
+# ADR 0018 — Moving and retrying JMS messages
+
+- Status: Accepted
+- Related: ADR 0003 (access levels), ADR 0013 (payload access), ADR 0015 (published requests), ADR 0016 (structured results), ADR 0017 (audit records)
+
+## Context
+
+`sap_cpi_manage_messaging_queues` brings the JMS queues of Cloud Integration, with the actions that
+`sap_eic_manage_messaging_queues` has for an edge runtime. Both runtimes offer the same operations in SAP's
+definitions (`specs/CloudIntegration/MessageStore.yaml` and
+`specs/EdgeIntegrationCell/sap-int-eic-message-store-v1.yaml`).
+
+Eight of the ten actions are easy to classify: they read, or they delete. Two are not. `retry_messages` and
+`move_messages` delete nothing, but afterwards an integration flow processes business documents again, and a
+receiver can get an order twice. The Edge tool has them as `write`. The question is whether that is right, and
+the answer has to be the same for both tools.
+
+What SAP says about them:
+
+| Fact | Source |
+|---|---|
+| The JMS sender adapter retries a failed message by itself, at an interval, and never gives up unless the integration flow is built to. | [JMS sender adapter](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/configure-the-jms-sender-adapter-161791b.md) |
+| A message that made a runtime node run out of memory again and again becomes *Blocked*, and only a person starts it again. | the same, and [messages in queues](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/managing-messages-stored-in-queues-6733197.md) |
+| Messages moved out of an exclusive queue lose their order. | [messages in queues](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/managing-messages-stored-in-queues-6733197.md) |
+| Retrying takes the role of an integration developer or an administrator, deleting that of an administrator. | the same |
+| Both requests take message IDs, or filters, or neither. Without either they apply to the whole queue. | SAP's definitions, `MutationSuccess` |
+
+## Decision
+
+### 1. Both actions stay `write`, in both tools
+
+[ADR 0003](0003-tool-access-classification.md) calls destructive what takes something away: deletes, purges,
+undeployments, and acknowledgements, after which a message is gone. A retry and a move delete no message. A
+retry of a failed message brings forward what the adapter would do anyway. SAP draws the line at the same
+place, between the developer who retries and the administrator who deletes.
+
+`write` isn't harmless, and never was: `sap_em_publish_message` is `write` too, and starts whatever listens. An
+operator who wants queues to be watched and never touched has three ways to say so: the read-only profile, a
+token without the write scope, and `MCP_ALLOWED_TOOLS` with only the reading actions.
+
+### 2. A call says which messages it means
+
+The danger is less in the action than in its reach. A call that leaves out the message ID, because a model
+forgot it or misspelled the parameter, would reach the whole queue. So the new tool accepts exactly one of:
+
+- `jmsMessageId` or `messageIds`,
+- filters: `correlationId`, `mplId`, `sender`, `receiver`, `messageType`, `applicationId`, `createdAfter`, `createdBefore`,
+- `allMessages: true`.
+
+Anything else is `INVALID_REQUEST`, and nothing is sent. An empty text or list is refused too, because it
+could be read as no filter. The audit record names the message IDs, `mplId` and `correlationId`, and shows
+`all_messages` for a whole queue.
+
+### 3. The result says what the number means
+
+SAP answers with a count. For IDs and filters it is the number of messages handed over. For a whole queue it is
+the number the queue held before the call, whether SAP retried them or not. The result says which one it is,
+and a retry that found nothing says that SAP retries failed messages only.
+
+## Alternatives considered
+
+- **`destructive` for both.** Whoever may retry a stuck order could then also delete packages, because scopes
+  only grow (ADR 0002). It would also take the two actions of the Edge tool away from callers who have them today.
+- **`destructive` for a whole queue, `write` otherwise.** The level would then depend on several arguments.
+  `MCP_ALLOWED_TOOLS` and the list of offered actions work on `action` alone and couldn't show it.
+  `allMessages: true` gives the same protection against an accident and is visible in every client that asks its
+  user before a call.
+- **No whole-queue call.** After an outage of a receiver, retrying a whole queue is the normal case.
+- **Ask SAP how many messages would be touched, and return that first.** The count can change before the second
+  call, and a client that wants it has `get_queue` and `list_messages`.
+
+## Consequences
+
+- The levels of the Edge tool stay as they are.
+- The Edge tool has a part of section 2 since 3.2.1. It sends the filters `correlationId`, `mplId`, `sender` and
+  `receiver`, which it dropped before, and refuses empty IDs and filters, and IDs together with filters. A call
+  without any of them still applies to the whole queue. Asking for `allMessages` there would refuse calls that
+  work today, so it is a decision for the owner.
+- None of this has run against an SAP tenant.

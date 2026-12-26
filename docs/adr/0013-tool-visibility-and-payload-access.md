@@ -35,6 +35,7 @@ argument. Such a call is refused with `[PAYLOAD_ACCESS_DISABLED]` before any req
 | `sap_eic_manage_message_store` | `get_entry_payload`, `get_attachment_payload` |
 | `sap_eic_manage_data_stores` | `get_entry_payload`, `get_variable_payload` |
 | `sap_eic_manage_messaging_queues` | `get_message_payload` |
+| `sap_cpi_manage_messaging_queues` (since 3.3) | `get_message_payload` |
 | `sap_em_consume_message` | every call |
 | `sap_export_get` | `$value` of message store entries and attachments, message processing log attachments, traced messages, B2B documents and acknowledgements, data store entries, variables, JMS messages, log files and log file archives |
 

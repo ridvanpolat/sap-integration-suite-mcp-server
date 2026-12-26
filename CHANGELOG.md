@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **`sap_cpi_manage_messaging_queues`**: the JMS queues of Cloud Integration, with the actions and access levels
+  that `sap_eic_manage_messaging_queues` has for an edge runtime. It shows how full the broker is, which queue
+  has a backlog, and for each message whether it failed, how often SAP retried it and which processing log
+  belongs to it. A result says when SAP has more messages than it shows; SAP itself cuts a list without saying
+  so. `move_messages` and `retry_messages` take message IDs, filters, or `allMessages: true`, and are refused
+  without one of them, because SAP would take such a call for the whole queue
+  ([ADR 0018](docs/adr/0018-moving-and-retrying-jms-messages.md)). The tool has not run against a tenant.
+  *Migrate*: `tools/list` has one tool more, so a client that compares it with a snapshot needs a new one. Its
+  actions follow the read-only profile, the scopes, `MCP_ALLOWED_TOOLS` and `MCP_ALLOW_PAYLOAD_ACCESS`.
+  Reading needs no role beyond `DataStoresAndQueuesRead`; retrying needs `QueuesRetry`, and message contents
+  `MessagePayloadsRead`. SAP's MCP Gateway takes up to 50 tools per server, and with all six services configured
+  this server now offers more: configure fewer services there, or name the tools in `MCP_ALLOWED_TOOLS`
+  ([gateways.md](docs/gateways.md)).
+
 ## [3.2.1] - 2026-12-25
 
 One correction to a tool of Edge Integration Cell. It has not run against an SAP tenant.

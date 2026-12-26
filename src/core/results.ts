@@ -66,6 +66,20 @@ export const listSchema = <I extends z.ZodType, E extends z.ZodRawShape>(item: I
 export const itemSchema = <I extends z.ZodType, E extends z.ZodRawShape>(item: I, more: E) =>
   z.object({ source: sourceSchema, ...more, item, page: pageSchema.optional() });
 
+/** Schema of a tool whose actions return either: rows of a list, or one thing. */
+export const listOrItemSchema = <R extends z.ZodType, I extends z.ZodType, E extends z.ZodRawShape>(
+  row: R,
+  item: I,
+  more: E,
+) =>
+  z.object({
+    source: sourceSchema,
+    ...more,
+    items: z.array(row).optional().describe("From an action that lists"),
+    item: item.optional().describe("From every other action"),
+    page: pageSchema.optional(),
+  });
+
 /**
  * The published schema: the result or an error, because MCP makes no exception for errors. New fields
  * can be added to results, so none are forbidden.

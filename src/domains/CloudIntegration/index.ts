@@ -9,6 +9,7 @@
  *   - Runtime Artifacts (Worker node deployments, status, errors, undeploy)
  *   - Message Processing Logs (MPL monitoring, error details, run steps, attachments)
  *   - Data Stores & Variables (Payload persistence, message store inspection)
+ *   - JMS queues (broker, queues, messages; move, retry, delete)
  *   - Security Content (Keystores, certificates, credentials, certificate mappings)
  *   - Partner Directory (B2B Partners, authorized users, parameters, alternative partners)
  *   - Diagnostics (message search by business key, failure summary, flow health,
@@ -21,6 +22,7 @@ import { catalogTools } from "./tools/catalog.js";
 import { designTools } from "./tools/design.js";
 import { runtimeTools } from "./tools/runtime.js";
 import { storesTools } from "./tools/stores.js";
+import { queueTools } from "./tools/queues.js";
 import { messageDiagnosticsTools } from "./tools/diagnostics.js";
 import { tenantDiagnosticsTools } from "./tools/diagnostics-tenant.js";
 import { permissions } from "./permissions.js";
@@ -36,6 +38,7 @@ const CloudIntegrationDomain = defineDomain({
     ...designTools,
     ...runtimeTools,
     ...storesTools,
+    ...queueTools,
     ...messageDiagnosticsTools,
     ...tenantDiagnosticsTools,
   ],

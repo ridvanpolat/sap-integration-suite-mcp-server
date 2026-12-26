@@ -658,6 +658,10 @@ function optionsOf(schema: z.ZodType): readonly string[] | undefined {
 
 /** Parameters that say the same thing in other ways: SAP takes one of them, so each is tried without the others. */
 const INSTEAD: Readonly<Record<string, readonly (readonly string[])[]>> = {
+  sap_cpi_manage_messaging_queues: [
+    ["mplId", "correlationId", "allMessages"],
+    ["jmsMessageId", "messageIds", "allMessages"],
+  ],
   sap_eic_manage_messaging_queues: [
     ["mplId", "correlationId"],
     ["jmsMessageId", "messageIds"],

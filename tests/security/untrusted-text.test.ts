@@ -99,6 +99,32 @@ function hostileTenant({ runtime }: { runtime: boolean }): StubResponder {
     if (path.endsWith("/CertificateUserMappings")) {
       return list({ Id: HOSTILE, User: HOSTILE, ValidUntil: sapDate(NOW - DAY) });
     }
+    if (path.includes("/JmsBrokers(")) {
+      const rows = { results: [{ Name: HOSTILE, State: system("2") }] };
+      return entity({ Key: system("Broker1"), Capacity: system("42"), QueueStates: rows, InactiveQueues: rows });
+    }
+    if (path.endsWith("/$value") && path.includes("/MessagingMessages(")) return text(HOSTILE);
+    if (path.endsWith("/MoveMessagingMessages") || path.endsWith("/RetryMessagingMessages")) {
+      return Response.json({ operation: HOSTILE, processedCount: system(1) });
+    }
+    if (path.includes("/Messaging")) {
+      const queue = { queueName: HOSTILE, numberOfMessages: system("2"), active: system(true) };
+      const jms = {
+        jmsMessageId: system("x-hex-01"),
+        queueName: HOSTILE,
+        failed: system(true),
+        mplId: system("AGmessage1"),
+        createdAt: system(String(NOW - DAY)),
+        retryCount: system("3"),
+        sender: HOSTILE,
+        receiver: HOSTILE,
+        messageType: HOSTILE,
+        applicationId: HOSTILE,
+        correlationId: HOSTILE,
+      };
+      const row = path.includes("/MessagingMessages") ? jms : queue;
+      return path.endsWith(")") ? entity(row) : list(row);
+    }
     if (path.endsWith("/LogFiles")) {
       return list({ Name: HOSTILE, Application: HOSTILE, Size: system(12), LastModified: system(sapDate(NOW)) });
     }
@@ -115,7 +141,7 @@ function hostileTenant({ runtime }: { runtime: boolean }): StubResponder {
   };
 }
 
-const DIAGNOSTIC_CALLS: ReadonlyArray<[string, Record<string, unknown>]> = [
+const DECLARED_CALLS: ReadonlyArray<[string, Record<string, unknown>]> = [
   ["sap_cpi_find_messages_by_business_key", { key: HOSTILE }],
   [
     "sap_cpi_find_messages_by_business_key",
@@ -126,11 +152,23 @@ const DIAGNOSTIC_CALLS: ReadonlyArray<[string, Record<string, unknown>]> = [
   ["sap_cpi_check_expiring_security_material", {}],
   ["sap_cpi_get_inbound_access_log", {}],
   ["sap_cpi_get_inbound_access_log", { fileName: HOSTILE_WORD, application: HOSTILE_WORD }],
+  ...[
+    { action: "broker_status", expand: "QueueStates" },
+    { action: "list_queues" },
+    { action: "get_queue", queueName: HOSTILE },
+    { action: "list_messages", queueName: HOSTILE, correlationId: HOSTILE },
+    { action: "get_message", queueName: HOSTILE, jmsMessageId: HOSTILE },
+    { action: "get_message_payload", queueName: HOSTILE, jmsMessageId: HOSTILE },
+    { action: "delete_message", queueName: HOSTILE, jmsMessageId: HOSTILE },
+    { action: "delete_queue", queueName: HOSTILE },
+    { action: "retry_messages", queueName: HOSTILE, sender: HOSTILE },
+    { action: "move_messages", sourceQueue: HOSTILE, targetQueue: HOSTILE, allMessages: true },
+  ].map((args): [string, Record<string, unknown>] => ["sap_cpi_manage_messaging_queues", args]),
 ];
 
-describe("diagnostic tools on a tenant full of instructions", () => {
+describe("tools with a declared schema on a tenant full of instructions", () => {
   for (const runtime of [false, true]) {
-    it.each(DIAGNOSTIC_CALLS)(
+    it.each(DECLARED_CALLS)(
       `%s keeps them in \`untrusted\`${runtime ? ", also those in places only SAP's runtime writes to" : ""} (%j)`,
       async (name, args) => {
         const client = await start(hostileTenant({ runtime }));

@@ -85,6 +85,14 @@ export const EXAMPLES: Readonly<Record<string, readonly Example[]>> = {
       take: { fileName: "fileName", application: "application" },
     },
   ],
+  sap_cpi_manage_messaging_queues: [
+    { from: "sap_cpi_manage_messaging_queues list_queues", list: "queues", take: { queueName: "queueName" } },
+    {
+      from: "sap_cpi_manage_messaging_queues list_messages",
+      list: "messages",
+      take: { jmsMessageId: "jmsMessageId" },
+    },
+  ],
   "sap_cpi_manage_data_store data_store get_entry": [
     { from: "sap_cpi_manage_data_store data_store list_entries", take: { ...STORE, entryId: "Id" } },
   ],

@@ -33,9 +33,11 @@ const RULES: Readonly<Record<string, readonly Rule[]>> = {
       "MonitoringDataRead",
     ],
     [/^GET \/api\/v1\/ExternalLoggingActivationStatus\b/, "ExternalLoggingActivationRead"],
-    [/^GET \/api\/v1\/DataStore(?:s|Entries)\b/, "DataStoresAndQueuesRead"],
+    [/^GET \/api\/v1\/MessagingMessages\(.*\)\/\$value$/, "MessagePayloadsRead"],
+    [/^GET \/api\/v1\/(?:DataStores|DataStoreEntries|JmsBrokers|Messaging\w+)\b/, "DataStoresAndQueuesRead"],
     [/^GET \/api\/v1\/Variables\b/, "DataStorePayloadsRead"],
-    [/^DELETE \/api\/v1\/(?:DataStoreEntries|Variables)\b/, "DataStoresAndQueuesDelete"],
+    [/^DELETE \/api\/v1\/(?:DataStoreEntries|Variables|Messaging\w+)\b/, "DataStoresAndQueuesDelete"],
+    [/^POST \/api\/v1\/(?:Move|Retry)MessagingMessages$/, "QueuesRetry"],
     [new RegExp(`^GET /api/v1/${PARTNER_DIRECTORY}\\b`), "AuthGroup_TenantPartnerDirectoryConfigurator"],
   ],
   APIManagement: [

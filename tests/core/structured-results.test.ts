@@ -25,6 +25,7 @@ const DECLARED = [
   "sap_cpi_find_messages_by_business_key",
   "sap_cpi_get_inbound_access_log",
   "sap_cpi_get_process_health",
+  "sap_cpi_manage_messaging_queues",
   "sap_cpi_summarize_failures",
 ];
 

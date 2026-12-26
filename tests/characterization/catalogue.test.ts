@@ -42,7 +42,7 @@ describe("Characterization: MCP catalogue", () => {
 
   it("tools/list matches the Phase 0 golden (names, descriptions, input schemas)", async () => {
     const { tools } = await h.client.listTools();
-    expect(tools.length).toBe(52);
+    expect(tools.length).toBe(53);
     const golden = readGolden<Array<Record<string, unknown>>>("tools-list.json");
     const phase0 = tools.filter((t) => !(t.name in ADDED_TOOLS));
     expect(phase0.map((t) => normalizeTool(t))).toEqual(golden.map(normalizeTool));

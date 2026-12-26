@@ -50,7 +50,8 @@ const LAST_MS = Date.parse("9999-12-31T23:59:59.999Z");
 /** True for an instant whose year has four digits. Others can't be written as a common ISO 8601 time. */
 export const isPlainTime = (ms: number): boolean => ms >= FIRST_MS && ms <= LAST_MS;
 
-function pointInTime(name: "from" | "to", value: string | undefined): Date | undefined {
+/** The instant that the argument `name` gives; refuses a time without a zone. */
+export function pointInTime(name: string, value: string | undefined): Date | undefined {
   if (value === undefined) return undefined;
   const ms = ZONED_TIME.test(value) ? Date.parse(value) : Number.NaN;
   if (!isPlainTime(ms)) {

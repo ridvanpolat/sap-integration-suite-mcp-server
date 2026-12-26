@@ -96,6 +96,33 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
     },
   ),
 
+  // A move or a retry says in one way which messages it means, so a call with every argument is refused.
+  ...[
+    { jmsMessageId: "x-hex-01" },
+    { messageIds: ["x-hex-01", "x-hex-02"] },
+    { correlationId: "AGcorr", createdAfter: "2026-12-24T08:00:00Z", createdBefore: "2026-12-24T09:00:00+01:00" },
+    { allMessages: true },
+  ].flatMap((selection) => [
+    call("sap_cpi_manage_messaging_queues", {
+      action: "move_messages",
+      sourceQueue: "acme.orders",
+      targetQueue: "acme.aside",
+      ...selection,
+    }),
+    call("sap_cpi_manage_messaging_queues", { action: "retry_messages", queueName: "acme.orders", ...selection }),
+  ]),
+  call("sap_cpi_manage_messaging_queues", {
+    action: "list_messages",
+    queueName: "acme.orders",
+    mplId: "AGabc",
+    sender: "shop",
+    receiver: "erp",
+    messageType: "ORDERS",
+    applicationId: "4711",
+    createdAfter: "2026-12-24T08:00:00Z",
+    top: 500,
+  }),
+
   // SAP takes message IDs or filters, so a call with every argument is refused.
   ...[
     { messageIds: ["x-hex-01"] },

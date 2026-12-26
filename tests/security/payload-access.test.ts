@@ -32,6 +32,7 @@ const PAYLOAD_CALLS: Array<[string, Record<string, unknown>]> = [
   ],
   ["sap_eic_manage_data_stores", { action: "get_variable_payload", variableName: "V1", integrationFlow: "F1" }],
   ["sap_eic_manage_messaging_queues", { action: "get_message_payload", queueName: "Q1", jmsMessageId: "ID:1" }],
+  ["sap_cpi_manage_messaging_queues", { action: "get_message_payload", queueName: "Q1", jmsMessageId: "ID:1" }],
   ["sap_em_consume_message", { queueName: "Q1" }],
 ];
 

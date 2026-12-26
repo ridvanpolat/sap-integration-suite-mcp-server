@@ -80,6 +80,16 @@ export const permissions: readonly SapPermission[] = [
     },
   },
   {
+    name: "DataStoresAndQueuesRead",
+    opens: "JMS queues and their messages",
+    probe: { path: "/api/v1/JmsBrokers('Broker1')" },
+    // Only a tenant with messaging activated has a broker.
+    onSomeTenants: true,
+    calls: {
+      sap_cpi_manage_messaging_queues: ["broker_status", "list_queues", "get_queue", "list_messages", "get_message"],
+    },
+  },
+  {
     name: "DataStorePayloadsRead",
     opens: "variables",
     probe: { path: "/api/v1/Variables" },
@@ -102,6 +112,13 @@ export const permissions: readonly SapPermission[] = [
     },
   },
   {
+    // For JMS messages SAP names the role collection PI_Business_Expert, which this role belongs to.
+    // https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/managing-messages-stored-in-queues-6733197.md
+    name: "MessagePayloadsRead",
+    opens: "content of JMS messages",
+    calls: { sap_cpi_manage_messaging_queues: ["get_message_payload"] },
+  },
+  {
     name: "WorkspacePackagesEdit",
     opens: "changes to packages",
     calls: { sap_cpi_manage_package: ["create", "update", "delete"] },
@@ -117,8 +134,17 @@ export const permissions: readonly SapPermission[] = [
     calls: { sap_cpi_manage_runtime_artifact: ["undeploy"] },
   },
   {
+    // SAP names this role for retrying; for moving messages it names none.
+    name: "QueuesRetry",
+    opens: "retrying and moving JMS messages",
+    calls: { sap_cpi_manage_messaging_queues: ["retry_messages", "move_messages"] },
+  },
+  {
     name: "DataStoresAndQueuesDelete",
-    opens: "deletion of data store entries and variables",
-    calls: { sap_cpi_manage_data_store: ["delete_entry"] },
+    opens: "deletion of data store entries, variables, JMS queues and their messages",
+    calls: {
+      sap_cpi_manage_data_store: ["delete_entry"],
+      sap_cpi_manage_messaging_queues: ["delete_queue", "delete_message"],
+    },
   },
 ];

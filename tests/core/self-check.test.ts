@@ -103,6 +103,7 @@ describe("a deployment that works", () => {
       "WorkspacePackagesEdit",
       "WorkspaceArtifactsDeploy",
       "MonitoringArtifactsDeploy",
+      "QueuesRetry",
       "DataStoresAndQueuesDelete",
     ]);
     const edge = { SAP_EIC_URL: "https://edge.example.test", MCP_TOOL_PROFILE: "read-only" };

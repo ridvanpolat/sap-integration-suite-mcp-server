@@ -71,6 +71,15 @@
     }
   },
   {
+    "name": "sap_cpi_manage_messaging_queues",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "sap_cpi_find_messages_by_business_key",
     "annotations": {
       "readOnlyHint": true,
