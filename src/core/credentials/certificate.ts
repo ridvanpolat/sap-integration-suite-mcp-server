@@ -47,7 +47,7 @@ function privateKeyIn({ variable }: PemFile, pem: string): KeyObject {
 
 /** A file that is being written can end anywhere. The text between two certificates can be anything. */
 function isCutOff(pem: string): boolean {
-  const rest = pem.replace(/^-----BEGIN ([^-\n]+)-----$[^-]*^-----END \1-----$/gm, "");
+  const rest = pem.replace(/^-----BEGIN ([^-\n]+)-----[ \t]*$[^-]*^-----END \1-----[ \t]*$/gm, "");
   const lastLine = rest.split("\n").at(-1) ?? "";
   return rest.includes("-----BEGIN") || (lastLine !== "" && "-----BEGIN".startsWith(lastLine));
 }
@@ -65,8 +65,11 @@ export function clientCertificate(certFile: PemFile, keyFile: PemFile): ClientCe
     if (isCutOff(cert)) throw new Error("cut off");
     // Reads the chain as the token request will.
     createSecureContext({ cert, key });
-  } catch {
-    throw new CredentialFileError([`${certFile.variable}: a certificate in the file is damaged or cut off`]);
+  } catch (error) {
+    // In OpenSSL's words, for example "ee key too small". They contain nothing of the file.
+    const reason = error instanceof Error && "reason" in error ? ` (${String(error.reason)})` : "";
+    const problem = `a certificate in the file is damaged, cut off or refused by TLS${reason}`;
+    throw new CredentialFileError([`${certFile.variable}: ${problem}`]);
   }
   return { cert, key, validFrom: certificate.validFromDate, validTo: certificate.validToDate };
 }

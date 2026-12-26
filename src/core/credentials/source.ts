@@ -24,7 +24,7 @@ export const fixedSource = <T>(current: T): CredentialSource<T> => ({ current, r
 export type FilePaths = ReadonlyMap<string, string>;
 export type FileTexts = ReadonlyMap<string, string>;
 
-/** `failing` ends with `replaced`, or with `working` when the files hold the old values again. */
+/** `replaced`: there are new values. `failing` ends with `working`, whether they are new or the old ones. */
 export type CredentialEvent = "replaced" | "failing" | "working";
 export type CredentialReport = (event: CredentialEvent, message?: string) => void;
 
@@ -37,6 +37,8 @@ export class CredentialFileError extends Error {
 
 /** A network drive can hang. A request for a token doesn't wait longer than this for the files. */
 const READ_TIMEOUT_MS = 5_000;
+/** The start does: a drive can be mounted by the first access to it. */
+const START_TIMEOUT_MS = 30_000;
 
 /**
  * Node reads files and looks up host names with four threads, and one that waits for a drive that hangs is
@@ -46,6 +48,18 @@ const MAX_READS = 2;
 const reads = new Bulkhead(MAX_READS, Infinity);
 /** Reads that nobody waits for any more, and that still have a thread. */
 let hanging = 0;
+
+function abandon(read: Promise<unknown>, onEnd?: () => void): void {
+  hanging++;
+  const ended = () => {
+    hanging--;
+    onEnd?.();
+  };
+  read.then(ended, ended);
+}
+
+/** True while a thread waits for a drive. Until it is back, `process.exit()` waits for it as well. */
+export const readsHang = () => hanging > 0;
 
 const READ_ERRORS: Readonly<Record<string, string>> = {
   ENOENT: "there is no such file",
@@ -79,6 +93,22 @@ export function singleLine(texts: FileTexts, variable: string): string | undefin
     throw new CredentialFileError([`${variable}: the file has more than one line, or control characters`]);
   }
   return text;
+}
+
+/**
+ * Rejects when a file doesn't answer. The first read of a FileSource blocks the whole process, which could
+ * then neither say what it waits for nor give up. Whatever else is wrong with a file is found by that read.
+ */
+export async function assertAnswer(paths: FilePaths, timeoutMs = START_TIMEOUT_MS): Promise<void> {
+  const deadline = AbortSignal.timeout(timeoutMs);
+  for (const [variable, path] of paths) {
+    const reading = readFile(path);
+    await raceSignal(reading, deadline).catch(() => {
+      if (!deadline.aborted) return;
+      abandon(reading);
+      throw new CredentialFileError([`${variable}: the file can't be read in time`]);
+    });
+  }
 }
 
 function readNow(paths: FilePaths): FileTexts {
@@ -127,6 +157,12 @@ export interface FileSourceOptions {
   readonly timeoutMs?: number;
 }
 
+interface Loaded {
+  readonly version: string;
+  /** Missing when the files haven't changed. */
+  readonly texts?: FileTexts;
+}
+
 export class FileSource<T> implements CredentialSource<T> {
   private values: T;
   private texts: FileTexts;
@@ -151,8 +187,9 @@ export class FileSource<T> implements CredentialSource<T> {
   }
 
   refresh({ ifChanged = false } = {}): Promise<void> {
-    if (this.hangs || hanging >= MAX_READS) {
-      this.fail();
+    if (this.hangs) return Promise.resolve();
+    if (hanging >= MAX_READS) {
+      this.fail(`${this.variables}: not read while the drive with other credentials hangs`);
       return Promise.resolve();
     }
     this.reading ??= this.read(ifChanged).finally(() => {
@@ -161,51 +198,55 @@ export class FileSource<T> implements CredentialSource<T> {
     return this.reading;
   }
 
-  private async read(ifChanged: boolean): Promise<void> {
-    const deadline = AbortSignal.timeout(this.options.timeoutMs ?? READ_TIMEOUT_MS);
-    const loading = this.load(ifChanged, deadline);
-    try {
-      const { version, texts = this.texts } = await raceSignal(loading, deadline);
-      const replaced = [...texts].some(([variable, text]) => text !== this.texts.get(variable));
-      if (replaced) {
-        this.values = this.parse(texts, this.values);
-        this.texts = texts;
-      }
-      this.version = version;
-      if (replaced || this.failing) this.options.report?.(replaced ? "replaced" : "working");
-      this.failing = false;
-    } catch (error) {
-      if (deadline.aborted) this.giveUp(loading);
-      else this.fail(error instanceof CredentialFileError ? error.message : "the files can't be used");
-    }
+  private get variables(): string {
+    return [...this.paths.keys()].join(", ");
   }
 
-  /** `texts` is missing when the files haven't changed. */
-  private async load(ifChanged: boolean, deadline: AbortSignal): Promise<{ version?: string; texts?: FileTexts }> {
+  /** What the files hold is used whenever it comes. Nobody waits for it longer than the deadline. */
+  private async read(ifChanged: boolean): Promise<void> {
+    const deadline = AbortSignal.timeout(this.options.timeoutMs ?? READ_TIMEOUT_MS);
+    const reading = this.load(ifChanged, deadline)
+      .then((loaded) => this.use(loaded))
+      .catch((error: unknown) => {
+        if (!deadline.aborted)
+          this.fail(error instanceof CredentialFileError ? error.message : "the files can't be used");
+      });
+    await raceSignal(reading, deadline).catch(() => {
+      this.fail(`${this.variables}: the files can't be read in time`);
+      // Until this read ends after all, no other one is started.
+      this.hangs = true;
+      abandon(reading, () => (this.hangs = false));
+    });
+  }
+
+  private async load(ifChanged: boolean, deadline: AbortSignal): Promise<Loaded> {
     const release = await reads.acquire(deadline);
     try {
       // The version is read first: a file that is written in between is read again next time.
-      const version = ifChanged ? await versionOf(this.paths) : undefined;
+      const version = await versionOf(this.paths);
       if (ifChanged && version === this.version) return { version };
-      return { version, texts: await readLater(this.paths) };
+      const texts = await readLater(this.paths);
+      const now = await versionOf(this.paths);
+      // Files that were replaced while they were read can belong to two different keys.
+      return now === version ? { version, texts } : { version: now, texts: await readLater(this.paths) };
     } finally {
       release();
     }
   }
 
-  /** Until the read ends after all, no other one is started. */
-  private giveUp(loading: Promise<unknown>): void {
-    this.hangs = true;
-    hanging++;
-    const ended = () => {
-      this.hangs = false;
-      hanging--;
-    };
-    loading.then(ended, ended);
-    this.fail();
+  private use({ version, texts = this.texts }: Loaded): void {
+    const replaced = [...texts].some(([variable, text]) => text !== this.texts.get(variable));
+    if (replaced) {
+      this.values = this.parse(texts, this.values);
+      this.texts = texts;
+      this.options.report?.("replaced");
+    }
+    this.version = version;
+    if (this.failing) this.options.report?.("working");
+    this.failing = false;
   }
 
-  private fail(reason = `${[...this.paths.keys()].join(", ")}: the files can't be read in time`): void {
+  private fail(reason: string): void {
     if (!this.failing) this.options.report?.("failing", reason);
     this.failing = true;
   }

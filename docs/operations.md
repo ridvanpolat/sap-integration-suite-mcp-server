@@ -61,15 +61,26 @@ and [API Management](https://github.com/SAP-docs/btp-integration-suite/blob/main
 Only the request for the access token uses the certificate. The local API of an edge runtime wants it with every
 call, which this server can't do.
 
-**To rotate**, create the new service key, replace the files, look for `sap.credentials` with `state: "replaced"` in
-the log, and delete the old key at SAP last. The files are read before each request for a token, and
-again if SAP refuses one. A token that is in use stays valid until it expires, for Cloud Integration after 12 hours by
-default. If a file is missing or bad while the server runs, or a certificate isn't valid yet, the last good values stay
-in use and the log says so (`state: "failing"`). That can happen for a moment while you replace several files. At the
-start, a bad file stops the server.
+**To rotate**, create the new service key, replace the files, run [`--check`](#checking-a-deployment), which signs in
+with them, and delete the old key at SAP last.
 
-**If the drive with the files hangs**, the server goes on with the last good values and reads the files again once the
-drive answers. Until then it may not end by itself when it is stopped, and has to be killed.
+The running server reads the files before each request for a token, and once more if the answer is 401. The token in use
+stays valid until it expires, for Cloud Integration after 12 hours by default. So `sap.credentials` with
+`state: "replaced"`, which says that the server has the new values, can take a while to appear in the log:
+
+| New | In the log |
+|---|---|
+| client certificate | within the hour |
+| client secret or client ID | with the next request for a token |
+| secret of Open Connectors | with the next call |
+
+If a file is missing or bad while the server runs, or a certificate has expired or isn't valid yet, the last good
+values stay in use. The log says so (`state: "failing"`), and says when the files can be used again
+(`state: "working"`). That can happen for a moment while you replace several files. At the start, a bad file stops the
+server.
+
+**If the drive with the files hangs**, the server goes on with the last good values, and uses the files again once the
+drive answers. At the start it waits for them for 30 seconds and then ends with an error.
 
 **Before a certificate ends** the log warns once a day (`sap.certificate`), from 30 days before or when a third of its
 validity is left, whichever is later. The metric `sap_client_certificate_expiry_timestamp_seconds` is always there.
@@ -447,7 +458,7 @@ session id, or `local` for STDIO.
 | `audit.output` | error, then warn | the [audit records](#audit-records-of-agent-calls) can't be written (`state: "failing"`, `message`), or can be again (`state: "working"`); `lost` is how many were lost until then |
 | `sap.rate_limit` | warn | `domain`, `state: "paused"`: SAP answered 429 and requests to the domain are held back |
 | `sap.circuit` | warn | `domain`, `state` (open, half-open, closed) |
-| `sap.credentials` | warn, info for `replaced` | `domain`, `state`: the [files](#credentials-from-files) have new values (`replaced`), can't be used, so the last good values stay (`failing`, with the variable and the reason in `message`), or can be used again with the old values (`working`) |
+| `sap.credentials` | warn, info for `replaced` | `domain`, `state`: the [files](#credentials-from-files) have new values (`replaced`), can't be used, so the last good values stay (`failing`, with the variable and the reason in `message`), or can be used again (`working`) |
 | `sap.certificate` | warn, error for `expired` and `not_yet_valid` | `domain`, `state` (`ends_soon`, `expired`, `not_yet_valid` with `starts`), `expires`; once a day |
 | `sap.http` | debug (warn for refreshes) | SAP method, path with masked query, sanitized headers; token and CSRF refreshes |
 | `http.error` | error (warn with `protocol: "2026-07-28"`) | unexpected transport error |
@@ -654,7 +665,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Start-up fails: `Refusing to start an HTTP transport without inbound authentication` | fail-closed default | configure `MCP_AUTH_ISSUER`/`MCP_AUTH_AUDIENCE`, or opt out explicitly |
 | Start-up fails: `… must use https://` | `http://` SAP or token URL | use `https://` (plain http only for loopback) |
 | Start-up fails: `Environment validation failed` | invalid variable | fix the listed variables; see `.env.example` |
-| Start-up fails: `Credentials can't be read from their files` | the listed files are missing, empty or unreadable for this user, or a private key doesn't belong to its certificate | fix them; see [Credentials from files](#credentials-from-files) |
+| Start-up fails: `Credentials can't be read from their files` | the listed files are missing, empty, unreadable for this user or on a drive that doesn't answer; a certificate is damaged or cut off, or a private key doesn't belong to it | fix them; see [Credentials from files](#credentials-from-files) |
 | Start-up fails: `MCP_ALLOWED_TOOLS names what this server doesn't have` | a typing error, or a tool of a newer version | compare the names with [tools.md](tools.md) |
 | Start-up fails: `The audit records can't be written to MCP_AUDIT_OUTPUT` | the directory is missing, this user may not write there, or the path is a link or a directory | fix it, or turn the records off on purpose |
 | `No SAP domains are configured` warning, no tools | no `SAP_*_URL` set | set at least one domain URL |

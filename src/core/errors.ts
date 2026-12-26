@@ -88,7 +88,8 @@ export class SapApiError extends Error {
     this.name = "SapApiError";
     this.status = params.status;
     this.statusText = params.statusText;
-    this.url = params.url;
+    // A user name and a password have no place in an address, and none in an error.
+    this.url = params.url.replace(/^(https?:\/\/)[^/?#]*@/i, "$1");
     this.method = params.method;
     this.responseBody = params.responseBody;
     this.isHtmlError = Boolean(params.isHtmlError);

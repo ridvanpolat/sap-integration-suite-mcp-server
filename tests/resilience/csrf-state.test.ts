@@ -46,15 +46,14 @@ describe("R6: CSRF state handling", () => {
     const manager = new CsrfManager({
       url: "https://sap.example.test/",
       timeoutMs: 1_000,
-      authorization: () => Promise.resolve(undefined),
       fetchImpl: () => Promise.resolve(new Response(null, { headers: { "x-csrf-token": `token-${++n}` } })),
     });
-    const first = await manager.get();
+    const first = await manager.get(undefined);
     expect(first.token).toBe("token-1");
     manager.invalidate("some-older-token");
-    expect((await manager.get()).token).toBe("token-1");
+    expect((await manager.get(undefined)).token).toBe("token-1");
     manager.invalidate("token-1");
-    expect((await manager.get()).token).toBe("token-2");
+    expect((await manager.get(undefined)).token).toBe("token-2");
   });
 
   it("never caches a failed handshake", async () => {
@@ -62,14 +61,13 @@ describe("R6: CSRF state handling", () => {
     const manager = new CsrfManager({
       url: "https://sap.example.test/",
       timeoutMs: 1_000,
-      authorization: () => Promise.resolve(undefined),
       fetchImpl: () =>
         Promise.resolve(
           ++n === 1 ? new Response(null, { status: 200 }) : new Response(null, { headers: { "x-csrf-token": "ok" } }),
         ),
     });
-    await expect(manager.get()).rejects.toThrow(/did not return an X-CSRF-Token/);
-    expect((await manager.get()).token).toBe("ok");
+    await expect(manager.get(undefined)).rejects.toThrow(/did not return an X-CSRF-Token/);
+    expect((await manager.get(undefined)).token).toBe("ok");
   });
 
   it("shares one in-flight handshake between concurrent callers", async () => {
@@ -77,14 +75,13 @@ describe("R6: CSRF state handling", () => {
     const manager = new CsrfManager({
       url: "https://sap.example.test/",
       timeoutMs: 1_000,
-      authorization: () => Promise.resolve(undefined),
       fetchImpl: async () => {
         calls++;
         await new Promise((r) => setTimeout(r, 20));
         return new Response(null, { headers: { "x-csrf-token": "shared" } });
       },
     });
-    const tokens = await Promise.all([manager.get(), manager.get(), manager.get()]);
+    const tokens = await Promise.all([manager.get(undefined), manager.get(undefined), manager.get(undefined)]);
     expect(tokens.map((t) => t.token)).toEqual(["shared", "shared", "shared"]);
     expect(calls).toBe(1);
   });
@@ -95,7 +92,6 @@ describe("R6: CSRF state handling", () => {
     const manager = new CsrfManager({
       url: "https://sap.example.test/api/v1/",
       timeoutMs: 1_000,
-      authorization: () => Promise.resolve(undefined),
       fetchImpl: (url, init) => {
         calls.push({
           method: String(init.method),
@@ -105,7 +101,7 @@ describe("R6: CSRF state handling", () => {
         return Promise.resolve(trackedResponse(200, { "x-csrf-token": "via-get" }, cancelled));
       },
     });
-    expect((await manager.get()).token).toBe("via-get");
+    expect((await manager.get(undefined)).token).toBe("via-get");
     expect(calls).toEqual([{ method: "GET", url: "https://sap.example.test/api/v1/", csrf: "Fetch" }]);
     expect(cancelled.count).toBe(1);
   });
@@ -115,7 +111,6 @@ describe("R6: CSRF state handling", () => {
     const manager = new CsrfManager({
       url: "https://sap.example.test/",
       timeoutMs: 50,
-      authorization: () => Promise.resolve(undefined),
       fetchImpl: (_url, init) =>
         abortable(
           init.signal ?? undefined,
@@ -123,8 +118,8 @@ describe("R6: CSRF state handling", () => {
           () => new Response(null, { headers: { "x-csrf-token": "later" } }),
         ),
     });
-    await expect(manager.get()).rejects.toMatchObject({ code: "UPSTREAM_TIMEOUT", method: "GET" });
-    expect((await manager.get()).token).toBe("later");
+    await expect(manager.get(undefined)).rejects.toMatchObject({ code: "UPSTREAM_TIMEOUT", method: "GET" });
+    expect((await manager.get(undefined)).token).toBe("later");
   });
 
   it("consumes the body of a 403 before retrying with a fresh token", async () => {
@@ -153,6 +148,55 @@ describe("R6: CSRF state handling", () => {
     expect(handshakes).toBe(2);
     // The discarded 403 body was consumed, so the connection can be reused.
     expect(forbidden?.bodyUsed).toBe(true);
+  });
+});
+
+describe("a CSRF handshake that SAP refuses with 401", () => {
+  /** SAP that takes no access token before the `valid`th. Its log has the requests with the number of their token. */
+  function sap(valid: number, auth: "oauth2" | "bearer" = "oauth2") {
+    const log: string[] = [];
+    let issued = 0;
+    const client = createApiClient({
+      baseUrl: "https://sap.example.test",
+      csrfEnabled: true,
+      auth:
+        auth === "bearer"
+          ? { type: "bearer", token: "1" }
+          : { type: "oauth2", tokenUrl: "https://sap.example.test/oauth/token", clientId: "c", clientSecret: "s" },
+      fetch: async (url, init) => {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        if (url.endsWith("/oauth/token")) return Response.json({ access_token: String(++issued) });
+        const { Authorization: authorization = "", "X-CSRF-Token": csrf } = init.headers as Record<string, string>;
+        const token = Number(authorization.replace("Bearer ", ""));
+        log.push(`${csrf === "Fetch" ? "handshake" : String(init.method)} ${token}`);
+        if (token < valid) return new Response(null, { status: 401 });
+        return csrf === "Fetch" ? new Response(null, { headers: { "x-csrf-token": "t" } }) : Response.json({ d: {} });
+      },
+    });
+    return { client, log };
+  }
+
+  it("gets another access token, like a request that SAP refuses", async () => {
+    const { client, log } = sap(2);
+    await client.post("/api/v1/Deploy", { id: 1 });
+    expect(log).toEqual(["handshake 1", "handshake 2", "POST 2"]);
+    await client.post("/api/v1/Deploy", { id: 2 });
+    expect(log.slice(3)).toEqual(["POST 2"]);
+  });
+
+  it("gets one for all writes that wait for it", async () => {
+    const { client, log } = sap(2);
+    await Promise.all([1, 2, 3].map((id) => client.post("/api/v1/Deploy", { id })));
+    expect(log).toEqual(["handshake 1", "handshake 2", "POST 2", "POST 2", "POST 2"]);
+  });
+
+  it("fails after one repetition, and the write isn't sent", async () => {
+    const { client, log } = sap(9);
+    await expect(client.post("/api/v1/Deploy", {})).rejects.toMatchObject({ code: "UPSTREAM_UNAUTHORIZED" });
+    expect(log).toEqual(["handshake 1", "handshake 2"]);
+    const fixed = sap(9, "bearer");
+    await expect(fixed.client.post("/api/v1/Deploy", {})).rejects.toMatchObject({ code: "UPSTREAM_UNAUTHORIZED" });
+    expect(fixed.log).toEqual(["handshake 1"]);
   });
 });
 

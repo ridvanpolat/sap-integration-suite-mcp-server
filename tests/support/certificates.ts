@@ -52,6 +52,8 @@ export interface CertificateOptions {
   readonly validTo?: Date;
   /** The name of the server that it is for (default: localhost, and 127.0.0.1). */
   readonly host?: string;
+  /** Of its key (default: P-256). */
+  readonly curve?: string;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -59,9 +61,16 @@ export const daysFromNow = (days: number) => new Date(Date.now() + days * DAY_MS
 
 /** Valid from yesterday on for a year unless told otherwise. */
 export function makeCertificate(options: CertificateOptions): TestCertificate {
-  const { commonName, issuer, validFrom = daysFromNow(-1), validTo = daysFromNow(364), host } = options;
+  const {
+    commonName,
+    issuer,
+    validFrom = daysFromNow(-1),
+    validTo = daysFromNow(364),
+    host,
+    curve = "P-256",
+  } = options;
   const address = host === undefined ? [der(0x87, Buffer.from([127, 0, 0, 1]))] : [];
-  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: curve });
   const algorithm = sequence(oid(ECDSA_WITH_SHA256));
   const extension = issuer
     ? sequence(oid(SUBJECT_ALT_NAME), der(0x04, sequence(text(0x82, host ?? "localhost"), ...address)))

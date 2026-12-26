@@ -22,11 +22,19 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: nothing. A variable and its file can't both be set, and a service with a file needs all parts of its
   credentials. The report of `--check` has the new field `certificates` when a service signs in with one.
 
+### Fixed
+
+- When SAP stopped accepting an access token before it expired, and a write was the next call, the write failed, and
+  so did all others until a call that reads got a new token. The request for the CSRF token, which comes before a
+  write, now gets one as well.
+
 ### Security
 
 - A secret with a line break or another character that HTTP doesn't allow in a header was repeated in the error text
   of the failed request, and so reached the client and the log. This concerned `SAP_OC_USER_SECRET` and
   `SAP_OC_ORG_SECRET`, whose requests never worked with such a value. The error now names the header only.
+- A user name and a password in `SAP_<SERVICE>_TOKEN_URL` were repeated in the same way. Requests with such an address
+  never worked either. The error now says only that they are there.
 
 ## [3.3.0] - 2026-12-26
 

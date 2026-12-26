@@ -16,12 +16,14 @@ import { manifestEntry, type DomainEntry, type DomainKey } from "../domains.js";
 import type { DomainAuthConfig, OAuthClient, OpenConnectorsSecrets } from "../http/auth.js";
 import { certificateState, clientCertificate, type ClientCertificate } from "./certificate.js";
 import {
+  assertAnswer,
   CredentialFileError,
   FileSource,
   fixedSource,
   singleLine,
   type CredentialReport,
   type CredentialSource,
+  type FilePaths,
   type FileTexts,
 } from "./source.js";
 
@@ -36,14 +38,31 @@ export interface ServiceCredentials {
   refresh(): Promise<void>;
 }
 
+/** The files of a service. The setting `clientIdFile`, for example, comes from the variable `<PREFIX>_CLIENT_ID_FILE`. */
+function filesOf(prefix: string, config: OAuthDomainConfig | OpenConnectorsDomainConfig): FilePaths {
+  const files = new Map<string, string>();
+  for (const [setting, value] of Object.entries(config) as Array<[string, string | undefined]>) {
+    const variable = `${prefix}_${setting.replace(/[A-Z]/g, "_$&").toUpperCase()}`;
+    if (value && variable.endsWith("_FILE")) files.set(variable, value);
+  }
+  return files;
+}
+
 /** Values from the environment are used as they are, others through a source that reads their files. */
 function sourceOf<T>(
-  files: Readonly<Record<string, string | undefined>>,
+  files: FilePaths,
   parse: (texts: FileTexts, current?: T) => T,
   report?: CredentialReport,
 ): CredentialSource<T> {
-  const paths = new Map(Object.entries(files).flatMap(([name, path]) => (path ? [[name, path] as const] : [])));
-  return paths.size > 0 ? new FileSource(paths, parse, { report }) : fixedSource(parse(new Map()));
+  return files.size > 0 ? new FileSource(files, parse, { report }) : fixedSource(parse(new Map()));
+}
+
+/** Why a certificate can't take the place of one that works; undefined when it can. */
+function whyNot(certificate: ClientCertificate, now: number): string | undefined {
+  const { validFrom, validTo } = certificate;
+  const state = certificateState(certificate, now);
+  if (state === "not_yet_valid") return `the certificate isn't valid before ${validFrom.toISOString()}`;
+  return state === "expired" ? `the certificate expired on ${validTo.toISOString()}` : undefined;
 }
 
 function oauthCredentials(prefix: string, config: OAuthDomainConfig, report?: CredentialReport): ServiceCredentials {
@@ -64,31 +83,19 @@ function oauthCredentials(prefix: string, config: OAuthDomainConfig, report?: Cr
     cert: `${prefix}_CLIENT_CERT_FILE`,
     key: `${prefix}_CLIENT_KEY_FILE`,
   };
-  const files = {
-    [names.id]: clientIdFile,
-    [names.secret]: clientSecretFile,
-    [names.cert]: clientCertFile,
-    [names.key]: clientKeyFile,
-  };
   const parse = (texts: FileTexts, current?: OAuthClient): OAuthClient => {
     const id = singleLine(texts, names.id) ?? clientId ?? "";
     const [cert, key] = [texts.get(names.cert), texts.get(names.key)];
     if (cert !== undefined && key !== undefined) {
       const certificate = clientCertificate({ variable: names.cert, text: cert }, { variable: names.key, text: key });
       const [now, inUse] = [Date.now(), current?.certificate];
-      if (
-        inUse &&
-        certificateState(certificate, now) === "not_yet_valid" &&
-        certificateState(inUse, now) !== "expired"
-      ) {
-        const from = certificate.validFrom.toISOString();
-        throw new CredentialFileError([`${names.cert}: the certificate isn't valid before ${from}`]);
-      }
+      const problem = inUse && certificateState(inUse, now) !== "expired" && whyNot(certificate, now);
+      if (problem) throw new CredentialFileError([`${names.cert}: ${problem}`]);
       return { clientId: id, certificate };
     }
     return { clientId: id, clientSecret: singleLine(texts, names.secret) ?? clientSecret ?? "" };
   };
-  const client = sourceOf(files, parse, report);
+  const client = sourceOf(filesOf(prefix, config), parse, report);
   return {
     auth: { type: "oauth2", tokenUrl, client },
     clientId: () => client.current.clientId,
@@ -112,7 +119,7 @@ function openConnectorsCredentials(
     userSecret: singleLine(texts, names.user) ?? userSecret ?? "",
     orgSecret: singleLine(texts, names.org) ?? orgSecret ?? "",
   });
-  const secrets = sourceOf({ [names.user]: userSecretFile, [names.org]: orgSecretFile }, parse, report);
+  const secrets = sourceOf(filesOf(prefix, config), parse, report);
   return { ...none, auth: { type: "open-connectors", secrets }, refresh: () => secrets.refresh() };
 }
 
@@ -122,6 +129,20 @@ export function serviceCredentials(entry: DomainEntry, env: EnvConfig, report?: 
   return entry.auth === "open-connectors"
     ? openConnectorsCredentials(entry.envPrefix, block, report)
     : oauthCredentials(entry.envPrefix, block, report);
+}
+
+const unusable = (problems: readonly string[]) =>
+  new Error(`Credentials can't be read from their files:\n${problems.map((problem) => `  • ${problem}`).join("\n")}`);
+
+/** Rejects when a file of a configured service doesn't answer, before `loadCredentials` would wait for it forever. */
+export async function assertFilesAnswer(env: EnvConfig, timeoutMs?: number): Promise<void> {
+  const files = getActiveDomains(env).flatMap((key) => {
+    const entry = manifestEntry(key);
+    return [...filesOf(entry.envPrefix, domainConfig(env, entry))];
+  });
+  await assertAnswer(new Map(files), timeoutMs).catch((error: unknown) => {
+    throw error instanceof CredentialFileError ? unusable(error.problems) : error;
+  });
 }
 
 /** The credentials of every configured service. Throws one error that names every file that can't be used. */
@@ -139,9 +160,6 @@ export function loadCredentials(
       problems.push(...error.problems);
     }
   }
-  if (problems.length > 0) {
-    const lines = problems.map((problem) => `  • ${problem}`).join("\n");
-    throw new Error(`Credentials can't be read from their files:\n${lines}`);
-  }
+  if (problems.length > 0) throw unusable(problems);
   return credentials;
 }

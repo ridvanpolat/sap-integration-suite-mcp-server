@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import {
   closeSync,
   constants,
+  lstatSync,
   mkdtempSync,
   openSync,
   renameSync,
@@ -16,6 +17,7 @@ import {
   symlinkSync,
   utimesSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,8 +25,8 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { certificateState, clientCertificate } from "../../src/core/credentials/certificate.js";
-import { loadCredentials, serviceCredentials } from "../../src/core/credentials/service.js";
-import { FileSource, singleLine } from "../../src/core/credentials/source.js";
+import { assertFilesAnswer, loadCredentials, serviceCredentials } from "../../src/core/credentials/service.js";
+import { FileSource, readsHang, singleLine } from "../../src/core/credentials/source.js";
 import { watchCertificates } from "../../src/core/credentials/watch.js";
 import { manifestEntry } from "../../src/core/domains.js";
 import type { LogFields, Logger } from "../../src/core/logger.js";
@@ -119,7 +121,11 @@ describe("the settings", () => {
   it("need a token address with https for a certificate", () => {
     const files = { SAP_CPI_CLIENT_CERT_FILE: at("cert.pem"), SAP_CPI_CLIENT_KEY_FILE: at("key.pem") };
     const env = { SAP_CPI_CLIENT_ID: "sb-acme", SAP_CPI_TOKEN_URL: "http://127.0.0.1:8080/oauth/token" };
-    expect(problems({ ...env, ...files })).toContain("SAP_CPI_TOKEN_URL has to start with https://");
+    for (const url of [env.SAP_CPI_TOKEN_URL, "HTTP://127.0.0.1:8080/oauth/token"]) {
+      expect(problems({ ...env, ...files, SAP_CPI_TOKEN_URL: url })).toContain(
+        "SAP_CPI_TOKEN_URL has to start with https://",
+      );
+    }
     expect(problems({ ...env, SAP_CPI_CLIENT_SECRET: "s3cret" })).toBe("");
   });
 
@@ -227,10 +233,11 @@ describe("a file while the server runs", () => {
     write("secret", "second");
     await source.refresh();
     expect(source.current).toEqual({ secret: "second" });
-    // Whoever rotates a secret waits for "replaced", whatever the server saw in between.
+    // Whoever rotates a secret waits for "replaced", and whoever saw "failing" for "working".
     expect(events.slice(2)).toEqual([
       "failing: SECRET_FILE: the file has more than one line, or control characters",
       "replaced",
+      "working",
     ]);
   });
 
@@ -333,18 +340,19 @@ describe("a client certificate", () => {
     write("key", other.key);
     await service.refresh();
     expect(service.certificate()?.cert).toBe(other.cert.trimEnd());
-    expect(events).toEqual(["failing", "replaced"]);
+    expect(events).toEqual(["failing", "replaced", "working"]);
   });
 
-  it("is used with its whole chain or not at all", () => {
-    const chain = client.cert + authority.cert;
-    const complete = [client.cert, chain].map((text) => text.trimEnd());
+  it.each([
+    ["as it is written", ""],
+    ["with spaces behind its lines", " \t"],
+  ])("is used with its whole chain or not at all, %s", (_what, space) => {
+    const [first, second] = [client.cert, authority.cert].map((pem) => pem.replaceAll("-----\n", `-----${space}\n`));
+    const chain = `${first}${second}`;
+    const complete = [first, chain].map((text) => text!.trimEnd());
+    expect(pair(chain, client.key).cert).toBe(chain);
     // A file that is being written can end anywhere.
-    for (
-      let end = 0;
-      end <= chain.length;
-      end += end > client.cert.length - 40 && end < client.cert.length + 40 ? 1 : 13
-    ) {
+    for (let end = 0; end <= chain.length; end += end > first!.length - 40 && end < first!.length + 40 ? 1 : 13) {
       const text = chain.slice(0, end).trimEnd();
       let used: string | undefined;
       try {
@@ -354,8 +362,18 @@ describe("a client certificate", () => {
       }
       expect(used, `cut off after ${end} characters`).toBe(complete.includes(text) ? text : undefined);
     }
+  });
+
+  it("is refused with a damaged chain or a key that TLS finds too short, and the message says why", () => {
     const broken = authority.cert.replace(/\n(.{10})/, "\n!!!!!!!!!!");
-    expect(() => pair(client.cert + broken, client.key)).toThrow("CERT_FILE: ");
+    const message = "CERT_FILE: a certificate in the file is damaged, cut off or refused by TLS";
+    expect(() => pair(client.cert + broken, client.key)).toThrow(`${message} (bad base64 decode)`);
+    expect(() => pair(client.cert + authority.cert.slice(0, 200), client.key)).toThrow(message);
+    const short = makeCertificate({ commonName: "acme-client", curve: "prime192v1" });
+    expect(() => pair(short.cert, short.key)).toThrow(`${message} (ee key too small)`);
+  });
+
+  it("may have text around its certificates", () => {
     const named = `subject=CN = acme-client\n${client.cert}issuer=CN = Test - authority\n${authority.cert}`;
     expect(pair(named, client.key).cert).toBe(named);
   });
@@ -386,7 +404,7 @@ describe("a client certificate", () => {
       vi.useRealTimers();
     }
     expect(service.certificate()?.cert).toBe(next);
-    expect(events.slice(1)).toEqual(["replaced"]);
+    expect(events.slice(1)).toEqual(["replaced", "working"]);
 
     use(makeCertificate({ commonName: "acme-client", validFrom: daysFromNow(-9), validTo: daysFromNow(-1) }));
     const expired = serviceCredentials(cpi, env);
@@ -395,6 +413,35 @@ describe("a client certificate", () => {
     const cert = use(later);
     await expired.refresh();
     expect(expired.certificate()?.cert).toBe(cert);
+  });
+
+  it("that has expired replaces only one that has expired as well", async () => {
+    const files = { SAP_CPI_CLIENT_CERT_FILE: at("cert"), SAP_CPI_CLIENT_KEY_FILE: at("key") };
+    const env = parseEnvConfig({ ...CPI, SAP_CPI_CLIENT_ID: "sb-acme", ...files });
+    const use = ({ cert, key }: { cert: string; key: string }) => {
+      write("cert", cert);
+      write("key", key);
+      return cert.trimEnd();
+    };
+    const old = (from: number) =>
+      makeCertificate({ commonName: "acme-client", validFrom: daysFromNow(from), validTo: daysFromNow(-1) });
+    const events: string[] = [];
+    const now = use(client);
+    const service = serviceCredentials(cpi, env, (event, message) =>
+      events.push(message ? `${event}: ${message}` : event),
+    );
+    // Somebody mounts the Secret of last year again.
+    use(old(-90));
+    await service.refresh();
+    expect(service.certificate()?.cert).toBe(now);
+    expect(events).toEqual([
+      expect.stringMatching(/^failing: SAP_CPI_CLIENT_CERT_FILE: the certificate expired on \d{4}-/),
+    ]);
+
+    const expired = serviceCredentials(cpi, env);
+    const other = use(old(-30));
+    await expired.refresh();
+    expect(expired.certificate()?.cert).toBe(other);
   });
 });
 
@@ -409,7 +456,7 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
   /** Lets every reader go on, with an empty file. Works while all of Node's threads wait. */
   const recover = async () => {
     for (const path of pipes.splice(0)) {
-      for (let quiet = 0; quiet < 5;) {
+      for (let quiet = 0; quiet < 5 && lstatSync(path).isFIFO();) {
         try {
           closeSync(openSync(path, constants.O_WRONLY | constants.O_NONBLOCK));
           quiet = 0;
@@ -447,16 +494,83 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
     for (const name of names) write(name, "second");
     for (const source of sources) await source.refresh();
     expect(sources.map(({ current }) => current)).toEqual(names.map(() => "second"));
-    expect(events.slice(names.length)).toEqual(names.map((name) => `${name} replaced`));
+    expect(events.slice(names.length)).toEqual(names.flatMap((name) => [`${name} replaced`, `${name} working`]));
   });
 
-  it("doesn't keep the files of another service from being read", async () => {
+  it("doesn't keep the files of another service from being read, however often it is asked", async () => {
     const [hanging, healthy] = [open("a", []), open("b", [])];
     hang("a");
-    await hanging.refresh();
+    for (let i = 0; i < 3; i++) await hanging.refresh();
     write("b", "second");
     await healthy.refresh();
     expect([hanging.current, healthy.current]).toEqual(["first", "second"]);
+  });
+
+  it("is named by the services that wait for it, and the others say that they weren't read", async () => {
+    const events: string[] = [];
+    const sources = ["a", "b", "c"].map(
+      (name) =>
+        new FileSource(new Map([[`${name}_FILE`, write(name, "first")]]), (texts) => texts.size, {
+          timeoutMs: 50,
+          report: (event, message) => events.push(`${event}: ${message}`),
+        }),
+    );
+    hang("a");
+    hang("b");
+    for (const source of sources) await source.refresh();
+    expect(events).toEqual([
+      "failing: a_FILE: the files can't be read in time",
+      "failing: b_FILE: the files can't be read in time",
+      "failing: c_FILE: not read while the drive with other credentials hangs",
+    ]);
+  });
+
+  it("brings the new values even when it always needs too long", async () => {
+    const events: string[] = [];
+    const source = open("a", events);
+    hang("a");
+    await source.refresh();
+    expect([source.current, readsHang()]).toEqual(["first", true]);
+    const pipe = openSync(at("a"), constants.O_WRONLY | constants.O_NONBLOCK);
+    renameSync(write("next", "second"), at("a"));
+    writeSync(pipe, "second");
+    closeSync(pipe);
+    // Nobody asks again.
+    await vi.waitFor(() => expect(source.current).toBe("second"));
+    expect(events).toEqual(["a failing", "a replaced", "a working"]);
+    expect(readsHang()).toBe(false);
+  });
+
+  it("stops the start, which names the file it waits for", async () => {
+    const env = parseEnvConfig({
+      ...CPI,
+      SAP_CPI_CLIENT_ID_FILE: write("id", "sb-acme"),
+      SAP_CPI_CLIENT_SECRET_FILE: at("a"),
+      SAP_EM_CLIENT_SECRET_FILE: at("nowhere"),
+    });
+    hang("a");
+    await expect(assertFilesAnswer(env, 50)).rejects.toThrow(
+      "Credentials can't be read from their files:\n  • SAP_CPI_CLIENT_SECRET_FILE: the file can't be read in time",
+    );
+    await recover();
+    // Whatever else is wrong with a file, reading it tells.
+    await expect(assertFilesAnswer(env, 50)).resolves.toBeUndefined();
+  });
+
+  it("can't mix the files of two service keys that are swapped while it reads", async () => {
+    const files = new Map(["id", "secret"].map((name) => [name, write(name, "old")]));
+    const source = new FileSource(files, (texts) => [...texts.values()]);
+    // The first file is read already when the second one holds the reader up.
+    hang("secret");
+    const reading = source.refresh();
+    let pipe: number | undefined;
+    await vi.waitFor(() => (pipe = openSync(at("secret"), constants.O_WRONLY | constants.O_NONBLOCK)));
+    write("id", "new, and longer");
+    renameSync(write("next", "new"), at("secret"));
+    writeSync(pipe!, "new");
+    closeSync(pipe!);
+    await reading;
+    expect(source.current).toEqual(["new, and longer", "new"]);
   });
 });
 

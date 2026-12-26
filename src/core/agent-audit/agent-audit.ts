@@ -286,10 +286,9 @@ export class AgentAudit {
     return typeof name === "string" ? manifestEntry(name)?.key : undefined;
   }
 
-  /** Before anything is sent, the client is the one that would be used now. */
+  /** Without a request that has a token, the client is the one that would sign in now. */
   private sapFields(service: string | undefined, objects: object): CallFacts["sap"] {
-    const expected = service && this.clientIdOf(service);
-    return (clientId = expected) => {
+    return (clientId = service && this.clientIdOf(service)) => {
       const sap = { ...objects, ...(clientId && { client_id: clientId }) };
       return Object.keys(sap).length > 0 ? sap : undefined;
     };

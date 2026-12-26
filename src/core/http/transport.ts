@@ -51,17 +51,21 @@ export class NetworkError extends Error {
   }
 }
 
-/** A header value that HTTP doesn't allow, such as one with a line break. */
-class UnsendableHeaderError extends Error {}
+/** Something that HTTP or `fetch` doesn't allow, such as a header value with a line break. */
+class UnsendableError extends Error {}
 
-/** `fetch` repeats a value that it can't send in its error, and that can be a secret. This names the header only. */
-function assertSendable(headers: RequestInit["headers"]): void {
+/** `fetch` repeats what it can't send in its error, and that can be a secret. This says only where it is. */
+function assertSendable(url: string, headers: RequestInit["headers"]): void {
+  const { username = "", password = "" } = URL.parse(url) ?? {};
+  if (username || password) {
+    throw new UnsendableError("The address has a user name or a password in it, which can't be sent");
+  }
   if (headers === undefined || headers instanceof Headers) return;
   for (const [name, value] of Array.isArray(headers) ? headers : Object.entries(headers)) {
     try {
       new Headers([[name ?? "", value ?? ""]]);
     } catch {
-      throw new UnsendableHeaderError(
+      throw new UnsendableError(
         `The value for the header ${name} has a line break or another character that can't be sent`,
       );
     }
@@ -143,7 +147,7 @@ export async function fetchAttempt(options: AttemptOptions): Promise<AttemptResu
   let answer: Promise<Response> | undefined;
 
   try {
-    assertSendable(options.init.headers);
+    assertSendable(options.url, options.init.headers);
     answer = fetchImpl(options.url, { ...options.init, signal: controller.signal });
     const response = await Promise.race([answer, ended]);
     if (options.read === "headers") {

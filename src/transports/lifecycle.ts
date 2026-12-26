@@ -6,11 +6,21 @@
  * writes to stdout, which STDIO reserves for MCP frames.
  */
 
+import { readsHang } from "../core/credentials/source.js";
 import { createLogger } from "../core/logger.js";
 
 export type ShutdownHandler = (reason: string) => Promise<void>;
 
 const log = createLogger({ level: "info" });
+
+/**
+ * Ends the process. `process.exit()` waits for the threads that read files, and one of them can wait for a
+ * network drive that never answers. Then only a signal helps.
+ */
+export function endProcess(code: number): void {
+  if (readsHang()) process.kill(process.pid, "SIGKILL");
+  process.exit(code);
+}
 
 /**
  * Runs `handler` once on SIGINT, SIGTERM or an explicit trigger, then exits.
@@ -24,7 +34,7 @@ export function installShutdown(label: string, graceMs: number, handler: Shutdow
     log.info("server.shutdown", { component: label, reason });
     const force = setTimeout(() => {
       log.error("server.shutdown_timeout", { component: label, graceMs });
-      process.exit(1);
+      endProcess(1);
     }, graceMs);
     force.unref();
     handler(reason)
@@ -36,7 +46,7 @@ export function installShutdown(label: string, graceMs: number, handler: Shutdow
       )
       .finally(() => {
         clearTimeout(force);
-        process.exit(0);
+        endProcess(0);
       });
   };
   process.once("SIGINT", () => shutdown("SIGINT received"));
@@ -53,6 +63,6 @@ export function checkRequested(args: readonly string[] = process.argv.slice(2)):
 export function runEntry(label: string, main: () => Promise<unknown>): void {
   main().catch((err: unknown) => {
     log.error("server.fatal", { component: label, message: err instanceof Error ? err.message : String(err) });
-    process.exit(1);
+    endProcess(1);
   });
 }
