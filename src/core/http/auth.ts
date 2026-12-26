@@ -74,9 +74,17 @@ export type DomainAuthConfig =
   | OpenConnectorsSourceAuthConfig
   | BearerAuthConfig;
 
+export interface SignIn {
+  /** Value of the Authorization header; undefined when no authentication is configured. */
+  readonly authorization?: string | undefined;
+  /** The OAuth2 client that the token was issued to. */
+  readonly clientId?: string;
+}
+
 export interface AuthProvider {
-  /** Authorization header value; undefined when no authentication is configured. */
-  authorization(signal?: AbortSignal): Promise<string | undefined>;
+  signIn(signal?: AbortSignal): Promise<SignIn>;
+  /** The client of the token in use, as long as there is one. */
+  readonly clientId?: string | undefined;
   /** Drops the cached credential if it is still `authorization`; true when a fresh one can be obtained. */
   invalidate(authorization: string): boolean;
 }
@@ -91,9 +99,9 @@ export interface AuthProviderDeps {
 }
 
 class StaticAuthProvider implements AuthProvider {
-  constructor(private readonly value: string | undefined) {}
-  authorization(): Promise<string | undefined> {
-    return Promise.resolve(this.value);
+  constructor(private readonly authorization: string | undefined) {}
+  signIn(): Promise<SignIn> {
+    return Promise.resolve({ authorization: this.authorization });
   }
   invalidate(): boolean {
     return false;
@@ -103,10 +111,10 @@ class StaticAuthProvider implements AuthProvider {
 class OpenConnectorsAuthProvider implements AuthProvider {
   constructor(private readonly secrets: CredentialSource<OpenConnectorsSecrets>) {}
   /** The secrets go out with every request, so the files are looked at before each one. */
-  async authorization(signal?: AbortSignal): Promise<string> {
+  async signIn(signal?: AbortSignal): Promise<SignIn> {
     await raceSignal(this.secrets.refresh({ ifChanged: true }), signal);
     const { userSecret, orgSecret } = this.secrets.current;
-    return `User ${userSecret}, Organization ${orgSecret}`;
+    return { authorization: `User ${userSecret}, Organization ${orgSecret}` };
   }
   invalidate(): boolean {
     return false;
@@ -115,9 +123,15 @@ class OpenConnectorsAuthProvider implements AuthProvider {
 
 const TOKEN_BODY_LIMIT = 1024 * 1024;
 
+interface AccessToken {
+  readonly token: string;
+  readonly clientId: string;
+  readonly refreshAt: number;
+}
+
 export class OAuth2ClientCredentialsProvider implements AuthProvider {
-  private cached?: { token: string; refreshAt: number };
-  private inflight?: Promise<string>;
+  private cached?: AccessToken;
+  private inflight?: Promise<AccessToken>;
   private readonly now: () => number;
   private readonly client: CredentialSource<OAuthClient>;
 
@@ -129,12 +143,21 @@ export class OAuth2ClientCredentialsProvider implements AuthProvider {
     this.client = "client" in config ? config.client : fixedSource(config);
   }
 
-  async authorization(signal?: AbortSignal): Promise<string> {
-    return `Bearer ${await this.getAccessToken(signal)}`;
+  async signIn(signal?: AbortSignal): Promise<SignIn> {
+    const { token, clientId } = await this.accessToken(signal);
+    return { authorization: `Bearer ${token}`, clientId };
   }
 
   async getAccessToken(signal?: AbortSignal): Promise<string> {
-    if (this.cached && this.cached.refreshAt > this.now()) return this.cached.token;
+    return (await this.accessToken(signal)).token;
+  }
+
+  get clientId(): string | undefined {
+    return this.cached && this.cached.refreshAt > this.now() ? this.cached.clientId : undefined;
+  }
+
+  private async accessToken(signal?: AbortSignal): Promise<AccessToken> {
+    if (this.cached && this.cached.refreshAt > this.now()) return this.cached;
     // Single flight, decoupled from the caller: one caller's cancellation must not fail the others.
     this.inflight ??= this.fetchToken().finally(() => {
       this.inflight = undefined;
@@ -168,7 +191,7 @@ export class OAuth2ClientCredentialsProvider implements AuthProvider {
     return { init: { method: "POST", headers, body: form.toString() }, fetchImpl: this.deps.fetchImpl };
   }
 
-  private async fetchToken(): Promise<string> {
+  private async fetchToken(): Promise<AccessToken> {
     const { tokenUrl } = this.config;
     await this.client.refresh();
     let client = this.client.current;
@@ -259,10 +282,11 @@ export class OAuth2ClientCredentialsProvider implements AuthProvider {
       const lifetimeMs = (typeof data.expires_in === "number" && data.expires_in > 0 ? data.expires_in : 3600) * 1000;
       // Refresh 60 s early, or at half the lifetime for very short-lived tokens.
       const margin = Math.min(60_000, lifetimeMs / 2);
-      this.cached = { token: data.access_token, refreshAt: this.now() + lifetimeMs - margin };
+      const { clientId } = client;
+      this.cached = { token: data.access_token, clientId, refreshAt: this.now() + lifetimeMs - margin };
       this.deps.onTokenRefresh?.("success");
       this.deps.log?.("debug", `OAuth2 token acquired (expires in ${Math.round(lifetimeMs / 1000)}s)`);
-      return data.access_token;
+      return this.cached;
     }
   }
 }

@@ -8,7 +8,7 @@
 
 import { readFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { raceSignal } from "../http/resilience.js";
+import { Bulkhead, raceSignal } from "../http/resilience.js";
 
 export interface CredentialSource<T> {
   /** The last good values: the same object for as long as they are the same. */
@@ -24,7 +24,7 @@ export const fixedSource = <T>(current: T): CredentialSource<T> => ({ current, r
 export type FilePaths = ReadonlyMap<string, string>;
 export type FileTexts = ReadonlyMap<string, string>;
 
-/** `working`: the files can be used again after `failing`, with new contents or the old ones. */
+/** `failing` ends with `replaced`, or with `working` when the files hold the old values again. */
 export type CredentialEvent = "replaced" | "failing" | "working";
 export type CredentialReport = (event: CredentialEvent, message?: string) => void;
 
@@ -37,6 +37,15 @@ export class CredentialFileError extends Error {
 
 /** A network drive can hang. A request for a token doesn't wait longer than this for the files. */
 const READ_TIMEOUT_MS = 5_000;
+
+/**
+ * Node reads files and looks up host names with four threads, and one that waits for a drive that hangs is
+ * gone until the drive answers. So at most two of them read credentials, whatever the number of services.
+ */
+const MAX_READS = 2;
+const reads = new Bulkhead(MAX_READS, Infinity);
+/** Reads that nobody waits for any more, and that still have a thread. */
+let hanging = 0;
 
 const READ_ERRORS: Readonly<Record<string, string>> = {
   ENOENT: "there is no such file",
@@ -93,21 +102,24 @@ function readNow(paths: FilePaths): FileTexts {
   return texts;
 }
 
+/** One file after the other, so that this never takes more than one thread. */
 async function readLater(paths: FilePaths): Promise<FileTexts> {
-  const read = async ([variable, path]: readonly [string, string]) => {
+  const texts = new Map<string, string>();
+  for (const [variable, path] of paths) {
     const bytes = await readFile(path).catch((error: unknown) => Promise.reject(unreadable(variable, error)));
-    return [variable, decode(variable, bytes)] as const;
-  };
-  return new Map(await Promise.all([...paths].map(read)));
+    texts.set(variable, decode(variable, bytes));
+  }
+  return texts;
 }
 
 /** Changes whenever one of the files is written or replaced, also through a symbolic link. */
 async function versionOf(paths: FilePaths): Promise<string> {
-  const version = async ([variable, path]: readonly [string, string]) => {
+  const versions: string[] = [];
+  for (const [variable, path] of paths) {
     const found = await stat(path).catch((error: unknown) => Promise.reject(unreadable(variable, error)));
-    return [found.ino, found.size, found.mtimeMs, found.ctimeMs].join(":");
-  };
-  return (await Promise.all([...paths].map(version))).join();
+    versions.push([found.ino, found.size, found.mtimeMs, found.ctimeMs].join(":"));
+  }
+  return versions.join();
 }
 
 export interface FileSourceOptions {
@@ -121,11 +133,13 @@ export class FileSource<T> implements CredentialSource<T> {
   private version?: string;
   private failing = false;
   private reading?: Promise<void>;
+  /** The last read still hangs, although nobody waits for it any more. */
+  private hangs = false;
 
-  /** Throws a CredentialFileError when a file can't be used. */
+  /** `parse` gets the values in use as well, once there are any. Throws a CredentialFileError when a file can't be used. */
   constructor(
     private readonly paths: FilePaths,
-    private readonly parse: (texts: FileTexts) => T,
+    private readonly parse: (texts: FileTexts, current?: T) => T,
     private readonly options: FileSourceOptions = {},
   ) {
     this.texts = readNow(paths);
@@ -137,6 +151,10 @@ export class FileSource<T> implements CredentialSource<T> {
   }
 
   refresh({ ifChanged = false } = {}): Promise<void> {
+    if (this.hangs || hanging >= MAX_READS) {
+      this.fail();
+      return Promise.resolve();
+    }
     this.reading ??= this.read(ifChanged).finally(() => {
       this.reading = undefined;
     });
@@ -145,29 +163,50 @@ export class FileSource<T> implements CredentialSource<T> {
 
   private async read(ifChanged: boolean): Promise<void> {
     const deadline = AbortSignal.timeout(this.options.timeoutMs ?? READ_TIMEOUT_MS);
+    const loading = this.load(ifChanged, deadline);
     try {
-      let version: string | undefined;
-      let replaced = false;
-      // The version is read first: a file that is written in between is read again next time.
-      if (ifChanged) version = await raceSignal(versionOf(this.paths), deadline);
-      if (!ifChanged || version !== this.version) {
-        const texts = await raceSignal(readLater(this.paths), deadline);
-        replaced = [...texts].some(([variable, text]) => text !== this.texts.get(variable));
-        if (replaced) {
-          this.values = this.parse(texts);
-          this.texts = texts;
-        }
-        this.version = version;
+      const { version, texts = this.texts } = await raceSignal(loading, deadline);
+      const replaced = [...texts].some(([variable, text]) => text !== this.texts.get(variable));
+      if (replaced) {
+        this.values = this.parse(texts, this.values);
+        this.texts = texts;
       }
-      if (this.failing) this.options.report?.("working");
-      else if (replaced) this.options.report?.("replaced");
+      this.version = version;
+      if (replaced || this.failing) this.options.report?.(replaced ? "replaced" : "working");
       this.failing = false;
     } catch (error) {
-      if (this.failing) return;
-      this.failing = true;
-      const slow = `${[...this.paths.keys()].join(", ")}: the files can't be read in time`;
-      const known = error instanceof CredentialFileError ? error.message : "the files can't be used";
-      this.options.report?.("failing", deadline.aborted ? slow : known);
+      if (deadline.aborted) this.giveUp(loading);
+      else this.fail(error instanceof CredentialFileError ? error.message : "the files can't be used");
     }
+  }
+
+  /** `texts` is missing when the files haven't changed. */
+  private async load(ifChanged: boolean, deadline: AbortSignal): Promise<{ version?: string; texts?: FileTexts }> {
+    const release = await reads.acquire(deadline);
+    try {
+      // The version is read first: a file that is written in between is read again next time.
+      const version = ifChanged ? await versionOf(this.paths) : undefined;
+      if (ifChanged && version === this.version) return { version };
+      return { version, texts: await readLater(this.paths) };
+    } finally {
+      release();
+    }
+  }
+
+  /** Until the read ends after all, no other one is started. */
+  private giveUp(loading: Promise<unknown>): void {
+    this.hangs = true;
+    hanging++;
+    const ended = () => {
+      this.hangs = false;
+      hanging--;
+    };
+    loading.then(ended, ended);
+    this.fail();
+  }
+
+  private fail(reason = `${[...this.paths.keys()].join(", ")}: the files can't be read in time`): void {
+    if (!this.failing) this.options.report?.("failing", reason);
+    this.failing = true;
   }
 }

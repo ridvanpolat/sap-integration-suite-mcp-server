@@ -5,7 +5,19 @@
  * while it runs, and when it warns that a certificate ends.
  */
 
-import { mkdtempSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  closeSync,
+  constants,
+  mkdtempSync,
+  openSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -86,6 +98,31 @@ describe("the settings", () => {
     }
   });
 
+  it("that name a file need the other parts of the credentials", () => {
+    const [cert, key, secret] = [at("cert.pem"), at("key.pem"), at("secret")];
+    const file = { SAP_CPI_CLIENT_SECRET_FILE: secret };
+    expect(problems(file)).toContain("SAP_CPI_CLIENT_ID or SAP_CPI_CLIENT_ID_FILE is missing");
+    expect(problems({ ...file, SAP_CPI_CLIENT_ID: "sb-acme", SAP_CPI_TOKEN_URL: "" })).toContain(
+      "SAP_CPI_TOKEN_URL is missing",
+    );
+    expect(problems({ SAP_CPI_CLIENT_ID_FILE: at("id") })).toContain(
+      "SAP_CPI_CLIENT_SECRET, SAP_CPI_CLIENT_SECRET_FILE or SAP_CPI_CLIENT_CERT_FILE is missing",
+    );
+    expect(problems({ SAP_CPI_CLIENT_CERT_FILE: cert, SAP_CPI_CLIENT_KEY_FILE: key })).toContain("SAP_CPI_CLIENT_ID");
+    const connectors = { SAP_OC_URL: "https://connectors.example.test", SAP_OC_USER_SECRET_FILE: secret };
+    expect(problems(connectors)).toContain("SAP_OC_ORG_SECRET or SAP_OC_ORG_SECRET_FILE is missing");
+    // Without files a service may go without credentials, as before, and one without a URL isn't used at all.
+    expect(problems({ SAP_CPI_CLIENT_SECRET: "s3cret" })).toBe("");
+    expect(problems({ SAP_EM_CLIENT_SECRET_FILE: secret })).toBe("");
+  });
+
+  it("need a token address with https for a certificate", () => {
+    const files = { SAP_CPI_CLIENT_CERT_FILE: at("cert.pem"), SAP_CPI_CLIENT_KEY_FILE: at("key.pem") };
+    const env = { SAP_CPI_CLIENT_ID: "sb-acme", SAP_CPI_TOKEN_URL: "http://127.0.0.1:8080/oauth/token" };
+    expect(problems({ ...env, ...files })).toContain("SAP_CPI_TOKEN_URL has to start with https://");
+    expect(problems({ ...env, SAP_CPI_CLIENT_SECRET: "s3cret" })).toBe("");
+  });
+
   it("treat an empty variable as one that isn't set", () => {
     const { cpi: block } = parseEnvConfig({ ...CPI, SAP_CPI_CLIENT_SECRET: "s", SAP_CPI_CLIENT_SECRET_FILE: "" });
     expect(block.clientSecretFile).toBeUndefined();
@@ -135,11 +172,8 @@ describe("a file at the start", () => {
     );
   });
 
-  it("isn't read for a service without a URL, or with credentials that miss a part", () => {
-    const missing = { SAP_EM_CLIENT_SECRET_FILE: at("nowhere"), SAP_CPI_CLIENT_SECRET_FILE: at("nowhere") };
-    const credentials = load(missing);
-    expect([...credentials.keys()]).toEqual(["cloud-integration"]);
-    expect(credentials.get("cloud-integration")?.auth).toBeUndefined();
+  it("isn't read for a service without a URL", () => {
+    expect([...load({ SAP_EM_CLIENT_SECRET_FILE: at("nowhere") }).keys()]).toEqual(["cloud-integration"]);
   });
 
   it("gives the value without the line break at its end, also behind a byte order mark", () => {
@@ -193,9 +227,10 @@ describe("a file while the server runs", () => {
     write("secret", "second");
     await source.refresh();
     expect(source.current).toEqual({ secret: "second" });
+    // Whoever rotates a secret waits for "replaced", whatever the server saw in between.
     expect(events.slice(2)).toEqual([
       "failing: SECRET_FILE: the file has more than one line, or control characters",
-      "working",
+      "replaced",
     ]);
   });
 
@@ -298,7 +333,130 @@ describe("a client certificate", () => {
     write("key", other.key);
     await service.refresh();
     expect(service.certificate()?.cert).toBe(other.cert.trimEnd());
-    expect(events).toEqual(["failing", "working"]);
+    expect(events).toEqual(["failing", "replaced"]);
+  });
+
+  it("is used with its whole chain or not at all", () => {
+    const chain = client.cert + authority.cert;
+    const complete = [client.cert, chain].map((text) => text.trimEnd());
+    // A file that is being written can end anywhere.
+    for (
+      let end = 0;
+      end <= chain.length;
+      end += end > client.cert.length - 40 && end < client.cert.length + 40 ? 1 : 13
+    ) {
+      const text = chain.slice(0, end).trimEnd();
+      let used: string | undefined;
+      try {
+        used = pair(text, client.key).cert;
+      } catch (error) {
+        expect((error as Error).message).toMatch(/^CERT_FILE: /);
+      }
+      expect(used, `cut off after ${end} characters`).toBe(complete.includes(text) ? text : undefined);
+    }
+    const broken = authority.cert.replace(/\n(.{10})/, "\n!!!!!!!!!!");
+    expect(() => pair(client.cert + broken, client.key)).toThrow("CERT_FILE: ");
+    const named = `subject=CN = acme-client\n${client.cert}issuer=CN = Test - authority\n${authority.cert}`;
+    expect(pair(named, client.key).cert).toBe(named);
+  });
+
+  it("that isn't valid yet replaces only one that has expired", async () => {
+    const files = { SAP_CPI_CLIENT_CERT_FILE: at("cert"), SAP_CPI_CLIENT_KEY_FILE: at("key") };
+    const env = parseEnvConfig({ ...CPI, SAP_CPI_CLIENT_ID: "sb-acme", ...files });
+    const use = ({ cert, key }: { cert: string; key: string }) => {
+      write("cert", cert);
+      write("key", key);
+      return cert.trimEnd();
+    };
+    const events: string[] = [];
+    const now = use(client);
+    const service = serviceCredentials(cpi, env, (event, message) =>
+      events.push(message ? `${event}: ${message}` : event),
+    );
+    const next = use(
+      makeCertificate({ commonName: "acme-client", validFrom: daysFromNow(1), validTo: daysFromNow(9) }),
+    );
+    await service.refresh();
+    expect(service.certificate()?.cert).toBe(now);
+    expect(events).toEqual([expect.stringMatching(/^failing: SAP_CPI_CLIENT_CERT_FILE: .*isn't valid before \d{4}-/)]);
+    vi.useFakeTimers({ toFake: ["Date"], now: daysFromNow(2) });
+    try {
+      await service.refresh();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(service.certificate()?.cert).toBe(next);
+    expect(events.slice(1)).toEqual(["replaced"]);
+
+    use(makeCertificate({ commonName: "acme-client", validFrom: daysFromNow(-9), validTo: daysFromNow(-1) }));
+    const expired = serviceCredentials(cpi, env);
+    use({ cert: next, key: "" });
+    const later = makeCertificate({ commonName: "acme-client", validFrom: daysFromNow(1), validTo: daysFromNow(9) });
+    const cert = use(later);
+    await expired.refresh();
+    expect(expired.certificate()?.cert).toBe(cert);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
+  // Opening a pipe that nobody writes to waits, as opening a file on such a drive does.
+  const pipes: string[] = [];
+  const hang = (name: string) => {
+    rmSync(at(name), { force: true });
+    execFileSync("mkfifo", [at(name)]);
+    pipes.push(at(name));
+  };
+  /** Lets every reader go on, with an empty file. Works while all of Node's threads wait. */
+  const recover = async () => {
+    for (const path of pipes.splice(0)) {
+      for (let quiet = 0; quiet < 5;) {
+        try {
+          closeSync(openSync(path, constants.O_WRONLY | constants.O_NONBLOCK));
+          quiet = 0;
+        } catch {
+          quiet++;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      rmSync(path);
+    }
+  };
+  afterEach(recover);
+  const soon = <T>(promise: Promise<T>) =>
+    Promise.race([promise.then(() => "done"), new Promise((resolve) => setTimeout(() => resolve("waits"), 1_000))]);
+  const open = (name: string, events: string[]) =>
+    new FileSource(new Map([[name, write(name, "first")]]), (texts) => texts.get(name), {
+      timeoutMs: 50,
+      report: (event) => events.push(`${name} ${event}`),
+    });
+
+  it("takes no more than two of Node's threads, and holds up only the first request", async () => {
+    const events: string[] = [];
+    const names = ["a", "b", "c", "d", "e"];
+    const sources = names.map((name) => open(name, events));
+    names.forEach(hang);
+    await Promise.all(sources.map((source) => source.refresh()));
+    expect(events).toEqual(names.map((name) => `${name} failing`));
+    const started = performance.now();
+    for (let i = 0; i < 20; i++) await Promise.all(sources.map((source) => source.refresh()));
+    expect(performance.now() - started).toBeLessThan(50);
+    expect(await soon(stat(folder))).toBe("done");
+    expect(sources.map(({ current }) => current)).toEqual(names.map(() => "first"));
+
+    await recover();
+    for (const name of names) write(name, "second");
+    for (const source of sources) await source.refresh();
+    expect(sources.map(({ current }) => current)).toEqual(names.map(() => "second"));
+    expect(events.slice(names.length)).toEqual(names.map((name) => `${name} replaced`));
+  });
+
+  it("doesn't keep the files of another service from being read", async () => {
+    const [hanging, healthy] = [open("a", []), open("b", [])];
+    hang("a");
+    await hanging.refresh();
+    write("b", "second");
+    await healthy.refresh();
+    expect([hanging.current, healthy.current]).toEqual(["first", "second"]);
   });
 });
 
@@ -321,6 +479,8 @@ describe("the warning before a certificate ends", () => {
     [30, 10.1, "valid"],
     [30, 10, "ends_soon"],
     [90, 30, "ends_soon"],
+    [90, 90, "valid"],
+    [90, 90.1, "not_yet_valid"],
   ])("for one of %i days with %d left: %s", (days, left, expected) => {
     expect(state(days, left)).toBe(expected);
   });
@@ -342,20 +502,28 @@ describe("the warning before a certificate ends", () => {
     });
     afterEach(() => void vi.useRealTimers());
 
-    let watched: ReturnType<typeof loadCredentials> = new Map();
+    /** The reads that the timer has started. The operating system knows no fake time. */
+    const reads: Array<Promise<void>> = [];
     const hours = async (count: number) => {
       for (let i = 0; i < count; i++) {
         await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
-        // The operating system knows no fake time. This joins the read that the hour has started.
-        for (const service of watched.values()) await service.refresh();
+        await Promise.all(reads.splice(0));
         await new Promise((resolve) => setImmediate(resolve));
       }
     };
     const watch = (validTo: Date) => {
       const { cert, key } = makeCertificate({ commonName: "acme-client", validFrom: daysFromNow(-300), validTo });
       const files = { SAP_CPI_CLIENT_CERT_FILE: write("cert", cert), SAP_CPI_CLIENT_KEY_FILE: write("key", key) };
-      watched = loadCredentials(parseEnvConfig({ ...CPI, SAP_CPI_CLIENT_ID: "sb-acme", ...files }));
-      return watchCertificates(watched, logger);
+      const credentials = loadCredentials(parseEnvConfig({ ...CPI, SAP_CPI_CLIENT_ID: "sb-acme", ...files }));
+      const observed = [...credentials].map(([domain, service]) => {
+        const refresh = () => {
+          const read = service.refresh();
+          reads.push(read);
+          return read;
+        };
+        return [domain, { ...service, refresh }] as const;
+      });
+      return watchCertificates(new Map(observed), logger);
     };
 
     it("comes once a day, and as an error once the certificate has expired", async () => {
@@ -387,6 +555,24 @@ describe("the warning before a certificate ends", () => {
       await hours(50);
       expect(lines).toHaveLength(1);
       stop();
+    });
+
+    it("is an error for a certificate that isn't valid yet", () => {
+      const { cert, key } = makeCertificate({ commonName: "acme-client", validFrom: daysFromNow(1) });
+      const files = { SAP_CPI_CLIENT_CERT_FILE: write("cert", cert), SAP_CPI_CLIENT_KEY_FILE: write("key", key) };
+      const env = parseEnvConfig({ ...CPI, SAP_CPI_CLIENT_ID: "sb-acme", ...files });
+      watchCertificates(loadCredentials(env), logger)();
+      expect(lines).toEqual([["error", "sap.certificate", expect.objectContaining({ state: "not_yet_valid" })]]);
+    });
+
+    it("doesn't keep the process alive", () => {
+      vi.useRealTimers();
+      const timers = vi.spyOn(globalThis, "setInterval");
+      const stop = watch(daysFromNow(300));
+      const [timer] = timers.mock.results.map(({ value }) => value as NodeJS.Timeout);
+      stop();
+      timers.mockRestore();
+      expect(timer?.hasRef()).toBe(false);
     });
 
     it("isn't there for services with a secret", () => {

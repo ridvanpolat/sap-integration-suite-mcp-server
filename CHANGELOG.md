@@ -19,8 +19,8 @@ All notable changes to this project are documented in this file. The format foll
 - **Secrets from files**: a `_FILE` variant for `SAP_<SERVICE>_CLIENT_ID`, `SAP_<SERVICE>_CLIENT_SECRET`,
   `SAP_OC_USER_SECRET` and `SAP_OC_ORG_SECRET`. The server reads the files again while it runs, so a new secret needs
   no restart.
-  *Migrate*: nothing. A variable and its file can't both be set. The report of `--check` has the new field
-  `certificates` when a service signs in with one.
+  *Migrate*: nothing. A variable and its file can't both be set, and a service with a file needs all parts of its
+  credentials. The report of `--check` has the new field `certificates` when a service signs in with one.
 
 ### Security
 

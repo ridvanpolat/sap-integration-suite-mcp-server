@@ -62,10 +62,14 @@ Only the request for the access token uses the certificate. The local API of an 
 call, which this server can't do.
 
 **To rotate**, create the new service key, replace the files, look for `sap.credentials` with `state: "replaced"` in
-the log or run `--check`, and delete the old key at SAP last. The files are read before each request for a token, and
+the log, and delete the old key at SAP last. The files are read before each request for a token, and
 again if SAP refuses one. A token that is in use stays valid until it expires, for Cloud Integration after 12 hours by
-default. If a file is missing or bad while the server runs, the last good values stay in use and the log says so
-(`state: "failing"`); at the start it stops the server.
+default. If a file is missing or bad while the server runs, or a certificate isn't valid yet, the last good values stay
+in use and the log says so (`state: "failing"`). That can happen for a moment while you replace several files. At the
+start, a bad file stops the server.
+
+**If the drive with the files hangs**, the server goes on with the last good values and reads the files again once the
+drive answers. Until then it may not end by itself when it is stopped, and has to be killed.
 
 **Before a certificate ends** the log warns once a day (`sap.certificate`), from 30 days before or when a third of its
 validity is left, whichever is later. The metric `sap_client_certificate_expiry_timestamp_seconds` is always there.
@@ -192,7 +196,7 @@ never a configured value; what SAP said about an error is in the log on stderr.
 | `failed` | settings that can't be read, services that gave no token or no usable answer, and what to check |
 | `missingRoles` | what SAP refused with 403, and the tools that need it. A key that has fewer roles on purpose ends up here too |
 | `unsafe` | settings that reduce protection. They don't change the exit code |
-| `certificates` | when each [client certificate](#credentials-from-files) ends, and whether that is soon. An expired one is in `failed` as well. Missing without certificates |
+| `certificates` | when each [client certificate](#credentials-from-files) ends, and whether that is soon. One that has expired or isn't valid yet is in `failed` as well. Missing without certificates |
 | `notOnTenant` | what SAP doesn't offer on this tenant, such as log files, External Logging or JMS queues. The tools say so when they are called |
 | `notChecked` | permissions that only a change or the reading of a message would show |
 | `works` | permissions whose read SAP answered |
@@ -443,8 +447,8 @@ session id, or `local` for STDIO.
 | `audit.output` | error, then warn | the [audit records](#audit-records-of-agent-calls) can't be written (`state: "failing"`, `message`), or can be again (`state: "working"`); `lost` is how many were lost until then |
 | `sap.rate_limit` | warn | `domain`, `state: "paused"`: SAP answered 429 and requests to the domain are held back |
 | `sap.circuit` | warn | `domain`, `state` (open, half-open, closed) |
-| `sap.credentials` | warn, info for `replaced` | `domain`, `state`: the [files](#credentials-from-files) have new values (`replaced`), can't be used, so the last good values stay (`failing`, with the variable and the reason in `message`), or can be used again (`working`) |
-| `sap.certificate` | warn, error once expired | `domain`, `state` (`ends_soon`, `expired`), `expires`; once a day |
+| `sap.credentials` | warn, info for `replaced` | `domain`, `state`: the [files](#credentials-from-files) have new values (`replaced`), can't be used, so the last good values stay (`failing`, with the variable and the reason in `message`), or can be used again with the old values (`working`) |
+| `sap.certificate` | warn, error for `expired` and `not_yet_valid` | `domain`, `state` (`ends_soon`, `expired`, `not_yet_valid` with `starts`), `expires`; once a day |
 | `sap.http` | debug (warn for refreshes) | SAP method, path with masked query, sanitized headers; token and CSRF refreshes |
 | `http.error` | error (warn with `protocol: "2026-07-28"`) | unexpected transport error |
 | `http.rejected` | info | a request refused as malformed (4xx) by the MCP 2026-07-28 handler before any tool code ran: headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject`; `protocol`, `message` |

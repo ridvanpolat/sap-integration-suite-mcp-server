@@ -6,6 +6,7 @@
  */
 
 import { createPrivateKey, X509Certificate, type KeyObject } from "node:crypto";
+import { createSecureContext } from "node:tls";
 import { CredentialFileError } from "./source.js";
 
 export interface ClientCertificate {
@@ -44,7 +45,14 @@ function privateKeyIn({ variable }: PemFile, pem: string): KeyObject {
   }
 }
 
-/** Throws a CredentialFileError unless the key belongs to the first certificate. */
+/** A file that is being written can end anywhere. The text between two certificates can be anything. */
+function isCutOff(pem: string): boolean {
+  const rest = pem.replace(/^-----BEGIN ([^-\n]+)-----$[^-]*^-----END \1-----$/gm, "");
+  const lastLine = rest.split("\n").at(-1) ?? "";
+  return rest.includes("-----BEGIN") || (lastLine !== "" && "-----BEGIN".startsWith(lastLine));
+}
+
+/** Throws a CredentialFileError unless the key belongs to the first certificate, and the chain is whole. */
 export function clientCertificate(certFile: PemFile, keyFile: PemFile): ClientCertificate {
   const cert = withLineBreaks(certFile.text);
   const key = withLineBreaks(keyFile.text);
@@ -53,17 +61,25 @@ export function clientCertificate(certFile: PemFile, keyFile: PemFile): ClientCe
     const problem = `the private key doesn't belong to the first certificate in ${certFile.variable}`;
     throw new CredentialFileError([`${keyFile.variable}: ${problem}`]);
   }
+  try {
+    if (isCutOff(cert)) throw new Error("cut off");
+    // Reads the chain as the token request will.
+    createSecureContext({ cert, key });
+  } catch {
+    throw new CredentialFileError([`${certFile.variable}: a certificate in the file is damaged or cut off`]);
+  }
   return { cert, key, validFrom: certificate.validFromDate, validTo: certificate.validToDate };
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export type CertificateState = "valid" | "ends_soon" | "expired";
+export type CertificateState = "not_yet_valid" | "valid" | "ends_soon" | "expired";
 
 /** `ends_soon`: from 30 days before the end, or once a third of the validity is left, whichever is later. */
 export function certificateState({ validFrom, validTo }: ClientCertificate, now: number): CertificateState {
-  const end = validTo.getTime();
+  const [start, end] = [validFrom.getTime(), validTo.getTime()];
   if (now >= end) return "expired";
-  const notice = Math.min(30 * DAY_MS, (end - validFrom.getTime()) / 3);
+  if (now < start) return "not_yet_valid";
+  const notice = Math.min(30 * DAY_MS, (end - start) / 3);
   return now >= end - notice ? "ends_soon" : "valid";
 }

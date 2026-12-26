@@ -33,8 +33,9 @@ export function watchCertificates(
       if (state === last?.state && time - last.at < DAY_MS - HOUR_MS / 2) continue;
       logged.set(domain, { state, at: time });
       if (state === "valid") continue;
-      const expires = certificate.validTo.toISOString();
-      logger[state === "expired" ? "error" : "warn"]("sap.certificate", { domain, state, expires });
+      const [starts, expires] = [certificate.validFrom.toISOString(), certificate.validTo.toISOString()];
+      if (state === "not_yet_valid") logger.error("sap.certificate", { domain, state, starts, expires });
+      else logger[state === "expired" ? "error" : "warn"]("sap.certificate", { domain, state, expires });
     }
   };
   look();

@@ -53,6 +53,12 @@ const report = (ctx: z.RefinementCtx, issues: readonly Issue[]) => {
   }
 };
 
+/** Whoever names a file wants the server to sign in with it. Without files it may go without, as ever. */
+const incomplete = (url: string | undefined, files: readonly unknown[], parts: ReadonlyArray<[unknown, string]>) =>
+  url !== undefined && files.some(Boolean)
+    ? parts.flatMap(([value, names]): Issue[] => (value ? [] : [[true, "url", `${names} is missing`]]))
+    : [];
+
 const oauthBlock = ({ displayName: label, envPrefix }: DomainEntry) => {
   const [id, secret] = [`${envPrefix}_CLIENT_ID`, `${envPrefix}_CLIENT_SECRET`];
   const [cert, key] = [`${envPrefix}_CLIENT_CERT_FILE`, `${envPrefix}_CLIENT_KEY_FILE`];
@@ -69,7 +75,18 @@ const oauthBlock = ({ displayName: label, envPrefix }: DomainEntry) => {
     })
     .superRefine((v, ctx) => {
       const withCertificate = v.clientCertFile ?? v.clientKeyFile;
+      const files = [v.clientIdFile, v.clientSecretFile, withCertificate];
       report(ctx, [
+        ...incomplete(v.url, files, [
+          [v.tokenUrl, `${envPrefix}_TOKEN_URL`],
+          [v.clientId || v.clientIdFile, `${id} or ${id}_FILE`],
+          [v.clientSecret || v.clientSecretFile || withCertificate, `${secret}, ${secret}_FILE or ${cert}`],
+        ]),
+        [
+          withCertificate && v.tokenUrl?.startsWith("http:"),
+          "tokenUrl",
+          `${envPrefix}_TOKEN_URL has to start with https:// for a certificate`,
+        ],
         [v.clientId && v.clientIdFile, "clientIdFile", `Set either ${id} or ${id}_FILE`],
         [v.clientSecret && v.clientSecretFile, "clientSecretFile", `Set either ${secret} or ${secret}_FILE`],
         [withCertificate && !v.clientKeyFile, "clientKeyFile", `${cert} needs ${key} as well`],
@@ -95,6 +112,14 @@ const openConnectorsBlock = ({ displayName: label, envPrefix }: DomainEntry) => 
     })
     .superRefine((v, ctx) =>
       report(ctx, [
+        ...incomplete(
+          v.url,
+          [v.userSecretFile, v.orgSecretFile],
+          [
+            [v.userSecret || v.userSecretFile, `${user} or ${user}_FILE`],
+            [v.orgSecret || v.orgSecretFile, `${org} or ${org}_FILE`],
+          ],
+        ),
         [v.userSecret && v.userSecretFile, "userSecretFile", `Set either ${user} or ${user}_FILE`],
         [v.orgSecret && v.orgSecretFile, "orgSecretFile", `Set either ${org} or ${org}_FILE`],
       ]),
