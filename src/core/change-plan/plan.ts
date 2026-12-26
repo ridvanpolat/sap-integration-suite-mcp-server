@@ -14,6 +14,7 @@ import { errorResult, SapApiError, ToolInputError } from "../errors.js";
 import type { SapApiClient } from "../http/client.js";
 import type { RequestContext, SapClient } from "../http/types.js";
 import { redactSensitive } from "../redaction.js";
+import type { ResultSource } from "../results.js";
 import type { ToolContext, ToolDefinition } from "../tools.js";
 import { PlanningClient } from "./planning-client.js";
 import type { ChangeState, Impact, Observed, StateReader } from "./state.js";
@@ -26,8 +27,8 @@ export interface ChangeCall {
   /** Key of the service in the manifest. */
   readonly service: string;
   readonly client: SapApiClient;
-  /** The deployment's name for the SAP tenant (MCP_TENANT). */
-  readonly tenant: string | undefined;
+  /** The names of the deployment. Its tenant (MCP_TENANT) is part of the digest. */
+  readonly source: ResultSource | undefined;
   readonly config: EnvConfig | undefined;
   readonly context: RequestContext & { readonly signal: AbortSignal };
 }
@@ -36,9 +37,15 @@ export interface ChangeCall {
 export const DIGEST = /^[0-9a-f]{64}\.[0-9a-f]{64}$/;
 
 /** Which change it is: the tenant, the service and its address, the tool and the arguments. */
-export function requestDigest({ definition, args, service, client, tenant }: ChangeCall): string {
+export function requestDigest({ definition, args, service, client, source }: ChangeCall): string {
   try {
-    return canonicalDigest({ tenant, service, address: client.address, tool: definition.name, arguments: args });
+    return canonicalDigest({
+      tenant: source?.tenant,
+      service,
+      address: client.address,
+      tool: definition.name,
+      arguments: args,
+    });
   } catch (error) {
     if (!(error instanceof NotCanonicalError)) throw error;
     throw new ToolInputError(`This change can't be planned: its arguments have ${error.message}.`);

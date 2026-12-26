@@ -59,6 +59,7 @@ describe("a process", () => {
       payload_access: true,
       redact_secrets: true,
       export_tool: true,
+      approval: "off",
       services: [
         { service: "cloud-integration", host: "acme-test.it-cpi001.example.test", client_id: "cpi-client" },
         { service: "api-management", host: "apim.example.test", client_id: "apim-client" },

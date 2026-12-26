@@ -10,8 +10,9 @@
  */
 
 import { buildToolPolicy } from "./app.js";
+import type { ApprovalConfig } from "./config/approval.js";
 import { parseEnvConfig, type EnvConfig } from "./config/env.js";
-import { assertAuthenticationConfigured, parseHttpConfig, type AuthConfig } from "./config/http.js";
+import { assertAuthenticationConfigured, parseHttpConfig, type AuthConfig, type HttpConfig } from "./config/http.js";
 import { unsafeHttpSettings, unsafeSettings } from "./config/unsafe.js";
 import { isAllowed } from "./core/access.js";
 import { assertWritable } from "./core/agent-audit/output.js";
@@ -19,6 +20,7 @@ import { findUnknownTools } from "./core/allowed-tools.js";
 import { SapApiError, ToolInputError, type ErrorCode } from "./core/errors.js";
 import { EXPORT_TOOL_NAME } from "./core/export.js";
 import type { FetchLike } from "./core/http/transport.js";
+import { IssuerKeys } from "./core/issuer-keys.js";
 import { createLogger, type Logger } from "./core/logger.js";
 import { neededCalls, type PermissionCalls, type SapPermission } from "./core/permissions.js";
 import { loadDomainModule } from "./core/registry.js";
@@ -112,7 +114,7 @@ function sectionFor(error: unknown, permission: SapPermission, answered: boolean
   return absent && permission.onSomeTenants && answered ? "notOnTenant" : "failed";
 }
 
-interface ServiceToCheck {
+interface ServiceToCheck extends Pick<Runtime, "approval"> {
   readonly domain: DomainRuntime;
   readonly config: EnvConfig;
   readonly env: Env;
@@ -120,7 +122,7 @@ interface ServiceToCheck {
 }
 
 async function checkService(checked: ServiceToCheck, logger: Logger): Promise<Findings> {
-  const { domain, config, env, withCertificate } = checked;
+  const { domain, config, env, withCertificate, approval } = checked;
   const { entry, client } = domain;
   const service = entry.displayName;
   const found = findings();
@@ -168,7 +170,7 @@ async function checkService(checked: ServiceToCheck, logger: Logger): Promise<Fi
     });
   }
 
-  const limits = accessLimits(buildToolPolicy(config));
+  const limits = accessLimits(buildToolPolicy(config, { approval }));
   for (const permission of permissions) {
     const { name, opens, probe, optional } = permission;
     const calls = neededCalls(permission, tools, limits);
@@ -203,20 +205,51 @@ function checkCertificates(runtime: Runtime): CheckedCertificate[] {
   });
 }
 
-/** Without the issuer's signing keys the server refuses every caller. */
-async function checkIssuer(auth: AuthConfig, logger: Logger): Promise<Findings> {
+/** Without the signing keys of an issuer the server refuses whatever it signed. */
+async function checkIssuer(
+  issuer: { readonly issuer: string; readonly jwksUri?: string | undefined },
+  item: CheckItem,
+  reason: string,
+  logger: Logger,
+): Promise<Findings> {
   const found = findings();
-  const item = { service: "Inbound authentication", opens: "signing keys of the token issuer" };
-  const { JwtAccessTokenVerifier } = await import("./transports/http/auth.js");
   try {
-    await new JwtAccessTokenVerifier(auth).fetchKeys();
+    await new IssuerKeys(issuer).fetch();
     found.works.push(item);
   } catch (error) {
     logger.warn("check.failed", { transport: "http", message: messageOf(error) });
-    const reason = "They can't be fetched, so every caller is refused. Check MCP_AUTH_ISSUER and MCP_AUTH_JWKS_URI.";
     found.failed.push({ ...item, reason });
   }
   return found;
+}
+
+/** Whether the server can check what clients and approvers send. */
+function checkIssuers(auth: AuthConfig | undefined, approval: ApprovalConfig | undefined, logger: Logger) {
+  const parts: Array<Promise<Findings>> = [];
+  if (auth) {
+    const item = { service: "Inbound authentication", opens: "signing keys of the token issuer" };
+    const reason = "They can't be fetched, so every caller is refused. Check MCP_AUTH_ISSUER and MCP_AUTH_JWKS_URI.";
+    parts.push(checkIssuer(auth, item, reason, logger));
+  }
+  const { mode, issuer, jwksUri } = approval ?? {};
+  if (mode === "grant" && issuer !== undefined) {
+    const item = { service: "Approvals", opens: "signing keys of the approval issuer" };
+    const reason =
+      "They can't be fetched, so every change is refused. Check MCP_APPROVAL_ISSUER and MCP_APPROVAL_JWKS_URI.";
+    parts.push(checkIssuer({ issuer, jwksUri }, item, reason, logger));
+  }
+  return parts;
+}
+
+/** The runtime as the server builds it. Without its HTTP settings, which are reported already, it has no approvals. */
+function runtimeFor(config: EnvConfig, http: HttpConfig | undefined, logger: Logger, options: CheckOptions): Runtime {
+  const known = !options.http || http !== undefined;
+  return createRuntime(known ? config : { ...config, approval: { mode: "off" } }, {
+    logger,
+    metrics: false,
+    inbound: { transport: options.http ? "streamable-http" : "stdio", auth: http?.auth },
+    ...(options.fetch && { fetch: options.fetch }),
+  });
 }
 
 /** Checks a deployment from its environment. Never rejects because of a setting or a service. */
@@ -239,10 +272,15 @@ export async function check(env: Env, options: CheckOptions = {}): Promise<Check
   };
 
   const config = read(() => parseEnvConfig(env));
+  const http = options.http
+    ? read(() => {
+        const parsed = parseHttpConfig(env, 0);
+        assertAuthenticationConfigured(parsed);
+        return parsed;
+      })
+    : undefined;
   const logger = options.logger ?? createLogger({ level: config?.logLevel ?? "info" });
-  const runtime =
-    config &&
-    read(() => createRuntime(config, { logger, metrics: false, ...(options.fetch && { fetch: options.fetch }) }));
+  const runtime = config && read(() => runtimeFor(config, http, logger, options));
   if (runtime) {
     const { config } = runtime;
     unsafe.push(...unsafeSettings(config, env));
@@ -263,7 +301,7 @@ export async function check(env: Env, options: CheckOptions = {}): Promise<Check
     }
     for (const domain of runtime.domains) {
       const withCertificate = runtime.credentials.get(domain.entry.key)?.certificate() !== undefined;
-      parts.push(checkService({ domain, config, env, withCertificate }, logger));
+      parts.push(checkService({ domain, config, env, withCertificate, approval: runtime.approval }, logger));
     }
     const exports = config.exportTool.enabled && isAllowed(config.allowedTools, EXPORT_TOOL_NAME);
     if (exports && runtime.domains.length > 0) {
@@ -271,15 +309,8 @@ export async function check(env: Env, options: CheckOptions = {}): Promise<Check
       settings.notChecked.push({ service: "Export", tools: { [EXPORT_TOOL_NAME]: "all" }, reason });
     }
   }
-  if (options.http) {
-    const http = read(() => {
-      const parsed = parseHttpConfig(env, 0);
-      assertAuthenticationConfigured(parsed);
-      return parsed;
-    });
-    if (http) unsafe.push(...unsafeHttpSettings(http));
-    if (http?.auth) parts.push(checkIssuer(http.auth, logger));
-  }
+  if (http) unsafe.push(...unsafeHttpSettings(http));
+  parts.push(...checkIssuers(http?.auth, config?.approval, logger));
 
   const all = [settings, ...(await Promise.all(parts))];
   const section = (name: keyof Findings) => all.flatMap((part) => part[name]);

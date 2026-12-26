@@ -199,6 +199,18 @@ describe("whom a client acts for", () => {
     const { extra } = await verifier.verifyAccessToken(token);
     expect(extra).toMatchObject({ subject: USER_OID, application: AGENT_APP });
     expect(extra?.["actedFor"]).toBe(actedFor);
+    // Who isn't proven to be a person can't approve a change either (ADR 0021, section 5).
+    const act = "act" in claims && typeof claims.act === "object" ? claims.act : undefined;
+    const ids = [AGENT_APP, ...(actedFor ? [] : ["pairwise", USER_OID]), ...(act && "sub" in act ? [act.sub] : [])];
+    expect(extra?.["programIds"]).toEqual(ids);
+  });
+
+  it("every party of a chain that acts for a person is a program", async () => {
+    const act = { sub: "agent-1", client_id: "client-1", act: { sub: "agent-2", act: { sub: AGENT_APP } } };
+    const token = await issuer.sign({ scope: undefined, azp: AGENT_APP, appid: "old-name", oid: USER_OID, act });
+    const { extra } = await new JwtAccessTokenVerifier(authOf()).verifyAccessToken(token);
+    expect(extra?.["actedFor"]).toBe(USER_OID);
+    expect(extra?.["programIds"]).toEqual([AGENT_APP, "old-name", "agent-1", "client-1", "agent-2"]);
   });
 
   it("nobody's name is made up when the token names no client", async () => {

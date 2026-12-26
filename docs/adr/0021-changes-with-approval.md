@@ -33,13 +33,23 @@ What the protocol and the SDK give, tried with version 2.6.0 of the SDK in both 
 {
   "schema": "change-plan/v1",
   "tool": "sap_cpi_manage_designtime_artifact",
-  "arguments": { "action": "deploy", "artifactId": "acme_orders", "version": "active" },
+  "action": "deploy",
   "access": "destructive",
-  "state": { "checked": true, "saved_version": "1.0.7", "content_hash": "5d41…", "deployed_version": "1.0.6" },
-  "impact": { "inbound_endpoints": 1, "messages_24h": 1840 },
-  "digest": "3b1f….9c04…"
+  "service": "cloud-integration",
+  "digest": "3b1f….9c04…",
+  "state": {
+    "checked": true,
+    "exists": true,
+    "content_hash": "5d41…",
+    "deployed_at": "2026-12-25T12:00:00.000Z",
+    "untrusted": { "saved_version": "1.0.7", "deployed_version": "1.0.6" }
+  },
+  "impact": { "inbound_endpoints": 1, "messages_24h": 1840, "status": "STARTED" },
+  "untrusted": { "arguments": { "action": "deploy", "artifactId": "acme_orders", "version": "active" } }
 }
 ```
+
+Words of the caller and of SAP stand in `untrusted`, as in every structured result (ADR 0016).
 
 - It shows the arguments as the tool would get them, with defaults, and names those that the tool doesn't know
   and would drop. Secrets are masked in the plan, and the digest covers their real values.
@@ -57,7 +67,7 @@ What the protocol and the SDK give, tried with version 2.6.0 of the SDK in both 
 
 | Half | Covers | When it differs |
 |---|---|---|
-| request | tenant (`MCP_TENANT`), service, its host, tool, arguments | The approval is for something else: `APPROVAL_INVALID`, before anything is sent to SAP |
+| request | tenant (`MCP_TENANT`), service, its address (with the path, which names the runtime of an edge), tool, arguments | The approval is for something else: `APPROVAL_INVALID`, before anything is sent to SAP |
 | state | what the plan shows as `state` | SAP has changed since the plan: `PLAN_STALE` |
 
 One hash over everything couldn't tell the two cases apart, and the caller has to: the first is a mistake or an
@@ -70,7 +80,7 @@ attack, the second needs a new plan.
 | deploys or undeploys an integration flow | saved version, content hash, deployed version, time of the deployment |
 | deletes a package | the package, and the IDs and versions in it |
 | changes or deletes any other object | the object as SAP returns it, without links, counters and runtime status |
-| creates | that the object doesn't exist yet |
+| creates | that the object doesn't exist yet. Where SAP chooses the ID, there is nothing to look for: `"checked": false` |
 | moves, retries, purges or deletes messages in a queue | that the queue or the message exists. The number of messages is `impact`, because in a queue in use it never stays the same |
 | publishes, consumes or acknowledges messages, imports content | nothing, because SAP offers no read for it: `"checked": false` |
 
@@ -102,6 +112,8 @@ method. It is signed with `MCP_STATE_KEY` (or `MCP_STATE_KEY_FILE`, ADR 0020): a
 replica. HTTP needs the key; on STDIO the server makes one for itself. The server checks it in the tool pipeline and not in the SDK's hook, so that a forged
 one gets a stable error code and an audit record.
 
+A no is final: the same question can't be answered with yes afterwards.
+
 **Used twice.** Each replica remembers the IDs until they expire. Across replicas, a repeated answer finds a changed
 state in most cases. Where there is no state, such as for a published message, it could run a second time.
 
@@ -126,13 +138,15 @@ The call carries a JWT in `_meta`, under `io.github.ridvanpolat/approval`. It is
 | `digest` | from the plan |
 | `ticket` | optional, one word: a change request or an incident |
 
-**An agent never approves.** The server refuses an approval whose `sub` is the calling client. It is also refused if
-`sub` is the subject of the access token, unless the token proves that a person is behind it (ADR 0017, section 4).
+**An agent never approves.** The server refuses an approval whose `sub` is the calling client, under any name that the
+access token has for it, or a party that acts for somebody (`act`). It is also refused if `sub` is the subject of
+the access token, unless the token proves that a person is behind it (ADR 0017, section 4).
 
 **Used once.** An approval is reserved while a call checks it, and used up when the change starts, whether SAP then
 accepts it or not. If the call ends before that, for example because SAP couldn't be reached for the state, it can be
 used again. The IDs are kept in memory until they expire. After a start, every approval that was issued before is
-refused, with an allowance for clocks that differ.
+refused. The issuer's clock may be ahead, so one that was issued within the tolerance after the start
+(`MCP_AUTH_CLOCK_TOLERANCE_SECONDS`) is refused as well.
 
 That works for **one process**. A deployment with `grant` therefore runs one replica and replaces it with a pause: on
 Kubernetes `replicas: 1` and `strategy: Recreate`. With a rolling update, the old and the new process would each accept
@@ -194,7 +208,7 @@ are `DEPLOYING`, `SUCCESS`, `FAIL` and `FAIL_ON_LICENSE_ERROR`.
 | Text in SAP makes an agent change something | With `grant` it lacks the signature. With `confirm` the person sees the question |
 | An agent shows the person one change and sends another | The digest covers the arguments. The issuer shows the server's plan and not the agent's words (section 5) |
 | An approval is stolen | It works for one client, one change, one state and once, and for 15 minutes at most |
-| An approval for the test tenant is used in production | Tenant and host are in the digest, and the server is the `aud` |
+| An approval for the test tenant is used in production | Tenant and address are in the digest, and the server is the `aud` |
 | An access token is sent as an approval | Wrong `typ`, no digest |
 | Two calls use the same approval at the same time | The first one reserves it |
 | A restart makes the server forget what was used | Approvals from before the start are refused |
@@ -227,7 +241,7 @@ are `DEPLOYING`, `SUCCESS`, `FAIL` and `FAIL_ON_LICENSE_ERROR`.
 - A change reads the state twice, once for the plan and once before it runs. For a flow that includes downloading its content.
 - The service key of a deployment that changes something also needs the roles for reading what it changes. `--check` and
   the role tables show them.
-- Planning and applying deployments have to use the same `MCP_TENANT` and the same host of SAP.
+- Planning and applying deployments have to use the same `MCP_TENANT` and the same address of SAP.
 - **Not tried on a tenant**: whether SAP exports a saved flow twice with the same hash (ADR 0019). If it doesn't, every
   deployment with an approval ends with `PLAN_STALE`. That is safe, and useless. `scripts/verify-tenant.ts` finds out.
 - **Not known**: whether gateways pass on what a client puts into `_meta`. Without it, `grant` answers `APPROVAL_REQUIRED`.

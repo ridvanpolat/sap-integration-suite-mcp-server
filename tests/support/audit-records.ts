@@ -6,7 +6,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { Client } from "@modelcontextprotocol/client";
+import { Client, type ClientCapabilities, type ElicitResult } from "@modelcontextprotocol/client";
 import { InMemoryTransport, type AuthInfo } from "@modelcontextprotocol/server";
 import { createServer, type CreateServerOptions } from "../../src/app.js";
 import { parseEnvConfig } from "../../src/config/env.js";
@@ -75,6 +75,10 @@ export const AUDIT_ENV: Record<string, string> = {
 };
 
 export interface AuditedOptions {
+  /** The client shows questions to its user, who answers with this. */
+  readonly onQuestion?: (question: string) => ElicitResult | Promise<ElicitResult>;
+  /** What the client says it can do (default: show questions if there is an `onQuestion`). */
+  readonly capabilities?: ClientCapabilities;
   readonly env?: Record<string, string | undefined>;
   readonly server?: Omit<CreateServerOptions, "runtime" | "config">;
   /** The caller of every message, as the HTTP transport passes it on after authentication. */
@@ -111,7 +115,9 @@ export async function connectAudited(options: AuditedOptions = {}) {
   const sendAs: typeof send = (message, more) => send(message, { ...more, ...(authInfo && { authInfo }) });
   clientTransport.send = sendAs;
   await server.connect(serverTransport);
-  const client = new Client({ name: "audit-test", version: "1.0.0" });
+  const { onQuestion, capabilities = onQuestion ? { elicitation: {} } : {} } = options;
+  const client = new Client({ name: "audit-test", version: "1.0.0" }, { capabilities });
+  if (onQuestion) client.setRequestHandler("elicitation/create", ({ params }) => onQuestion(params.message));
   await client.connect(clientTransport);
   return {
     client,
@@ -121,8 +127,8 @@ export async function connectAudited(options: AuditedOptions = {}) {
     log,
     /** Sends a message as it is, which the client would not do. */
     sendRaw: (message: unknown) => sendAs(message as Parameters<typeof send>[0]),
-    call: (name: string, args?: Record<string, unknown>) =>
-      client.callTool({ name, ...(args && { arguments: args }) }) as Promise<{
+    call: (name: string, args?: Record<string, unknown>, _meta?: Record<string, unknown>) =>
+      client.callTool({ name, ...(args && { arguments: args }), ...(_meta && { _meta }) }) as Promise<{
         isError?: boolean;
         content: Array<{ text?: string }>;
         structuredContent?: Record<string, unknown>;

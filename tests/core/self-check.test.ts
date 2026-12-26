@@ -419,6 +419,39 @@ describe("the settings", () => {
       ]);
     });
 
+    it("with approvals, need the signing keys of their issuer as well", async () => {
+      const names = { MCP_TENANT: "acme-test", MCP_CUSTOMER: "acme" };
+      const grant = { ...auth(), ...names, MCP_APPROVAL: "grant", MCP_APPROVAL_ISSUER: issuer.issuer };
+      const fine = await http(grant);
+      expect(fine.ok).toBe(true);
+      expect(fine.works.at(-1)).toEqual({ service: "Approvals", opens: "signing keys of the approval issuer" });
+      expect(fine.unsafe).toEqual([expect.stringMatching(/^MCP_APPROVAL=grant without MCP_AUDIT_OUTPUT/)]);
+      expect((await http({ ...grant, MCP_AUDIT_OUTPUT: "stderr" })).unsafe).toEqual([]);
+
+      const wrong = await http({ ...grant, MCP_APPROVAL_JWKS_URI: `${issuer.issuer}/nowhere` });
+      expect(reasons(wrong)).toEqual([
+        "Approvals: They can't be fetched, so every change is refused. Check MCP_APPROVAL_ISSUER and MCP_APPROVAL_JWKS_URI.",
+      ]);
+    });
+
+    it("with approvals that can't be checked are refused as at the start", async () => {
+      const names = { MCP_TENANT: "acme-test" };
+      const confirm = { ...names, MCP_APPROVAL: "confirm" };
+      expect(reasons(await http({ ...auth(), ...confirm }))).toEqual([
+        "Configuration: MCP_APPROVAL=confirm needs MCP_STATE_KEY or MCP_STATE_KEY_FILE with the HTTP transport",
+      ]);
+      const key = { MCP_STATE_KEY: "k".repeat(32) };
+      expect((await http({ ...auth(), ...confirm, ...key })).ok).toBe(true);
+      const grant = { ...names, MCP_APPROVAL: "grant", MCP_APPROVAL_ISSUER: issuer.issuer };
+      expect(reasons((await run({ ...CPI, ...grant })).report)).toEqual([
+        expect.stringMatching(/^Configuration: MCP_APPROVAL=grant needs the HTTP transport/),
+      ]);
+      // Wrong HTTP settings are named once, and the services are still checked.
+      const open = await http(grant);
+      expect(reasons(open)).toEqual([expect.stringMatching(/^Configuration: Refusing to start/)]);
+      expect(open.works.length).toBeGreaterThan(0);
+    });
+
     it("are refused as at the start, and the SAP services are checked all the same", async () => {
       const open = await http({});
       expect(reasons(open)).toEqual([expect.stringMatching(/^Configuration: Refusing to start .*MCP_AUTH_ISSUER/)]);

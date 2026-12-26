@@ -44,16 +44,22 @@
       "allOf": [{ "$ref": "#/$defs/call" }, { "$ref": "#/$defs/end" }]
     },
     {
-      "title": "A call that can change something is about to start. Nothing has been sent to SAP",
+      "title": "A call that can change something is about to start. No change has been sent to SAP",
       "required": ["arguments_sha256"],
-      "properties": { "type": { "const": "change_requested" } },
+      "properties": { "type": { "const": "change_requested" }, "approval": { "$ref": "#/$defs/approval" } },
       "allOf": [{ "$ref": "#/$defs/call" }]
     },
     {
       "title": "That call has ended",
       "required": ["arguments_sha256"],
-      "properties": { "type": { "const": "change_completed" } },
+      "properties": { "type": { "const": "change_completed" }, "approval": { "$ref": "#/$defs/approval" } },
       "allOf": [{ "$ref": "#/$defs/call" }, { "$ref": "#/$defs/end" }]
+    },
+    {
+      "title": "A call ended with a question to the user, who has to approve the change. No change has been sent to SAP",
+      "required": ["arguments_sha256", "approval"],
+      "properties": { "type": { "const": "approval_requested" }, "approval": { "$ref": "#/$defs/approval" } },
+      "allOf": [{ "$ref": "#/$defs/call" }]
     }
   ],
   "$defs": {
@@ -118,6 +124,29 @@
       "if": { "properties": { "outcome": { "const": "success" } } },
       "then": { "not": { "required": ["error_code"] } },
       "else": { "required": ["error_code"], "not": { "required": ["result_count"] } }
+    },
+    "approval": {
+      "type": "object",
+      "description": "The approval of a change. Missing where the deployment asks for none",
+      "required": ["mode", "id", "digest"],
+      "properties": {
+        "mode": {
+          "enum": ["confirm", "grant"],
+          "description": "confirm: the client asked its user, which proves nothing. grant: an issuer signed the approval"
+        },
+        "id": { "$ref": "#/$defs/word", "description": "With grant its jti. It works once" },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}\\.[0-9a-f]{64}$",
+          "description": "From the plan: SHA-256 of the change, a dot, SHA-256 of what it met in SAP"
+        },
+        "approver": { "$ref": "#/$defs/tokenId", "description": "The person who approved, as the issuer names them" },
+        "issuer": { "type": "string" },
+        "ticket": { "$ref": "#/$defs/word", "description": "A change request or an incident" }
+      },
+      "if": { "properties": { "mode": { "const": "grant" } } },
+      "then": { "required": ["approver", "issuer"] },
+      "else": { "not": { "anyOf": [{ "required": ["approver"] }, { "required": ["issuer"] }] } }
     },
     "actor": {
       "type": "object",
@@ -224,6 +253,11 @@
         "payload_access": { "type": "boolean" },
         "redact_secrets": { "type": "boolean" },
         "export_tool": { "type": "boolean" },
+        "approval": {
+          "enum": ["off", "confirm", "grant"],
+          "description": "What a change needs besides its scope: nothing, an answer of the client's user, or a signed approval (docs/adr/0021-changes-with-approval.md)"
+        },
+        "approval_issuer": { "type": "string", "description": "Who signs the approvals, with grant" },
         "services": {
           "type": "array",
           "items": {

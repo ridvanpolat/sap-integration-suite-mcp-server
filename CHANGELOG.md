@@ -21,6 +21,26 @@ All notable changes to this project are documented in this file. The format foll
   no restart.
   *Migrate*: nothing. A variable and its file can't both be set. The report of `--check` has the new field
   `certificates` when a service signs in with one.
+- **`sap_plan_change`** shows what a change would do before anybody makes it. It takes the tool and the arguments of
+  a call that writes or destroys, and only reads: the object as it is in SAP now, what the change would touch (inbound
+  endpoints, messages in the last 24 hours), and a digest that stands for exactly this change in this state. A read-only
+  deployment offers it too ([ADR 0021](docs/adr/0021-changes-with-approval.md)). It has not run against a tenant.
+  *Migrate*: `tools/list` has one tool more, so a client that compares it with a snapshot needs a new one. A plan needs
+  the roles for reading what the change touches; `--check` and the
+  [role tables](docs/operations.md#roles-at-sap) name them.
+- **Changes with a person's approval**: `MCP_APPROVAL=confirm` makes the client ask its user before every change, and
+  `MCP_APPROVAL=grant` lets a change through only with an approval that an issuer you trust has signed for this change,
+  this state and this client. It works once. If SAP has changed since the plan, nothing is changed
+  ([runbook](docs/operations.md#changes-with-approval)). New settings: `MCP_STATE_KEY`, `MCP_STATE_KEY_FILE`,
+  `MCP_APPROVAL_ISSUER` and `MCP_APPROVAL_JWKS_URI`. `grant` runs one replica.
+  *Migrate*: nothing, the default is `off`. With another value, clients that branch on error codes add
+  `APPROVAL_REQUIRED`, `APPROVAL_INVALID`, `APPROVAL_DECLINED` and `PLAN_STALE`, and a client that can't show questions
+  gets the protocol error -32021. Audit records have the new field `approval`, the new type `approval_requested`, and
+  `approval` and `approval_issuer` in the settings; the metric `mcp_tool_calls_total` has the new outcome `asked`.
+- **`deploy_status`** in `sap_cpi_manage_designtime_artifact` says how a deployment went, from the task ID that
+  `deploy` returns.
+  *Migrate*: the tool has one action and one parameter (`taskId`) more. SAP names no role for this request. It has not
+  run against a tenant.
 
 ### Security
 

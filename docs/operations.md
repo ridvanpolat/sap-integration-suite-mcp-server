@@ -108,6 +108,83 @@ MCP_ALLOWED_TOOLS=sap_cpi_summarize_failures,sap_cpi_get_process_health,sap_cpi_
 - [`--check`](#checking-a-deployment) then asks only for the [roles](#roles-at-sap) that these tools need, so
   you can take the others from the service key.
 
+### Changes with approval
+
+`MCP_APPROVAL` decides what a change needs besides its scope. A change is every call that writes or destroys
+([ADR 0021](adr/0021-changes-with-approval.md) has the reasons).
+
+| `MCP_APPROVAL` | A change needs | For |
+|---|---|---|
+| `off` (default) | nothing more | deployments that decide elsewhere, and those with `MCP_TOOL_PROFILE=read-only` |
+| `confirm` | the client asks its user, who says yes | people at an interactive client |
+| `grant` | an approval signed by an issuer that you trust | agents, production |
+
+**Planning.** In every mode, `sap_plan_change` takes the tool and the arguments of a change and only reads: what is
+in SAP now, what the change would touch, and a `digest` that stands for exactly this change in this state. If
+something of that differs when the change runs, nothing is changed: `[APPROVAL_INVALID]` for another change,
+`[PLAN_STALE]` for another state. So the service key also needs the roles for reading what it changes; the
+[role tables](#roles-at-sap) and [`--check`](#checking-a-deployment) name them. A read-only deployment can plan
+for one that changes, if both have the same `MCP_TENANT` and the same SAP address.
+
+**`confirm`** needs a client that can show questions (*elicitation*). Others get the protocol error -32021, or
+`[APPROVAL_REQUIRED]` with a revision of MCP before 2026-07-28. A client of an earlier revision can only be asked
+over a session, so not with `MCP_STATELESS=true`, and its call stays open while the user thinks. Give it a time
+limit per call that is long enough; the TypeScript SDK gives up after 60 seconds by default.
+
+```bash
+MCP_APPROVAL=confirm
+MCP_STATE_KEY=<output of "openssl rand -base64 48">   # HTTP only: the same on every replica, or MCP_STATE_KEY_FILE
+```
+
+An answer counts for ten minutes, for the client and the user who were asked, and once on each replica. After a
+change of the key, open questions have to be asked again. This mode protects people from surprises and proves
+nothing, because the client answers for the person. Use `grant` where that isn't enough.
+
+**`grant`** needs the HTTP transport with authentication.
+
+```bash
+MCP_APPROVAL=grant
+MCP_APPROVAL_ISSUER=https://approvals.example.com   # its keys come from its metadata, or from MCP_APPROVAL_JWKS_URI
+```
+
+1. The agent calls `sap_plan_change` and passes the plan on to the program that asks people for approvals.
+2. That program shows the plan to a person who has signed in. If they agree, it signs a JWT.
+3. The agent repeats the call that it planned, with the JWT in `_meta`, under `io.github.ridvanpolat/approval`.
+
+```json
+{ "typ": "change-approval+jwt", "alg": "ES256", "kid": "2026-12" }
+```
+
+```json
+{
+  "iss": "https://approvals.example.com",
+  "aud": "https://mcp.example.com/mcp",
+  "sub": "4f2a9c1e",
+  "client_id": "acme-agent",
+  "jti": "0b9f6c0e-6f0f-4c57-9f43-2f1f3f0c9a11",
+  "iat": 1798286400,
+  "exp": 1798287300,
+  "digest": "3b1f….9c04…",
+  "ticket": "CHG0042"
+}
+```
+
+- `aud` is `MCP_PUBLIC_URL`, or the first value of `MCP_AUTH_AUDIENCE`, without a slash at its end and nothing else. `client_id` is the
+  client in the agent's access token. `iat` and `exp` are 15 minutes apart at most. `ticket` is optional.
+- `sub` is the person. The server refuses the ID of the calling client, and the subject of its token unless the token
+  proves that a person is behind it.
+- An approval works once. It is used up when the change starts, also if SAP then refuses it.
+- **Run one replica, and stop it before the next one starts** (Kubernetes: `replicas: 1` and `strategy: Recreate`).
+  Only this process knows which approvals were used. For the same reason it accepts none that was issued before it
+  started, or within `MCP_AUTH_CLOCK_TOLERANCE_SECONDS` (30) after that.
+- **Whoever holds the issuer's key can approve anything.** Keep it away from the program that runs the model. The
+  person has to see the plan of the server and not what the agent says about it. Whether people may approve their
+  own requests is for the issuer to decide.
+- If the issuer's keys can't be fetched, no change runs. Reads go on.
+
+The [log](#5-logs) names the approver, the ID and the ticket with every change, and so do
+[audit records](#audit-records-of-agent-calls).
+
 ### Results for programs
 
 A result is text: JSON, and a note behind it when something is missing. Next to the text it can have a
@@ -182,7 +259,7 @@ kubectl exec deploy/sap-integration-suite-mcp-server -- node dist/streamable-htt
 ```
 
 Use the command you deploy: the HTTP one also checks the settings of its transport and fetches the
-signing keys of the token issuer. With audit records on, the check looks whether this user could write to
+signing keys of the token issuer, and with `MCP_APPROVAL=grant` those of the approval issuer. With audit records on, the check looks whether this user could write to
 their file. The report is one JSON document on stdout. It names settings, roles, tools and error codes, and
 never a configured value; what SAP said about an error is in the log on stderr.
 
@@ -217,6 +294,7 @@ The check hasn't run against an SAP tenant yet.
 5. Keep `MCP_REDACT_SECRETS=true` unless the model deployment is approved for credentials, and
    leave `MCP_ALLOW_PAYLOAD_ACCESS=false` unless message bodies and stored entries may enter the
    model's context.
+   For a deployment that changes something, decide who approves: [`MCP_APPROVAL`](#changes-with-approval).
 6. Turn on metrics (`MCP_METRICS_PORT`) and keep the listener on a private interface. To see in your SIEM
    which agent did what, and for whom, turn on [audit records](#audit-records-of-agent-calls).
 7. Set `SAP_RATE_LIMIT_PER_MINUTE` and `SAP_RATE_LIMIT_BURST` from SAP's request limits
@@ -387,7 +465,7 @@ format on `/metrics`. Metrics are not collected when the port is not set.
 | Metric | Type | Labels |
 |---|---|---|
 | `mcp_server_info` | gauge, always 1 | `version`, `customer`, `tenant`, `landscape` ([names of the deployment](#2-configuration)). Join it to get the names on any other metric: `rate(mcp_tool_calls_total[5m]) * on (instance) group_left (customer, tenant, landscape) mcp_server_info` |
-| `mcp_tool_calls_total` | counter | `tool`, `domain`, `outcome` (`success`, `error`, `denied`) |
+| `mcp_tool_calls_total` | counter | `tool`, `domain`, `outcome` (`success`, `error`, `denied`, `asked`: it ended with a question to the user) |
 | `mcp_tool_errors_total` | counter | `tool`, `domain`, `code` (error code, see below) |
 | `mcp_tool_call_duration_seconds` | histogram | `tool`, `domain` |
 | `sap_upstream_requests_total` | counter | `domain`, `method`, `status` (`2xx`…`5xx`, `timeout`, `network`, `cancelled`, `too_large`) |
@@ -437,13 +515,15 @@ session id, or `local` for STDIO.
 | `server.listening` | info | `transport`, `host`, `port`, `url`, `authentication`, `domains` |
 | `server.started` | info | STDIO process ready for a client; `domains` |
 | `server.connected` | info | STDIO: the client's first message arrived; `domains` |
-| `server.startup_warning` | warn | authentication disabled, Host not validated on a public bind |
+| `server.startup_warning` | warn | authentication disabled, Host not validated on a public bind, `MCP_APPROVAL=grant` works for one replica only |
 | `server.metrics.listening` | info | operations listener `host`, `port` |
 | `server.lifecycle` | info/warn/error | domain registration (`Registered domain: …`, `Failed to register domain …`), tool profile. A server built for a single request (MCP 2026-07-28, `MCP_STATELESS=true`) writes the informational lines at debug level |
 | `server.log` | any | messages of the legacy `createLogger(server)` function exported for library users |
 | `tool.call` | info (warn on error) | `toolName`, `domain`, `access`, `action`, `outcome`, `errorCode`, `durationMs`, `sessionId`, `requestId`, `subject`, `clientId`, `correlationId`, `traceId` |
 | `sap.request` | info (warn on 5xx, timeout and network failures) | one record per request to SAP: `domain`, `method`, `path` (query values masked), `status`, `attempt`, `durationMs`, and from its tool call `toolName` (or `resource` for a resource read), `subject`, `clientId`, `correlationId`, `traceId`, `sessionId`, `requestId` |
-| `audit` | info, **always written** | every write or destructive call and every denied call: `subject`, `clientId`, `toolName`, `action`, `access`, `targets`, `outcome`, `errorCode`, `domain`, `sessionId`, `requestId`, `correlationId`, `traceId`; `offered: false` when the call named a tool or action that is not offered to the caller |
+| `audit` | info, **always written** | every write or destructive call and every denied call: `subject`, `clientId`, `toolName`, `action`, `access`, `targets`, `outcome`, `errorCode`, `domain`, `sessionId`, `requestId`, `correlationId`, `traceId`; `offered: false` when the call named a tool or action that is not offered to the caller; with [approvals](#changes-with-approval) `approvalMode`, `approvalId`, `approver`, `ticket` |
+| `approval.keys` | warn | `state: "unavailable"`, `message`: the keys of the approval issuer can't be fetched, so changes are refused |
+| `approval.state_key` | warn, info for `replaced` | `state` as in `sap.credentials`, for the file in `MCP_STATE_KEY_FILE` |
 | `audit.output` | error, then warn | the [audit records](#audit-records-of-agent-calls) can't be written (`state: "failing"`, `message`), or can be again (`state: "working"`); `lost` is how many were lost until then |
 | `sap.rate_limit` | warn | `domain`, `state: "paused"`: SAP answered 429 and requests to the domain are held back |
 | `sap.circuit` | warn | `domain`, `state` (open, half-open, closed) |
@@ -481,8 +561,8 @@ MCP_LANDSCAPE=prod        # optional
 | the absolute path of a file | STDIO, virtual machines | The directory has to exist. The server creates the file with mode `0600`, appends to it and never deletes anything. It has to be a regular file: a link or a directory stops the start |
 | `stderr` | containers | Records and log lines share the stream, and only records start with `{"schema":"agent-audit/v1"`. Whether the platform keeps a line, the server can't see. Not for STDIO, where `stderr` belongs to the client, and not for Windows, where a pipe that nobody reads stops the whole server |
 
-**A change needs its record.** `change_requested` is written, and in a file is on the disk, before anything of
-the call reaches SAP. If that fails, the call answers `[AUDIT_UNAVAILABLE]` and SAP isn't asked. Reads go on,
+**A change needs its record.** `change_requested` is written, and in a file is on the disk, before the change
+reaches SAP. If that fails, the call answers `[AUDIT_UNAVAILABLE]` and nothing is changed. Reads go on,
 so that a full disk doesn't take the diagnosis away in an incident. As soon as a record can be written again,
 changes work again; no restart is needed.
 
@@ -501,6 +581,9 @@ changes work again; no restart is needed.
 - `acted_for` is there only if the token proves that a person delegated the access: a token of Microsoft Entra ID
   for a user, or one of any issuer with an `act` claim. An agent that signs in as itself is `client_id`, with
   nobody behind it. On STDIO nobody signs in, so no record there names anybody.
+- With [approvals](#changes-with-approval), both records of a change have `approval`: its ID, the digest and, with
+  `grant`, who approved, who vouches for that, and the ticket. With `confirm` nobody is named, because nobody is
+  proven. `approval_requested` stands for a call that ended with a question to the user.
 - `arguments_sha256` is the hash of the arguments as the caller sent them, in the form of
   [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785). A caller with a log of its own can compute it too.
 - Requests that never became a call, such as those without a valid token, are not in the stream.
@@ -580,6 +663,7 @@ instance: about 90 MiB RSS idle plus 0.3 MiB per open session; tool-pipeline ove
 0.5 ms per call; per SAP domain at most `SAP_MAX_CONCURRENCY` (16) requests in flight with
 `SAP_MAX_QUEUE` (64) waiting; `MCP_MAX_CONCURRENT_TOOL_CALLS` (8) per session.
 
+- **`MCP_APPROVAL=grant` runs one replica** ([Changes with approval](#changes-with-approval)).
 - **One SAP identity per process.** Run a separate deployment per SAP tenant or per identity.
 - **Requests of MCP 2026-07-28 have no session**: each is served by a server of its own, and any
   replica answers it. What follows about sessions concerns clients of the earlier revisions, which
@@ -665,6 +749,10 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | A tool, an action or a resource is missing from the list; a call answers "tool not found" or "invalid arguments" | the deployment leaves it out (`MCP_ALLOWED_TOOLS`), or the caller may not use it: read-only profile, token scopes, or payload access off | intended ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)); add it to `MCP_ALLOWED_TOOLS`, grant the scope and open a new session, or set `MCP_TOOL_VISIBILITY=all` to list what the caller may not use |
 | Tool result `[PAYLOAD_ACCESS_DISABLED]` | the call returns message bodies or stored content | set `MCP_ALLOW_PAYLOAD_ACCESS=true` if that data may reach the model |
 | Tool result `[AUDIT_UNAVAILABLE]` | the server can't record the change, so it doesn't make it | `audit.output` in the log says why: a full disk, missing permissions, or nobody reads the pipe. Changes work again with the next record that can be written |
+| Start-up fails: `MCP_APPROVAL=grant needs the HTTP transport` or `MCP_APPROVAL=confirm needs MCP_STATE_KEY` | the server couldn't check the approvals that it would ask for | [Changes with approval](#changes-with-approval) says what each mode needs |
+| Tool result `[APPROVAL_REQUIRED]`, or the protocol error -32021 | with `grant`, the call carries no approval; with `confirm`, the client can't show questions | intended. Plan the change and have it approved, or use a client that supports elicitation. If the client did send an approval, look whether a gateway removes `_meta` |
+| Tool result `[APPROVAL_INVALID]` | the message says which rule the approval breaks. Shortly after a restart, approvals are still refused as issued before the start | get a new approval. If the keys can't be fetched, see `approval.keys` in the log |
+| Tool result `[PLAN_STALE]` | SAP has changed since the plan | make a new plan and have it approved. If it happens every time for one integration flow, SAP exports the flow differently each time; please open an issue |
 | Tool result `[NOT_AVAILABLE]` | SAP publishes no such request, or none at the configured address, in the tenant's environment (Cloud Foundry or Neo) or on this tenant | use the alternative the message names. If the address is wrong, compare the `SAP_*_URL` with `.env.example` ([ADR 0015](adr/0015-published-requests-only.md)) |
 | Inbound calls to an integration flow are refused, and `sap_cpi_get_inbound_access_log` finds no log | SAP documents its API for these logs for Neo only; on Cloud Foundry it hasn't been tested with this server | open *System Log Files* under *Access Logs* in the monitor, where [SAP has enabled it](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-logs-c1649cd.md). Check the authentication and authorization settings of the sender adapter, and the caller's role: `ESBMessaging.send` unless the adapter names another |
 | Tool result `[INVALID_REQUEST] Say which messages are meant` | a move or a retry of JMS messages without an ID, a filter or `allMessages` | intended: SAP would take such a call for the whole queue. Name the messages, or set `allMessages: true` |

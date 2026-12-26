@@ -67,9 +67,9 @@ function planTool(tools: ReadonlyMap<string, ServiceTool>, policy: ToolPolicy, c
         authorizeTool(name, args, policy) ?? authorizePayload(name, action, definition.access, args, policy);
       if (denial) return denial;
 
-      const { tenant } = policy.source ?? {};
+      const { source } = policy;
       const context = { ...ctx.request, signal: ctx.signal };
-      const call: ChangeCall = { definition, args, service, client: tool.client(), tenant, config, context };
+      const call: ChangeCall = { definition, args, service, client: tool.client(), source, config, context };
       const request = requestDigest(call);
       const observation = await observe(call);
       if ("refused" in observation) return observation.refused;

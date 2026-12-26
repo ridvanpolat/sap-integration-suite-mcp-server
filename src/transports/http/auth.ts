@@ -12,29 +12,17 @@
  */
 
 import type { RequestHandler } from "express";
-import type * as JoseModule from "jose";
 import type { JWTPayload } from "jose";
 import { requireBearerAuth } from "@modelcontextprotocol/express";
 import { OAuthError, OAuthErrorCode, type AuthInfo, type OAuthTokenVerifier } from "@modelcontextprotocol/server";
 import { expandScopes } from "../../core/access.js";
-import { isSecureOrLoopbackUrl } from "../../config/shared.js";
+import { IssuerKeys, loadJose, type KeySet } from "../../core/issuer-keys.js";
 import type { AuthConfig } from "../../config/http.js";
-
-const DISCOVERY_TIMEOUT_MS = 5_000;
 
 /** The token is missing, expired, malformed or not meant for this server: answered with 401. */
 export const invalidToken = (message: string): OAuthError => new OAuthError(OAuthErrorCode.InvalidToken, message);
 /** The token could not be checked (signing keys unavailable): answered with 500. */
 export const verifierUnavailable = (message: string): OAuthError => new OAuthError(OAuthErrorCode.ServerError, message);
-
-/** `jose` is loaded on first use, so processes without inbound authentication never pay for it. */
-type Jose = typeof JoseModule;
-type KeySet = ReturnType<Jose["createRemoteJWKSet"]>;
-let josePromise: Promise<Jose> | undefined;
-function loadJose(): Promise<Jose> {
-  josePromise ??= import("jose");
-  return josePromise;
-}
 
 /**
  * RFC 9728 metadata URL: `/.well-known/oauth-protected-resource` inserted
@@ -94,77 +82,33 @@ function isDelegated({ act, scp, idtyp }: JWTPayload, issuer: string): boolean {
   return ENTRA_HOSTS.has(new URL(issuer).hostname) && typeof scp === "string" && scp !== "" && idtyp !== "app";
 }
 
-/** RFC 8414 metadata location: /.well-known/oauth-authorization-server inserted before the issuer path. */
-function oauthMetadataUrl(issuer: string): string {
-  const url = new URL(issuer);
-  const path = url.pathname.replace(/\/+$/, "");
-  return `${url.origin}/.well-known/oauth-authorization-server${path === "/" ? "" : path}`;
-}
-
-async function fetchJson(url: string): Promise<{ ok: boolean; body: unknown }> {
-  const response = await fetch(url, {
-    headers: { accept: "application/json" },
-    signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
-  });
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => undefined);
-    return { ok: false, body: undefined };
+/**
+ * Every ID in a token that stands for the program that calls, and not for a person behind it: the client,
+ * the acting party (RFC 8693, also of a chain) and, unless access was delegated, the subject. An approval
+ * from one of them is one that an agent gave itself (docs/adr/0021, section 5).
+ */
+function programIds(payload: JWTPayload, subject: string | undefined, delegated: boolean): string[] {
+  const ids: unknown[] = [payload["client_id"], payload["azp"], payload["appid"], payload["cid"]];
+  if (!delegated) ids.push(payload.sub, payload["oid"], subject);
+  for (let act = payload["act"]; typeof act === "object" && act !== null;) {
+    const { sub, client_id, act: next } = act as Record<string, unknown>;
+    ids.push(sub, client_id);
+    act = next;
   }
-  return { ok: true, body: await response.json() };
-}
-
-/** Resolves the JWKS URI from OpenID Connect discovery, then RFC 8414 metadata. */
-async function discoverJwksUri(issuer: string): Promise<string> {
-  const candidates = [`${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`, oauthMetadataUrl(issuer)];
-  for (const url of candidates) {
-    const { ok, body } = await fetchJson(url);
-    if (!ok || !body || typeof body !== "object") continue;
-    const meta = body as { issuer?: unknown; jwks_uri?: unknown };
-    if (meta.issuer !== issuer) {
-      throw new Error(
-        `Authorization server metadata at ${url} names issuer ${String(meta.issuer)}, expected ${issuer}`,
-      );
-    }
-    if (typeof meta.jwks_uri === "string" && isSecureOrLoopbackUrl(meta.jwks_uri)) return meta.jwks_uri;
-    throw new Error(`Authorization server metadata at ${url} has no usable jwks_uri`);
-  }
-  throw new Error(`No authorization server metadata found for issuer ${issuer}`);
+  return [...new Set(ids.filter((id): id is string => typeof id === "string" && id !== ""))];
 }
 
 export class JwtAccessTokenVerifier implements OAuthTokenVerifier {
-  private keySet?: KeySet;
-  private pending?: Promise<KeySet>;
+  private readonly keys: IssuerKeys;
 
-  constructor(private readonly config: AuthConfig) {}
-
-  /** Single-flight key set resolution; a failed discovery is retried on the next request. */
-  private async keys(): Promise<KeySet> {
-    if (this.keySet) return this.keySet;
-    this.pending ??= (async () => {
-      try {
-        const uri = this.config.jwksUri ?? (await discoverJwksUri(this.config.issuer));
-        const { createRemoteJWKSet } = await loadJose();
-        this.keySet = createRemoteJWKSet(new URL(uri), {
-          timeoutDuration: DISCOVERY_TIMEOUT_MS,
-          cooldownDuration: 30_000,
-        });
-        return this.keySet;
-      } finally {
-        this.pending = undefined;
-      }
-    })();
-    return this.pending;
-  }
-
-  /** Fetches the issuer's signing keys; rejects when they can't be had (`--check`). */
-  async fetchKeys(): Promise<void> {
-    await (await this.keys()).reload();
+  constructor(private readonly config: AuthConfig) {
+    this.keys = new IssuerKeys(config);
   }
 
   async verifyAccessToken(token: string): Promise<AuthInfo> {
     let keys: KeySet;
     try {
-      keys = await this.keys();
+      keys = await this.keys.get();
     } catch {
       throw verifierUnavailable("The authorization server's signing keys are unavailable");
     }
@@ -194,6 +138,7 @@ export class JwtAccessTokenVerifier implements OAuthTokenVerifier {
     const subject = [payload[this.config.subjectClaim], payload.sub].find(isName);
     const scopes = expandScopes(parseScopes(payload, this.config), this.config.scopes);
     const prefix = this.config.scopePrefix;
+    const delegated = isDelegated(payload, this.config.issuer);
     return {
       token,
       clientId: application ?? payload.sub ?? "unknown",
@@ -205,7 +150,8 @@ export class JwtAccessTokenVerifier implements OAuthTokenVerifier {
         issuer: payload.iss,
         // For the audit records: the client as the token names it, and the person it acts for.
         application,
-        actedFor: isDelegated(payload, this.config.issuer) ? subject : undefined,
+        actedFor: delegated ? subject : undefined,
+        programIds: programIds(payload, subject, delegated),
       },
     };
   }

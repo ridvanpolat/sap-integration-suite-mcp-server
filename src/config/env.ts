@@ -10,6 +10,7 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { DOMAIN_MANIFEST, type DomainEntry, type DomainKey } from "../core/domains.js";
+import { ApprovalEnvSchema, approvalEnv } from "./approval.js";
 import { envAllowedTools, envBoolean, envInt, envList, formatIssues, secureUrl } from "./shared.js";
 
 // ---------------------------------------------------------------------------
@@ -163,6 +164,7 @@ const GlobalSchema = z.object({
       message: 'MCP_AUDIT_OUTPUT is "stderr" or the absolute path of a file',
     })
     .optional(),
+  approval: ApprovalEnvSchema.prefault({}),
   maxResults: envInt(50),
   logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
   exportTool: ExportToolEnvSchema.prefault({}),
@@ -206,13 +208,16 @@ const GlobalSchema = z.object({
 });
 
 const EnvSchema = GlobalSchema.extend(domainShape).superRefine((config, ctx) => {
-  const { auditOutput, deployment } = config as unknown as z.infer<typeof GlobalSchema>;
-  if (auditOutput === undefined) return;
-  // An audit record says where it comes from.
+  const { approval, auditOutput, deployment } = config as unknown as z.infer<typeof GlobalSchema>;
   const missing = (path: string[], message: string) => ctx.addIssue({ code: "custom", path, message });
-  if (!deployment.customer) missing(["deployment", "customer"], "MCP_AUDIT_OUTPUT needs MCP_CUSTOMER as well");
-  if (!deployment.tenant) {
-    missing(["deployment", "tenant"], "MCP_AUDIT_OUTPUT needs MCP_TENANT as well, as SAP_CPI_URL gives no default");
+  // An audit record says where it comes from, and an approval is for one tenant.
+  const naming = [...(auditOutput ? ["MCP_AUDIT_OUTPUT"] : []), ...(approval.mode === "off" ? [] : ["MCP_APPROVAL"])];
+  if (auditOutput && !deployment.customer) {
+    missing(["deployment", "customer"], "MCP_AUDIT_OUTPUT needs MCP_CUSTOMER as well");
+  }
+  if (deployment.tenant) return;
+  for (const setting of naming) {
+    missing(["deployment", "tenant"], `${setting} needs MCP_TENANT as well, as SAP_CPI_URL gives no default`);
   }
 });
 
@@ -264,6 +269,7 @@ function mapEnv(e: Record<string, string | undefined>): Record<string, unknown> 
       landscape: e["MCP_LANDSCAPE"] || undefined,
     },
     auditOutput: e["MCP_AUDIT_OUTPUT"] || undefined,
+    approval: approvalEnv(e),
     maxResults: e["SAP_MAX_RESULTS"],
     logLevel: e["LOG_LEVEL"] || undefined,
     exportTool: { enabled: e["MCP_ENABLE_EXPORT_TOOL"], maxBytes: e["SAP_EXPORT_MAX_BYTES"] },
