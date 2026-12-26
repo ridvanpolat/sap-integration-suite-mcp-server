@@ -510,7 +510,7 @@ format on `/metrics`. Metrics are not collected when the port is not set.
 | `mcp_sessions_created_total` | counter | `transport` |
 | `mcp_sessions_evicted_total` | counter | `transport`, `reason` (`idle`, `shutdown`) |
 | `mcp_audit_records_total` | counter | `result` (`written`, `lost`) of the [audit records](#audit-records-of-agent-calls) |
-| `mcp_http_rejections_total` | counter | `reason` (`host`, `origin`, `unauthorized`, `rate_limit`, `session_cap`, `session_quota`, `protocol`: a request the MCP 2026-07-28 handler refused as malformed, see `http.rejected`) |
+| `mcp_http_rejections_total` | counter | `reason` (`host`, `origin`, `unauthorized`, `rate_limit`, `session_cap`, `session_quota`, and for a malformed request `body` or `protocol`, see `http.rejected`) |
 | `process_resident_memory_bytes`, `nodejs_heap_used_bytes`, `process_cpu_seconds_total` | gauge/counter | — |
 
 Suggested alerts:
@@ -561,7 +561,7 @@ session id, or `local` for STDIO.
 | `sap.certificate` | warn, error for `expired` and `not_yet_valid` | `domain`, `state` (`ends_soon`, `expired`, `not_yet_valid` with `starts`), `expires`; once a day |
 | `sap.http` | debug (warn for refreshes) | SAP method, path with masked query, sanitized headers; token and CSRF refreshes |
 | `http.error` | error (warn with `protocol: "2026-07-28"`) | unexpected transport error |
-| `http.rejected` | info | a request refused as malformed (4xx) by the MCP 2026-07-28 handler before any tool code ran: headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject`; `protocol`, `message` |
+| `http.rejected` | info | a request refused as malformed (4xx) before any tool code ran, with the reason in `message`. Either its body can't be read: it is larger than `MCP_MAX_BODY_BYTES`, isn't JSON, has an unknown encoding, or the client went away. Or the MCP 2026-07-28 handler refused it (`protocol`): headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject` |
 | `stdio.error` | warn | STDIO transport error reported by the SDK |
 | `sdk.diagnostic` | debug/warn | diagnostics of the MCP SDK, which would otherwise go to the console |
 | `server.shutdown`, `server.draining` | info | shutdown reason; in-flight calls left after the drain wait |

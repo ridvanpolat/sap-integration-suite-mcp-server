@@ -60,7 +60,7 @@ const closeSession = (record: SessionRecord<StreamableSession>): Promise<void> =
 export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttpApp {
   const { http } = options;
   const base = createBaseApp(options);
-  const { app, protect, jsonBody, sessionOptions, logger, draining } = base;
+  const { app, protect, jsonBody, onError, sessionOptions, logger, draining } = base;
   const modern = createModernLeg(options, base);
   const sessions: SessionStore<StreamableSession> = new InMemorySessionStore();
   const metrics = options.metrics;
@@ -124,6 +124,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
     };
     app.get("/mcp", ...protect, methodNotAllowed);
     app.delete("/mcp", ...protect, methodNotAllowed);
+    app.use(onError);
 
     const close = async (): Promise<void> => {
       const values = [...open];
@@ -243,6 +244,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
 
   app.get("/mcp", ...protect, streamOrTerminate(false));
   app.delete("/mcp", ...protect, streamOrTerminate(true));
+  app.use(onError);
 
   const cleanupTimer = setInterval(
     () => {

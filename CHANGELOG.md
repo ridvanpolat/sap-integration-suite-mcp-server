@@ -79,6 +79,9 @@ All notable changes to this project are documented in this file. The format foll
   a line of more than 16 KB, so a program couldn't read it any more. Such a line is now shortened, after the
   credentials in it are masked.
   *Migrate*: nothing. A shortened line has the new field `shortened`.
+- A request over HTTP whose body can't be read (too large, no JSON, an unknown encoding) gets a JSON-RPC error and
+  one line in the log, `http.rejected`. It used to get a web page, and the log got many lines that weren't JSON.
+  *Migrate*: the status codes are the same (400, 413 and 415). `mcp_http_rejections_total` has the new reason `body`.
 - A list in the arguments of a call has at most 10,000 entries, and so has `query` of `sap_export_get`. An error about
   arguments names the first 20 problems and counts the others.
   *Migrate*: a longer list goes in several calls. The input schemas name the limit (`maxItems`, `maxProperties`), so a
