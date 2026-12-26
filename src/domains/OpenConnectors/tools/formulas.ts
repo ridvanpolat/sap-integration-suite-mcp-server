@@ -33,7 +33,10 @@ export const formulasTools = [
     },
     changes: {
       create: NEW_OBJECT,
-      update: target(),
+      update: target({
+        note: ({ method }) =>
+          method === "PUT" ? "SAP replaces the whole formula with what this request sends." : undefined,
+      }),
       delete: target(),
       create_instance: target({
         at: ({ formulaId }) => resolveOcPath(`formulas/${String(formulaId)}`),

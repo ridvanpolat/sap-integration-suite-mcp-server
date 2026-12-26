@@ -105,7 +105,7 @@ interface TargetOptions {
   /** The object's name in a sentence, for a call that makes or starts something of another kind. */
   readonly object?: string;
   /** See `Observed.note`. */
-  readonly note?: string;
+  readonly note?: string | ((change: ChangeRequest) => string | undefined);
 }
 
 /** For an update that names some fields only, where SAP's definition leaves open what happens to the others. */
@@ -113,9 +113,10 @@ export const OTHER_FIELDS_UNKNOWN = "SAP doesn't say whether it keeps the fields
 
 /** The object that the change is about. One that a call creates isn't there yet. */
 export function target(options: TargetOptions = {}): StateReader {
-  const { at, without = [], impact = {}, existenceOnly, object, note } = options;
+  const { at, without = [], impact = {}, existenceOnly, object } = options;
   const leftOut = new Set([...without, ...Object.values(impact)]);
   return async ({ args, change, client }) => {
+    const note = typeof options.note === "function" ? options.note(change) : options.note;
     const found = await ifThere(client.get<unknown>(at ? at(args, change) : change.path));
     const about = { checked: true, ...(object && { object }) };
     if (!found) return { state: { ...about, exists: false }, note };

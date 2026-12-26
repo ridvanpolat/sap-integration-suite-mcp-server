@@ -522,6 +522,15 @@ describe("the request in a plan", () => {
     const other = { ...args, action: tool === "sap_eic_manage_job" ? "patch" : "delete" };
     expect((await plan(tool, other)).notes?.join() ?? "").not.toMatch(/replaces|doesn't say/);
   });
+
+  it("says that SAP replaces a formula that gets other steps, and not one that gets another name", async () => {
+    const notes = async (fields: Fields) => {
+      const update = { action: "update", formulaId: 7, ...fields };
+      return (await plan("sap_oc_manage_formula", update, { "/formulas/7": () => Response.json({ name: "a" }) })).notes;
+    };
+    expect(await notes({ steps: [] })).toEqual([expect.stringContaining("SAP replaces the whole formula")]);
+    expect(await notes({ name: "b" })).toBeUndefined();
+  });
 });
 
 describe("the state of single objects", () => {
