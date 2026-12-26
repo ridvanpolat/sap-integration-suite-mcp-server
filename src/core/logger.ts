@@ -69,11 +69,15 @@ interface Limit {
   readonly entries: number;
 }
 
-/** How much of its values a line keeps if it is too long: less and less, until it fits. */
+/**
+ * How much of its values a line keeps if it is too long: less and less, until it fits. No tool has more than 20
+ * arguments, so only a call with invented ones gets to the last step and loses some.
+ */
 const LIMITS: readonly Limit[] = [
   { text: 4_000, entries: 50 },
   { text: 500, entries: 50 },
-  { text: 100, entries: 10 },
+  { text: 100, entries: 20 },
+  { text: 30, entries: 20 },
   { text: 30, entries: 3 },
 ];
 /** At least this much stays of a text that is a field of the record, such as who approved a change. */

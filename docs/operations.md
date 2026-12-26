@@ -570,8 +570,9 @@ session id, or `local` for STDIO.
 | `server.fatal` | error | start-up failed, or nobody caught an error; `message`, with the stack in the second case. The process exits with code 1 |
 
 A line is never longer than 16 KB, where container runtimes split it. If a caller sends an ID or a list that would
-make it longer, long texts in the line are cut, lists and objects lose their last entries, and it has
-`shortened: true`. Credentials are masked before a text is cut.
+make it longer, long texts in the line are cut, and it has `shortened: true`. If that isn't enough, lists and
+objects lose their last entries. The fields of the line all stay, and so do the names in the `targets` of a call that
+the server accepts. Of a list, `targets` shows the first 10 entries. Credentials are masked before a text is cut.
 
 The event `audit` is written regardless of `LOG_LEVEL`. Ship stderr to a store with retention that
 matches your audit requirements; the server keeps no audit history of its own. For a SIEM there is a

@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { createLogger } from "../../src/core/logger.js";
 import { auditTargets } from "../../src/core/redaction.js";
+import { allTools } from "../support/tools.js";
 
 const MAX_LINE_BYTES = 16_000;
 
@@ -39,21 +40,22 @@ describe("a log line", () => {
     expect(record).toMatchObject({ message: `${"m".repeat(4_000)}…`, targets });
     const paths = { paths: Array.from({ length: 50 }, () => "p".repeat(900)) };
     const { targets: shorter } = JSON.parse(lineOf({ targets: paths })) as { targets: typeof paths };
-    expect(shorter.paths).toEqual(Array.from({ length: 10 }, () => `${"p".repeat(100)}…`));
+    expect(shorter.paths).toEqual(Array.from({ length: 20 }, () => `${"p".repeat(100)}…`));
   });
 
   const CALL = { subject: "ann@acme.example", toolName: "sap_em_manage_queue", outcome: "success", durationMs: 12.5 };
   const APPROVAL = { approvalId: "0b9f6c0e-6f0f-4c57-9f43-2f1f3f0c9a11", approver: "p".repeat(200), ticket: "CHG0042" };
+  const ten = (value: string) => Array.from({ length: 10 }, () => value);
   const many = (count: number, value: unknown) =>
     Object.fromEntries(Array.from({ length: count }, (_, i) => [`argument-${i}`, value]));
 
   it.each<[string, (long: string) => Record<string, unknown>]>([
     ["the ID of the request", (long) => ({ requestId: long, correlationId: `local.${long}` })],
     ["a path", (long) => ({ path: `/api/v1/${long}` })],
-    ["a list", (long) => ({ targets: { ids: Array.from({ length: 10 }, () => long) } })],
+    ["a list", (long) => ({ targets: { ids: ten(long) } })],
     ["many arguments", (long) => ({ targets: many(2_000, long.slice(0, 200)) })],
     ["the name of an argument", (long) => ({ targets: { [long]: 1 } })],
-    ["everything at once", (long) => ({ requestId: long, action: long, path: long, targets: many(30, [long, long]) })],
+    ["everything at once", (long) => ({ requestId: long, action: long, path: long, targets: many(30, ten(long)) })],
   ])("stays one line of JSON with all its fields if %s is long", (_, fieldsWith) => {
     // An escaped control character takes six bytes, and the second one three.
     for (const character of ["x", "\u{1}", "\u{4e2d}"]) {
@@ -64,6 +66,24 @@ describe("a log line", () => {
       expect(Object.keys(record)).toEqual(["timestamp", "level", "event", ...Object.keys(fields), "shortened"]);
       expect(record).toMatchObject({ ...CALL, ...APPROVAL, shortened: true });
     }
+  });
+
+  // Else a caller could fill the other arguments and hide from which queue it moves the messages.
+  it("names every target of a call, however long the caller makes all of them", async () => {
+    const long = "\u0001".repeat(5_000);
+    const tools = await allTools();
+    for (const { name, inputSchema } of tools) {
+      const args = Object.entries(inputSchema).map(([argument, schema]) => {
+        const isList = [["x"], [1]].some((list) => schema.safeParse(list).success);
+        return [argument, isList ? ten(long) : long];
+      });
+      const targets = auditTargets(Object.fromEntries(args) as Record<string, unknown>);
+      const line = lineOf({ ...CALL, ...APPROVAL, requestId: long, correlationId: long, action: long, targets });
+      expect(Buffer.byteLength(line), name).toBeLessThanOrEqual(MAX_LINE_BYTES);
+      const written = (JSON.parse(line) as { targets: object }).targets;
+      expect(Object.keys(written), name).toEqual(Object.keys(targets));
+    }
+    expect(tools.length).toBeGreaterThan(50);
   });
 
   const SECRET = "Zm9v".repeat(10);
