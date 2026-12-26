@@ -84,7 +84,7 @@ const oauthBlock = ({ displayName: label, envPrefix }: DomainEntry) => {
           [v.clientSecret || v.clientSecretFile || withCertificate, `${secret}, ${secret}_FILE or ${cert}`],
         ]),
         [
-          withCertificate && v.tokenUrl?.startsWith("http:"),
+          withCertificate && /^http:/i.test(v.tokenUrl ?? ""),
           "tokenUrl",
           `${envPrefix}_TOKEN_URL has to start with https:// for a certificate`,
         ],

@@ -81,7 +81,8 @@ for a malformed `_meta`, is no call and gets no record.
   [names it](https://github.com/SAP-docs/btp-cloud-platform/blob/main/docs/50-administration-and-ops/audit-log-retrieval-api-usage-for-subaccounts-in-the-cloud-foundry-environment-30ece35.md)
   when the server gets a token. Whether the events of the single services name it as well has not been tested
   against a tenant. If the key is replaced while the server runs, the last record of a call names the client whose
-  token the call carried. `change_requested` is written before that is known.
+  token the call carried, or the one that tried to sign in when there was no token. `change_requested` is written
+  before that is known.
 - A list has a `result_count`, a failed call an `error_code` (ADR 0007).
 
 | `outcome` | Meaning |

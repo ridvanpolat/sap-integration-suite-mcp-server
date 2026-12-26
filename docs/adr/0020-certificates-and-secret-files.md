@@ -59,7 +59,8 @@ The path is absolute, and a line break at the end of the file is ignored. The se
 - a file is missing, empty or unreadable,
 - a value and its file are both set, or a secret and a certificate,
 - a file is set, and another part of the credentials is missing,
-- the private key doesn't belong to the certificate, or the chain is damaged or cut off.
+- the private key doesn't belong to the certificate, or the chain is damaged, cut off or refused by TLS,
+- a file doesn't answer within 30 seconds, as on a network drive that hangs.
 
 The message names the variable and never the content.
 
@@ -70,12 +71,16 @@ The message names the variable and never the content.
 - **Certificates** also once an hour, so that the warning and the metric are right on a server that has nothing to do.
 - **After a 401 from the token endpoint** the files are read once more. If they have changed, the request is
   repeated once.
+- **Files that are swapped while the server reads them** are read again, so that parts of two keys don't mix.
 - **While the server runs, a bad file replaces nothing.** If one is missing, empty or cut off, or if key and
-  certificate don't belong together, the last good values stay in use. The same goes for a certificate that isn't
-  valid yet, unless the one in use has expired. The log says so once, and once that it works again.
+  certificate don't belong together, the last good values stay in use. The same goes for a certificate that has
+  expired or isn't valid yet, unless the one in use has expired. The log says so once (`failing`), and once that the
+  files can be used again (`working`).
 - **A drive that hangs** holds up the first request for five seconds. Until it answers, the last good values stay in
-  use and the files aren't read again. Each read that hangs keeps one of the four threads with which Node reads files
-  and looks up host names, so at most two of them read credentials.
+  use and the files aren't read again; then the server uses what it gets. Each read that hangs keeps one of the four
+  threads with which Node reads files and looks up host names, so at most two of them read credentials. While both
+  hang, the files of all other services aren't read either, and the log says so.
+- **Node doesn't end while a thread waits for a drive.** A server that has to stop then ends itself with a signal.
 
 Nothing watches the files. Kubernetes swaps them through a symbolic link and network drives don't report changes,
 so a watcher would miss exactly the cases that count.
@@ -85,6 +90,9 @@ An access token stays in use until it expires, for Cloud Integration
 by default. When SAP refuses it earlier, the server gets a new one, with the credentials that the files hold by then.
 So after a rotation the client in the files and the client of the token can differ. Audit records name the one of the
 token.
+
+SAP ties a CSRF token to a session. When the client changes, the server gets both anew: no write carries the token of
+one client and the session of another.
 
 ### 4. A warning before a certificate ends
 

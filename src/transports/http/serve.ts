@@ -10,6 +10,7 @@ import type { Server } from "node:http";
 import { createServer as createMcpServer } from "../../app.js";
 import { loadEnvConfig, type EnvConfig } from "../../config/env.js";
 import { assertAuthenticationConfigured, parseHttpConfig, type HttpConfig } from "../../config/http.js";
+import { assertFilesAnswer } from "../../core/credentials/service.js";
 import { watchCertificates } from "../../core/credentials/watch.js";
 import { createRuntime, startAudit } from "../../runtime.js";
 import { checkRequested, installShutdown, runEntry } from "../lifecycle.js";
@@ -48,8 +49,10 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
   const http = parseHttpConfig(env, DEFAULT_PORT);
   assertAuthenticationConfigured(http);
 
+  const config = loadEnvConfig();
+  await assertFilesAnswer(config);
   // One runtime per process: domain clients, token caches and breakers are shared by all sessions.
-  const runtime = createRuntime(loadEnvConfig(), { inbound: { transport: HTTP_TRANSPORT, auth: http.auth } });
+  const runtime = createRuntime(config, { inbound: { transport: HTTP_TRANSPORT, auth: http.auth } });
   const log = runtime.logger;
   for (const warning of startupWarnings(http, runtime.config))
     log.warn("server.startup_warning", { transport: HTTP_TRANSPORT, message: warning });

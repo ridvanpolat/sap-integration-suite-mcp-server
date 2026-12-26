@@ -17,6 +17,7 @@ import { check, formatReport } from "../../src/check.js";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { createApiClient } from "../../src/core/apiClient.js";
 import { watchCertificates } from "../../src/core/credentials/watch.js";
+import { createAuthProvider } from "../../src/core/http/auth.js";
 import { createLogger } from "../../src/core/logger.js";
 import { createRuntime, startAudit, type Runtime } from "../../src/runtime.js";
 import { MemoryOutput } from "../support/audit-records.js";
@@ -72,12 +73,16 @@ const withSecretFile = (): Env => ({
 });
 
 interface Sent {
+  readonly method: string;
   readonly url: string;
   readonly authorization: string | null;
+  readonly csrf: string | null;
+  readonly cookie: string | null;
 }
+type Answer = Response | Promise<Response> | undefined;
 
 /** A runtime whose fetch is a stub; everything it writes ends up in `written`. */
-function start(env: Env, answer: (sent: Sent) => Response | undefined = () => undefined) {
+function start(env: Env, answer: (sent: Sent) => Answer = () => undefined) {
   const written: string[] = [];
   const sent: Sent[] = [];
   const logger = createLogger({ level: "debug", sink: (line) => void written.push(line) });
@@ -88,7 +93,11 @@ function start(env: Env, answer: (sent: Sent) => Response | undefined = () => un
     auditOutput,
     metrics: true,
     fetch: (url, init) => {
-      const request = { url, authorization: new Headers(init.headers).get("authorization") };
+      const headers = new Headers(init.headers);
+      const [authorization, csrf, cookie] = ["authorization", "x-csrf-token", "cookie"].map((name) =>
+        headers.get(name),
+      );
+      const request = { method: init.method!, url, authorization: authorization!, csrf: csrf!, cookie: cookie! };
       sent.push(request);
       const token = url.endsWith("/oauth/token") && Response.json({ access_token: `fetched-${sent.length}` });
       return Promise.resolve(answer(request) ?? (token || Response.json({ d: { results: [] } })));
@@ -319,6 +328,103 @@ describe("a secret from a file", () => {
     }
   });
 
+  it("is named in the audit record even if SAP doesn't let the new client in", async () => {
+    const { SAP_CPI_CLIENT_ID: _value, ...rest } = withSecretFile();
+    const env = { ...rest, MCP_AUDIT_OUTPUT: "stderr", MCP_CUSTOMER: "acme", SAP_CPI_CLIENT_ID_FILE: at("id") };
+    write("id", "sb-first");
+    const { runtime, auditOutput } = start(env, () => new Response(null, { status: 401 }));
+    const { client: sap, server } = await connectTo(runtime);
+    write("id", "sb-second");
+    await sap.callTool({ name: "sap_cpi_manage_package", arguments: { action: "get", packageId: "acme" } });
+    expect(auditOutput.records().at(-1)).toMatchObject({ outcome: "error", sap: { client_id: "sb-second" } });
+    await server.close();
+  });
+
+  it("isn't named for a resource read that was sent with the client before", async () => {
+    const { SAP_CPI_CLIENT_ID: _value, ...rest } = withSecretFile();
+    const env = { ...rest, MCP_AUDIT_OUTPUT: "stderr", MCP_CUSTOMER: "acme", SAP_CPI_CLIENT_ID_FILE: at("id") };
+    write("id", "sb-first");
+    let [refuse, slow]: [string | null, Promise<Response> | undefined] = [null, undefined];
+    const {
+      runtime,
+      client: service,
+      sent,
+      auditOutput,
+    } = start(env, ({ url, authorization }) => {
+      if (url.endsWith("/oauth/token")) return undefined;
+      return authorization === refuse ? new Response(null, { status: 401 }) : slow;
+    });
+    const { client: sap, server } = await connectTo(runtime);
+    const { resources } = await sap.listResources();
+    // The read waits for SAP while another request gets a token for the new client.
+    let answer: (response: Response) => void = () => undefined;
+    slow = new Promise((resolve) => (answer = resolve));
+    const reading = sap.readResource({ uri: resources[0]!.uri });
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    [refuse, slow] = [sent[1]!.authorization, undefined];
+    write("id", "sb-second");
+    await service.get(PACKAGES);
+    expect(service.clientId).toBe("sb-second");
+    answer(Response.json({ d: { results: [] } }));
+    await reading;
+    expect(auditOutput.records().at(-1)).toMatchObject({
+      type: "resource_read",
+      outcome: "success",
+      sap: { client_id: "sb-first" },
+    });
+    await server.close();
+  });
+
+  describe("that brings another client", () => {
+    /** SAP with a CSRF token and a session for each client. Writes, with the client that each part of them is for. */
+    const writeWith = (env: Env) => {
+      let refused: string | undefined;
+      const idOf = (authorization: string | null) =>
+        Buffer.from(authorization!.replace("Basic ", ""), "base64").toString().split(":")[0];
+      const { client: service, sent } = start(env, ({ url, authorization, csrf }) => {
+        if (url.endsWith("/oauth/token")) return Response.json({ access_token: idOf(authorization) });
+        const who = authorization!.replace("Bearer ", "");
+        if (who === refused) return new Response(null, { status: 401 });
+        const session = { "x-csrf-token": who, "set-cookie": `JSESSIONID=${who}; Path=/; HttpOnly` };
+        return csrf === "Fetch" ? new Response(null, { headers: session }) : undefined;
+      });
+      const parts = ({ authorization, csrf, cookie }: Sent) =>
+        [authorization!.replace("Bearer ", ""), csrf, cookie?.replace("JSESSIONID=", "")] as const;
+      return {
+        write: async () => {
+          sent.length = 0;
+          await service.post(PACKAGES, {});
+          return sent.filter(({ url }) => url.endsWith(PACKAGES)).map(parts);
+        },
+        handshakes: () => sent.filter(({ csrf }) => csrf === "Fetch").length,
+        refuse: (id: string) => void (refused = id),
+      };
+    };
+    const env = () => {
+      const { SAP_CPI_CLIENT_ID: _value, ...rest } = withSecretFile();
+      return { ...rest, SAP_CPI_CLIENT_ID_FILE: write("id", "sb-first") };
+    };
+
+    it("leaves the CSRF token and the session of the old one behind", async () => {
+      const sap = writeWith(env());
+      const [first, second] = ["sb-first", "sb-second"].map((id) => [id, id, id]);
+      expect(await sap.write()).toEqual([first]);
+      write("id", "sb-second");
+      sap.refuse("sb-first");
+      expect(await sap.write()).toEqual([first, second]);
+      expect(await sap.write()).toEqual([second]);
+      expect(sap.handshakes()).toBe(0);
+    });
+
+    it("gets no new session when only its secret is new", async () => {
+      const sap = writeWith(env());
+      await sap.write();
+      write("secret", "the-next-secret");
+      expect(await sap.write()).toHaveLength(1);
+      expect(sap.handshakes()).toBe(0);
+    });
+  });
+
   it("of Open Connectors is used from the next request on", async () => {
     const { read, sent } = start({
       SAP_OC_URL: "https://connectors.example.test",
@@ -334,7 +440,7 @@ describe("a secret from a file", () => {
 
   it("that disappears doesn't stop a server that runs", async () => {
     const answers = [undefined, undefined, new Response(null, { status: 401 })];
-    const { read, written } = start(withSecretFile(), () => answers.shift());
+    const { runtime, read, written } = start(withSecretFile(), () => answers.shift());
     await read();
     rmSync(at("secret"));
     expect(await read()).toMatch(/^Bearer fetched-/);
@@ -346,6 +452,34 @@ describe("a secret from a file", () => {
       state: "failing",
       message: "SAP_CPI_CLIENT_SECRET_FILE: there is no such file",
     });
+    // Somebody whose log starts at "warn" has to see the end of it too.
+    write("secret", "the-next-secret");
+    await runtime.credentials.get("cloud-integration")!.refresh();
+    const later = written.filter((line) => line.includes('"sap.credentials"')).slice(1);
+    expect(later.map((line) => JSON.parse(line) as object)).toMatchObject([
+      { level: "info", state: "replaced" },
+      { level: "warn", state: "working" },
+    ]);
+  });
+});
+
+describe("an access token", () => {
+  it("has a client only as long as it is used", async () => {
+    let time = 0;
+    const provider = createAuthProvider(
+      { type: "oauth2", tokenUrl: COMMON["SAP_CPI_URL"]!, clientId: "sb-acme", clientSecret: SECRET },
+      {
+        timeoutMs: 1_000,
+        retry: { maxAttempts: 1, baseDelayMs: 1, maxDelayMs: 1, maxRetryAfterMs: 1 },
+        now: () => time,
+        fetchImpl: () => Promise.resolve(Response.json({ access_token: "token", expires_in: 600 })),
+      },
+    );
+    expect(provider.clientId).toBeUndefined();
+    expect(await provider.signIn()).toEqual({ authorization: "Bearer token", clientId: "sb-acme" });
+    expect(provider.clientId).toBe("sb-acme");
+    time = 600_000;
+    expect(provider.clientId).toBeUndefined();
   });
 });
 
@@ -398,6 +532,45 @@ describe("no secret gets out", () => {
     expect(error).toMatchObject({ code: "UPSTREAM_NETWORK_ERROR" });
     expect(error.message).toContain("The value for the header Authorization has a line break");
     clean([JSON.stringify(error), error.message, error.stack, String((error.cause as Error).stack)].join("\n"));
+  });
+});
+
+describe("an address with a password in it", () => {
+  const withPassword = (url: string) => url.replace("https://", `https://acme:${SECRET}@`);
+
+  it("isn't repeated in the error, and nothing is sent", async () => {
+    // Before, fetch's own error repeated it: 'Request cannot be constructed from a URL that includes credentials: …'
+    const env = withSecretFile();
+    const service = createApiClient({
+      baseUrl: env["SAP_CPI_URL"]!,
+      auth: {
+        type: "oauth2",
+        tokenUrl: withPassword(env["SAP_CPI_TOKEN_URL"]!),
+        clientId: "sb-acme",
+        clientSecret: "s",
+      },
+      retry: { maxAttempts: 1, baseDelayMs: 1, maxDelayMs: 1, maxRetryAfterMs: 1 },
+    });
+    const other = start({
+      ...withCertificate(),
+      SAP_CPI_TOKEN_URL: withPassword(tokens.url),
+      SAP_RETRY_MAX_ATTEMPTS: "1",
+    });
+    for (const [asked, log] of [
+      [service, []],
+      [other.client, other.written],
+    ] as const) {
+      const error = await asked.get(PACKAGES).then(
+        () => new Error("the request was sent"),
+        (reason: unknown) => reason as Error,
+      );
+      expect(error.message).toContain("The address has a user name or a password in it, which can't be sent");
+      expect(JSON.stringify(error)).not.toContain(SECRET);
+      expect([error.message, error.stack, String((error.cause as Error).stack), ...log].join("\n")).not.toContain(
+        SECRET,
+      );
+    }
+    expect(tokens.requests).toEqual([]);
   });
 });
 

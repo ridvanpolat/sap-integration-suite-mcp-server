@@ -25,8 +25,10 @@ import { createLogger, type Logger } from "./core/logger.js";
 import { neededCalls, type PermissionCalls, type SapPermission } from "./core/permissions.js";
 import { loadDomainModule } from "./core/registry.js";
 import { certificateState, type CertificateState } from "./core/credentials/certificate.js";
+import { assertFilesAnswer } from "./core/credentials/service.js";
 import { accessLimits } from "./core/tools.js";
 import { createRuntime, type DomainRuntime, type Runtime } from "./runtime.js";
+import { endProcess } from "./transports/lifecycle.js";
 import { packageVersion } from "./version.js";
 
 export interface CheckItem {
@@ -263,14 +265,16 @@ export async function check(env: Env, options: CheckOptions = {}): Promise<Check
   let certificates: CheckedCertificate[] = [];
   const wrongSetting = (reason: string) => settings.failed.push({ service: "Configuration", reason });
   /** The start-up errors name each setting on a line of its own, without its value. */
+  const refused = (error: unknown): undefined => {
+    const message = messageOf(error);
+    const problems = message.split("\n").filter((line) => line.startsWith("  • "));
+    for (const problem of problems.length > 0 ? problems : [message]) wrongSetting(problem.replace("  • ", ""));
+  };
   const read = <T>(parse: () => T): T | undefined => {
     try {
       return parse();
     } catch (error) {
-      const message = messageOf(error);
-      const problems = message.split("\n").filter((line) => line.startsWith("  • "));
-      for (const problem of problems.length > 0 ? problems : [message]) wrongSetting(problem.replace("  • ", ""));
-      return undefined;
+      return refused(error);
     }
   };
 
@@ -283,7 +287,8 @@ export async function check(env: Env, options: CheckOptions = {}): Promise<Check
       })
     : undefined;
   const logger = options.logger ?? createLogger({ level: config?.logLevel ?? "info" });
-  const runtime = config && read(() => runtimeFor(config, http, logger, options));
+  const filesAnswer = config && (await assertFilesAnswer(config).then(() => true, refused));
+  const runtime = filesAnswer && read(() => runtimeFor(config, http, logger, options));
   if (runtime) {
     const { config } = runtime;
     unsafe.push(...unsafeSettings(config, env));
@@ -350,5 +355,5 @@ export async function runCheck(options: CheckOptions = {}): Promise<void> {
   await new Promise<void>((resolve) => {
     process.stdout.write(`${formatReport(report)}\n`, () => resolve());
   });
-  process.exit(report.ok ? 0 : 1);
+  endProcess(report.ok ? 0 : 1);
 }
