@@ -74,6 +74,9 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: a text that isn't base64 is refused with `INVALID_REQUEST`. Line breaks are allowed.
 - An error page with very many tags, from SAP or from a gateway in front of it, kept the server busy for seconds.
   *Migrate*: nothing.
+- A log line got as long as a caller made it, for example with a long ID or a list of them. Container runtimes split
+  a line of more than 16 KB, so a program couldn't read it any more. Such a line is now shortened.
+  *Migrate*: nothing. A shortened line has the new field `shortened`.
 
 ### Security
 

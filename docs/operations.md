@@ -567,6 +567,10 @@ session id, or `local` for STDIO.
 | `server.shutdown`, `server.draining` | info | shutdown reason; in-flight calls left after the drain wait |
 | `server.shutdown_timeout`, `server.shutdown_error`, `server.fatal` | error | shutdown overran the grace period, failed, or start-up failed |
 
+A line is never longer than 16 KB, where container runtimes split it. If a caller sends an ID or a list that would
+make it longer, long texts in the line are cut, lists and objects lose their last entries, and it has
+`shortened: true`.
+
 The event `audit` is written regardless of `LOG_LEVEL`. Ship stderr to a store with retention that
 matches your audit requirements; the server keeps no audit history of its own. For a SIEM there is a
 stream with more in it, which the next section describes.

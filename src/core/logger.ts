@@ -7,10 +7,11 @@
  *   requestId?, durationMs?, outcome?, errorCode?, plus event fields.
  * Values of credential-like keys are masked and bearer/basic credentials are
  * scrubbed from strings before serialization. Payloads are never logged at
- * info or above by the callers.
+ * info or above by the callers. A line has a limit, because callers choose the
+ * IDs in it.
  */
 
-import { isSensitiveKey, REDACTED } from "./redaction.js";
+import { isSensitiveKey, REDACTED, truncateText } from "./redaction.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 export type LogFields = Readonly<Record<string, unknown>>;
@@ -70,6 +71,49 @@ export function sanitizeLogValue(value: unknown, depth = 0): unknown {
   return value;
 }
 
+/** Container runtimes split a longer line (docs/adr/0017, section 6), and then it is no JSON any more. */
+const MAX_LINE_BYTES = 16_000;
+
+interface Limit {
+  /** Characters of a text. */
+  readonly text: number;
+  /** Entries of a list, and fields of an object inside the record. */
+  readonly entries: number;
+}
+
+/** How much of its values a line keeps if it is too long: less and less, until it fits. */
+const LIMITS: readonly Limit[] = [
+  { text: 4_000, entries: 50 },
+  { text: 500, entries: 50 },
+  { text: 100, entries: 10 },
+  { text: 30, entries: 3 },
+];
+/** At least this much stays of a text that is a field of the record, such as who approved a change. */
+const FIELD_TEXT = 200;
+
+function shortened(value: unknown, limit: Limit): unknown {
+  if (typeof value === "string") return truncateText(value, limit.text);
+  if (typeof value !== "object" || value === null) return value;
+  if (Array.isArray(value)) return value.slice(0, limit.entries).map((entry) => shortened(entry, limit));
+  const fields = Object.entries(value).slice(0, limit.entries);
+  return Object.fromEntries(fields.map(([name, field]) => [shortened(name, limit), shortened(field, limit)]));
+}
+
+/** The record as JSON. All of its fields stay, whatever a caller put into one, and `shortened` says that some are cut. */
+function lineOf(record: LogRecord): string {
+  let line = JSON.stringify(record);
+  for (const limit of LIMITS) {
+    if (Buffer.byteLength(line) <= MAX_LINE_BYTES) break;
+    const ofText = { ...limit, text: Math.max(limit.text, FIELD_TEXT) };
+    const fields = Object.entries(record).map(([name, value]) => [
+      name,
+      shortened(value, typeof value === "string" ? ofText : limit),
+    ]);
+    line = JSON.stringify({ ...Object.fromEntries(fields), shortened: true });
+  }
+  return line;
+}
+
 export function parseLogLevel(value: string | undefined, fallback: LogLevel = "info"): LogLevel {
   return value === "debug" || value === "info" || value === "warn" || value === "error" ? value : fallback;
 }
@@ -86,7 +130,7 @@ export function createLogger(options: LoggerOptions): Logger {
     const ordered: LogRecord = { timestamp: now().toISOString(), level, event, ...record };
     let line: string;
     try {
-      line = JSON.stringify(ordered);
+      line = lineOf(ordered);
     } catch {
       line = JSON.stringify({ timestamp: ordered["timestamp"], level, event, message: "[unserializable log record]" });
     }

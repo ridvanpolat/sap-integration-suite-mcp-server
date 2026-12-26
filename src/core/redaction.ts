@@ -181,15 +181,17 @@ export function maskCredentials(text: string): string {
   return CREDENTIAL_FORMS.reduce((masked, [form, by]) => masked.replace(form, by), withoutQueries);
 }
 
+const shortTarget = (value: unknown) =>
+  typeof value === "string" && value.length > 200 ? `${value.slice(0, 200)}…` : value;
+
 /** Target identifiers for `audit` events: primitive identifiers only, never payloads or secrets. */
 export function auditTargets(args: Readonly<Record<string, unknown>>, dispatchField?: string): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(args)) {
     if (key === dispatchField || PAYLOAD_KEYS.test(key) || isSensitiveKey(key)) continue;
-    if (typeof value === "string") out[key] = value.length > 200 ? `${value.slice(0, 200)}…` : value;
-    else if (typeof value === "number" || typeof value === "boolean") out[key] = value;
+    if (["string", "number", "boolean"].includes(typeof value)) out[key] = shortTarget(value);
     else if (Array.isArray(value) && value.every((v) => typeof v === "string" || typeof v === "number"))
-      out[key] = value.slice(0, 10);
+      out[key] = value.slice(0, 10).map(shortTarget);
   }
   return out;
 }

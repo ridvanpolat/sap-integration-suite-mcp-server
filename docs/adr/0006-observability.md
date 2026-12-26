@@ -17,6 +17,8 @@ the Logging feature and recommends stderr or OpenTelemetry instead.
   cookies, tokens, query values) before serialization; payloads are never logged at info or above.
   `sessionId` is a non-reversible reference (SHA-256 prefix), never the raw session id.
   Forwarding to the MCP client is kept as a best-effort secondary sink for compatibility.
+  A line stays below 16 KB, where container runtimes split it, whatever a caller puts into an ID: all fields
+  stay, long values are cut, and `shortened` says so.
 - **Audit**: every write or destructive call, and every call refused by policy, emits
   `event: "audit"` with subject, client application, tool, action, target identifiers, outcome,
   correlation and trace id, and timestamp — no payloads. Calls to tools and actions that are not
