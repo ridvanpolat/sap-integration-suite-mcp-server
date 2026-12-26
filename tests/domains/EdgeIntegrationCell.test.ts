@@ -749,7 +749,7 @@ describe("Edge Integration Cell Tools Execution", () => {
           pid: "PARTNER_A",
           id: "ClientCert",
           contentType: "application/pkix-cert",
-          value: "MIIBIjANBgkq...",
+          value: "MIIBIjANBgkq",
         },
         cloud,
       );

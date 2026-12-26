@@ -57,18 +57,23 @@ All notable changes to this project are documented in this file. The format foll
     triggers. It now uses SAP's `PATCH` for them. With new steps or triggers it reads the formula first and sends it
     back complete.
   - `sap_apim_manage_provider` set the port to 443 and the authentication to `Basic` with every update, and never sent
-    `useSSL`.
+    `useSSL`. Its input schema has no defaults for them any more, because a client that fills in a form would send them
+    with an update. A new provider gets the same values as before.
   - `sap_em_manage_queue` set the access type of the queue to `EXCLUSIVE`.
   - `sap_eic_manage_job` sent an empty list when no parameters were named. SAP resets parameters that aren't sent to
     their defaults either way; the description of the action now says so and points to `patch`.
 
   *Migrate*: look at the formulas, API providers, queues and jobs that an earlier version has updated. Whoever relied
   on one of these defaults in an update names the value. Updating the steps of a formula takes one more request, which
-  reads it. The descriptions of these parameters say more, so a snapshot of `tools/list` differs.
+  reads it. The descriptions of these parameters say more and three defaults are gone, so a snapshot of `tools/list`
+  differs.
 - A zero in `quotaCount` of a new API product or in `port` of an API provider was replaced by the default.
   *Migrate*: nothing.
 - `sap_ia_manage_content` dropped every character of `contentZipBase64` that isn't base64 and sent the rest.
+  `sap_eic_manage_partner_directory` sent any text as the value of a binary parameter, for which SAP takes base64 only.
   *Migrate*: a text that isn't base64 is refused with `INVALID_REQUEST`. Line breaks are allowed.
+- An error page with very many tags, from SAP or from a gateway in front of it, kept the server busy for seconds.
+  *Migrate*: nothing.
 
 ### Security
 

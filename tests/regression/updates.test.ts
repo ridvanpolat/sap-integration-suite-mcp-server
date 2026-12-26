@@ -120,6 +120,12 @@ describe("an update sends what the caller names, and nothing else", () => {
       ...request,
       body: { ...formula, name: "New", steps: [{ name: "old", type: "script" }], triggers: [] },
     });
+    // SAP's definition of the update has no null.
+    const empty = await change("sap_oc_manage_formula", { ...update, steps: [] }, () => ({
+      name: "a",
+      description: null,
+    }));
+    expect(JSON.stringify(empty.body)).toBe('{"name":"a","steps":[]}');
   });
 });
 

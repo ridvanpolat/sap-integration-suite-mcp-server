@@ -295,10 +295,17 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
     assertedBy: "tests/core/change-plan.test.ts",
   },
   {
+    id: "binary-parameters",
+    phase: 12,
+    justification:
+      "SAP takes the value of a binary parameter in base64 only. The description says so, and any other text is refused before it is sent, so that nobody approves words in the place of a file.",
+    assertedBy: "tests/core/change-plan.test.ts",
+  },
+  {
     id: "updates-as-named",
     phase: 12,
     justification:
-      "An update sends what the caller names and nothing that the tool makes up. A formula gets another name with SAP's PATCH, because PUT replaces all of it, and with new steps or triggers as a whole. The descriptions say so. Defaults that only a new object gets are published as before.",
+      "An update sends what the caller names and nothing that the tool makes up. A formula gets another name with SAP's PATCH, because PUT replaces all of it, and with new steps or triggers as a whole. The descriptions say so. Defaults that only a new object gets aren't published any more, because a client that fills in a form with them would send them with every update.",
     assertedBy: "tests/regression/updates.test.ts",
   },
 ];
@@ -358,6 +365,7 @@ export const REWORDED_PARAMETERS: Readonly<Record<string, Readonly<Record<string
     hexagency: "published-edge-partner-directory",
     hexscheme: "published-edge-partner-directory",
     hexid: "published-edge-partner-directory",
+    value: "binary-parameters",
   },
   sap_eic_manage_data_stores: { type: "published-data-stores" },
   sap_em_manage_queue: { action: "updates-as-named" },
@@ -374,6 +382,15 @@ export const REWORDED_PARAMETERS: Readonly<Record<string, Readonly<Record<string
   },
   sap_oc_manage_vdr: { targetVdrName: "updates-as-named" },
   sap_eic_manage_job: { action: "updates-as-named" },
+};
+
+/** Optional parameters whose `default` isn't published any more: only some actions have one. */
+export const DROPPED_DEFAULTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  sap_apim_manage_provider: {
+    port: "updates-as-named",
+    authType: "updates-as-named",
+    useSSL: "updates-as-named",
+  },
 };
 
 /**
@@ -459,7 +476,7 @@ export function withoutDialect(schema: unknown): Record<string, unknown> {
  * tools/list entry without the fields added or dropped after Phase 0 ("tool-annotations",
  * "tool-execution-field"), without the dialect declaration ("json-schema-dialect"), without the
  * parameter changed by "event-mesh-consume-default", without ADDED_PARAMETERS, the values of
- * EXTENDED_ENUMS and the descriptions of REWORDED_PARAMETERS.
+ * EXTENDED_ENUMS, the descriptions of REWORDED_PARAMETERS and the values of DROPPED_DEFAULTS.
  */
 export function normalizeTool(tool: Record<string, unknown>): Record<string, unknown> {
   const rest = structuredClone(tool);
@@ -481,6 +498,7 @@ export function comparableSchema(tool: string, inputSchema: unknown): Record<str
   };
   for (const name of Object.keys(ADDED_PARAMETERS[tool] ?? {})) delete schema.properties?.[name];
   for (const name of Object.keys(REWORDED_PARAMETERS[tool] ?? {})) delete schema.properties?.[name]?.["description"];
+  for (const name of Object.keys(DROPPED_DEFAULTS[tool] ?? {})) delete schema.properties?.[name]?.["default"];
   for (const [name, { values }] of Object.entries(EXTENDED_ENUMS[tool] ?? {})) {
     const parameter = schema.properties?.[name];
     if (parameter) parameter["enum"] = (parameter["enum"] as string[]).filter((value) => !values.includes(value));

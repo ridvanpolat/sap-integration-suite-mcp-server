@@ -5,17 +5,11 @@
  */
 
 import { usedBy } from "../../../core/agent-audit/identifiers.js";
+import { fileIn } from "../../../core/base64.js";
 import { z } from "zod";
 import { target, unchecked } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { IA_PATHS, NEW_ENTITY, resolveIaPath, formatEntityKey } from "../shared.js";
-
-/** The file in a base64 text, with or without line breaks. Node would skip whatever else is in it. */
-function fileIn(base64: string): Buffer | undefined {
-  const text = base64.replace(/\s/g, "").replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
-  const file = Buffer.from(text, "base64");
-  return file.toString("base64").replace(/=+$/, "") === text ? file : undefined;
-}
 
 export const assessmentTools = [
   defineTool({

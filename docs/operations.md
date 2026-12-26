@@ -145,11 +145,13 @@ another change, `[PLAN_STALE]` for another state. So the service key also needs 
 [role tables](#roles-at-sap) and [`--check`](#checking-a-deployment) name them. A read-only deployment can plan
 for one that changes, if both have the same `MCP_TENANT` and the same SAP address. Run the same version of the server in
 both. Keep a plan confidential if it says that arguments are masked: a short secret can be guessed from the digest.
+Secrets are found by the name of their field, so one in an address or inside a text is shown.
 
 **What can't be approved.** SAP doesn't hand out the content of integration flows in packages that can only be
 configured, and the server reads none of more than 16 MB, 2,000 files or 100 MB unpacked. Nobody could tell what gets
 deployed, so with `confirm` and `grant` the deployment of such a flow is refused. Deploy it in SAP's web interface.
-Undeploying works.
+Undeploying works. A call whose arguments have more than 20,000 values is refused as well, because nobody would read
+them. A large message can go as one text instead of an object: a plan shows its size and its hash.
 
 **`confirm`** needs a client that can show questions (*elicitation*). Others get the protocol error -32021, or
 `[APPROVAL_REQUIRED]` with a revision of MCP before 2026-07-28. A client of an earlier revision can only be asked

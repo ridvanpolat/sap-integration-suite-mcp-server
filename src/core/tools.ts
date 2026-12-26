@@ -206,8 +206,8 @@ export interface ToolDefinition<S extends ToolShape = ToolShape> {
   readonly openWorld?: boolean;
   /** Additional output keys to mask (e.g. Key-Value Map `value`). */
   readonly redactKeys?: readonly string[];
-  /** Arguments with a file in base64. A plan shows its size and hash (ADR 0021). */
-  readonly fileArguments?: readonly string[];
+  /** Arguments with a file in base64, of all actions or by action. A plan shows its size and hash (ADR 0021). */
+  readonly fileArguments?: readonly string[] | Readonly<Record<string, readonly string[]>>;
   handler(args: ToolArgs<S>, ctx: ToolContext): Promise<CallToolResult>;
 }
 

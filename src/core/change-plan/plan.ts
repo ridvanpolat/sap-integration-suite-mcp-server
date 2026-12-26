@@ -11,7 +11,7 @@ import type { Arguments } from "../agent-audit/identifiers.js";
 import { canonicalDigest, NotCanonicalError } from "../canonical-json.js";
 import { errorResult, SapApiError, ToolInputError } from "../errors.js";
 import type { SapApiClient } from "../http/client.js";
-import type { RequestContext, SapClient } from "../http/types.js";
+import type { RequestContext } from "../http/types.js";
 import type { ResultSource } from "../results.js";
 import type { ToolContext, ToolDefinition } from "../tools.js";
 import { PlanningClient } from "./planning-client.js";
@@ -37,8 +37,29 @@ export interface ChangeCall {
 /** Two SHA-256 values, each in hexadecimal digits: `<request>.<state>`. */
 export const DIGEST = /^[0-9a-f]{64}\.[0-9a-f]{64}$/;
 
+/**
+ * Nobody reads as many values as this, and by default a result doesn't hold more (MCP_MAX_RESULT_BYTES). To show
+ * all that fits into one call would keep the server busy for so long that its probes fail.
+ */
+const MAX_VALUES = 20_000;
+
+/** Whether something has more values than that, at any depth. Stops counting then. */
+function hasTooManyValues(whole: unknown): boolean {
+  const open = [whole];
+  for (let seen = 0; open.length > 0; seen++) {
+    if (seen + open.length > MAX_VALUES) return true;
+    const value = open.pop();
+    if (typeof value !== "object" || value === null) continue;
+    for (const part of Object.values(value)) open.push(part);
+  }
+  return false;
+}
+
 /** Which change it is: the tenant, the service and its address, the tool and the arguments. */
 export function requestDigest({ definition, args, service, client, source }: ChangeCall): string {
+  if (hasTooManyValues(args)) {
+    throw new ToolInputError(`This change can't be planned: its arguments have more than ${MAX_VALUES} values.`);
+  }
   try {
     return canonicalDigest({
       tenant: source?.tenant,
@@ -101,8 +122,7 @@ export function watchArguments(args: Arguments): { readonly args: Arguments; rea
 }
 
 /** Runs the tool up to its first change. An answer instead of a request means that it refuses the call itself. */
-async function firstChange({ definition, args, config, context }: ChangeCall, client: SapClient) {
-  const planning = new PlanningClient(client);
+async function firstChange({ definition, args, config, context }: ChangeCall, planning: PlanningClient) {
   const watched = watchArguments(args);
   const ctx: ToolContext = {
     client: planning,
@@ -141,7 +161,8 @@ export async function observe(call: ChangeCall): Promise<Observation | { readonl
   const { definition, args } = call;
   const read = stateReaderOf(definition, args);
   if (!read) throw new Error(`${definition.name} doesn't say how to read the state of this change`);
-  const client = call.client.withContext({ ...call.context, readOnly: true });
+  const reading = call.client.withContext({ ...call.context, readOnly: true });
+  const client = new PlanningClient(reading, (request) => void call.client.urlOf(request));
   const { change, unused, refused } = await firstChange(call, client);
   if (refused) return { refused };
 
@@ -150,7 +171,7 @@ export async function observe(call: ChangeCall): Promise<Observation | { readonl
   const state = { ...observed.state, ...(observed.state.untrusted && { untrusted }) };
   const { note } = observed;
   const stateDigest = canonicalDigest(state);
-  return { state, stateDigest, masked, change, unused, note, impact: () => readImpact(observed) };
+  return { state, stateDigest, masked: masked.length > 0, change, unused, note, impact: () => readImpact(observed) };
 }
 
 /** What a person gets to see of a call. */
@@ -169,13 +190,13 @@ export interface ShownCall {
 export function shownCall(call: ChangeCall, { change, unused }: Observation): ShownCall {
   const { definition, args, sent } = call;
   const wasSent = (name: string) => typeof sent === "object" && sent !== null && Object.hasOwn(sent, name);
-  const used = Object.fromEntries(Object.entries(args).filter(([name]) => !unused.includes(name)));
-  const [shown, request] = [shownArguments(used, definition), shownRequest(change, definition)];
+  const isUsed = (name: string) => !unused.includes(name);
+  const [shown, request] = [shownArguments(args, definition), shownRequest(change, definition)];
   return {
-    args: shown.value,
+    args: Object.fromEntries(Object.entries(shown.value).filter(([name]) => isUsed(name))),
     ignored: unused.filter(wasSent),
     request: request.value,
-    masked: shown.masked || request.masked,
-    secret: shownArguments(args, definition).masked,
+    masked: shown.masked.some(isUsed) || request.masked,
+    secret: shown.masked.length > 0,
   };
 }

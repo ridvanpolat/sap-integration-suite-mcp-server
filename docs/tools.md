@@ -784,10 +784,10 @@ Inspect, configure, update, or delete backend API Providers (connectivity destin
 | `action` | `get` \| `create` \| `update` \| `delete` | yes | Action to perform on the API Provider |
 | `name` | string | yes | Technical name of the API Provider (e.g. 'S4HANA_Cloud_Backend') |
 | `host` | string | no | Backend host address (e.g. 'my-s4hana.s4hana.ondemand.com') |
-| `port` | integer | no | Backend port (443 for a new provider if you leave it out) (default `443`) |
+| `port` | integer | no | Backend port (443 for a new provider if you leave it out) |
 | `pathPrefix` | string | no | Base URL path prefix (e.g. '/sap/opu/odata/sap') |
-| `authType` | `None` \| `Basic` \| `OAuth2` \| `ClientCertificate` | no | Authentication type (Basic for a new provider if you leave it out) (default `"Basic"`) |
-| `useSSL` | boolean | no | Whether to enforce SSL/TLS encryption (true for a new provider if you leave it out) (default `true`) |
+| `authType` | `None` \| `Basic` \| `OAuth2` \| `ClientCertificate` | no | Authentication type (Basic for a new provider if you leave it out) |
+| `useSSL` | boolean | no | Whether to enforce SSL/TLS encryption (true for a new provider if you leave it out) |
 | `description` | string | no | Description of the API provider destination |
 
 ### `sap_apim_manage_key_value_map`
@@ -1363,7 +1363,7 @@ Manage B2B Partner Directory entities (Partners, Alternative Partners, Authorize
 | `hexagency` | string | no | Hexagency key, as list_alternative_partners shows it |
 | `hexscheme` | string | no | Hexscheme key, as list_alternative_partners shows it |
 | `hexid` | string | no | Hexid key, as list_alternative_partners shows it |
-| `value` | string | no | Parameter value |
+| `value` | string | no | Parameter value. For a binary parameter, its content in base64 |
 | `contentType` | string | no | Content type for binary parameter |
 | `filter` | string | no | OData $filter expression |
 | `select` | string | no | OData $select property names |

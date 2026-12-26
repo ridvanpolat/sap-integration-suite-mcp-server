@@ -29,8 +29,8 @@ const PRODUCT_FIELDS = [
 ] as const;
 
 /**
- * What a new API provider gets when the caller doesn't say otherwise. The input schema only publishes these
- * values and doesn't apply them, because an update must not set what the caller doesn't name.
+ * What a new API provider gets when the caller doesn't say otherwise. These are no defaults of the input schema:
+ * a client that fills in a form would send them with an update, which must not set what the caller doesn't name.
  */
 const NEW_PROVIDER = { port: 443, authType: "Basic", useSSL: true } as const;
 
@@ -208,20 +208,16 @@ export const apisTools = [
       action: z.enum(["get", "create", "update", "delete"]).describe("Action to perform on the API Provider"),
       name: z.string().describe("Technical name of the API Provider (e.g. 'S4HANA_Cloud_Backend')"),
       host: z.string().optional().describe("Backend host address (e.g. 'my-s4hana.s4hana.ondemand.com')"),
-      port: z
-        .number()
-        .int()
-        .optional()
-        .meta({ description: "Backend port (443 for a new provider if you leave it out)", default: NEW_PROVIDER.port }),
+      port: z.number().int().optional().describe("Backend port (443 for a new provider if you leave it out)"),
       pathPrefix: z.string().optional().describe("Base URL path prefix (e.g. '/sap/opu/odata/sap')"),
-      authType: z.enum(["None", "Basic", "OAuth2", "ClientCertificate"]).optional().meta({
-        description: "Authentication type (Basic for a new provider if you leave it out)",
-        default: NEW_PROVIDER.authType,
-      }),
-      useSSL: z.boolean().optional().meta({
-        description: "Whether to enforce SSL/TLS encryption (true for a new provider if you leave it out)",
-        default: NEW_PROVIDER.useSSL,
-      }),
+      authType: z
+        .enum(["None", "Basic", "OAuth2", "ClientCertificate"])
+        .optional()
+        .describe("Authentication type (Basic for a new provider if you leave it out)"),
+      useSSL: z
+        .boolean()
+        .optional()
+        .describe("Whether to enforce SSL/TLS encryption (true for a new provider if you leave it out)"),
       description: z.string().optional().describe("Description of the API provider destination"),
     },
     identifiers: {

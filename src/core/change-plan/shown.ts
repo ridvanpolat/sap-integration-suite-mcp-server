@@ -3,11 +3,12 @@
  *
  * What a person gets to see of a change (docs/adr/0021, section 1): the arguments that count, and the request
  * that goes to SAP with everything that the tool adds by itself. Secrets are masked, whatever
- * MCP_REDACT_SECRETS says, because a plan is made to be passed on.
+ * MCP_REDACT_SECRETS says and under more names than in results, because a plan is made to be passed on.
  */
 
 import { createHash } from "node:crypto";
 import type { Arguments } from "../agent-audit/identifiers.js";
+import { FileText } from "../base64.js";
 import { redactSensitive } from "../redaction.js";
 import type { ToolDefinition } from "../tools.js";
 import type { ChangeRequest } from "./state.js";
@@ -26,6 +27,7 @@ const file = (content: Uint8Array) => `[${content.length} bytes, SHA-256 ${sha25
 
 function shortened(value: unknown): unknown {
   if (value instanceof Uint8Array) return file(value);
+  if (value instanceof FileText) return file(value.content);
   if (Array.isArray(value)) return value.map(shortened);
   if (typeof value === "object" && value !== null) {
     return Object.fromEntries(Object.entries(value).map(([name, field]) => [name, shortened(field)]));
@@ -36,21 +38,30 @@ function shortened(value: unknown): unknown {
 
 export interface Shown {
   readonly value: Readonly<Record<string, unknown>>;
-  readonly masked: boolean;
+  /** Names of the fields in which something is masked. */
+  readonly masked: readonly string[];
 }
 
 /** Fields of any kind, without secrets and with long texts and files shortened. */
 export function shownFields(fields: Arguments, { redactKeys }: Declared): Shown {
-  const short = shortened(fields);
-  const value = redactSensitive(short, { extraKeys: redactKeys }) as Shown["value"];
-  return { value, masked: JSON.stringify(value) !== JSON.stringify(short) };
+  const short = shortened(fields) as Shown["value"];
+  const value = redactSensitive(short, { extraKeys: redactKeys, strict: true });
+  const masked = Object.keys(short).filter((name) => JSON.stringify(value[name]) !== JSON.stringify(short[name]));
+  return { value, masked };
 }
+
+const isList = (names: Declared["fileArguments"]): names is readonly string[] => Array.isArray(names);
+
+/** Names of the arguments that hold a file. */
+const filesOf = ({ fileArguments }: Declared, args: Arguments): readonly string[] =>
+  isList(fileArguments) ? fileArguments : (fileArguments?.[String(args["action"])] ?? []);
 
 /** Arguments. The text of a file in base64 tells nobody anything, and could be made to look as if it did. */
 export function shownArguments(args: Arguments, declared: Declared): Shown {
-  const files = Object.entries(args).flatMap(([name, value]) =>
-    typeof value === "string" && declared.fileArguments?.includes(name) ? [[name, Buffer.from(value, "base64")]] : [],
-  );
+  const files = filesOf(declared, args).flatMap((name) => {
+    const text = args[name];
+    return typeof text === "string" ? [[name, Buffer.from(text, "base64")]] : [];
+  });
   return shownFields({ ...args, ...(Object.fromEntries(files) as Arguments) }, declared);
 }
 
@@ -69,5 +80,5 @@ const ifAny = (name: string, fields: object = {}) =>
 export function shownRequest({ method, path, query, headers, body }: ChangeRequest, declared: Declared) {
   const parts = { ...ifAny("query", query), ...ifAny("headers", headers), ...(body !== undefined && { body }) };
   const { value, masked } = shownFields(parts, declared);
-  return { value: { method, path, ...value } satisfies ShownRequest, masked };
+  return { value: { method, path, ...value } satisfies ShownRequest, masked: masked.length > 0 };
 }

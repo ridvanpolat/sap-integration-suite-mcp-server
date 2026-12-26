@@ -61,7 +61,8 @@ Words of the caller and of SAP stand in `untrusted`, as in every structured resu
 - It shows the arguments that the action uses, as the tool would get them, with defaults, and names those that the
   tool doesn't know and would drop. Secrets are masked in the plan, and the digest covers their real values. Whoever has
   the plan can therefore guess a short secret from the digest, so a plan with masked arguments says that it is
-  confidential.
+  confidential. Masking goes by the name of a field, and under more names than in results, such as `secretKey` or
+  `signature`. A secret under another name, in an address or inside a text is shown.
 - **It shows the request that would go to SAP**, with all that the tool adds by itself: a default, a header, or the rest
   of an object that SAP only replaces as a whole. Of a batch it shows the change inside. The arguments alone wouldn't
   tell a person that a tool sends more than was asked for. For every change of every tool, a test checks that the
@@ -69,14 +70,17 @@ Words of the caller and of SAP stand in `untrusted`, as in every structured resu
   that then sends a second one, which acknowledges the message. The ID and the time that `sap_em_publish_message` makes
   up for a CloudEvent are others when the call is made.
 - An update sends what the caller names and nothing else. Where SAP resets what isn't sent, or doesn't say whether it
-  keeps it, the plan has a note.
+  keeps it, the plan has a note. A formula with new steps or triggers and a product that gets published are replaced as a
+  whole, so for them the tool reads the object and sends it back with the change.
 - It only names the arguments that the caller sent and the action doesn't use. A caller could put a reassuring text
   there, and the person would take it for a part of the change. The server finds them by letting the tool run up to its
   first change and noting what it reads. So a tool reads only what the action needs, and reads it before that request.
   For every change of every tool, a test checks that an argument counts as unused exactly if it has no effect on what is
   sent. That works for whole arguments and not for fields inside one.
-- A file is shown as its size and its SHA-256. Its text in base64 tells a person nothing, and could be made to look as
-  if it did.
+- A file is shown as its size and its SHA-256, and so is the value of a binary parameter. The text in base64 tells a
+  person nothing, and could be made to look as if it did. What isn't base64 is refused.
+- Arguments with more than 20,000 values can't be planned, and so not approved either. Nobody would read them, and to
+  show them would keep the server busy for too long. A large message can go as one text instead.
 - It is a call that reads. The client that calls SAP lets it send `GET` only (ADR 0017, section 3).
 - A deployment with `MCP_TOOL_PROFILE=read-only` offers it too. So one deployment can plan with a service key that
   reads, and another one, with a key that writes, applies.
@@ -110,6 +114,8 @@ attack, the second needs a new plan.
 | moves, retries, purges or deletes messages in a queue | that the queue or the message exists. The number of messages is `impact`, because in a queue in use it never stays the same |
 | publishes, consumes or acknowledges messages, imports content | nothing, because SAP offers no read for it: `"checked": false` |
 
+- A plan asks SAP once for the same thing. So the state is that of the object which the tool has read for its request,
+  also when somebody changes it meanwhile.
 - When SAP refuses the read, or it fails, there is no plan and no change. That is not the same as `"checked": false`.
 - Two kinds of integration flows can't be deployed with an approval, because nobody could tell what gets deployed: those
   of packages that can only be configured, which SAP doesn't let anybody download, and those whose archive this server
@@ -134,6 +140,7 @@ tenant name (`MCP_TENANT`, or its default), as for audit records.
    revisions, with `APPROVAL_REQUIRED`. Nothing has been sent to SAP.
 2. It makes the plan and answers with a question: tenant, landscape, tool, arguments, request, state and impact. Words
    of the caller or of SAP stand in quotes, on one line and shortened, so that they can't pass for the server's.
+   So do the names of the fields in the request and in SAP's object, because anybody can give them.
    Characters that nobody sees are written as their number. Letters of other alphabets that look alike aren't marked.
    Arguments that the action doesn't use are only named, and the fields of SAP's object have a heading of their own.
 3. The client calls again with the answer. The server checks the `requestState`, reads the state once more, and
@@ -210,7 +217,8 @@ it doesn't start.
 | 7. The approval is used up and the tool runs | as today | the change |
 
 Between steps 5 and 7 somebody else can still change the object. SAP documents a condition on the request (`If-Match`) for
-some objects of API Management only. The gap lasts as long as the record and, if they are due, new tokens take.
+some objects of API Management only. The gap lasts as long as the record and, if they are due, new tokens take. A tool
+that sends back what it has read reads it once more in this gap, so it then sends that change along.
 
 None of the four new codes is `retryable`: the same call never works later. The message says what is needed instead.
 
@@ -279,7 +287,8 @@ are `DEPLOYING`, `SUCCESS`, `FAIL` and `FAIL_ON_LICENSE_ERROR`.
 - The service key of a deployment that changes something also needs the roles for reading what it changes. `--check` and
   the role tables show them.
 - Planning and applying deployments have to use the same `MCP_TENANT` and the same address of SAP, and should run the
-  same version of this server: the digest covers the arguments, and not the request that a version makes of them.
+  same version of this server: the digest covers the arguments, and not the request that a version makes of them. The
+  same goes for replicas with `confirm` while a new version rolls out: one can ask, and another make the change.
 - **Not tried on a tenant**: whether SAP exports a saved flow twice with the same hash (ADR 0019). If it doesn't, every
   deployment with an approval ends with `PLAN_STALE`. That is safe, and useless. `scripts/verify-tenant.ts` finds out.
 - **Not known**: whether gateways pass on what a client puts into `_meta`. Without it, `grant` answers `APPROVAL_REQUIRED`.

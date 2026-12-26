@@ -6,6 +6,7 @@
 
 import { z } from "zod";
 import type { EnvConfig } from "../../config/env.js";
+import { fileIn, FileText } from "../../core/base64.js";
 import { hexKeyValue, odataKey } from "../../core/odata.js";
 import type { ToolContext } from "../../core/tools.js";
 import { ToolInputError, type McpToolResult } from "../../core/errors.js";
@@ -103,7 +104,7 @@ export const PartnerDirectorySchema = {
   hexagency: z.string().optional().describe("Hexagency key, as list_alternative_partners shows it"),
   hexscheme: z.string().optional().describe("Hexscheme key, as list_alternative_partners shows it"),
   hexid: z.string().optional().describe("Hexid key, as list_alternative_partners shows it"),
-  value: z.string().optional().describe("Parameter value"),
+  value: z.string().optional().describe("Parameter value. For a binary parameter, its content in base64"),
   contentType: z.string().optional().describe("Content type for binary parameter"),
   filter: z.string().optional().describe("OData $filter expression"),
   select: z.string().optional().describe("OData $select property names"),
@@ -228,6 +229,13 @@ async function handlePartnerUsersAndAlt(ctx: ToolContext, base: string, args: Pa
   }
 }
 
+/** SAP takes base64 only (`BinaryParameter.Value`). */
+function binaryValue(value: string): FileText {
+  const file = fileIn(value);
+  if (!file) throw new ToolInputError("The value of a binary parameter has to be base64, and this one isn't.");
+  return new FileText(value, file);
+}
+
 async function handleParameters(ctx: ToolContext, base: string, args: PartnerDirArgs): Promise<McpToolResult> {
   const client = ctx.client;
   const hasKey = Boolean(args.pid && args.id);
@@ -272,15 +280,15 @@ async function handleParameters(ctx: ToolContext, base: string, args: PartnerDir
             Pid: args.pid,
             Id: args.id,
             ContentType: args.contentType,
-            Value: args.value,
+            Value: binaryValue(args.value),
           })
         ).data,
       );
     case "update_binary_parameter": {
       if (!hasKey) return ctx.fail("INVALID_REQUEST", "pid and id required");
-      const body: Record<string, string> = {};
+      const body: Record<string, string | FileText> = {};
       if (args.contentType) body["ContentType"] = args.contentType;
-      if (args.value !== undefined) body["Value"] = args.value;
+      if (args.value !== undefined) body["Value"] = binaryValue(args.value);
       return ctx.ok((await client.put(`${base}/BinaryParameters${key()}`, body)).data || { success: true });
     }
     case "delete_binary_parameter":

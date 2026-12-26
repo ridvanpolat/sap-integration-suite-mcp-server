@@ -12,6 +12,7 @@ import { isDeepStrictEqual } from "node:util";
 import { connectHarness, type ConnectedHarness } from "./harness.js";
 import {
   ADDED_PARAMETERS,
+  DROPPED_DEFAULTS,
   ADDED_TOOLS,
   comparableSchema,
   EXPECTED_RECORD_CHANGES,
@@ -75,8 +76,14 @@ describe("Characterization: MCP catalogue", () => {
       for (const name of Object.keys(parameters)) {
         const [a, b] = [now.properties[name], before.properties[name]];
         expect(a?.["description"], `${tool}.${name}`).not.toBe(b?.["description"]);
-        expect({ ...a, description: "" }, `${tool}.${name}`).toEqual({ ...b, description: "" });
+        const { default: dropped, ...rest } = b ?? {};
+        const isDropped = Boolean(DROPPED_DEFAULTS[tool]?.[name]);
+        expect({ ...a, description: "" }, `${tool}.${name}`).toEqual({ ...(isDropped ? rest : b), description: "" });
+        if (isDropped) expect(dropped, `${tool}.${name}`).toBeDefined();
       }
+    }
+    for (const [tool, parameters] of Object.entries(DROPPED_DEFAULTS)) {
+      expect(Object.keys(REWORDED_PARAMETERS[tool] ?? {})).toEqual(expect.arrayContaining(Object.keys(parameters)));
     }
     for (const [tool, parameters] of Object.entries(EXTENDED_ENUMS)) {
       const { now, before } = schemas(tool);
@@ -125,8 +132,9 @@ describe("Characterization: MCP catalogue", () => {
     expect(ids.size).toBe(JUSTIFIED_DIFFERENCES.length);
     for (const differenceId of Object.values(EXPECTED_RECORD_CHANGES)) expect(ids.has(differenceId)).toBe(true);
     for (const differenceId of Object.values(ADDED_TOOLS)) expect(ids.has(differenceId)).toBe(true);
-    for (const parameters of [...Object.values(ADDED_PARAMETERS), ...Object.values(REWORDED_PARAMETERS)]) {
-      for (const differenceId of Object.values(parameters)) expect(ids.has(differenceId)).toBe(true);
+    for (const parameters of [ADDED_PARAMETERS, REWORDED_PARAMETERS, DROPPED_DEFAULTS].flatMap(Object.values)) {
+      for (const differenceId of Object.values(parameters as object))
+        expect(ids.has(differenceId as string)).toBe(true);
     }
     for (const parameters of Object.values(EXTENDED_ENUMS)) {
       for (const { difference } of Object.values(parameters)) expect(ids.has(difference)).toBe(true);

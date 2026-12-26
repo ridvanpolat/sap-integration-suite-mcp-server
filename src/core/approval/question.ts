@@ -2,8 +2,8 @@
  * src/core/approval/question.ts
  *
  * The text of the question to the user (docs/adr/0021, section 4). It mixes this server's words with those
- * of the caller and of SAP. Theirs stand in quotes, on one line and shortened, so that they can't pass for
- * the server's.
+ * of the caller and of SAP. Theirs stand in quotes, names of fields as well, on one line and shortened, so that
+ * they can't pass for the server's.
  */
 
 import type { AccessLevel } from "../access.js";
@@ -35,29 +35,31 @@ export function quoted(value: unknown): string {
   return quoted(text);
 }
 
-const nameOf = (name: string) => (/^[\w.-]{1,80}$/.test(name) ? name : quoted(name));
+type Fields = Readonly<Record<string, unknown>>;
 
-function lines(fields: Readonly<Record<string, unknown>>): string[] {
-  const all = Object.entries(fields)
-    .filter(([, value]) => value !== undefined)
-    .map(([name, value]) => `- ${nameOf(name)}: ${quoted(value)}`);
-  if (all.length <= MAX_LINES) return all;
-  return [...all.slice(0, MAX_LINES), `- and ${all.length - MAX_LINES} more fields that aren't shown here`];
+/** A name that this server or a tool of it has given. */
+const ownName = (name: string) => (/^[\w.-]{1,80}$/.test(name) ? name : quoted(name));
+
+function section(title: string, fields: Fields, nameOf = ownName): string[] {
+  const all = Object.entries(fields).filter(([, value]) => value !== undefined);
+  if (all.length === 0) return [];
+  const shown = all.slice(0, MAX_LINES).map(([name, value]) => `- ${nameOf(name)}: ${quoted(value)}`);
+  const left = all.length - shown.length;
+  return [title, ...shown, ...(left > 0 ? [`- and ${left} more fields that aren't shown here`] : [])];
 }
 
-function section(title: string, fields: Readonly<Record<string, unknown>>): string[] {
-  const shown = lines(fields);
-  return shown.length > 0 ? [title, ...shown] : [];
-}
+/** Fields that can have any name, such as one that reads like a sentence. */
+const foreign = (title: string, fields: Fields) => section(title, fields, quoted);
 
 /** What the tool sends, with all that it adds by itself. */
 function requestLines({ method, path, query = {}, headers = {}, body }: ShownRequest): string[] {
   const isObject = typeof body === "object" && body !== null && !Array.isArray(body);
+  const title = "With this content:";
   return [
     `This goes to SAP: ${method} ${quoted(path)}`,
-    ...section("With this query:", query),
-    ...section("With these headers:", headers),
-    ...section("With this content:", isObject ? { ...body } : { content: body }),
+    ...foreign("With this query:", query),
+    ...foreign("With these headers:", headers),
+    ...(isObject ? foreign(title, { ...body }) : section(title, { content: body })),
   ];
 }
 
@@ -72,8 +74,7 @@ function stateLines({ state, masked }: Observation): string[] {
     ...(checked ? [] : ["What this meets in SAP can't be checked."]),
     ...(reason === undefined ? [] : [reason]),
     ...section(object ? `In SAP now, ${object}:` : "In SAP now:", known),
-    // On its own, because a field of the object can have any name.
-    ...section("Its fields:", untrusted),
+    ...foreign("Its fields:", untrusted),
     ...(masked ? ["Secrets in SAP are masked, and nobody notices if they change."] : []),
   ];
 }
@@ -97,15 +98,15 @@ export function questionText(change: AskedChange): string {
   return [
     `Allow this change in SAP?${access === "destructive" ? " It can replace, stop or delete something." : ""}`,
     `Tenant: ${tenant}${landscape ? ` (${landscape})` : ""}, service: ${service}`,
-    `Tool: ${tool}${action ? `, action: ${nameOf(action)}` : ""}`,
+    `Tool: ${tool}${action ? `, action: ${ownName(action)}` : ""}`,
     ...section("Arguments:", args),
-    ...(ignored.length > 0 ? [`Not used by this action, whatever they say: ${ignored.map(nameOf).join(", ")}`] : []),
+    ...(ignored.length > 0 ? [`Not used by this action, whatever they say: ${ignored.map(ownName).join(", ")}`] : []),
     ...requestLines(request),
     ...(observation.note ? [observation.note] : []),
     ...(masked ? ["Secrets are masked."] : []),
     ...stateLines(observation),
     ...section("What it touches:", impact),
     ...(impactNote ? [impactNote] : []),
-    "Text in quotes comes from the caller or from SAP.",
+    "Only text in quotes can come from the caller or from SAP.",
   ].join("\n");
 }

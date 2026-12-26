@@ -58,6 +58,13 @@ const MORE_CASES: ToolCase[] = [
   })),
 ];
 
+/** The value of a binary parameter has to be base64, which a made-up text isn't. */
+const BASE64 = ["create_binary_parameter", "update_binary_parameter"].map((action) => ({
+  id: action,
+  tool: "sap_eic_manage_partner_directory",
+  args: { action, ...PARTNER, contentType: "crt", value: "AAAA" },
+}));
+
 /** The partner directory of an edge runtime can be changed at the address of its location only. */
 const config = parseEnvConfig({ ...CHARACTERIZATION_ENV, SAP_EIC_URL: "https://eic.example.test/location/edge01" });
 
@@ -113,7 +120,7 @@ describe("every change", () => {
         .filter((action) => classifyAccess(access, { action }) !== "read")
         .map((action) => `${name} ${action ?? ""}`),
     );
-    changes = [...generateCases(tools as ListedTool[]), ...MANUAL_CASES, ...MORE_CASES].flatMap(
+    changes = [...generateCases(tools as ListedTool[]), ...MANUAL_CASES, ...MORE_CASES, ...BASE64].flatMap(
       ({ id, tool, args }) => {
         const definition = definitions.get(tool);
         if (!definition || classifyAccess(definition.access, args) === "read") return [];
@@ -187,6 +194,31 @@ describe("every change", () => {
       updates++;
     }
     expect(updates).toBeGreaterThan(20);
+  });
+
+  it("does the same whether a client leaves out the published defaults or fills them in", async () => {
+    // A form shows them for every action, so one that only counts for a new object would get into an update.
+    let filledIn = 0;
+    for (const change of changes) {
+      const { definition, args, id } = change;
+      const { properties = {} } = z.toJSONSchema(z.object(definition.inputSchema), {
+        io: "input",
+        unrepresentable: "any",
+      });
+      const defaults = Object.entries(properties).flatMap(([name, schema]) =>
+        typeof schema === "object" && schema.default !== undefined ? [[name, schema.default] as const] : [],
+      );
+      const others = Object.entries(args).filter(([name]) => !defaults.some(([other]) => other === name));
+      const sent = async (fields: Fields) => {
+        const client = new AcceptingClient();
+        await run(change, z.object(definition.inputSchema).parse(fields), client);
+        return sentTo(client);
+      };
+      const without = await sent(Object.fromEntries(others));
+      expect(await sent(Object.fromEntries([...others, ...defaults])), id).toBe(without);
+      filledIn += defaults.length;
+    }
+    expect(filledIn).toBeGreaterThan(20);
   });
 
   it("shows nothing in the request that is masked in the arguments", async () => {

@@ -81,6 +81,7 @@ export const partnerDirectoryTools = [
       delete_partner: partnerState,
     },
     inputSchema: PartnerDirectorySchema,
+    fileArguments: { create_binary_parameter: ["value"], update_binary_parameter: ["value"] },
     identifiers: {
       pid: usedBy(
         {

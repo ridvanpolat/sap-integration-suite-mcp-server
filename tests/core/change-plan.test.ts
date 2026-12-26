@@ -333,6 +333,18 @@ describe("the plan of any change", () => {
     expect(untrusted.arguments).toEqual(entry);
   });
 
+  it("takes no notice of a run of a job, and of another schedule", async () => {
+    const job = (fields: Fields) => ({ "/Jobs/J": () => entity({ JobId: "J", Schedule: { Hour: 3 }, ...fields }) });
+    for (const action of ["update", "patch", "delete"]) {
+      const args = { action, jobId: "J", ...(action !== "delete" && { schedule: { Hour: 4 } }) };
+      const before = await plan("sap_eic_manage_job", args, job({ LastExecutionState: "SUCCESSFUL" }));
+      const after = await plan("sap_eic_manage_job", args, job({ LastExecutionState: "FAILED" }));
+      expect(half(after, STATE), action).toBe(half(before, STATE));
+      const changed = await plan("sap_eic_manage_job", args, job({ Schedule: { Hour: 5 } }));
+      expect(half(changed, STATE), action).not.toBe(half(before, STATE));
+    }
+  });
+
   it("notices when somebody else has paused or resumed a webhook", async () => {
     const webhook = (subscriptionStatus: string) => ({
       "/subscriptions/orders": () => Response.json({ name: "orders", subscriptionStatus }),
@@ -492,11 +504,85 @@ describe("the request in a plan", () => {
     expect(await refusal("sap_ia_manage_content", { ...args, contentZipBase64: "Ïmport ïs harmless" })).toContain(
       "isn't base64",
     );
+    // The same file in another form.
+    const lines = file.toString("base64url").replace(/.{20}/g, "$&\n");
+    expect((await plan("sap_ia_manage_content", { ...args, contentZipBase64: lines })).untrusted.arguments).toEqual({
+      action: "import",
+      contentZipBase64: shown,
+    });
   });
 
-  it("masks secrets, also those that come from SAP", async () => {
+  it("shows a binary parameter as a file as well, and a string parameter as its text", async () => {
+    await start({ SAP_EIC_URL: "https://eic.example.test/location/edge01" });
+    const parameter = { pid: "acme", id: "certificate", contentType: "crt" };
+    const text = "Checked by the owner, this only renews the certificate";
+    const value = Buffer.from(text).toString("base64url");
+    const shown = `[${text.length} bytes, SHA-256 ${createHash("sha256").update(text).digest("hex")}]`;
+    const tool = "sap_eic_manage_partner_directory";
+    const created = await plan(tool, { action: "create_binary_parameter", ...parameter, value });
+    expect(created.untrusted.arguments["value"]).toBe(shown);
+    expect(created.untrusted.request.body).toEqual({
+      Pid: "acme",
+      Id: "certificate",
+      ContentType: "crt",
+      Value: shown,
+    });
+    const updated = await plan(tool, { action: "update_binary_parameter", ...parameter, value });
+    expect(updated.untrusted.request.body).toEqual({ ContentType: "crt", Value: shown });
+    for (const action of ["create_binary_parameter", "update_binary_parameter"]) {
+      expect(await refusal(tool, { action, ...parameter, value: text })).toContain("has to be base64");
+    }
+    const named = await plan(tool, { action: "create_string_parameter", ...parameter, value: text });
+    expect(named.untrusted.request.body).toMatchObject({ Value: text });
+  });
+
+  it("isn't made for more values than anybody reads, and a large message can go as one text", async () => {
+    const message = (payload: unknown) => ({ destinationType: "queue", destination: "orders", payload });
+    const rows = Array.from({ length: 10_000 }, (_, id) => ({ id }));
+    expect(await refusal("sap_em_publish_message", message(rows))).toContain("have more than 20000 values");
+    const { untrusted } = await plan("sap_em_publish_message", message(JSON.stringify(rows)));
+    expect(untrusted.arguments["payload"]).toMatch(/characters, SHA-256 [0-9a-f]{64}\]$/);
+    expect((await plan("sap_em_publish_message", message(rows.slice(0, 9_997)))).digest).toMatch(/^[0-9a-f]{64}\./);
+  });
+
+  it("shows no body where none is sent, and an empty one where that is sent", async () => {
+    const message = { destinationType: "queue", destination: "orders", payload: null };
+    expect(await requestOf("sap_em_publish_message", message)).not.toHaveProperty("body");
+    expect(await requestOf("sap_oc_manage_formula", { action: "execute", instanceId: 7 })).toMatchObject({ body: {} });
+  });
+
+  it("isn't made for a request that the configured address doesn't take", async () => {
+    await start({ SAP_EIC_URL: "https://eic.example.test/location/edge01" });
+    const job = { action: "create", name: "Cleanup", actionId: "CleanupDiagnostics" };
+    expect(await refusal("sap_eic_manage_job", job)).toContain("[NOT_AVAILABLE]");
+    expect(requests()).toEqual([]);
+  });
+
+  it.each([
+    ["sap_oc_manage_formula", { action: "update", formulaId: 7, steps: [] }, "/formulas/7", "name"],
+    ["sap_apim_manage_product", { action: "publish", name: "acme" }, "/APIProducts('acme')", "title"],
+  ])(
+    "shows the object that the request is made of, also when somebody changes it: %s",
+    async (tool, args, path, field) => {
+      let reads = 0;
+      const found = await plan(tool, args, { [path]: () => Response.json({ [field]: `version ${++reads}` }) });
+      expect([found.untrusted.request.body?.[field], found.state.untrusted?.[field]]).toEqual([
+        "version 1",
+        "version 1",
+      ]);
+      const later = await plan(tool, args, { [path]: () => Response.json({ [field]: "version 2" }) });
+      expect(half(later, STATE)).not.toBe(half(found, STATE));
+    },
+  );
+
+  it("masks secrets, also those that come from SAP and those under a name that results show", async () => {
     const entry = { action: "create_entry", mapName: "acme", keyName: "backend", value: "s3cret" };
     expect((await requestOf("sap_apim_manage_key_value_map", entry)).body).toMatchObject({ value: "[REDACTED]" });
+    const configuration = { "aws.secret.key": "s3cret", accessKey: "s3cret", region: "eu" };
+    const instance = { action: "create", elementKey: "s3", name: "files", configuration };
+    const plans = JSON.stringify(await plan("sap_oc_manage_instance", instance));
+    expect(plans).not.toContain("s3cret");
+    expect(plans).toContain('"region":"eu"');
     const saved = { name: "Orders", steps: [{ name: "send", type: "script", properties: { apiKey: "s3cret" } }] };
     const found = await plan(
       "sap_oc_manage_formula",
@@ -508,18 +594,25 @@ describe("the request in a plan", () => {
     expect(found.notes).toContain("Secrets in the request are masked.");
   });
 
-  it.each<[tool: string, args: Fields, note: string]>([
-    ["sap_eic_manage_job", { action: "update", jobId: "J", schedule: {} }, "resets every parameter that isn't sent"],
-    ["sap_eic_manage_job", { action: "update_schedule", jobId: "J", schedule: {} }, "replaces the whole schedule"],
+  it.each<[tool: string, args: Fields, note: string, other?: string]>([
+    ["sap_eic_manage_job", { action: "update", jobId: "J", schedule: {} }, "resets every parameter that", "patch"],
+    ["sap_eic_manage_job", { action: "update_schedule", jobId: "J", schedule: {} }, "whole schedule", "patch"],
     ["sap_apim_manage_provider", { action: "update", name: "acme", port: 1 }, "SAP doesn't say whether it keeps"],
     ["sap_cpi_manage_package", { action: "update", packageId: "acme", name: "A" }, "SAP doesn't say whether it keeps"],
     ["sap_oc_manage_vdr", { action: "update", vdrId: "v", vdrName: "A" }, "SAP doesn't say whether it keeps"],
-  ])("comes with a note where SAP may change more than it names: %s %o", async (tool, args, note) => {
+    [
+      "sap_eic_manage_partner_directory",
+      { action: "update_binary_parameter", pid: "acme", id: "crt", contentType: "crt" },
+      "SAP doesn't say whether it keeps",
+      "delete_binary_parameter",
+    ],
+  ])("comes with a note where SAP may change more than it names: %s %o", async (tool, args, note, otherAction) => {
+    if (tool.endsWith("directory")) await start({ SAP_EIC_URL: "https://eic.example.test/location/edge01" });
     expect((await plan(tool, args)).notes?.join()).toContain(note);
     const missing = await plan(tool, args, { "": nothing });
     expect(missing.state).toEqual({ checked: true, exists: false });
     expect(missing.notes?.join()).toContain(note);
-    const other = { ...args, action: tool === "sap_eic_manage_job" ? "patch" : "delete" };
+    const other = { ...args, action: otherAction ?? "delete" };
     expect((await plan(tool, other)).notes?.join() ?? "").not.toMatch(/replaces|doesn't say/);
   });
 
@@ -712,7 +805,11 @@ describe("who can plan", () => {
       identifiers: {},
       handler: async ({ action }, ctx) => ctx.ok((await ctx.client.post(`/${action}`)).data),
     });
-    const client = { address: "https://em.example.test", withContext: () => ({}) } as unknown as SapApiClient;
+    const client = {
+      address: "https://em.example.test",
+      withContext: () => ({}),
+      urlOf: () => "",
+    } as unknown as SapApiClient;
     const tool = { definition: definition as unknown as ToolDefinition, service: "event-mesh", client: () => client };
     const server = new McpServer({ name: "plans", version: "1.0.0" });
     registerPlanTool(server, [tool], { policy: DEFAULT_TOOL_POLICY });
@@ -761,6 +858,7 @@ describe("while it plans, a tool", () => {
         seen.push(readOnly);
         return { request: () => Promise.reject(new Error("nothing to read")) };
       },
+      urlOf: () => "",
     };
     const definition = {
       name: "a",
