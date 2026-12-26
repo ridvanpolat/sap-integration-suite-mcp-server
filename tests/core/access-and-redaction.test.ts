@@ -202,6 +202,10 @@ describe("redaction", () => {
       `Endpoint=sb://acme/;SharedAccessKeyName=root;SharedAccessKey=${REDACTED}`,
     ],
     [`{"client_secret": "hunter2 and more", "x": 1}`, `{"client_secret": ${REDACTED}, "x": 1}`],
+    [`{"password": "p\\"hunter2", "x": 1}`, `{"password": ${REDACTED}, "x": 1}`],
+    // The rest of a quotation that was cut.
+    [`{"client_secret": "hunter2 and more`, `{"client_secret": ${REDACTED}`],
+    ["password='hunter2 and more\\", `password=${REDACTED}`],
     ["pwd: hunter2", `pwd: ${REDACTED}`],
     ["Basic am86aHVudGVyMg==", `Basic ${REDACTED}`],
     ["Authorization: Bearer hunterTwoHunterTwo", `Authorization: Bearer ${REDACTED}`],

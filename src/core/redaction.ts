@@ -146,6 +146,9 @@ const PAYLOAD_KEYS =
 const SECRET_WORD =
   "(?:password|passwd|passphrase|pwd|secret|token|api[-_]?key|access[-_]?key|account[-_]?key|private[-_]?key)";
 
+/** A text in quotes, or what a cut has left of one. */
+const quotation = (quote: string) => `${quote}(?:[^${quote}\\\\]|\\\\[^]?)*(?:${quote}|$)`;
+
 /** Forms that a credential takes inside a longer text. Every repetition is bounded: the text is untrusted. */
 const CREDENTIAL_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
   [/-----BEGIN [A-Z ]{1,40}-----[^]*/, REDACTED],
@@ -154,7 +157,7 @@ const CREDENTIAL_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
   [/(^|[\s"'])[^\s/:@"']{1,200}:[^\s/@"']{1,200}@/g, "$1…@"],
   [
     new RegExp(
-      `((?:^|[^\\w.-])[\\w.-]{0,64}${SECRET_WORD}["']?\\s{0,5}[=:]\\s{0,5})("[^"]*"|'[^']*'|[^\\s;,&"']+)`,
+      `((?:^|[^\\w.-])[\\w.-]{0,64}${SECRET_WORD}["']?\\s{0,5}[=:]\\s{0,5})(${quotation('"')}|${quotation("'")}|[^\\s;,&"']+)`,
       "gi",
     ),
     `$1${REDACTED}`,

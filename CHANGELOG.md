@@ -110,6 +110,8 @@ All notable changes to this project are documented in this file. The format foll
 - A warning of Node itself is one line in the log as well, as `node.warning`. It used to be plain text, for example when
   a client over STDIO doesn't read its answers.
   *Migrate*: nothing.
+- `sap_cpi_describe_integration_flow` masks more in long values of parameters and channels.
+  *Migrate*: nothing.
 
 ### Security
 
