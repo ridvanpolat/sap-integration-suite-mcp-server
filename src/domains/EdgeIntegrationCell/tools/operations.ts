@@ -6,9 +6,13 @@
 
 import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { target, unchecked } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
 import { EIC_PATHS, ActionIds } from "../shared.js";
+
+/** A job without what its runs write into it. */
+const jobState = target({ without: ["LastExecutionState", "LastExecutionTime", "NextExecutionTime"] });
 
 export const operationsTools = [
   defineTool({
@@ -32,6 +36,13 @@ export const operationsTools = [
         count_runtime_parameters: "read",
         restart: "destructive",
       },
+    },
+    changes: {
+      restart: target({
+        at: ({ componentId }) => `${EIC_PATHS.COMPONENTS_JOBS}/Components/${pathSegment(String(componentId))}`,
+        without: ["Pods"],
+        impact: { status: "OverallStatus" },
+      }),
     },
     inputSchema: {
       action: z
@@ -174,6 +185,14 @@ export const operationsTools = [
         patch_schedule: "write",
         delete: "destructive",
       },
+    },
+    changes: {
+      create: unchecked("SAP gives a new job its ID, so nothing can be read before it is there"),
+      update: jobState,
+      patch: jobState,
+      update_schedule: target(),
+      patch_schedule: target(),
+      delete: jobState,
     },
     inputSchema: {
       action: z

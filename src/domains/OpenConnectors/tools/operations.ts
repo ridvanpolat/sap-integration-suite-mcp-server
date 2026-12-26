@@ -6,9 +6,16 @@
 
 import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
 import { resolveOcPath } from "../shared.js";
+
+/** A job without the times that its schedule sets. */
+const jobState = target({
+  at: ({ jobId }) => resolveOcPath(`jobs/${pathSegment(String(jobId))}`),
+  without: ["nextFireTime", "previousFireTime", "startTime"],
+});
 
 export const operationsTools = [
   defineTool({
@@ -73,6 +80,7 @@ export const operationsTools = [
         delete: "destructive",
       },
     },
+    changes: { enable: jobState, disable: jobState, delete: jobState },
     inputSchema: {
       action: z
         .enum([

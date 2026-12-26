@@ -6,9 +6,16 @@
 
 import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
-import { resolveOcPath } from "../shared.js";
+import { NEW_OBJECT, resolveOcPath } from "../shared.js";
+
+/** A connector instance without what its own checks and refreshes write into it. */
+const instanceState = target({
+  at: ({ instanceId }) => resolveOcPath(`instances/${String(instanceId)}`),
+  without: ["consecutiveRefreshFailureCount", "lastHeartbeatCheckTime"],
+});
 
 export const connectorsTools = [
   defineTool({
@@ -119,6 +126,14 @@ export const connectorsTools = [
         validate: "write",
         delete: "destructive",
       },
+    },
+    changes: {
+      create: NEW_OBJECT,
+      update: instanceState,
+      enable: instanceState,
+      disable: instanceState,
+      validate: instanceState,
+      delete: instanceState,
     },
     openWorld: true,
     inputSchema: {

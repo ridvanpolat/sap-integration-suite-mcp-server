@@ -6,8 +6,10 @@
 
 import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey, odataString } from "../../../core/odata.js";
+import { flowState, packageState } from "./change-state.js";
 
 export const designTools = [
   defineTool({
@@ -16,6 +18,11 @@ export const designTools = [
     access: {
       field: "action",
       actions: { get: "read", list_artifacts: "read", create: "write", update: "write", delete: "destructive" },
+    },
+    changes: {
+      create: target({ at: ({ packageId }) => `/api/v1/IntegrationPackages${odataKey(String(packageId))}` }),
+      update: target(),
+      delete: packageState,
     },
     inputSchema: {
       action: z
@@ -77,6 +84,7 @@ export const designTools = [
       field: "action",
       actions: { list: "read", get: "read", configurations: "read", deploy: "destructive", deploy_status: "read" },
     },
+    changes: { deploy: flowState },
     inputSchema: {
       action: z
         .enum(["list", "get", "deploy", "configurations", "deploy_status"])

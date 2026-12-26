@@ -6,9 +6,12 @@
 
 import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
-import { resolveOcPath } from "../shared.js";
+import { NEW_OBJECT, resolveOcPath } from "../shared.js";
+
+const vdrState = target({ at: ({ vdrId }) => resolveOcPath(`vdrs/${pathSegment(String(vdrId))}`) });
 
 export const vdrsTools = [
   defineTool({
@@ -29,6 +32,14 @@ export const vdrsTools = [
         delete: "destructive",
         delete_transformation: "destructive",
       },
+    },
+    changes: {
+      create: NEW_OBJECT,
+      update: target(),
+      delete: target(),
+      clone: vdrState,
+      create_transformation: vdrState,
+      delete_transformation: target(),
     },
     inputSchema: {
       action: z

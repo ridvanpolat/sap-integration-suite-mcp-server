@@ -6,6 +6,7 @@
 
 import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { hexText, odataEq, odataKey } from "../../../core/odata.js";
 import { pickFromCollection, readCollection } from "../../../core/odata-pages.js";
@@ -36,6 +37,8 @@ export const storesTools = [
       field: "action",
       actions: { list_stores: "read", list_entries: "read", get_entry: "read", delete_entry: "destructive" },
     },
+    // Flows write entries and variables all the time.
+    changes: { delete_entry: target({ existenceOnly: true }) },
     idempotent: true,
     inputSchema: {
       storeType: z.enum(["data_store", "variable"]).describe("Type of storage component"),

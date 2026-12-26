@@ -4,8 +4,9 @@
  * sap_apim_manage_proxy, sap_apim_manage_product, sap_apim_manage_provider.
  */
 
-import { hostIn, usedBy } from "../../../core/agent-audit/identifiers.js";
+import { hostIn, usedBy, type Arguments } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
 import { putInBatch } from "../batch.js";
@@ -27,6 +28,12 @@ const PRODUCT_FIELDS = [
   "quotaTimeUnit",
 ] as const;
 
+/** The object that a call names, for a plan of a change that is sent to another address. */
+const named =
+  (kind: string) =>
+  ({ name }: Arguments) =>
+    resolvePath(`${kind}${odataKey(String(name))}`);
+
 export const apisTools = [
   defineTool({
     name: "sap_apim_manage_proxy",
@@ -35,6 +42,7 @@ export const apisTools = [
       field: "action",
       actions: { get: "read", list_endpoints: "read", list_policies: "read", create: "write", delete: "destructive" },
     },
+    changes: { create: target({ at: named("APIProxies") }), delete: target() },
     inputSchema: {
       action: z
         .enum(["get", "list_endpoints", "list_policies", "create", "delete"])
@@ -109,6 +117,11 @@ export const apisTools = [
       field: "action",
       actions: { get: "read", list_proxies: "read", create: "write", publish: "write", delete: "destructive" },
     },
+    changes: {
+      create: target({ at: named("APIProducts") }),
+      publish: target({ at: named("APIProducts") }),
+      delete: target(),
+    },
     inputSchema: {
       action: z
         .enum(["get", "list_proxies", "create", "delete", "publish"])
@@ -176,6 +189,7 @@ export const apisTools = [
     description:
       "Inspect, configure, update, or delete backend API Providers (connectivity destinations) in SAP API Management.",
     access: { field: "action", actions: { get: "read", create: "write", update: "write", delete: "destructive" } },
+    changes: { create: target({ at: named("APIProviders") }), update: target(), delete: target() },
     inputSchema: {
       action: z.enum(["get", "create", "update", "delete"]).describe("Action to perform on the API Provider"),
       name: z.string().describe("Technical name of the API Provider (e.g. 'S4HANA_Cloud_Backend')"),

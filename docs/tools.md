@@ -1371,6 +1371,56 @@ Manage B2B Partner Directory entities (Partners, Alternative Partners, Authorize
 | `top` | integer | no | Max items to return |
 | `skip` | integer | no | Items to skip |
 
+## Planning a change
+
+### `sap_plan_change`
+
+Shows what a change would do before anybody makes it, and changes nothing: the object as it is in SAP now, what the change would touch, and a digest that stands for exactly this change in this state. Use it before a write or destructive call, and to get the plan that a person approves.
+
+- **Annotations**: read-only
+- **Access**: read
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `tool` | `sap_cpi_manage_package` \| `sap_cpi_manage_designtime_artifact` \| `sap_cpi_manage_runtime_artifact` \| `sap_cpi_manage_data_store` \| `sap_cpi_manage_messaging_queues` \| `sap_apim_manage_proxy` \| `sap_apim_manage_product` \| `sap_apim_manage_provider` \| `sap_apim_manage_key_value_map` \| `sap_em_manage_queue` \| `sap_em_manage_queue_subscription` \| `sap_em_publish_message` \| `sap_em_consume_message` \| `sap_em_acknowledge_message` \| `sap_em_manage_webhook_subscription` \| `sap_em_manage_webhook_credentials` \| `sap_ia_manage_application` \| `sap_ia_manage_technology` \| `sap_ia_manage_request` \| `sap_ia_manage_characteristic` \| `sap_ia_manage_content` \| `sap_oc_manage_instance` \| `sap_oc_manage_vdr` \| `sap_oc_manage_formula` \| `sap_oc_manage_job` \| `sap_eic_manage_component` \| `sap_eic_manage_job` \| `sap_eic_manage_messaging_queues` \| `sap_eic_manage_partner_directory` | yes | The tool that would make the change |
+| `arguments` | object | yes | Its arguments, exactly as the call would have them |
+
+Structured result:
+
+```ts
+{
+  item: {
+    schema: string;
+    tool: string;
+    action?: string;
+    access: "write" | "destructive";
+    service: string; // The service of SAP Integration Suite that would change
+    digest: string; // What an approval is for: SHA-256 of this change, a dot, and SHA-256 of `state`. The second part differs once SAP has changed
+    state: { // What the change meets now
+      checked: boolean; // False when SAP offers no read for what the change does
+      reason?: string; // Why it isn't checked, or what of it isn't
+      exists?: boolean; // The object is there. One that would be created isn't yet
+      content_hash?: string; // content-hash/v1 of the saved integration flow
+      deployed_at?: string; // date-time
+      untrusted?: object;
+    };
+    impact: { // What the change would touch. It changes all the time, so the digest doesn't cover it
+      inbound_endpoints?: number;
+      messages_24h?: number; // Messages that the integration flow processed in the last 24 hours
+      messages?: number; // Messages in the queue
+      target_messages?: number; // Messages in the queue that would get the messages
+      size_bytes?: number; // Size of the queue
+      status?: string; // Status of the object at runtime, in SAP's word
+    };
+    notes?: string[];
+    untrusted: {
+      arguments: object; // As the tool would get them, with defaults
+      unknown_arguments?: string[]; // Sent, but the tool doesn't have them and would drop them
+    };
+  };
+}
+```
+
 ## Export (opt-in)
 
 ### `sap_export_get`
@@ -1378,7 +1428,7 @@ Manage B2B Partner Directory entities (Partners, Alternative Partners, Authorize
 Read-only raw GET export for automated pipelines. Returns untruncated JSON bodies with an absolute 'nextLink' for pagination, or binary bodies (e.g. artifact ZIPs via $value) as base64 resource blobs. Paths are relative to the configured domain base URL.
 
 - **Annotations**: read-only
-- **Access**: read (export tool)
+- **Access**: read
 - **Payload access**: `$value` paths of messages, attachments, stored entries and log files
 
 | Parameter | Type | Required | Description |

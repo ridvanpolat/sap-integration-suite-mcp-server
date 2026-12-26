@@ -6,9 +6,23 @@
 
 import { hostIn, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
 import { EM_PATHS, resolveEmPath, checkWebhookEndpoint } from "../shared.js";
+
+/** A webhook subscription without what Event Mesh sets when it can't reach the endpoint. */
+const subscriptionState = target({
+  at: ({ subscriptionName }) => resolveEmPath(`subscriptions/${pathSegment(String(subscriptionName))}`, EM_PATHS.MGMT),
+  without: [
+    "handshakeStatus",
+    "subscriptionStatusReason",
+    "lastSuccessfulDelivery",
+    "lastFailedDelivery",
+    "lastFailedDeliveryReason",
+  ],
+  impact: { status: "subscriptionStatus" },
+});
 
 export const webhooksTools = [
   defineTool({
@@ -25,6 +39,12 @@ export const webhooksTools = [
         handshake: "write",
         delete: "destructive",
       },
+    },
+    changes: {
+      create: subscriptionState,
+      update_state: subscriptionState,
+      handshake: subscriptionState,
+      delete: subscriptionState,
     },
     openWorld: true,
     inputSchema: {
@@ -135,6 +155,7 @@ export const webhooksTools = [
     name: "sap_em_manage_webhook_credentials",
     description: "Inspect, review status, or delete webhook credentials stored in Event Mesh.",
     access: { field: "action", actions: { list: "read", get: "read", get_status: "read", delete: "destructive" } },
+    changes: { delete: target() },
     idempotent: true,
     inputSchema: {
       action: z.enum(["list", "get", "get_status", "delete"]).describe("Credential management action to perform"),

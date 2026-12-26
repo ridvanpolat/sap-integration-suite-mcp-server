@@ -98,7 +98,10 @@ describe("a deployment that works", () => {
 
   it("is asked only for what it offers", async () => {
     const readOnly = (await run({ ...CPI, MCP_TOOL_PROFILE: "read-only" })).report;
-    expect(readOnly.notChecked).toEqual([]);
+    // SAP names no role for the status of a deployment, so nobody can say that this one is needed.
+    expect(readOnly.notChecked.map(({ tools }) => tools)).toEqual([
+      { sap_cpi_manage_designtime_artifact: ["deploy_status"] },
+    ]);
     expect(names((await run(CPI)).report.notChecked)).toEqual([
       "WorkspacePackagesEdit",
       "WorkspaceArtifactsDeploy",
@@ -127,6 +130,22 @@ describe("a deployment that works", () => {
       ["WorkspacePackagesRead", ["sap_cpi_manage_package"]],
     ]);
     expect(report.works[2]?.tools).toEqual({ sap_cpi_manage_package: ["get"] });
+  });
+
+  it("names the roles that a plan needs, also where only another deployment makes the change", async () => {
+    const MCP_ALLOWED_TOOLS = "sap_plan_change,sap_cpi_manage_designtime_artifact:deploy";
+    const refuse = only(/MessageProcessingLogs$/, () => Response.json({}, { status: 403 }));
+    const { report } = await run({ ...CPI, MCP_ALLOWED_TOOLS, MCP_TOOL_PROFILE: "read-only" }, refuse);
+    const tools = { sap_plan_change: ["sap_cpi_manage_designtime_artifact"] };
+    expect(report).toMatchObject({
+      ok: false,
+      missingRoles: [{ permission: "MonitoringDataRead", tools }],
+      works: [{ permission: "WorkspacePackagesRead", tools }],
+      notChecked: [],
+    });
+    // Without the tool nobody reads the state, so no role is asked for.
+    const without = { ...CPI, MCP_ALLOWED_TOOLS: "sap_cpi_manage_designtime_artifact:deploy" };
+    expect(names((await run(without)).report.works)).toEqual([]);
   });
 
   it("may answer with a list that is too long for this server", async () => {

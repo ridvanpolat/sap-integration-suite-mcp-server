@@ -5,8 +5,9 @@
  */
 
 import { z } from "zod";
+import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
-import { executeFormulaAction } from "../shared.js";
+import { executeFormulaAction, NEW_OBJECT, resolveOcPath } from "../shared.js";
 
 export const formulasTools = [
   defineTool({
@@ -29,6 +30,18 @@ export const formulasTools = [
         delete: "destructive",
         delete_instance: "destructive",
       },
+    },
+    changes: {
+      create: NEW_OBJECT,
+      update: target(),
+      delete: target(),
+      create_instance: target({ at: ({ formulaId }) => resolveOcPath(`formulas/${String(formulaId)}`) }),
+      set_active: target({
+        at: ({ formulaId, instanceId }) =>
+          resolveOcPath(`formulas/${String(formulaId)}/instances/${String(instanceId)}`),
+      }),
+      delete_instance: target(),
+      execute: target({ at: ({ instanceId }) => resolveOcPath(`formulas/instances/${String(instanceId)}`) }),
     },
     openWorld: true,
     inputSchema: {

@@ -8,8 +8,9 @@
 
 import { McpServer, type Transport } from "@modelcontextprotocol/server";
 import { loadEnvConfig, type EnvConfig } from "./config/env.js";
-import { registerActiveDomains } from "./core/registry.js";
+import { registerActiveDomains, serviceTools } from "./core/registry.js";
 import { EXPORT_TOOL_NAME, registerExportTool } from "./core/export.js";
+import { registerPlanTool } from "./core/change-plan/plan-tool.js";
 import { DEFAULT_SCOPES, type ScopeNames } from "./core/access.js";
 import { assertToolsExist } from "./core/allowed-tools.js";
 import type { AgentAudit } from "./core/agent-audit/agent-audit.js";
@@ -196,6 +197,7 @@ export async function createServer(options: CreateServerOptions = {}): Promise<M
 
   const policy = buildToolPolicy(config, options);
   await registerActiveDomains(server, runtime, policy, log);
+  registerPlanTool(server, await serviceTools(runtime), { policy, config, telemetry: toolTelemetry(runtime) });
   if (config.toolProfile === "read-only") {
     log("info", "Tool profile: read-only (write and destructive tool calls are rejected)");
   }

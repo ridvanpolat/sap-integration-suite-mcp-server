@@ -4,6 +4,7 @@
  * Paths, enums and helpers shared by the OpenConnectors tool groups.
  */
 
+import { unchecked } from "../../core/change-plan/state.js";
 import type { ToolContext } from "../../core/tools.js";
 import type { McpToolResult } from "../../core/errors.js";
 
@@ -21,6 +22,11 @@ export function resolveOcPath(endpoint: string, defaultBase: string = OC_PATHS.B
   }
   return `${defaultBase}/${endpoint.replace(/^\/+/, "")}`;
 }
+
+/** For the plan of a call that creates something (docs/adr/0021). */
+export const NEW_OBJECT = unchecked(
+  "Open Connectors gives a new object its ID, so nothing can be read before it is there",
+);
 
 // ---------------------------------------------------------------------------
 // Formula Helper

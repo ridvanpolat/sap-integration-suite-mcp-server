@@ -9,7 +9,8 @@
  */
 
 import type { EnvConfig } from "../config/env.js";
-import type { AccessLimits } from "./access.js";
+import { isAllowed, type AccessLimits } from "./access.js";
+import { PLAN_TOOL_NAME } from "./change-plan/state.js";
 import type { QueryParams } from "./http/url.js";
 import type { ToolDefinition } from "./tools.js";
 import { restrictTool } from "./visibility.js";
@@ -27,6 +28,8 @@ export interface SapPermission {
   /** What it opens, in a few words. */
   readonly opens: string;
   readonly calls: PermissionCalls;
+  /** The changes whose state is read with it (ADR 0021), as far as `calls` doesn't have them. */
+  readonly plans?: PermissionCalls;
   /**
    * A small published read that SAP answers only with this permission. Without one nothing shows it
    * except a change or a stored message, and the check says so.
@@ -54,4 +57,17 @@ export function offeredCalls(
     if (left.length > 0) offered[name] = left;
   }
   return Object.keys(offered).length > 0 ? offered : undefined;
+}
+
+/** The calls of a permission in a deployment, with those that only read the state of a change. */
+export function neededCalls(
+  { calls, plans = {} }: Pick<SapPermission, "calls" | "plans">,
+  tools: readonly ToolDefinition[],
+  limits: AccessLimits,
+): PermissionCalls | undefined {
+  const offered = offeredCalls(calls, tools, limits);
+  // A read-only deployment plans changes as well.
+  const planned =
+    isAllowed(limits.tools, PLAN_TOOL_NAME) && offeredCalls(plans, tools, { ...limits, maxLevel: "destructive" });
+  return planned ? { ...offered, [PLAN_TOOL_NAME]: Object.keys(planned) } : offered;
 }

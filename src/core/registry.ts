@@ -9,6 +9,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { DomainEntry } from "./domains.js";
+import type { ServiceTool } from "./change-plan/plan-tool.js";
 import type { DomainContext, SAPDomainModule } from "./domain.js";
 import type { ToolPolicy } from "./tools.js";
 import { toolTelemetry, type Runtime } from "../runtime.js";
@@ -72,4 +73,16 @@ export async function registerActiveDomains(
     }
   }
   return registered;
+}
+
+/** The tools of every service that was registered, offered or not. */
+export async function serviceTools(runtime: Runtime): Promise<ServiceTool[]> {
+  const working = runtime.domains.filter(({ registrationFailed }) => !registrationFailed);
+  const tools = await Promise.all(
+    working.map(async ({ entry, client }) => {
+      const { tools } = await loadDomainModule(entry);
+      return tools.map((definition) => ({ definition, service: entry.key, client: () => client }));
+    }),
+  );
+  return tools.flat();
 }

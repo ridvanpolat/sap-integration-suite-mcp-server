@@ -48,6 +48,7 @@ import {
   type ErrorDetails,
   type McpToolResult,
 } from "./errors.js";
+import type { ChangeStates } from "./change-plan/state.js";
 import type { AgentAudit, AuditedCall } from "./agent-audit/agent-audit.js";
 import type { Identifiers } from "./agent-audit/identifiers.js";
 import type { ResultSource, StructuredData, StructuredMode } from "./results.js";
@@ -180,6 +181,11 @@ export interface ToolDefinition<S extends ToolShape = ToolShape> {
    * record shows them and no other argument, so leave out free text, search values and secrets.
    */
   readonly identifiers: Identifiers<S>;
+  /**
+   * How to read what a change would meet in SAP (ADR 0021), for each action that changes something. A
+   * change without it can't be planned, and a deployment that asks for approvals refuses it.
+   */
+  readonly changes?: ChangeStates;
   /** The service that a call goes to, for a tool that isn't part of one. */
   readonly serviceOf?: (args: Readonly<Record<string, unknown>>) => unknown;
   /** All mutating actions can be repeated without additional effect. */

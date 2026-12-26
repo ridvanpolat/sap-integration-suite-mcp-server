@@ -6,6 +6,7 @@
  */
 
 import type { StubResponder } from "../characterization/harness.js";
+import { zipOf } from "../support/zip.js";
 import { CPI_ENTITY_KEYS } from "../../src/domains/CloudIntegration/shared.js";
 import { IA_NAVIGATION } from "../../src/domains/IntegrationAssessment/shared.js";
 
@@ -36,6 +37,8 @@ const failingTenant: StubResponder = ({ url }) => {
   if (/IntegrationRuntimeArtifacts\(/.test(decodeURIComponent(url.pathname))) return entity({ Status: "ERROR" });
   return undefined;
 };
+
+const FLOW_ARCHIVE = zipOf([{ path: "META-INF/MANIFEST.MF", content: "Bundle-Version: 1.0.7" }]);
 
 /** The predicate a caller writes for an entity, with hex digits where SAP asks for them. */
 const predicate = (keys: readonly string[]) =>
@@ -98,6 +101,17 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
       return pathname.includes("LogFiles(") ? entity({ LogFileType: "http" }) : undefined;
     },
   ),
+
+  // The plan of a deployment goes on to the endpoints and messages of the version that runs.
+  call("sap_cpi_manage_designtime_artifact", { action: "deploy", artifactId: "acme_orders" }, ({ url }) => {
+    if (url.pathname.endsWith("/$value")) return new Response(Uint8Array.from(FLOW_ARCHIVE));
+    return failingTenant({ method: "GET", url });
+  }),
+
+  call("sap_plan_change", {
+    tool: "sap_cpi_manage_package",
+    arguments: { action: "delete", packageId: "acme", force: true },
+  }),
 
   // A move or a retry says in one way which messages it means, so a call with every argument is refused.
   ...[

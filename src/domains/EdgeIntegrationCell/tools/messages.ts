@@ -6,6 +6,7 @@
 
 import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { messageState, moveState, queueState } from "../../../core/change-plan/jms.js";
 import { ToolInputError } from "../../../core/errors.js";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
@@ -244,6 +245,12 @@ export const messagesTools = [
         delete_message: "destructive",
       },
       payload: { field: "action", values: ["get_message_payload"] },
+    },
+    changes: {
+      move_messages: moveState(EIC_PATHS.LOCAL_CORE),
+      retry_messages: queueState(EIC_PATHS.LOCAL_CORE),
+      delete_queue: queueState(EIC_PATHS.LOCAL_CORE),
+      delete_message: messageState,
     },
     inputSchema: {
       action: z

@@ -173,6 +173,11 @@ export class SapApiClient extends RequestVerbs {
     return this.breaker.state;
   }
 
+  /** The tenant's address without the parts that belong to a service, however it was configured. */
+  get address(): string {
+    return this.baseUrl;
+  }
+
   /** Request-scoped view: same state, caller's signal and headers. */
   withContext(context: RequestContext): SapClient {
     return new ScopedClient(this, context);

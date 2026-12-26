@@ -5,6 +5,7 @@
  */
 
 import { z } from "zod";
+import { unchecked } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
 import { EM_PATHS, resolveEmPath } from "../shared.js";
@@ -17,11 +18,14 @@ import { EM_PATHS, resolveEmPath } from "../shared.js";
 const PUBLISH_QOS = { "x-qos": "0" };
 const CONSUME_QOS = { "x-qos": "1" };
 
+const NO_MESSAGE_READ = unchecked("Event Mesh shows a message only to whoever takes it from the queue");
+
 export const messagingTools = [
   defineTool({
     name: "sap_em_publish_message",
     description: "Publish messages synchronously to an Event Mesh queue, topic, or CloudEvents endpoint.",
     access: { level: "write" },
+    changes: unchecked("Publishing adds a message and changes nothing that is there"),
     inputSchema: {
       destinationType: z
         .enum(["queue", "topic", "cloudevent"])
@@ -120,6 +124,7 @@ export const messagingTools = [
       // The result carries the message body.
       payload: true,
     },
+    changes: NO_MESSAGE_READ,
     inputSchema: {
       queueName: z.string().describe("The name of the queue to consume messages from"),
       autoAcknowledge: z
@@ -163,6 +168,7 @@ export const messagingTools = [
       "Acknowledge a message consumed with sap_em_consume_message, which removes it from the queue. Pass the queue name and the messageId that sap_em_consume_message returned.",
     // Acknowledging removes the message from the queue.
     access: { level: "destructive" },
+    changes: NO_MESSAGE_READ,
     inputSchema: {
       queueName: z.string().describe("The name of the queue the message was consumed from"),
       messageId: z.string().min(1).describe("The messageId returned by sap_em_consume_message"),

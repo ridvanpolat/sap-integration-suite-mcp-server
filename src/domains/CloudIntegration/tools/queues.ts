@@ -13,6 +13,7 @@
 import { z } from "zod";
 import type { BinaryPayload } from "../../../core/apiClient.js";
 import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
+import { messageState, moveState, queueState } from "../../../core/change-plan/jms.js";
 import { ToolInputError } from "../../../core/errors.js";
 import { odataKey } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
@@ -113,6 +114,12 @@ export const queueTools = [
         delete_message: "destructive",
       },
       payload: { field: "action", values: ["get_message_payload"] },
+    },
+    changes: {
+      move_messages: moveState("/api/v1"),
+      retry_messages: queueState("/api/v1"),
+      delete_queue: queueState("/api/v1"),
+      delete_message: messageState,
     },
     inputSchema: {
       action: z

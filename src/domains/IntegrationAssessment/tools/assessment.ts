@@ -6,8 +6,9 @@
 
 import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { target, unchecked } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
-import { IA_PATHS, resolveIaPath, formatEntityKey } from "../shared.js";
+import { IA_PATHS, NEW_ENTITY, resolveIaPath, formatEntityKey } from "../shared.js";
 
 export const assessmentTools = [
   defineTool({
@@ -23,6 +24,16 @@ export const assessmentTools = [
         delete: "destructive",
         delete_line_item: "destructive",
       },
+    },
+    changes: {
+      create: NEW_ENTITY,
+      update: target(),
+      patch: target(),
+      create_interface_request: target({
+        at: ({ requestId }) => resolveIaPath(`Request${formatEntityKey(String(requestId))}`, IA_PATHS.ENTITIES),
+      }),
+      delete: target(),
+      delete_line_item: target(),
     },
     inputSchema: {
       action: z
@@ -138,6 +149,7 @@ export const assessmentTools = [
     description:
       "Manage ISA-M evaluation criteria including Key Characteristic Groups, Key Characteristics, and Characteristic Values.",
     access: { field: "action", actions: { create: "write", update: "write", delete: "destructive" } },
+    changes: { create: NEW_ENTITY, update: target(), delete: target() },
     inputSchema: {
       entityType: z.enum(["group", "characteristic", "value"]).describe("Evaluation criteria entity type to manage"),
       action: z.enum(["create", "update", "delete"]).describe("Operation to execute"),
@@ -218,6 +230,7 @@ export const assessmentTools = [
     description:
       "Export complete system content (entities & configurations) or import content packages into the Integration Assessment system.",
     access: { field: "action", actions: { export: "read", import: "destructive" } },
+    changes: { import: unchecked("SAP says nothing about what an import would overwrite") },
     inputSchema: {
       action: z
         .enum(["export", "import"])

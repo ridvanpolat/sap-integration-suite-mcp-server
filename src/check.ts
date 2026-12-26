@@ -20,7 +20,7 @@ import { SapApiError, ToolInputError, type ErrorCode } from "./core/errors.js";
 import { EXPORT_TOOL_NAME } from "./core/export.js";
 import type { FetchLike } from "./core/http/transport.js";
 import { createLogger, type Logger } from "./core/logger.js";
-import { offeredCalls, type PermissionCalls, type SapPermission } from "./core/permissions.js";
+import { neededCalls, type PermissionCalls, type SapPermission } from "./core/permissions.js";
 import { loadDomainModule } from "./core/registry.js";
 import { certificateState, type CertificateState } from "./core/credentials/certificate.js";
 import { accessLimits } from "./core/tools.js";
@@ -171,7 +171,7 @@ async function checkService(checked: ServiceToCheck, logger: Logger): Promise<Fi
   const limits = accessLimits(buildToolPolicy(config));
   for (const permission of permissions) {
     const { name, opens, probe, optional } = permission;
-    const calls = offeredCalls(permission.calls, tools, limits);
+    const calls = neededCalls(permission, tools, limits);
     if (!calls) continue;
     const item: CheckItem = { service, permission: name, opens, tools: calls, ...(optional && { optional }) };
     if (!probe) {

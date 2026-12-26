@@ -287,6 +287,13 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
       "sap_cpi_manage_designtime_artifact reads how a deployment went: the action deploy_status with the task ID that deploy returns. Additive.",
     assertedBy: "tests/domains/CloudIntegration.test.ts",
   },
+  {
+    id: "change-plan",
+    phase: 12,
+    justification:
+      "ADR 0021: the tool sap_plan_change shows what a call that changes something would do, and only reads. Additive.",
+    assertedBy: "tests/core/change-plan.test.ts",
+  },
 ];
 
 /** Tools added after Phase 0: left out of the golden comparison and asserted by their own tests. */
@@ -300,6 +307,7 @@ export const ADDED_TOOLS: Readonly<Record<string, string>> = {
   sap_cpi_manage_messaging_queues: "cloud-integration-queues",
   sap_cpi_list_recent_changes: "recent-changes",
   sap_cpi_describe_integration_flow: "flow-description",
+  sap_plan_change: "change-plan",
 };
 
 /** Optional parameters added after Phase 0, by tool: left out of schemas and generated arguments. */
