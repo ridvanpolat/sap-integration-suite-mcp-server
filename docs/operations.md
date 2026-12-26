@@ -510,7 +510,7 @@ format on `/metrics`. Metrics are not collected when the port is not set.
 | `mcp_sessions_created_total` | counter | `transport` |
 | `mcp_sessions_evicted_total` | counter | `transport`, `reason` (`idle`, `shutdown`) |
 | `mcp_audit_records_total` | counter | `result` (`written`, `lost`) of the [audit records](#audit-records-of-agent-calls) |
-| `mcp_http_rejections_total` | counter | `reason` (`host`, `origin`, `unauthorized`, `rate_limit`, `session_cap`, `session_quota`, `protocol`: a request the MCP 2026-07-28 handler refused as malformed, see `http.rejected`) |
+| `mcp_http_rejections_total` | counter | `reason` (`host`, `origin`, `unauthorized`, `rate_limit`, `session_cap`, `session_quota`, and for a malformed request `body` or `protocol`, see `http.rejected`) |
 | `process_resident_memory_bytes`, `nodejs_heap_used_bytes`, `process_cpu_seconds_total` | gauge/counter | — |
 
 Suggested alerts:
@@ -561,13 +561,19 @@ session id, or `local` for STDIO.
 | `sap.certificate` | warn, error for `expired` and `not_yet_valid` | `domain`, `state` (`ends_soon`, `expired`, `not_yet_valid` with `starts`), `expires`; once a day |
 | `sap.http` | debug (warn for refreshes) | SAP method, path with masked query, sanitized headers; token and CSRF refreshes |
 | `http.error` | error (warn with `protocol: "2026-07-28"`) | unexpected transport error |
-| `http.rejected` | info | a request refused as malformed (4xx) by the MCP 2026-07-28 handler before any tool code ran: headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject`; `protocol`, `message` |
+| `http.rejected` | info | a request refused as malformed (4xx) before any tool code ran, with the reason in `message`. Either its body can't be read: it is larger than `MCP_MAX_BODY_BYTES`, isn't JSON, has an unknown encoding, or the client went away. Or the MCP 2026-07-28 handler refused it (`protocol`): headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject` |
 | `stdio.error` | warn | STDIO transport error reported by the SDK |
 | `sdk.diagnostic` | debug/warn | diagnostics of the MCP SDK, which would otherwise go to the console |
 | `server.shutdown`, `server.draining` | info | shutdown reason; in-flight calls left after the drain wait |
 | `server.shutdown_timeout`, `server.shutdown_error` | error | shutdown overran the grace period, or failed |
 | `server.killed` | warn | the process ends itself with a signal, because a [file with credentials](#credentials-from-files) doesn't answer |
 | `server.fatal` | error | start-up failed, or nobody caught an error; `message`, with the stack in the second case. The process exits with code 1 |
+
+A line is never longer than 16 KB, where container runtimes split it. If a caller sends an ID or a list that would
+make it longer, long texts in the line are cut, and it has `shortened: true`. If that isn't enough, lists and
+objects lose their last entries. The fields of the line all stay, and so do the names in the `targets` of a call that
+the server accepts. Of a list, `targets` shows the first 10 entries. Credentials are masked before a text is cut.
+Strict JSON readers refuse a line with a NUL or half of a surrogate pair, so the character `U+FFFD` takes their place.
 
 The event `audit` is written regardless of `LOG_LEVEL`. Ship stderr to a store with retention that
 matches your audit requirements; the server keeps no audit history of its own. For a SIEM there is a

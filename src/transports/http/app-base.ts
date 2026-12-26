@@ -4,11 +4,12 @@
  * Express application of the Streamable HTTP transport, without its MCP routes.
  * Middleware order: CORS (allowlist only) → probes (/health, /livez, /readyz)
  * → Host validation → Origin guard → RFC 9728 metadata → bearer
- * authentication → rate limit → JSON body parser (per route). Creating an app
- * without authentication and without the explicit opt-out throws (fail closed).
+ * authentication → rate limit → JSON body parser (per route) → answers to
+ * errors. Creating an app without authentication and without the explicit
+ * opt-out throws (fail closed).
  */
 
-import express, { type RequestHandler } from "express";
+import express, { type ErrorRequestHandler, type RequestHandler } from "express";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { OAuthTokenVerifier } from "@modelcontextprotocol/server";
 import { assertAuthenticationConfigured, type HttpConfig } from "../../config/http.js";
@@ -17,7 +18,14 @@ import { createLogger, type Logger } from "../../core/logger.js";
 import type { ServerMetrics } from "../../core/metrics.js";
 import type { Readiness } from "../metrics-server.js";
 import { createBearerAuth, protectedResourceMetadata, protectedResourceMetadataPaths } from "./auth.js";
-import { corsForAllowedOrigins, countRejections, createRateLimiter, hostValidation, originGuard } from "./security.js";
+import {
+  corsForAllowedOrigins,
+  countRejections,
+  createRateLimiter,
+  hostValidation,
+  jsonRpcError,
+  originGuard,
+} from "./security.js";
 
 /** Transport name in probes, logs and metrics. */
 export const HTTP_TRANSPORT = "streamable-http";
@@ -54,7 +62,19 @@ export interface BaseApp {
   /** Authentication and rate limiting, applied to every MCP endpoint. */
   readonly protect: RequestHandler[];
   readonly jsonBody: RequestHandler;
+  /** Has to be the last one of the app. */
+  readonly onError: ErrorRequestHandler;
   readonly sessionOptions: SessionServerOptions;
+}
+
+/** Why Express can't read the body of a request, in the words that the MCP SDK has for it. */
+function whyUnreadable(status: number, type: unknown, maxBytes: number): readonly [code: number, message: string] {
+  if (status === 413) return [-32000, `Payload Too Large: Request body must not exceed ${maxBytes} bytes`];
+  if (status === 415) return [-32000, "Unsupported Media Type: Unknown charset or encoding of the request body"];
+  if (type === "entity.parse.failed") return [-32700, "Parse error: the request body is not valid JSON"];
+  if (type === "request.aborted")
+    return [-32700, "Parse error: the client went away before the end of the request body"];
+  return [-32700, "Parse error: the request body could not be read"];
 }
 
 export function createBaseApp(options: HttpAppOptions): BaseApp {
@@ -102,12 +122,29 @@ export function createBaseApp(options: HttpAppOptions): BaseApp {
   }
   protect.push(createRateLimiter(http.rateLimitPerMinute, Date.now, reject("rate_limit")).middleware);
 
+  // Express would answer with a web page, which shows the stack outside of production, and print the error over
+  // many lines into a log in which every line is JSON.
+  const onError: ErrorRequestHandler = (error: unknown, req, res, _next) => {
+    const { status = 500, type } = (error instanceof Error ? error : {}) as { status?: number; type?: unknown };
+    let answer: readonly [code: number, message: string] = [-32603, "Internal server error"];
+    if (status < 500) {
+      answer = whyUnreadable(status, type, http.maxBodyBytes);
+      reject("body")();
+      logger.info("http.rejected", { transport: HTTP_TRANSPORT, message: answer[1] });
+    } else {
+      const message = error instanceof Error ? error.message : String(error);
+      logger.error("http.error", { transport: HTTP_TRANSPORT, method: req.method, message });
+    }
+    jsonRpcError(res, status, ...answer);
+  };
+
   return {
     app,
     logger,
     draining: () => readinessOf() === "draining",
     protect,
     jsonBody: express.json({ limit: http.maxBodyBytes }),
+    onError,
     sessionOptions: { authenticated: Boolean(http.auth), scopes: http.auth?.scopes },
   };
 }

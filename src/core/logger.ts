@@ -7,10 +7,11 @@
  *   requestId?, durationMs?, outcome?, errorCode?, plus event fields.
  * Values of credential-like keys are masked and bearer/basic credentials are
  * scrubbed from strings before serialization. Payloads are never logged at
- * info or above by the callers.
+ * info or above by the callers. A line has a limit, because callers choose the
+ * IDs in it.
  */
 
-import { isSensitiveKey, REDACTED } from "./redaction.js";
+import { cutText, isSensitiveKey, loggedText, REDACTED } from "./redaction.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 export type LogFields = Readonly<Record<string, unknown>>;
@@ -39,23 +40,11 @@ export interface LoggerOptions {
 
 const SEVERITY: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
-const CREDENTIAL_PATTERNS: Array<[RegExp, string]> = [
-  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 [REDACTED]"],
-  [/\bUser\s+[^,\s]{8,},\s*Organization\s+[^,\s]{8,}/g, "User [REDACTED], Organization [REDACTED]"],
-  [/\b(JSESSIONID|__VCAP_ID__|SAP_SESSIONID_[A-Z0-9_]+)=[^;\s"]+/g, "$1=[REDACTED]"],
-];
-
-function scrubString(value: string): string {
-  let out = value;
-  for (const [pattern, replacement] of CREDENTIAL_PATTERNS) out = out.replace(pattern, replacement);
-  return out;
-}
-
 /** Masks credential-like keys and scrubs credential patterns, at any depth. */
 export function sanitizeLogValue(value: unknown, depth = 0): unknown {
   if (depth > 8) return "[depth limit]";
-  if (typeof value === "string") return scrubString(value);
-  if (value instanceof Error) return { name: value.name, message: scrubString(value.message) };
+  if (typeof value === "string") return loggedText(value);
+  if (value instanceof Error) return { name: value.name, message: loggedText(value.message) };
   if (Array.isArray(value)) return value.slice(0, 50).map((v) => sanitizeLogValue(v, depth + 1));
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
@@ -70,6 +59,56 @@ export function sanitizeLogValue(value: unknown, depth = 0): unknown {
   return value;
 }
 
+/** Container runtimes split a longer line (docs/adr/0017, section 6), and then it is no JSON any more. */
+const MAX_LINE_BYTES = 16_000;
+
+interface Limit {
+  /** Characters of a text. */
+  readonly text: number;
+  /** Entries of a list, and fields of an object inside the record. */
+  readonly entries: number;
+}
+
+/**
+ * How much of its values a line keeps if it is too long: less and less, until it fits. No tool has more than 20
+ * arguments, so only a call with invented ones gets to the last step and loses some.
+ */
+const LIMITS: readonly Limit[] = [
+  { text: 4_000, entries: 50 },
+  { text: 500, entries: 50 },
+  { text: 100, entries: 20 },
+  { text: 30, entries: 20 },
+  { text: 30, entries: 3 },
+];
+/** At least this much stays of a text that is a field of the record, such as who approved a change. */
+const FIELD_TEXT = 200;
+
+function shortened(value: unknown, limit: Limit): unknown {
+  if (typeof value === "string") return cutText(value, limit.text);
+  if (typeof value !== "object" || value === null) return value;
+  if (Array.isArray(value)) return value.slice(0, limit.entries).map((entry) => shortened(entry, limit));
+  const fields = Object.entries(value).slice(0, limit.entries);
+  return Object.fromEntries(fields.map(([name, field]) => [shortened(name, limit), shortened(field, limit)]));
+}
+
+/** A NUL, and half of a character that a cut went through. JSON allows both, but strict readers refuse the line. */
+const REFUSED_ESCAPES = /\\u(?:0000|d[89a-f][0-9a-f]{2})(?<=(?<!\\)(?:\\\\)*\\u.{4})/g;
+
+/** The record as JSON. All of its fields stay, whatever a caller put into one, and `shortened` says that some are cut. */
+function lineOf(record: LogRecord): string {
+  let line = JSON.stringify(record);
+  for (const limit of LIMITS) {
+    if (Buffer.byteLength(line) <= MAX_LINE_BYTES) break;
+    const ofText = { ...limit, text: Math.max(limit.text, FIELD_TEXT) };
+    const fields = Object.entries(record).map(([name, value]) => [
+      name,
+      shortened(value, typeof value === "string" ? ofText : limit),
+    ]);
+    line = JSON.stringify({ ...Object.fromEntries(fields), shortened: true });
+  }
+  return line.replace(REFUSED_ESCAPES, "\\ufffd");
+}
+
 export function parseLogLevel(value: string | undefined, fallback: LogLevel = "info"): LogLevel {
   return value === "debug" || value === "info" || value === "warn" || value === "error" ? value : fallback;
 }
@@ -82,13 +121,14 @@ export function createLogger(options: LoggerOptions): Logger {
 
   const emit = (level: LogLevel, event: string, fields: LogFields = {}) => {
     if (SEVERITY[level] < threshold) return;
-    const record = sanitizeLogValue({ ...bindings, ...fields }) as Record<string, unknown>;
-    const ordered: LogRecord = { timestamp: now().toISOString(), level, event, ...record };
+    const head = { timestamp: now().toISOString(), level, event };
+    let ordered: LogRecord = head;
     let line: string;
     try {
-      line = JSON.stringify(ordered);
+      ordered = { ...head, ...(sanitizeLogValue({ ...bindings, ...fields }) as LogFields) };
+      line = lineOf(ordered);
     } catch {
-      line = JSON.stringify({ timestamp: ordered["timestamp"], level, event, message: "[unserializable log record]" });
+      line = JSON.stringify({ ...head, message: "[unserializable log record]" });
     }
     try {
       sink(line);

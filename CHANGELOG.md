@@ -75,6 +75,14 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: a text that isn't base64 is refused with `INVALID_REQUEST`. Line breaks are allowed.
 - An error page with very many tags, from SAP or from a gateway in front of it, kept the server busy for seconds.
   *Migrate*: nothing.
+- A log line got as long as a caller made it, for example with a long ID or a list of them. Container runtimes split
+  a line of more than 16 KB, so a program couldn't read it any more. Such a line is now shortened, after the
+  credentials in it are masked. It keeps all its fields and still names every target of a change. In every line,
+  `U+FFFD` takes the place of a NUL or half of a surrogate pair, which strict JSON readers refuse.
+  *Migrate*: nothing. A shortened line has the new field `shortened`.
+- A request over HTTP whose body can't be read (too large, no JSON, an unknown encoding) gets a JSON-RPC error and
+  one line in the log, `http.rejected`. It used to get a web page, and the log got many lines that weren't JSON.
+  *Migrate*: the status codes are the same (400, 413 and 415). `mcp_http_rejections_total` has the new reason `body`.
 - A list in the arguments of a call has at most 10,000 entries, and so has `query` of `sap_export_get`. An error about
   arguments names the first 20 problems and counts the others.
   *Migrate*: a longer list goes in several calls. The input schemas name the limit (`maxItems`, `maxProperties`), so a
