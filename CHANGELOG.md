@@ -48,9 +48,9 @@ All notable changes to this project are documented in this file. The format foll
 
 - A field with the name `__proto__` inside an answer of SAP was left out of the result without a word.
   *Migrate*: nothing.
-- When SAP stopped accepting an access token before it expired, and a write was the next call, the write failed, and
-  so did all others until a call that reads got a new token. The request for the CSRF token, which comes before a
-  write, now gets one as well.
+- When SAP stopped accepting an access token before it expired, a write that needed a CSRF token first failed, such as
+  the first one after the start, and so did the next ones until a call that reads got a new token. The request for the
+  CSRF token now gets one as well.
 - **Updates changed more than the caller named.** They now send what is named and nothing else. None of this has run
   against a tenant:
   - `sap_oc_manage_formula` replaced the whole formula, so another name or description would have removed its steps and
