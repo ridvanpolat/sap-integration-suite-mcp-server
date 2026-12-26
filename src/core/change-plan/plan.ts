@@ -43,9 +43,9 @@ export const DIGEST = /^[0-9a-f]{64}\.[0-9a-f]{64}$/;
  */
 const MAX_VALUES = 20_000;
 
-/** Whether something has more values than that, at any depth. Stops counting then. */
-function hasTooManyValues(whole: unknown): boolean {
-  const open = [whole];
+/** Whether arguments have more values than that, at any depth. Stops counting then. */
+function hasTooManyValues(args: Readonly<Record<string, unknown>>): boolean {
+  const open = Object.values(args);
   for (let seen = 0; open.length > 0; seen++) {
     if (seen + open.length > MAX_VALUES) return true;
     const value = open.pop();

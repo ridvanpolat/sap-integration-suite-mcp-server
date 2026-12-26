@@ -311,6 +311,11 @@ describe("confirm, with a client that holds a connection", () => {
     expect(questions.at(-1)).not.toMatch(/qos|exemptHandshake|Not used/);
     await s.call("sap_em_publish_message", { destinationType: "queue", destination: "q", payload: { password: "p" } });
     expect(questions.at(-1)).toContain("Secrets are masked.");
+    // Only what the question shows can be masked in it.
+    const entry = { action: "delete_entry", mapName: "acme", keyName: "backend", value: "s3cret" };
+    await s.call("sap_apim_manage_key_value_map", entry);
+    expect(questions.at(-1)).toContain("Not used by this action, whatever they say: value");
+    expect(questions.at(-1)).not.toContain("Secrets are masked.");
     s.recorder.respondWith(({ url }) =>
       /IntegrationRuntimeArtifacts\('/.test(decodeURIComponent(url.pathname))
         ? Response.json({ d: { Id: "acme", Version: "1.0.0", Status: "STARTED" } })
@@ -320,7 +325,7 @@ describe("confirm, with a client that holds a connection", () => {
     );
     await s.call("sap_cpi_manage_runtime_artifact", { action: "undeploy", artifactId: "acme" });
     expect(questions.at(-1)).toContain("What the change would touch isn't known");
-    expect(questions).toHaveLength(3);
+    expect(questions).toHaveLength(4);
     expect(questions.join()).not.toMatch(/s3cret|"p"/);
   });
 
