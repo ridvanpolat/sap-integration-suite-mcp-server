@@ -13,7 +13,7 @@
  *   - Security Content (Keystores, certificates, credentials, certificate mappings)
  *   - Partner Directory (B2B Partners, authorized users, parameters, alternative partners)
  *   - Diagnostics (message search by business key, failure summary, flow health,
- *     expiring security material, inbound access log)
+ *     expiring security material, inbound access log, recent changes)
  *
  */
 
@@ -25,6 +25,7 @@ import { storesTools } from "./tools/stores.js";
 import { queueTools } from "./tools/queues.js";
 import { messageDiagnosticsTools } from "./tools/diagnostics.js";
 import { tenantDiagnosticsTools } from "./tools/diagnostics-tenant.js";
+import { changeTools } from "./tools/changes.js";
 import { permissions } from "./permissions.js";
 import { resources } from "./resources.js";
 import { prompts } from "./prompts.js";
@@ -41,6 +42,7 @@ const CloudIntegrationDomain = defineDomain({
     ...queueTools,
     ...messageDiagnosticsTools,
     ...tenantDiagnosticsTools,
+    ...changeTools,
   ],
   permissions,
   resources,

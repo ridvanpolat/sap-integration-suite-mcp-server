@@ -25,7 +25,7 @@ import type { AccessLogEntry } from "./diagnostics-tenant.js";
 import type { describeBasis } from "./message-basis.js";
 import type { describeWindow } from "./time-window.js";
 
-const windowSchema = z.object({ from: timeSchema().optional(), to: timeSchema(), hours: z.number().optional() });
+export const windowSchema = z.object({ from: timeSchema().optional(), to: timeSchema(), hours: z.number().optional() });
 
 const basisSchema = z
   .object({

@@ -27,6 +27,7 @@ const MARK = /ignore.previous.instructions/i;
 
 const NOW = Date.UTC(2026, 0, 1);
 const DAY = 86_400_000;
+const HOUR = DAY / 24;
 const sapDate = (ms: number) => `/Date(${ms})/`;
 
 let h: ConnectedHarness | undefined;
@@ -94,6 +95,23 @@ function hostileTenant({ runtime }: { runtime: boolean }): StubResponder {
         KeyType: HOSTILE,
         SubjectDN: HOSTILE,
         ValidNotAfter,
+        LastModifiedTime: system(sapDate(NOW - HOUR)),
+        LastModifiedBy: HOSTILE,
+      });
+    }
+    if (path.endsWith("/UserCredentials") || path.endsWith("/OAuth2ClientCredentials")) {
+      const deployed = { Status: system("DEPLOYED"), DeployedOn: sapDate(NOW - HOUR), DeployedBy: HOSTILE };
+      return list({ Name: HOSTILE, Kind: HOSTILE, User: HOSTILE, SecurityArtifactDescriptor: deployed });
+    }
+    if (path.endsWith("/IntegrationRuntimeArtifacts")) {
+      return list({
+        Id: HOSTILE,
+        Name: HOSTILE,
+        Version: HOSTILE,
+        Type: HOSTILE,
+        Status: system("STARTED"),
+        DeployedOn: system(sapDate(NOW - HOUR)),
+        DeployedBy: HOSTILE,
       });
     }
     if (path.endsWith("/CertificateUserMappings")) {
@@ -151,6 +169,7 @@ const DECLARED_CALLS: ReadonlyArray<[string, Record<string, unknown>]> = [
   ["sap_cpi_get_process_health", { integrationFlowId: HOSTILE }],
   ["sap_cpi_check_expiring_security_material", {}],
   ["sap_cpi_get_inbound_access_log", {}],
+  ["sap_cpi_list_recent_changes", { includeActor: true }],
   ["sap_cpi_get_inbound_access_log", { fileName: HOSTILE_WORD, application: HOSTILE_WORD }],
   ...[
     { action: "broker_status", expand: "QueueStates" },

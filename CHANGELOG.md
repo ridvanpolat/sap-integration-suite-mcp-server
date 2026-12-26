@@ -21,6 +21,18 @@ All notable changes to this project are documented in this file. The format foll
   `MessagePayloadsRead`. SAP's MCP Gateway takes up to 50 tools per server, and with all six services configured
   this server now offers more: configure fewer services there, or name the tools in `MCP_ALLOWED_TOOLS`
   ([gateways.md](docs/gateways.md)).
+- **`sap_cpi_list_recent_changes`** answers what changed before something stopped working: deployed artifacts,
+  keystore entries, user credentials and OAuth2 client credentials, newest first. It names objects and times,
+  never the user or secret in a credential, and who made a change only with `includeActor: true`. Every result
+  says what the list can't show: SAP keeps the latest change of an object only, and no deletions. The tool has
+  not run against a tenant.
+  *Migrate*: `tools/list` has one tool more. It needs no role beyond `MonitoringDataRead`. A source that SAP
+  refuses or doesn't offer is named in the result, and the others are shown.
+
+### Changed
+
+- The prompt `cpi-troubleshoot-failed-messages` looks for recent changes before it goes into single messages.
+  *Migrate*: nothing. A deployment whose `MCP_ALLOWED_TOOLS` leaves out `sap_cpi_list_recent_changes` skips that step.
 
 ## [3.2.1] - 2026-12-25
 
