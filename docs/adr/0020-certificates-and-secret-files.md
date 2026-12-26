@@ -81,7 +81,7 @@ The message names the variable and never the content.
   threads with which Node reads files and looks up host names, so at most two of them read credentials. While both
   hang, the files of all other services aren't read either, and the log says so.
 - **Node doesn't end while a thread waits for a drive.** A server that has to stop gives a read that is under way one
-  more second, and then ends itself with a signal. Its exit code is 137 then.
+  more second, and then ends itself with a signal. Its exit code on Linux is 137 then.
 
 Nothing watches the files. Kubernetes swaps them through a symbolic link and network drives don't report changes,
 so a watcher would miss exactly the cases that count.

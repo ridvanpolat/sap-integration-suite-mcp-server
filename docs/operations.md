@@ -82,8 +82,8 @@ server.
 
 **If the drive with the files hangs**, the server goes on with the last good values, and uses the files again once the
 drive answers. At the start it waits for them for 30 seconds and then ends with an error. A process that ends while
-the drive hangs needs a signal for it, so its exit code is 137 and not 0 or 1. On Kubernetes that can look like a lack
-of memory. The log has the reason.
+the drive hangs needs a signal for it, so its exit code on Linux is 137 and not 0 or 1. On Kubernetes that can look
+like a lack of memory. The log has the reason.
 
 **Before a certificate ends** the log warns once a day (`sap.certificate`), from 30 days before or when a third of its
 validity is left, whichever is later. The metric `sap_client_certificate_expiry_timestamp_seconds` is always there.
