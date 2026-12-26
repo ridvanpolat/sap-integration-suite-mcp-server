@@ -267,8 +267,10 @@ describe("a session whose list was built for fewer rights than a later request h
       params: { name: "manage_thing", arguments: args },
     });
     const full = { token: "t", clientId: "app", scopes: ["sap.destructive"], extra: { subject: "alice" } };
-    // The request's own token would allow the call; the session's list does not offer it.
-    auditUnofferedCalls(server, call({ action: "delete", id: "X" }), full, "session-1");
+    // The request's own token would allow the call; the session's list does not offer it. Arguments that the tool
+    // doesn't have name no target.
+    const invented = Object.fromEntries(Array.from({ length: 2_000 }, (_, i) => [`x${i}`, "y"]));
+    auditUnofferedCalls(server, call({ ...invented, action: "delete", id: "X" }), full, "session-1");
     // Offered calls, other methods, other servers and malformed messages are not recorded.
     auditUnofferedCalls(server, call({ action: "get" }), full);
     auditUnofferedCalls(server, { jsonrpc: "2.0", id: 8, method: "tools/list" }, full);
@@ -286,8 +288,8 @@ describe("a session whose list was built for fewer rights than a later request h
       errorCode: "NOT_OFFERED",
       offered: false,
       requestId: "7",
-      targets: { id: "X" },
     });
+    expect(audits[0]?.["targets"]).toEqual({ id: "X" });
     expect(audits[0]?.["sessionId"]).toMatch(/^[0-9a-f]{16}$/);
     expect(audits[0]?.["correlationId"]).toBe(`${String(audits[0]?.["sessionId"])}.7`);
   });

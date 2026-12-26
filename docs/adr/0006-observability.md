@@ -19,7 +19,8 @@ the Logging feature and recommends stderr or OpenTelemetry instead.
   Forwarding to the MCP client is kept as a best-effort secondary sink for compatibility.
   A line stays below 16 KB, where container runtimes split it, whatever a caller puts into an ID: all fields
   stay, long values are cut, and `shortened` says so. Credentials are masked before that, because no pattern finds
-  a part of one.
+  a part of one. The patterns see 20,000 characters of a text at most, and mask what is left of a credential at that
+  point.
 - **Audit**: every write or destructive call, and every call refused by policy, emits
   `event: "audit"` with subject, client application, tool, action, target identifiers, outcome,
   correlation and trace id, and timestamp — no payloads. Calls to tools and actions that are not

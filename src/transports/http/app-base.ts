@@ -100,7 +100,7 @@ function whyUnreadable(status: number, type: unknown, maxBytes: number): readonl
   }
   if (status === 413) return [-32000, `Payload Too Large: Request body must not exceed ${maxBytes} bytes`];
   if (status === 415) return [-32000, "Unsupported Media Type: Unknown charset or encoding of the request body"];
-  if (type === "entity.parse.failed") return [-32700, "Parse error: the request body is not valid JSON"];
+  if (type === "entity.parse.failed") return [-32700, "Parse error: the request body is not a valid JSON object"];
   if (type === "request.aborted")
     return [-32700, "Parse error: the client went away before the end of the request body"];
   return [-32700, "Parse error: the request body could not be read"];
@@ -154,7 +154,8 @@ export function createBaseApp(options: HttpAppOptions): BaseApp {
   // Express would answer with a web page, which shows the stack outside of production, and print the error over
   // many lines into a log in which every line is JSON.
   const onError: ErrorRequestHandler = (error: unknown, req, res, _next) => {
-    const { status = 500, type } = (error instanceof Error ? error : {}) as { status?: number; type?: unknown };
+    const { status: given, type } = (error instanceof Error ? error : {}) as { status?: unknown; type?: unknown };
+    const status = typeof given === "number" && given >= 400 && given <= 599 ? given : 500;
     let answer: readonly [code: number, message: string] = [-32603, "Internal server error"];
     if (status < 500) {
       answer = whyUnreadable(status, type, http.maxBodyBytes);
@@ -164,7 +165,9 @@ export function createBaseApp(options: HttpAppOptions): BaseApp {
       const message = error instanceof Error ? error.message : String(error);
       logger.error("http.error", { transport: HTTP_TRANSPORT, method: req.method, message });
     }
-    jsonRpcError(res, status, ...answer);
+    // A client that has a part of the answer already sees from the end of its connection that the rest is missing.
+    if (res.headersSent) res.destroy();
+    else jsonRpcError(res, status, ...answer);
   };
 
   return {

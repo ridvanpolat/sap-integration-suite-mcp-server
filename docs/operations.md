@@ -561,7 +561,7 @@ session id, or `local` for STDIO.
 | `sap.certificate` | warn, error for `expired` and `not_yet_valid` | `domain`, `state` (`ends_soon`, `expired`, `not_yet_valid` with `starts`), `expires`; once a day |
 | `sap.http` | debug (warn for refreshes) | SAP method, path with masked query, sanitized headers; token and CSRF refreshes |
 | `http.error` | error (warn with `protocol: "2026-07-28"`) | unexpected transport error |
-| `http.rejected` | info | a request refused as malformed (4xx) before any tool code ran, with the reason in `message`. Either its body can't be read: it is larger than `MCP_MAX_BODY_BYTES`, has too many values, isn't JSON, has an unknown encoding, or the client went away. Or the MCP 2026-07-28 handler refused it (`protocol`): headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject` |
+| `http.rejected` | info | a request refused as malformed (4xx) before any tool code ran, with the reason in `message`. Either its body can't be read: it is larger than `MCP_MAX_BODY_BYTES`, has too many values, isn't a JSON object, has an unknown encoding, or the client went away. Or the MCP 2026-07-28 handler refused it (`protocol`): headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject` |
 | `stdio.error` | warn | STDIO transport error reported by the SDK, such as a message that is too large |
 | `sdk.diagnostic` | debug/warn | diagnostics of the MCP SDK, which would otherwise go to the console |
 | `server.shutdown`, `server.draining` | info | shutdown reason; in-flight calls left after the drain wait |
@@ -570,10 +570,11 @@ session id, or `local` for STDIO.
 | `server.fatal` | error | start-up failed, or nobody caught an error; `message`, with the stack in the second case. The process exits with code 1 |
 
 A line is never longer than 16 KB, where container runtimes split it. If a caller sends an ID or a list that would
-make it longer, long texts in the line are cut, and it has `shortened: true`. If that isn't enough, lists and
-objects lose their last entries. The fields of the line all stay, and so do the names in the `targets` of a call that
-the server accepts. Of a list, `targets` shows the first 10 entries. Credentials are masked before a text is cut.
-Strict JSON readers refuse a line with a NUL or half of a surrogate pair, so the character `U+FFFD` takes their place.
+make it longer, long texts in the line are cut, and it has `shortened: true`. If that isn't enough, lists lose their
+last entries. The fields of the line all stay, and so do the names in `targets`. Those are the arguments that the tool
+has; of a list, `targets` shows the first 10 entries. A text with more than 20,000 characters is cut in any case and
+ends with `…`. Credentials are masked, also one that such a cut goes through. Strict JSON readers refuse a line with a
+NUL or half of a surrogate pair, so the character `U+FFFD` takes their place.
 
 The event `audit` is written regardless of `LOG_LEVEL`. Ship stderr to a store with retention that
 matches your audit requirements; the server keeps no audit history of its own. For a SIEM there is a

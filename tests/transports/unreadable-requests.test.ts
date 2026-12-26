@@ -5,12 +5,13 @@
  * line of JSON per event. The same goes for an error of the server itself.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Server } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { parseHttpConfig } from "../../src/config/http.js";
 import { createLogger } from "../../src/core/logger.js";
 import { createMetrics, serverMetrics } from "../../src/core/metrics.js";
+import { createBaseApp } from "../../src/transports/http/app-base.js";
 import { createStreamableHttpApp } from "../../src/transports/http/streamable-app.js";
 
 const LIMIT = 100_000;
@@ -26,6 +27,10 @@ const opening = (experimental: object, clientInfo: object = {}) => ({
   params: { protocolVersion: "2025-11-25", capabilities: { experimental }, clientInfo },
 });
 const lists = (count: number) => Array.from({ length: count }, () => []);
+
+// As in the image. With the value of Vitest, Express would print nothing.
+beforeAll(() => vi.stubEnv("NODE_ENV", "production"));
+afterAll(() => vi.unstubAllEnvs());
 
 describe.each<[string, Record<string, string>, "serve" | "reject"]>([
   ["with sessions", {}, "serve"],
@@ -84,7 +89,7 @@ describe.each<[string, Record<string, string>, "serve" | "reject"]>([
       {},
       400,
       -32700,
-      "Parse error: the request body is not valid JSON",
+      "Parse error: the request body is not a valid JSON object",
     ],
     ["has an unknown charset", "{}", { "content-type": "application/json; charset=x" }, 415, -32000, UNKNOWN_FORM],
     ["has an unknown encoding", "{}", { "content-encoding": "x" }, 415, -32000, UNKNOWN_FORM],
@@ -148,5 +153,55 @@ describe.each<[string, Record<string, string>, "serve" | "reject"]>([
     expect(await answer.json()).toEqual({ jsonrpc: "2.0", error, id: null });
     expect(records()).toMatchObject([{ level: "error", event: "http.error", method: "GET", message: "secret-marker" }]);
     expect(console.error).not.toHaveBeenCalled();
+  });
+});
+
+describe("an error that no handler expects", () => {
+  const lines: string[] = [];
+  let server: Server;
+  let address: string;
+
+  beforeAll(async () => {
+    const { app, onError } = createBaseApp({
+      http: parseHttpConfig({ MCP_ALLOW_UNAUTHENTICATED: "true" }, 0),
+      createSessionServer: () => Promise.reject(new Error("no request gets this far")),
+      logger: createLogger({ level: "info", sink: (line) => lines.push(line) }),
+    });
+    app.get("/begun", (_req, res) => {
+      res.write("a part of the answer");
+      throw new Error("secret-marker");
+    });
+    app.get("/status", (req) => {
+      throw Object.assign(new Error("secret-marker"), { status: JSON.parse(req.query["is"] as string) as unknown });
+    });
+    app.use(onError);
+    server = await new Promise<Server>((resolve) => {
+      const started = app.listen(0, "127.0.0.1", () => resolve(started));
+    });
+    address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(() => new Promise((resolve) => server.close(resolve)));
+
+  beforeEach(() => {
+    lines.length = 0;
+    vi.spyOn(console, "error");
+  });
+
+  afterEach(() => {
+    const line = { level: "error", event: "http.error", message: "secret-marker" };
+    expect(lines.map((written) => JSON.parse(written) as unknown)).toMatchObject([line]);
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it("ends an answer that has begun", async () => {
+    await expect(fetch(`${address}/begun`).then((answer) => answer.text())).rejects.toThrow();
+  });
+
+  it.each(["200", "1000", '"400"', "null"])("is an error of the server if its status is %s", async (status) => {
+    const answer = await fetch(`${address}/status?is=${status}`);
+    expect(answer.status).toBe(500);
+    const error = { code: -32603, message: "Internal server error" };
+    expect(await answer.json()).toEqual({ jsonrpc: "2.0", error, id: null });
   });
 });
