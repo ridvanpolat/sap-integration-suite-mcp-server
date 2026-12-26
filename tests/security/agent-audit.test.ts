@@ -616,6 +616,15 @@ describe("a call that this server refuses", () => {
     expect(s.output.records()).toMatchObject([{ outcome: "denied", error_code: "FORBIDDEN_BY_PROFILE" }]);
   });
 
+  it("and if that isn't possible, its caller still gets an answer", async () => {
+    await connect({ env: { MCP_ALLOWED_TOOLS: "sap_cpi_query_entities" } });
+    const record = vi.spyOn(s.runtime.agentAudit!, "toolCall").mockImplementation(() => {
+      throw new Error("no record");
+    });
+    await expect(s.call(undeploy, UNDEPLOY)).rejects.toThrow("not found");
+    expect(record).toHaveBeenCalledOnce();
+  });
+
   it("even if its tool stumbles over the arguments: that doesn't end the process", () => {
     const server = new McpServer({ name: "stumbling", version: "1.0.0" });
     const policy = { ...DEFAULT_TOOL_POLICY, profile: "read-only" as const };

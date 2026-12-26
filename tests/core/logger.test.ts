@@ -146,6 +146,12 @@ describe("a log line", () => {
     },
   );
 
+  it("masks a credential as a whole that has the sign of a cut inside", () => {
+    expect(loggedText("JSESSIONID=first…second; Path=/")).toBe("JSESSIONID=[REDACTED]; Path=/");
+    const both = "User first-user…second, Organization first-org…second";
+    expect(loggedText(both)).toBe("User [REDACTED], Organization [REDACTED]");
+  });
+
   // Far more than the patterns that mask credentials get to see.
   const STARTS = ["Bearer ", "User ", "User aaaaaaaa, Organization ", "JSESSIONID="];
   it.each(STARTS)("is written for a text of any length: %s", (start) => {

@@ -149,7 +149,10 @@ const SECRET_WORD =
 /** A text in quotes, or what a cut has left of one. */
 const quotation = (quote: string) => `${quote}(?:[^${quote}\\\\]|\\\\[^]?)*(?:${quote}|$)`;
 
-/** Forms that a credential takes inside a longer text. Every repetition is bounded: the text is untrusted. */
+/**
+ * Forms that a credential takes inside a longer text. The text is untrusted, so every repetition is bounded except
+ * that in a quotation. It takes memory for each character, so whoever has a text of any length cuts it first.
+ */
 const CREDENTIAL_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
   [/-----BEGIN [A-Z ]{1,40}-----[^]*/, REDACTED],
   // The user part of a URL, and one in front of a host without a scheme.
