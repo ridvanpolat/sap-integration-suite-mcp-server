@@ -6,6 +6,7 @@
  * deadline is refused without calling SAP, and a throttled tenant is left alone until Retry-After.
  */
 
+import { readFileSync } from "node:fs";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { createApiClient, SapApiError, type ApiClientOptions } from "../../src/core/apiClient.js";
 import {
@@ -61,6 +62,22 @@ describe("RateLimiter", () => {
     await vi.advanceTimersByTimeAsync(3_000);
     await Promise.all([acquire(), acquire(), acquire()]);
     expect(done).toEqual([0, 0, 0, 3_000, 3_000, 3_000]);
+  });
+
+  const POLICY = readFileSync(new URL("../../docs/sap-api-policy.md", import.meta.url), "utf8");
+  const ADVICE =
+    /PER_MINUTE=(\d+)\nSAP_RATE_LIMIT_BURST=(\d+)\n```\n\nThis sends at most (\d+) requests in any second/g;
+  const advised = [...POLICY.matchAll(ADVICE)].map(([, ...numbers]) => numbers.map(Number) as [number, number, number]);
+
+  it("docs/sap-api-policy.md has advice for two deployments", () => expect(advised).toHaveLength(2));
+
+  it.each(advised)("%i a minute after a burst of %i are at most %i in any second", async (perMinute, burst, most) => {
+    const { acquire, done } = limiter({ perMinute, burst, maxWaitMs: 60_000 });
+    const all = Promise.all(Array.from({ length: 200 }, () => acquire()));
+    await vi.advanceTimersByTimeAsync(60_000);
+    await all;
+    const inSecond = done.map((start) => done.filter((at) => at >= start && at <= start + 1_000).length);
+    expect(Math.max(...inSecond)).toBe(most);
   });
 
   it("refuses a wait longer than the limit without taking a slot", async () => {

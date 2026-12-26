@@ -92,7 +92,11 @@ function hostileTenant({ runtime }: { runtime: boolean }): StubResponder {
   });
   return ({ url }) => {
     const path = decodeURIComponent(url.pathname);
-    if (path.endsWith("/MessageProcessingLogs")) return list(message(1), message(2));
+    if (path.endsWith("/MessageProcessingLogs")) {
+      const results = [message(1), message(2)];
+      // With more messages than one list holds, SAP is asked for each status. Here its answers name none of them.
+      return entity({ results, __count: runtime ? "300" : "2" });
+    }
     if (path.endsWith("/$count")) return text("2");
     if (path.endsWith("/ErrorInformation/$value")) return text(`com.acme.Error: ${HOSTILE}`);
     if (path.endsWith("/MessageProcessingLogCustomHeaderProperties")) return list({ Log: message(1) });
@@ -249,6 +253,12 @@ describe("tools with a declared schema on a tenant full of instructions", () => 
         verdict: "failing",
         deployment: { status: "ERROR", type: "INTEGRATION_FLOW", deployed_at: "2025-12-31T00:00:00.000Z" },
         last_failure: { message_guid: "AGmessage1", status: "FAILED", at: "2025-12-31T12:00:01.500Z" },
+        newest_error: {
+          message_guid: "AGmessage1",
+          status: "FAILED",
+          at: "2025-12-31T12:00:01.500Z",
+          completed_since: 0,
+        },
       },
       basis: { log_levels: ["INFO"], external_logging: "unknown" },
     });

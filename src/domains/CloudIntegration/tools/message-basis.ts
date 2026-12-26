@@ -19,6 +19,8 @@ import { DAY_MS, type TimeWindow } from "./time-window.js";
 export type ExternalLoggingState = "active" | "inactive" | "not_available" | "unknown";
 
 const STATE_TTL_MS = 10 * 60_000;
+/** For `sapRequests` of the tools that ask for the state. */
+export const STATE_REQUEST = { "In addition, at most every ten minutes: the state of External Logging": "1" };
 /** Per configuration, of which a process has one. Holds SAP's answers, not failures. */
 const states = new WeakMap<object, { readonly until: number; readonly state: ExternalLoggingState }>();
 

@@ -6,6 +6,7 @@
  */
 
 import type { StubResponder } from "../characterization/harness.js";
+import { runs, sapMessageLog } from "../support/sap-message-log.js";
 import { zipOf } from "../support/zip.js";
 import { CPI_ENTITY_KEYS } from "../../src/domains/CloudIntegration/shared.js";
 import { IA_NAVIGATION } from "../../src/domains/IntegrationAssessment/shared.js";
@@ -36,6 +37,18 @@ const failingTenant: StubResponder = ({ url }) => {
   if (url.pathname.endsWith("/MessageProcessingLogs")) return list(FAILED_MESSAGE);
   if (/IntegrationRuntimeArtifacts\(/.test(decodeURIComponent(url.pathname))) return entity({ Status: "ERROR" });
   return undefined;
+};
+
+/** A flow with more messages than one list holds, so that SAP is asked for each status. */
+const busyFlow = {
+  args: { integrationFlowId: "acme_orders", from: "2025-12-31T00:00:00Z", to: "2026-01-01T00:00:00Z" },
+  answer: sapMessageLog({
+    runs: [
+      ...runs(300),
+      ...runs(1, { status: "FAILED", hoursAgo: 20, error: "Refused" }),
+      ...runs(1, { status: "CANCELLED" }),
+    ],
+  }),
 };
 
 const FLOW_ARCHIVE = zipOf([{ path: "META-INF/MANIFEST.MF", content: "Bundle-Version: 1.0.7" }]);
@@ -91,6 +104,8 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
   call("sap_cpi_find_messages_by_business_key", { key: "4711", includeRelated: true }, failingTenant),
   call("sap_cpi_summarize_failures", { sinceHours: 24 }, failingTenant),
   call("sap_cpi_get_process_health", { integrationFlowId: "acme_orders" }, failingTenant),
+  call("sap_cpi_summarize_failures", busyFlow.args, busyFlow.answer),
+  call("sap_cpi_get_process_health", busyFlow.args, busyFlow.answer),
   call("sap_cpi_describe_integration_flow", { integrationFlowId: "acme_orders", version: "1.0.5" }, failingTenant),
   call(
     "sap_cpi_get_inbound_access_log",

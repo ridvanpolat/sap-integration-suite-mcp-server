@@ -121,7 +121,8 @@ report first.
 ## Documentation
 
 Architecture decisions go to `docs/adr/`. Regenerate the tool reference and the role tables with
-`npm run docs:tools` when tool schemas, descriptions or permissions change.
+`npm run docs:tools` when tool schemas, descriptions, permissions or numbers of requests change.
+Tests fail while they are out of date.
 
 ## Releases
 

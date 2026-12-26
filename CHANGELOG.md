@@ -44,6 +44,31 @@ All notable changes to this project are documented in this file. The format foll
   `deploy` returns.
   *Migrate*: the tool has one action and one parameter (`taskId`) more. SAP names no role for this request. It has not
   run against a tenant.
+- **Whether a problem is over**: `sap_cpi_get_process_health` names the newest message with an error, whichever of
+  `FAILED`, `ESCALATED` and `RETRY` it has, with the time it ended and how many messages completed after that
+  (`newest_error`), and says when a message last completed (`last_completed_at`). `last_failure` is still the latest
+  message in the most serious status, so it can be an older one. Cancelled, discarded and abandoned messages are now
+  counted by themselves too, and still in `other`
+  ([runbook](docs/operations.md#what-the-message-diagnostics-rest-on)).
+  *Migrate*: nothing is renamed or removed. The output schema has new fields, so a snapshot of `tools/list` differs.
+- `sap_cpi_describe_integration_flow` says how many of the latest 100 messages have an application message ID
+  (`latest_messages`), and so whether the flow can be searched by a document number.
+  *Migrate*: the output schema has one field more, so a snapshot of `tools/list` differs. `basis.log_levels` covers these
+  100 messages, not only the latest five. One call sends as many requests as before.
+- The [tool reference](docs/tools.md) says how many requests one call of `sap_cpi_get_process_health`,
+  `sap_cpi_summarize_failures` and `sap_cpi_find_messages_by_business_key` sends to SAP, and
+  [sap-api-policy.md](docs/sap-api-policy.md#a-deployment-that-only-watches-messages) has a request rate for a
+  deployment that offers these three only. The numbers come from a simulated message log: these three tools and
+  `sap_cpi_describe_integration_flow` have never run against an SAP tenant.
+  *Migrate*: nothing.
+
+### Changed
+
+- **Fewer requests to SAP.** For an integration flow with up to 200 messages in the window, a health report sends 2 to
+  4 requests (before: 7 to 12) and a failure summary 1 to 4 (before: 4 to 7). For one with more messages and errors, a
+  health report sends 8 to 10 (before: 9 to 12), and 3 more if messages were cancelled, discarded or abandoned. A
+  summary reads up to 1,000 messages of a status with one request; it used to take one for every 100.
+  *Migrate*: nothing.
 
 ### Fixed
 

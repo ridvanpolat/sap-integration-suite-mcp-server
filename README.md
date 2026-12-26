@@ -310,11 +310,11 @@ Diagnostic tools answer an operations question in one call with a short, structu
 
 - `sap_cpi_find_messages_by_business_key`: Find messages by application message ID, correlation ID, message GUID, or the value of a custom header property such as an order number. With `includeRelated` it follows a document into the other flows that processed it, with status and error.
 - `sap_cpi_summarize_failures`: Messages of a time window that failed, were escalated or are being retried, grouped by integration flow, with counts, failure rate, first and last failure and the distinct errors, each with a fingerprint.
-- `sap_cpi_get_process_health`: Deployment status, message counts by status, failure rate, latest error and a verdict (`healthy`, `degraded`, `failing`, `no_messages`, `not_deployed`) for one integration flow.
+- `sap_cpi_get_process_health`: Deployment status, message counts by status, failure rate, latest error, how many messages completed since, and a verdict (`healthy`, `degraded`, `failing`, `no_messages`, `not_deployed`) for one integration flow.
 - `sap_cpi_check_expiring_security_material`: Keystore entries and certificate-to-user mappings that have expired or expire within a number of days.
 - `sap_cpi_get_inbound_access_log`: The HTTP access log of the runtime node: inbound calls with client, user, path and status, for example every call that was refused. SAP documents this API for Neo; on Cloud Foundry it has not been tested, and a tenant without it gets an answer that says what to check instead.
 - `sap_cpi_list_recent_changes`: What was last changed in a time window, newest first: deployed artifacts, keystore entries, user credentials and OAuth2 client credentials. Names and times only; who made a change appears on request.
-- `sap_cpi_describe_integration_flow`: What one integration flow is made of: package, versions, endpoints, channels with adapter, address and credential alias, externalized parameters with secrets masked, names of custom headers, messages per day, and a [hash of its content](docs/content-hash.md).
+- `sap_cpi_describe_integration_flow`: What one integration flow is made of: package, versions, endpoints, channels with adapter, address and credential alias, externalized parameters with secrets masked, names of custom headers, how many recent messages have an application message ID, messages per day, and a [hash of its content](docs/content-hash.md).
 
 SAP's log doesn't hold every message on every tenant. The field `basis` says what a result rests on, and why there is no failure rate when the log can't carry one ([What the message diagnostics rest on](docs/operations.md#what-the-message-diagnostics-rest-on)).
 

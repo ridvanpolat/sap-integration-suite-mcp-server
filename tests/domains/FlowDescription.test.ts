@@ -152,6 +152,7 @@ interface Structured {
     channels?: Array<{ direction?: string; untrusted: Record<string, string> }>;
     parameters?: Array<{ masked: boolean; untrusted: Record<string, string> }>;
     custom_headers?: unknown[];
+    latest_messages?: unknown;
     messages_per_day?: unknown[];
     untrusted: Record<string, string>;
   };
@@ -268,6 +269,23 @@ describe("the description", () => {
     expect(text).not.toContain("4711");
   });
 
+  it("says how many of the latest messages had an application message ID, and shows none", async () => {
+    const ids = ["PO-4711", null, "", undefined, 7];
+    const messages = Array.from({ length: 100 }, (_, n) => ({
+      MessageGuid: `AG${n}`,
+      ApplicationMessageId: ids[n % 5],
+    }));
+    await connect({ messages: () => list(...messages) });
+    const { item, text } = await describeFlow();
+    expect(item.latest_messages).toEqual({ read: 100, with_application_message_id: 20 });
+    expect(JSON.parse(text)).toMatchObject({ latestMessages: { read: 100, withApplicationMessageId: 20 } });
+    expect(text + JSON.stringify(item)).not.toContain("4711");
+    // It takes no request of its own, and custom headers are still read from the latest five.
+    const lists = requests().filter((url) => url.includes("/MessageProcessingLogs?"));
+    expect(lists).toEqual([expect.stringContaining("$top=100&")]);
+    expect(requests().filter((url) => url.includes("/CustomHeaderProperties?"))).toHaveLength(5);
+  });
+
   it("reads the version that was asked for, and says when another one is deployed", async () => {
     await connect({ runtime: () => entity({ Status: "STARTED", Version: "1.0.9" }) });
     const { structured } = await describeFlow({ version: "1.0.5" });
@@ -288,6 +306,7 @@ describe("the description", () => {
     });
     const { item, structured, text } = await describeFlow();
     expect(item).toMatchObject({ deployed: false, endpoints: [], custom_headers: [] });
+    expect(item.latest_messages).toEqual({ read: 0, with_application_message_id: 0 });
     expect(JSON.parse(text)).toMatchObject({ deployment: { status: "NOT_DEPLOYED" } });
     expect(structured.basis.notes).toEqual([expect.stringMatching(/holds no message/)]);
   });

@@ -15,6 +15,7 @@ import {
   type ConnectedHarness,
   type StubResponder,
 } from "../characterization/harness.js";
+import { runs, sapMessageLog } from "../support/sap-message-log.js";
 import { epochMs } from "../../src/domains/CloudIntegration/tools/diagnostics-support.js";
 import { parseAccessLogLine } from "../../src/domains/CloudIntegration/tools/diagnostics-tenant.js";
 
@@ -285,28 +286,18 @@ describe("sap_cpi_summarize_failures", () => {
     });
   });
 
-  it("pages through failures up to maxMessages and says when the analysis is partial", async () => {
-    const pages: string[] = [];
-    await start(({ url }) => {
-      if (url.pathname.endsWith("/$count")) return text("1000");
-      if (!url.pathname.endsWith("/MessageProcessingLogs")) return undefined;
-      if (!asksFor(url, "FAILED")) return collection([], 0);
-      const top = Number(url.searchParams.get("$top"));
-      const skip = Number(url.searchParams.get("$skip") ?? 0);
-      pages.push(`${skip}+${top}`);
-      return collection(
-        Array.from({ length: top }, (_, i) => message({ MessageGuid: `m${skip + i}` })),
-        skip === 0 ? 500 : undefined,
-      );
-    });
+  it("reads failures up to maxMessages with one request, and says when the analysis is partial", async () => {
+    const flow = "Orders_Inbound";
+    await start(sapMessageLog({ runs: [...runs(500, { status: "FAILED", flow }), ...runs(500, { flow })] }));
     const res = await call("sap_cpi_summarize_failures", {
       maxMessages: 250,
       errorSamples: 0,
-      integrationFlowId: "Orders_Inbound",
+      integrationFlowId: flow,
     });
-    expect(pages).toEqual(["0+100", "100+100", "200+50"]);
+    const failed = apiCalls().filter(({ query }) => (query.get("$filter") ?? "").startsWith("Status eq 'FAILED'"));
+    expect(failed.map(({ query }) => [query.get("$top"), query.get("$skip")])).toEqual([["250", null]]);
     expect(res.json()).toMatchObject({ failed: 500, analysed: 250, complete: false, failureRate: 0.5 });
-    expect(res.json().byIntegrationFlow[0]).toMatchObject({ failed: 250, lastMessageGuid: "m0" });
+    expect(res.json().byIntegrationFlow[0]).toMatchObject({ failed: 250, lastMessageGuid: "FAILED0" });
     expect(apiCalls().some((c) => c.path.includes("ErrorInformation"))).toBe(false);
   });
 
@@ -328,7 +319,17 @@ describe("sap_cpi_get_process_health", () => {
     deployed?: Record<string, unknown> | null;
     counts?: Record<string, number>;
   }): StubResponder {
-    return ({ url }) => {
+    const log = sapMessageLog({
+      runs: Object.entries(options.counts ?? {}).flatMap(([status, count]) =>
+        runs(count, {
+          status,
+          flow: "Orders_Inbound",
+          orderNumber: "PO-4711",
+          error: "Mapping failed: field Amount is missing",
+        }),
+      ),
+    });
+    return ({ method, url }) => {
       const path = decodeURIComponent(url.pathname);
       if (path.endsWith("/IntegrationRuntimeArtifacts('Orders_Inbound')")) {
         return options.deployed ? entity(options.deployed) : notFound();
@@ -336,18 +337,7 @@ describe("sap_cpi_get_process_health", () => {
       if (path.endsWith("/IntegrationRuntimeArtifacts('Orders_Inbound')/ErrorInformation/$value")) {
         return Response.json({ message: { subsystemName: "CONTENT_DEPLOY", messageText: "Bundle did not start" } });
       }
-      if (path.endsWith("/MessageProcessingLogs/$count")) {
-        const status = /Status eq '([A-Z]+)'/.exec(url.searchParams.get("$filter") ?? "")?.[1];
-        const counts = options.counts ?? {};
-        // Without a status filter the request counts every message of the flow.
-        const all = Object.values(counts).reduce((sum, n) => sum + n, 0);
-        return text(String(status ? (counts[status] ?? 0) : all));
-      }
-      if (path.endsWith("/MessageProcessingLogs"))
-        return collection([message({ MessageGuid: "f1", LogLevel: "INFO" })]);
-      if (path.includes("/ExternalLoggingActivationStatus(")) return entity({ Id: "TENANT", Active: false });
-      if (path.endsWith("('f1')/ErrorInformation/$value")) return text("Mapping failed: field Amount is missing");
-      return undefined;
+      return log({ method, url });
     };
   }
   const started = {
@@ -375,16 +365,25 @@ describe("sap_cpi_get_process_health", () => {
       window: { from: "2025-12-31T00:00:00.000Z", to: "2026-01-01T00:00:00.000Z", hours: 24 },
       messages: { completed: 120, failed: 0, retry: 0, escalated: 0, processing: 0, total: 120 },
       failureRate: 0,
+      lastCompleted: "2025-12-31T23:00:01.000Z",
       basis: { externalLogging: "inactive" },
     });
-    const counts = apiCalls().filter((c) => c.path.endsWith("/$count"));
-    expect(counts).toHaveLength(6);
-    expect(counts.map((c) => c.query.get("$filter"))).toContain(
-      "Status eq 'COMPLETED' and IntegrationFlowName eq 'Orders_Inbound' and LogStart ge datetime'2025-12-31T00:00:00'",
-    );
-    expect(counts.map((c) => c.query.get("$filter"))).toContain(
-      "IntegrationFlowName eq 'Orders_Inbound' and LogStart ge datetime'2025-12-31T00:00:00'",
-    );
+    const FLOW = "IntegrationFlowName eq 'Orders_Inbound' and LogStart ge datetime'2025-12-31T00:00:00'";
+    const lists = () => apiCalls().filter((c) => c.path.endsWith("/MessageProcessingLogs"));
+    expect(lists().map((c) => c.query.get("$filter"))).toEqual([FLOW]);
+
+    // With more messages than one list holds, SAP is asked for each status.
+    await h!.close();
+    await start(tenant({ deployed: started, counts: { COMPLETED: 1200 } }));
+    const busy = await call("sap_cpi_get_process_health", { integrationFlowId: "Orders_Inbound" });
+    expect(busy.json()).toMatchObject({ verdict: "healthy", messages: { completed: 1200, failed: 0, total: 1200 } });
+    expect(lists().map((c) => [c.query.get("$filter"), c.query.get("$inlinecount")])).toEqual([
+      [FLOW, "allpages"],
+      ...["COMPLETED", "FAILED", "ESCALATED", "RETRY", "PROCESSING"].map((status) => [
+        `Status eq '${status}' and ${FLOW}`,
+        "allpages",
+      ]),
+    ]);
   });
 
   it("reports messages in other statuses and counts them in the total", async () => {
@@ -397,6 +396,9 @@ describe("sap_cpi_get_process_health", () => {
       escalated: 0,
       processing: 0,
       other: 2,
+      cancelled: 2,
+      discarded: 0,
+      abandoned: 0,
       total: 10,
     });
     expect(json.failureRate).toBe(0.2);
@@ -409,7 +411,7 @@ describe("sap_cpi_get_process_health", () => {
       verdict: "degraded",
       failureRate: 0.05,
       lastFailure: {
-        messageGuid: "f1",
+        messageGuid: "FAILED0",
         applicationMessageId: "PO-4711",
         error: "Mapping failed: field Amount is missing",
       },

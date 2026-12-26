@@ -14,15 +14,17 @@ import { readCollection } from "../../../core/odata-pages.js";
 import { REDACTED } from "../../../core/redaction.js";
 import { defineTool, type ToolContext } from "../../../core/tools.js";
 import { compact, countMessages, isMissing, latestMessages, MPL } from "./diagnostics-support.js";
-import { deploymentOf } from "./diagnostics.js";
 import { describeParameter, MAX_ARCHIVE_BYTES, namesSecret, readFlowContent } from "./flow-content.js";
 import { endpointsOf, rowsOf, type Row } from "./flow-endpoints.js";
 import { flow, flowOutput, type FlowDescription } from "./flow-output.js";
 import { describeBasis, externalLogging, logLevelsOf, withNotes } from "./message-basis.js";
+import { deploymentOf } from "./process-health.js";
 import { DAY_MS } from "./time-window.js";
 
 const DAYS = 7;
-/** Messages whose custom header properties are read, one request each: SAP offers them for a list of messages nowhere. */
+/** Messages that are read, with one request. */
+const LATEST_MESSAGES = 100;
+/** Those of them whose custom header properties are read, one request each: SAP offers them for a list of messages nowhere. */
 const HEADER_MESSAGES = 5;
 
 /** A part of the description that SAP may refuse without the others being wrong. */
@@ -78,14 +80,19 @@ async function recentMessages(ctx: ToolContext, id: string, since: number) {
   const scope = odataAnd(odataEq("IntegrationFlowName", id), odataDateCompare("LogStart", "ge", new Date(since)));
   const [perDay, { items }] = await Promise.all([
     messagesPerDay(ctx.client, id, since),
-    latestMessages(ctx.client, scope, HEADER_MESSAGES),
+    latestMessages(ctx.client, scope, LATEST_MESSAGES),
   ]);
-  const guids = items.flatMap(({ MessageGuid: guid }) => (typeof guid === "string" && guid ? [guid] : []));
+  const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
+  const guids = items.slice(0, HEADER_MESSAGES).map(({ MessageGuid: guid }) => guid);
   return {
     perDay,
     logLevels: logLevelsOf(items),
-    headers: await customHeadersOf(ctx.client, guids),
-    read: guids.length,
+    headers: await customHeadersOf(ctx.client, guids.filter(isText)),
+    // An ID is business data, so only their number is shown.
+    latest: {
+      read: items.length,
+      withApplicationMessageId: items.filter(({ ApplicationMessageId: id }) => isText(id)).length,
+    },
   };
 }
 
@@ -113,7 +120,7 @@ export const flowDescriptionTools = [
   defineTool({
     name: "sap_cpi_describe_integration_flow",
     description:
-      "What one integration flow is made of: package, saved and deployed version, inbound endpoints, sender and receiver channels with adapter, address, authentication method, credential alias and queue, externalized parameters with secrets masked, names of the custom header properties in recent messages, and messages per day for the last seven days. Also a hash of its content, which is equal for equal content on any tenant.",
+      "What one integration flow is made of: package, saved and deployed version, inbound endpoints, sender and receiver channels with adapter, address, authentication method, credential alias and queue, externalized parameters with secrets masked, names of the custom header properties in recent messages, how many of them had an application message ID, and messages per day for the last seven days. Also a hash of its content, which is equal for equal content on any tenant.",
     access: { level: "read" },
     inputSchema: {
       integrationFlowId: z.string().min(1).describe("Technical ID of the integration flow"),
@@ -188,6 +195,7 @@ export const flowDescriptionTools = [
         channels: content?.channels,
         parameters: rows?.flatMap((row) => describeParameter(row) ?? []),
         customHeaders: messages.value?.headers,
+        latestMessages: messages.value?.latest,
         messagesPerDay: messages.value?.perDay,
         basis: withNotes(basis, notes),
       };

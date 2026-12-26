@@ -24,6 +24,7 @@ import { runtimeTools } from "./tools/runtime.js";
 import { storesTools } from "./tools/stores.js";
 import { queueTools } from "./tools/queues.js";
 import { messageDiagnosticsTools } from "./tools/diagnostics.js";
+import { processHealthTools } from "./tools/process-health.js";
 import { tenantDiagnosticsTools } from "./tools/diagnostics-tenant.js";
 import { changeTools } from "./tools/changes.js";
 import { flowDescriptionTools } from "./tools/flow-description.js";
@@ -42,6 +43,7 @@ const CloudIntegrationDomain = defineDomain({
     ...storesTools,
     ...queueTools,
     ...messageDiagnosticsTools,
+    ...processHealthTools,
     ...tenantDiagnosticsTools,
     ...changeTools,
     ...flowDescriptionTools,

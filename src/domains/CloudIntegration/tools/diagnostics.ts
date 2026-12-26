@@ -2,9 +2,9 @@
  * src/domains/CloudIntegration/tools/diagnostics.ts
  *
  * Diagnostic tools about messages, which answer an operations question with a short, structured
- * result instead of raw OData: sap_cpi_find_messages_by_business_key, sap_cpi_summarize_failures
- * and sap_cpi_get_process_health. All of them only read, and each result says in `basis` what it
- * rests on, because SAP's log doesn't hold every message on every tenant.
+ * result instead of raw OData: sap_cpi_find_messages_by_business_key and sap_cpi_summarize_failures
+ * (sap_cpi_get_process_health is in process-health.ts). They only read, and each result says in `basis`
+ * what it rests on, because SAP's log doesn't hold every message on every tenant.
  *
  * Message bodies are never fetched. Error texts are shortened and query strings in them masked.
  */
@@ -14,34 +14,27 @@ import { z } from "zod";
 import type { SapClient } from "../../../core/apiClient.js";
 import { defineTool, type ToolContext } from "../../../core/tools.js";
 import { readCollection, type Collection } from "../../../core/odata-pages.js";
-import { odataAnd, odataEq, odataKey } from "../../../core/odata.js";
+import { odataAnd, odataEq } from "../../../core/odata.js";
 import {
   MPL,
   MPL_ERROR_STATUSES,
   MPL_FILTER_STATUSES,
   MPL_SELECT,
-  MPL_STATUSES,
-  TEXT_ACCEPT,
   compact,
   countMessages,
+  endOf,
   epochMs,
   flowOf,
-  isMissing,
   iso,
   latestMessages,
+  newestFirst,
   summarizeMessage,
   type MplRecord,
 } from "./diagnostics-support.js";
-import {
-  failureList,
-  failureListOutput,
-  health,
-  healthOutput,
-  messageList,
-  messageListOutput,
-} from "./diagnostics-output.js";
-import { describeBasis, externalLogging, failureRate, logLevelsOf, withNotes } from "./message-basis.js";
-import { errorExcerpt, messageError } from "./message-errors.js";
+import { failureList, failureListOutput, messageList, messageListOutput } from "./diagnostics-output.js";
+import { STATE_REQUEST, describeBasis, externalLogging, failureRate, logLevelsOf, withNotes } from "./message-basis.js";
+import { messageError } from "./message-errors.js";
+import { selectMessages } from "./message-selection.js";
 import { withRelated, type Followed } from "./related-messages.js";
 import { describeWindow, fromSchema, sinceHoursSchema, timeWindow, toSchema } from "./time-window.js";
 
@@ -52,11 +45,6 @@ const HITS_PER_REQUEST = 100;
 const ERRORS_PER_FLOW = 3;
 /** Integration flows a summary lists. */
 const MAX_FLOWS = 20;
-/** Messages with an error whose log level is looked at in a health report. */
-const LEVEL_SAMPLE = 100;
-
-const endOf = (m: MplRecord | undefined) => epochMs(m?.LogEnd) ?? epochMs(m?.LogStart);
-const newestFirst = (a: MplRecord, b: MplRecord) => (endOf(b) ?? 0) - (endOf(a) ?? 0);
 
 // ---------------------------------------------------------------------------
 // Search by custom header
@@ -171,57 +159,6 @@ async function describeFlow(ctx: ToolContext, flow: FlowMessages, withErrors: bo
   });
 }
 
-// ---------------------------------------------------------------------------
-// Health of one integration flow
-// ---------------------------------------------------------------------------
-
-/** Deployment status of an integration flow, with the error when it didn't start; undefined when not deployed. */
-export async function deploymentOf(client: SapClient, integrationFlowId: string) {
-  const path = `/api/v1/IntegrationRuntimeArtifacts${odataKey(integrationFlowId)}`;
-  let deployment: Record<string, unknown>;
-  try {
-    deployment = (await client.get<Record<string, unknown>>(path)).data ?? {};
-  } catch (err) {
-    if (isMissing(err)) return undefined;
-    throw err;
-  }
-  const status = typeof deployment["Status"] === "string" ? deployment["Status"] : undefined;
-  let error: string | undefined;
-  if (status !== "STARTED") {
-    try {
-      const { data } = await client.get<unknown>(`${path}/ErrorInformation/$value`, undefined, TEXT_ACCEPT);
-      const text = typeof data === "string" ? data : JSON.stringify(data ?? "");
-      error = text.length > 2 ? errorExcerpt(text) : undefined;
-    } catch (err) {
-      if (!isMissing(err)) throw err;
-    }
-  }
-  return compact({
-    status,
-    version: deployment["Version"],
-    type: deployment["Type"],
-    deployedBy: deployment["DeployedBy"],
-    deployedOn: iso(epochMs(deployment["DeployedOn"])),
-    error,
-  });
-}
-
-type Verdict = "healthy" | "degraded" | "failing" | "no_messages" | "not_deployed";
-
-/** Needs evidence: silence is no proof of health, and without a failure rate no flow is called failing for its messages. */
-function verdictOf(facts: {
-  deployment: { status?: string } | undefined;
-  total: number;
-  withError: number;
-  rate: number | null;
-}): Verdict {
-  if (!facts.deployment) return "not_deployed";
-  if (facts.deployment.status !== "STARTED") return "failing";
-  if (facts.total === 0) return "no_messages";
-  if (facts.rate !== null && facts.rate >= 0.5) return "failing";
-  return facts.withError > 0 ? "degraded" : "healthy";
-}
-
 export const messageDiagnosticsTools = [
   defineTool({
     name: "sap_cpi_find_messages_by_business_key",
@@ -265,6 +202,13 @@ export const messageDiagnosticsTools = [
     },
     outputSchema: messageListOutput,
     identifiers: { integrationFlowId: sapObject.flow },
+    sapRequests: {
+      "By an ID": "1",
+      "By a custom header property, depending on the number of hits": "1 to 5",
+      "In addition, with `includeRelated`, for each correlation ID of the messages found (up to 10)": "1",
+      "In addition, with `includeRelated`, for each message with an error (up to 20)": "1",
+      ...STATE_REQUEST,
+    },
     handler: async (args, ctx) => {
       const window = timeWindow(args);
       const searchedIn = args.searchIn;
@@ -369,20 +313,30 @@ export const messageDiagnosticsTools = [
     },
     outputSchema: failureListOutput,
     identifiers: { integrationFlowId: sapObject.flow },
+    sapRequests: {
+      "One integration flow with at most 200 messages in the window": "1",
+      "One with more messages, or all integration flows": "4",
+      "In addition, for each integration flow whose error texts are read": "1 to 3",
+      ...STATE_REQUEST,
+    },
     handler: async (args, ctx) => {
       const window = timeWindow(args);
       const scope = odataAnd(
         window.filter,
         args.integrationFlowId && odataEq("IntegrationFlowName", args.integrationFlowId),
       );
-      // One request per status: SAP documents no "or" for this list.
+      // The messages of one flow often fit into one list. Those of a tenant rarely do, so they are asked for by
+      // status right away: SAP documents no "or" for this list.
+      const ofFlow = args.integrationFlowId ? await selectMessages(ctx.client, scope) : undefined;
       const latest = (status: string) =>
-        latestMessages(ctx.client, odataAnd(odataEq("Status", status), scope), args.maxMessages);
+        ofFlow
+          ? ofFlow.inStatus(status, args.maxMessages)
+          : latestMessages(ctx.client, odataAnd(odataEq("Status", status), scope), args.maxMessages);
       const [failed, escalated, retry, allMessages, external] = await Promise.all([
         latest("FAILED"),
         latest("ESCALATED"),
         latest("RETRY"),
-        countMessages(ctx.client, scope),
+        ofFlow ? ofFlow.total : countMessages(ctx.client, scope),
         externalLogging(ctx),
       ]);
 
@@ -418,80 +372,6 @@ export const messageDiagnosticsTools = [
         basis: describeBasis({ window, externalLogging: external, logLevels, note }),
       };
       return ctx.ok(result, { structured: failureList(result) });
-    },
-  }),
-
-  defineTool({
-    name: "sap_cpi_get_process_health",
-    description:
-      "Health of one integration flow: deployment status, message counts by status for a time window, failure rate, the latest message with an error and its text, and a verdict (healthy, degraded, failing, no_messages, not_deployed). `basis` says what the verdict rests on, and why there is no failure rate when SAP's log can't carry one.",
-    access: { level: "read" },
-    inputSchema: {
-      integrationFlowId: z.string().min(1).describe("Technical ID of the integration flow"),
-      sinceHours: sinceHoursSchema,
-      from: fromSchema,
-      to: toSchema,
-    },
-    outputSchema: healthOutput,
-    identifiers: { integrationFlowId: sapObject.flow },
-    handler: async (args, ctx) => {
-      const client = ctx.client;
-      const window = timeWindow(args);
-      const scope = odataAnd(odataEq("IntegrationFlowName", args.integrationFlowId), window.filter);
-      const inStatus = (status: string) => odataAnd(odataEq("Status", status), scope);
-
-      const [deployment, external, all, ...counts] = await Promise.all([
-        deploymentOf(client, args.integrationFlowId),
-        externalLogging(ctx),
-        countMessages(client, scope),
-        ...MPL_STATUSES.map((status) => countMessages(client, inStatus(status))),
-      ]);
-      const countOf = (status: (typeof MPL_STATUSES)[number]) => counts[MPL_STATUSES.indexOf(status)] ?? 0;
-      const counted = counts.reduce((sum, count) => sum + count, 0);
-      // Messages in a status that is not counted one by one (cancelled, discarded, abandoned).
-      const total = Math.max(all, counted);
-
-      const present = MPL_ERROR_STATUSES.filter((status) => countOf(status) > 0);
-      const samples = await Promise.all(
-        present.map((status) => latestMessages(client, inStatus(status), LEVEL_SAMPLE)),
-      );
-      const logLevels = logLevelsOf(samples.flatMap((sample) => sample.items));
-      const withError = present.reduce((sum, status) => sum + countOf(status), 0);
-      const { rate, note } = failureRate({ failed: countOf("FAILED"), total, withError, logLevels });
-
-      // The latest message in the most serious status explains the verdict.
-      const latest = samples[0]?.items[0];
-      const error = latest && (await messageError(client, latest));
-      const lastFailure =
-        latest &&
-        compact({
-          messageGuid: latest.MessageGuid,
-          status: present[0],
-          at: iso(endOf(latest)),
-          applicationMessageId: latest.ApplicationMessageId,
-          error: error?.text,
-          fingerprint: error?.fingerprint,
-        });
-
-      const result = {
-        integrationFlow: args.integrationFlowId,
-        verdict: verdictOf({ deployment, total, withError, rate }),
-        deployment: deployment ?? { status: "NOT_DEPLOYED" },
-        window: describeWindow(window),
-        messages: {
-          completed: countOf("COMPLETED"),
-          failed: countOf("FAILED"),
-          retry: countOf("RETRY"),
-          escalated: countOf("ESCALATED"),
-          processing: countOf("PROCESSING"),
-          ...(total > counted ? { other: total - counted } : {}),
-          total,
-        },
-        failureRate: rate,
-        ...(lastFailure && { lastFailure }),
-        basis: describeBasis({ window, externalLogging: external, logLevels, note }),
-      };
-      return ctx.ok(result, { structured: health(result) });
     },
   }),
 ];

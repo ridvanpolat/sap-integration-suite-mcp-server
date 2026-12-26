@@ -13,7 +13,7 @@ import {
   CHARACTERIZATION_ENV,
   type ConnectedHarness,
 } from "../characterization/harness.js";
-import { NOW, sapError, sapMessageLog, type MessageLogOptions, type Run } from "../support/sap-message-log.js";
+import { NOW, runs, sapError, sapMessageLog, type MessageLogOptions } from "../support/sap-message-log.js";
 import { errorExcerpt, errorFingerprint } from "../../src/domains/CloudIntegration/tools/message-errors.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- parsed tool output, asserted field by field
@@ -48,9 +48,6 @@ const requests = (part = "") =>
     .map((c) => new URL(c.url))
     .filter((url) => decodeURIComponent(url.pathname).includes(part));
 const filters = (part: string) => requests(part).map((url) => url.searchParams.get("$filter"));
-
-const runs = (count: number, run: Omit<Run, "guid"> = {}, prefix = run.status ?? "ok"): Run[] =>
-  Array.from({ length: count }, (_, i) => ({ guid: `${prefix}${i}`, hoursAgo: 1 + i / 1000, ...run }));
 
 /** 2 of 100 messages failed. */
 const MOSTLY_FINE = [...runs(98), ...runs(2, { status: "FAILED", error: "Connection refused" })];
@@ -406,9 +403,9 @@ describe("from and to", () => {
       to: "2025-12-31T12:00:00.000Z",
       hours: 4,
     });
-    expect(filters("/$count")).toContain(`IntegrationFlowName eq 'acme_orders' and ${FROM_TO}`);
+    expect(filters("/MessageProcessingLogs")).toEqual([`IntegrationFlowName eq 'acme_orders' and ${FROM_TO}`]);
     expect((await summary(window)).window.hours).toBe(4);
-    expect(filters("/$count")).toContain(FROM_TO);
+    expect(filters("/$count")).toEqual([FROM_TO]);
   });
 
   it("bound the search by business key, also among the hits of a custom header", async () => {

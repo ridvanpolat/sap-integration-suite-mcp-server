@@ -853,8 +853,8 @@ what it rests on:
 | `externalLogging` | `active`: messages can be stored outside SAP instead. `inactive`. `not_available`: the tenant has no External Logging, as on Neo. `unknown`: SAP didn't say; grant the technical user `ExternalLoggingActivationRead` ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/external-logging-ad719c1.md)). Asked for at most every ten minutes |
 | `notes` | what follows from that, in words: why there is no failure rate, that the log may be incomplete, that the window reaches back further than the 30 days SAP keeps by default |
 
-`failureRate` is `null` when the log doesn't hold the messages that succeeded. Verdicts of
-`sap_cpi_get_process_health`:
+`failureRate` is `null` when the log doesn't hold the messages that succeeded, and so is `completedSince`
+below. Verdicts of `sap_cpi_get_process_health`:
 
 | Verdict | When |
 |---|---|
@@ -863,6 +863,22 @@ what it rests on:
 | `no_messages` | started, and the log holds no message for the window. This is no proof of health |
 | `degraded` | messages failed, were escalated or are being retried |
 | `healthy` | the log holds messages, and none with an error |
+
+Whether a problem is over is another question, and two fields answer it. `newestError` is the newest message with
+an error, whichever of `FAILED`, `ESCALATED` and `RETRY` it has, with the time it ended (`at`) and the number of
+messages that completed after that (`completedSince`). `lastCompleted` is when a message last completed. If SAP's
+log has no end for a message with an error, its start counts instead.
+`lastFailure` explains the verdict instead: it is the latest message in the most serious status, so it can be older.
+
+`other` counts the messages that neither completed nor have an error and aren't in process. Three of these
+[statuses](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/message-status-733a57b.md)
+are counted by themselves as well:
+
+| Status | What SAP says |
+|---|---|
+| `cancelled` | somebody removed the message from a JMS queue |
+| `discarded` | a timer started the flow on several worker nodes, and this start was not the first. This is normal. After a node ran out of memory it can also be a start that was repeated under a new message ID |
+| `abandoned` | processing was interrupted, or the log had no news for unusually long. SAP may still resume it |
 
 A summary reads the error texts of the three latest messages of a flow and lists each distinct error once;
 `messages` says how many of the three it hit. Its `fingerprint` is the same wherever the same error occurs,

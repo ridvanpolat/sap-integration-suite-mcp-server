@@ -1,7 +1,7 @@
 # ADR 0013 — Tool visibility, payload access and diagnostic tools
 
 - Status: Accepted (owner decision of 2026-12-19, after an external review of the server; section 6
-  added on 2026-12-24)
+  added on 2026-12-24, the number of requests in section 5 on 2026-12-26)
 - Related: ADR 0002 (scopes), ADR 0003 (access classification), ADR 0008 (redaction)
 
 ## Context
@@ -105,6 +105,13 @@ what it is for; give the read scope only to callers who may see them. The access
 is `http`; trace logs, which contain message payloads, are refused. None of them needs payload
 access. They page through SAP's collections themselves, so `SAP_MAX_RESULTS` does not cut their
 input.
+
+SAP limits the requests per second, and a program that watches several integration flows makes many calls, so
+the message tools send few requests. A list of SAP's message log also says how many messages match, and takes the
+place of a count. For one integration flow, the first list holds the 200 newest messages in any status. If SAP
+has no more than these, it answers every question about them. Otherwise SAP is asked for each status, because it
+documents no "or" for this list. The [tool reference](../tools.md) says how many requests a call sends, and a test
+counts them.
 
 ### 6. A deployment can be narrowed to the tools it is for
 
