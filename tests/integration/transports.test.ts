@@ -15,7 +15,7 @@ import path from "node:path";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Client } from "@modelcontextprotocol/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { spawnEntry } from "../support/spawn-entry.js";
+import { spawnEntry, type SpawnedEntry } from "../support/spawn-entry.js";
 import { startStubSap, type StubSap } from "../support/stub-sap.js";
 import { startTestIssuer, type TestIssuer } from "../support/oidc-issuer.js";
 
@@ -119,6 +119,44 @@ describe("STDIO transport (subprocess)", () => {
       expect(await Promise.race([proc.exited, new Promise((r) => setTimeout(() => r("running"), 5_000))])).toBe(0);
       const records = expectJsonLines(proc.stderr());
       expect(records.some((r) => r["event"] === "tool.call" && r["toolName"] === "sap_cpi_query_entities")).toBe(true);
+    } finally {
+      await proc.stop();
+    }
+  });
+
+  /** The exit code, or "running" if the process is still there after a while. */
+  const endOf = (proc: SpawnedEntry) =>
+    Promise.race([proc.exited, new Promise((resolve) => setTimeout(() => resolve("running"), 5_000))]);
+
+  it("exits after a message that is too large to read, also while it serves metrics", async () => {
+    const proc = await spawnEntry("src/index.ts", { SAP_CPI_URL: stub.url, MCP_METRICS_PORT: "0" });
+    try {
+      expect(await proc.waitForStderr(/"event":"server\.started"/)).toBe(true);
+      // The server stops reading in the middle of it.
+      proc.child.stdin?.on("error", () => undefined);
+      proc.child.stdin?.write("x".repeat(11 * 1024 * 1024));
+      expect(await endOf(proc)).toBe(0);
+      const events = expectJsonLines(proc.stderr()).map(({ event }) => event);
+      expect(events.slice(-2)).toEqual(["stdio.error", "server.shutdown"]);
+    } finally {
+      await proc.stop();
+    }
+  });
+
+  it("exits if its client has left during the start", async () => {
+    // The listener for metrics has to look its name up, which takes a while here.
+    const slow = `import dns from "node:dns"; const { lookup } = dns; dns.lookup = (...a) => setTimeout(lookup, 700, ...a);`;
+    const proc = await spawnEntry("src/index.ts", {
+      SAP_CPI_URL: stub.url,
+      MCP_METRICS_PORT: "0",
+      MCP_METRICS_HOST: "localhost",
+      NODE_OPTIONS: `--import data:text/javascript,${encodeURIComponent(slow)}`,
+    });
+    try {
+      proc.child.stdin?.end();
+      expect(await proc.waitForStderr(/"event":"server\.started"/)).toBe(true);
+      expect(await endOf(proc)).toBe(0);
+      expect(proc.stderr()).toMatch(/"event":"server\.shutdown".*stdin closed by the client/);
     } finally {
       await proc.stop();
     }

@@ -562,7 +562,7 @@ session id, or `local` for STDIO.
 | `sap.http` | debug (warn for refreshes) | SAP method, path with masked query, sanitized headers; token and CSRF refreshes |
 | `http.error` | error (warn with `protocol: "2026-07-28"`) | unexpected transport error |
 | `http.rejected` | info | a request refused as malformed (4xx) before any tool code ran, with the reason in `message`. Either its body can't be read: it is larger than `MCP_MAX_BODY_BYTES`, isn't JSON, has an unknown encoding, or the client went away. Or the MCP 2026-07-28 handler refused it (`protocol`): headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject` |
-| `stdio.error` | warn | STDIO transport error reported by the SDK |
+| `stdio.error` | warn | STDIO transport error reported by the SDK, such as a message that is too large |
 | `sdk.diagnostic` | debug/warn | diagnostics of the MCP SDK, which would otherwise go to the console |
 | `server.shutdown`, `server.draining` | info | shutdown reason; in-flight calls left after the drain wait |
 | `server.shutdown_timeout`, `server.shutdown_error` | error | shutdown overran the grace period, or failed |
@@ -736,12 +736,15 @@ On SIGTERM or SIGINT the HTTP server:
    operations listener, and exit with code 0.
 
 If shutdown takes longer than `MCP_SHUTDOWN_GRACE_MS`, the process exits with code 1
-(`server.shutdown_timeout`). STDIO exits when the client closes stdin or stdout, or on a signal (5 s grace).
-Set the orchestrator's termination grace period above `MCP_SHUTDOWN_GRACE_MS`. While a drive with
-[credentials](#credentials-from-files) hangs, the exit code is 137.
+(`server.shutdown_timeout`). Set the orchestrator's termination grace period above `MCP_SHUTDOWN_GRACE_MS`.
+While a drive with [credentials](#credentials-from-files) hangs, the exit code is 137.
 
-A server that can't write its log any more, because nobody reads `stderr` or the disk is full, shuts down in the
-same way, with exit code 1. With `MCP_AUDIT_OUTPUT=stderr` it goes on instead, and refuses changes.
+A STDIO server exits on a signal, when the client closes stdin or stdout, and after a message of more than 10 MiB,
+which the MCP SDK doesn't read. It closes the connection at once, which cancels the calls in progress and their SAP
+requests, writes the last audit record, and has 5 seconds for that.
+
+A server that can't write its log any more, because the reader of `stderr` is gone or the disk is full, shuts down in
+the same way, with exit code 1. With `MCP_AUDIT_OUTPUT=stderr` it goes on instead, and refuses changes.
 
 ## 9. Container hardening
 

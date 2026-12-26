@@ -3,10 +3,10 @@
  *
  * STDIO transport: one MCP connection over stdin/stdout, for clients of MCP 2026-07-28 and of
  * the earlier revisions alike. stdout carries only JSON-RPC frames; diagnostics go to stderr.
- * The process exits when the client closes one of its pipes or on SIGINT/SIGTERM.
+ * The process exits when the connection is closed or on SIGINT/SIGTERM.
  */
 
-import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { createServer, createSessionLogger } from "../app.js";
 import { loadEnvConfig } from "../config/env.js";
 import { assertFilesAnswer } from "../core/credentials/service.js";
@@ -23,11 +23,14 @@ export async function runStdioServer(): Promise<void> {
   await (await createServer({ runtime })).close();
   await startAudit(runtime, { transport: "stdio" });
   watchCertificates(runtime.credentials, runtime.logger);
+  // Before the connection: nobody would notice that the client leaves during this wait.
+  const metricsServer = await startMetricsServer(runtime);
 
   // The opening message of the client selects the protocol era; one server instance then serves
   // the connection. A `server/discover` probe is answered by an instance of its own.
   const connected = { transport: "stdio", domains: runtime.domains.map((d) => d.entry.key) };
   let announced = false;
+  const wire = new StdioServerTransport();
   const connection = serveStdio(
     (ctx) =>
       createServer({
@@ -41,12 +44,12 @@ export async function runStdioServer(): Promise<void> {
         },
       }),
     {
+      transport: wire,
       legacy: runtime.config.legacyProtocol,
       onerror: (error) => runtime.logger.warn("stdio.error", { transport: "stdio", message: error.message }),
     },
   );
 
-  const metricsServer = await startMetricsServer(runtime);
   const { auditOutput } = runtime.config;
   const shutdown = installShutdown("STDIO", { graceMs: 5_000, auditOutput }, async () => {
     runtime.lifecycle.draining = true;
@@ -55,8 +58,14 @@ export async function runStdioServer(): Promise<void> {
     metricsServer?.close();
   });
   process.stdin.once("end", () => shutdown("stdin closed by the client"));
-  // The SDK stops reading stdin then, so nobody would see its end.
   process.stdout.on("error", () => shutdown("stdout closed by the client"));
+  // The SDK closes the connection for other reasons as well, such as a message that is too large, and stops reading
+  // stdin then. Nobody would see its end.
+  const { onclose } = wire;
+  wire.onclose = () => {
+    onclose?.();
+    setImmediate(() => shutdown("the connection is closed"));
+  };
 
   runtime.logger.info("server.started", connected);
 }

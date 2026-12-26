@@ -90,11 +90,13 @@ All notable changes to this project are documented in this file. The format foll
 - The Kubernetes example limits a request to 2 MiB, which fits its memory limit of 512 MiB
   ([capacity model](docs/performance.md#capacity-model-per-instance)).
   *Migrate*: with less than 1 GiB of memory set `MCP_MAX_BODY_BYTES` lower than its default of 10 MiB.
-- A STDIO server ends whenever its client is gone. If the client closed `stdout` before `stdin` and `MCP_METRICS_PORT`
-  was set, the server stayed for good. If the client crashed, the last audit records were missing.
+- A STDIO server ends whenever its client is gone or the connection is closed. With `MCP_METRICS_PORT` it stayed for
+  good if the client closed `stdout` before `stdin`, left during the start, or sent a message of more than 10 MiB. If
+  the client crashed, the last audit records were missing.
   *Migrate*: nothing.
-- A server that can't write its log any more, because nobody reads it or the disk is full, still finishes its calls
-  and audit records before it ends. It used to stop in the middle of them. The exit code is 1 as before.
+- A server that can't write its log any more, because the reader of `stderr` is gone or the disk is full, still
+  completes its audit records before it ends, and an HTTP server its calls as well. It used to stop in the middle of
+  them. The exit code is 1 as before.
   *Migrate*: nothing.
 - The operations listener (`MCP_METRICS_PORT`) answers an address that can't be parsed with 404.
   *Migrate*: nothing.
