@@ -53,6 +53,9 @@ secret, a token or an API key is masked, and so is the setting of a channel that
 server masks what looks like a credential: the user part and the query of a URL, `password=…` in a connection
 string, what follows `Basic` or `Bearer`, JSON web tokens and private keys.
 
+Of a value, the server looks at the first 2,000 characters and shows 500 at most. Nothing can recognise a credential
+by a part of it, so values are masked before they are cut, and what stands close to the end of the 2,000 isn't shown.
+
 That finds the usual cases, not all: a password in a parameter named `Login` is shown. Whoever may call this tool
 sees what the service key can read at SAP. `MCP_REDACT_SECRETS=false` doesn't turn this masking off.
 

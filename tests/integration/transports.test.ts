@@ -12,10 +12,10 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { spawnEntry } from "../support/spawn-entry.js";
+import { spawnEntry, type SpawnedEntry } from "../support/spawn-entry.js";
 import { startStubSap, type StubSap } from "../support/stub-sap.js";
 import { startTestIssuer, type TestIssuer } from "../support/oidc-issuer.js";
 
@@ -41,15 +41,16 @@ function expectJsonLines(text: string): Array<Record<string, unknown>> {
   });
 }
 
-async function waitFor<T>(probe: () => T | undefined, timeoutMs = 10_000): Promise<T> {
-  const started = Date.now();
-  for (;;) {
-    const value = probe();
-    if (value !== undefined) return value;
-    if (Date.now() - started > timeoutMs) throw new Error("timed out");
-    await new Promise((r) => setTimeout(r, 25));
-  }
-}
+/** Tries again as well if the probe fails: a long answer arrives in pieces, and half a line is no JSON yet. */
+const waitFor = <T>(probe: () => T | undefined): Promise<T> =>
+  vi.waitFor(
+    () => {
+      const value = probe();
+      if (value === undefined) throw new Error("timed out");
+      return value;
+    },
+    { timeout: 10_000, interval: 25 },
+  );
 
 describe("STDIO transport (subprocess)", () => {
   it("speaks JSON-RPC on stdout only, logs JSON on stderr and exits when stdin closes", async () => {
@@ -119,6 +120,94 @@ describe("STDIO transport (subprocess)", () => {
       expect(await Promise.race([proc.exited, new Promise((r) => setTimeout(() => r("running"), 5_000))])).toBe(0);
       const records = expectJsonLines(proc.stderr());
       expect(records.some((r) => r["event"] === "tool.call" && r["toolName"] === "sap_cpi_query_entities")).toBe(true);
+    } finally {
+      await proc.stop();
+    }
+  });
+
+  /** The exit code, or "running" if the process is still there after a while. */
+  const endOf = (proc: SpawnedEntry) =>
+    Promise.race([proc.exited, new Promise((resolve) => setTimeout(() => resolve("running"), 5_000))]);
+
+  it("exits after a message that is too large to read, also while it serves metrics", async () => {
+    const proc = await spawnEntry("src/index.ts", { SAP_CPI_URL: stub.url, MCP_METRICS_PORT: "0" });
+    try {
+      expect(await proc.waitForStderr(/"event":"server\.started"/)).toBe(true);
+      // The server stops reading in the middle of it.
+      proc.child.stdin?.on("error", () => undefined);
+      proc.child.stdin?.write("x".repeat(11 * 1024 * 1024));
+      expect(await endOf(proc)).toBe(0);
+      const events = expectJsonLines(proc.stderr()).map(({ event }) => event);
+      expect(events.slice(-2)).toEqual(["stdio.error", "server.shutdown"]);
+    } finally {
+      await proc.stop();
+    }
+  });
+
+  it("exits if its client has left during the start", async () => {
+    // The listener for metrics has to look its name up, which takes a while here.
+    const slow = `import dns from "node:dns"; const { lookup } = dns; dns.lookup = (...a) => setTimeout(lookup, 700, ...a);`;
+    const proc = await spawnEntry("src/index.ts", {
+      SAP_CPI_URL: stub.url,
+      MCP_METRICS_PORT: "0",
+      MCP_METRICS_HOST: "localhost",
+      NODE_OPTIONS: `--import data:text/javascript,${encodeURIComponent(slow)}`,
+    });
+    try {
+      proc.child.stdin?.end();
+      expect(await proc.waitForStderr(/"event":"server\.started"/)).toBe(true);
+      expect(await endOf(proc)).toBe(0);
+      expect(proc.stderr()).toMatch(/"event":"server\.shutdown".*stdin closed by the client/);
+    } finally {
+      await proc.stop();
+    }
+  });
+
+  // Node 24 gives the second one for a request over HTTP to `http://a:b/secret-marker`, with or without sign-in.
+  it.skipIf(process.platform === "win32")("writes a warning of Node as one line of JSON", async () => {
+    const second = `"The URL http://a:b/secret-marker is invalid.", "DeprecationWarning", "DEP0170"`;
+    // Other code in the process can emit what isn't an error, and listen for warnings itself.
+    const warns = `process.on("warning", (warning) => console.error(JSON.stringify({ event: "seen", name: warning?.name })));
+      process.on("SIGUSR2", () => {
+        process.emit("warning", undefined);
+        process.emit("warning", "only a text");
+        process.emitWarning("made up");
+        process.emitWarning(${second});
+      });`;
+    const NODE_OPTIONS = `--import data:text/javascript,${encodeURIComponent(warns)}`;
+    const proc = await spawnEntry("src/index.ts", { SAP_CPI_URL: stub.url, NODE_OPTIONS });
+    try {
+      expect(await proc.waitForStderr(/"event":"server\.started"/)).toBe(true);
+      proc.child.kill("SIGUSR2");
+      expect(await proc.waitForStderr(/DEP0170/)).toBe(true);
+      proc.child.stdin?.end();
+      expect(await proc.exited).toBe(0);
+      const lines = expectJsonLines(proc.stderr());
+      expect(lines.filter(({ event }) => event === "node.warning")).toMatchObject([
+        { level: "warn", name: "Warning", message: "made up" },
+        { level: "warn", name: "DeprecationWarning", code: "DEP0170" },
+      ]);
+      expect(lines.filter(({ event }) => event === "seen")).toHaveLength(4);
+      expect(proc.stderr()).not.toContain("secret-marker");
+    } finally {
+      await proc.stop();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("writes no warning of Node with NODE_NO_WARNINGS=1", async () => {
+    const warns = `process.on("SIGUSR2", () => {
+      process.emitWarning("made up");
+      setImmediate(() => console.error('{"event":"warned"}'));
+    });`;
+    const NODE_OPTIONS = `--import data:text/javascript,${encodeURIComponent(warns)}`;
+    const proc = await spawnEntry("src/index.ts", { SAP_CPI_URL: stub.url, NODE_NO_WARNINGS: "1", NODE_OPTIONS });
+    try {
+      expect(await proc.waitForStderr(/"event":"server\.started"/)).toBe(true);
+      proc.child.kill("SIGUSR2");
+      expect(await proc.waitForStderr(/"event":"warned"/)).toBe(true);
+      proc.child.stdin?.end();
+      expect(await proc.exited).toBe(0);
+      expect(expectJsonLines(proc.stderr()).filter(({ event }) => event === "node.warning")).toEqual([]);
     } finally {
       await proc.stop();
     }

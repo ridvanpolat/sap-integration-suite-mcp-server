@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import { createLogger } from "../../src/core/logger.js";
-import { auditTargets } from "../../src/core/redaction.js";
+import { auditTargets, loggedText } from "../../src/core/redaction.js";
 import { allTools } from "../support/tools.js";
 
 const MAX_LINE_BYTES = 16_000;
@@ -126,14 +126,16 @@ describe("a log line", () => {
 
   const SECRET = "Zm9v".repeat(10);
 
-  const CREDENTIALS = [`Bearer ${SECRET}`, `basic ${SECRET}`, `User ${SECRET}, Organization ${SECRET}`];
+  const CREDENTIALS = [`Bearer ${SECRET}`, `basic  ${SECRET}`, `User ${SECRET}, Organization ${SECRET}`];
+  const isMarked = expect.stringMatching(/…$/) as string;
   it.each([...CREDENTIALS, `JSESSIONID=${SECRET}`])(
     "shows no part of a credential that a cut goes through: %s",
     (credential) => {
       for (let before = 0; before <= 200; before++) {
         const id = `${"x".repeat(before)} ${credential} ${"y".repeat(200)}`;
-        const targets = auditTargets({ packageId: id, tags: [id] });
-        expect(lineOf({ targets }), `${before} characters before it`).not.toContain(SECRET.slice(0, 3));
+        const line = lineOf({ targets: auditTargets({ packageId: id, tags: [id] }) });
+        expect(line, `${before} characters before it`).not.toContain(SECRET.slice(0, 3));
+        expect(JSON.parse(line)).toMatchObject({ targets: { packageId: isMarked, tags: [isMarked] } });
       }
       // Only the first 20,000 characters are looked at. Another credential before it brings their end into the line.
       for (let left = 0; left <= credential.length; left++) {
@@ -144,12 +146,28 @@ describe("a log line", () => {
     },
   );
 
+  it("masks a credential as a whole that has the sign of a cut inside", () => {
+    expect(loggedText("JSESSIONID=first…second; Path=/")).toBe("JSESSIONID=[REDACTED]; Path=/");
+    const both = "User first-user…second, Organization first-org…second";
+    expect(loggedText(both)).toBe("User [REDACTED], Organization [REDACTED]");
+  });
+
   // Far more than the patterns that mask credentials get to see.
-  it.each(["Bearer ", "User ", "User aaaaaaaa, Organization "])("is written for a text of any length: %s", (start) => {
+  const STARTS = ["Bearer ", "User ", "User aaaaaaaa, Organization ", "JSESSIONID="];
+  it.each(STARTS)("is written for a text of any length: %s", (start) => {
     const long = start + "a".repeat(6_000_000);
     const line = lineOf({ ...CALL, requestId: long, targets: auditTargets({ packageId: long, tags: [long] }) });
     expect(Buffer.byteLength(line)).toBeLessThanOrEqual(MAX_LINE_BYTES);
-    expect(JSON.parse(line)).toMatchObject({ ...CALL, requestId: expect.stringMatching(/…$/) as string });
+    const targets = { packageId: isMarked, tags: [isMarked] };
+    expect(JSON.parse(line)).toMatchObject({ ...CALL, requestId: isMarked, targets });
+  });
+
+  it("keeps what only looks like the beginning of a credential", () => {
+    expect(loggedText("Access denied for user ann")).toBe("Access denied for user ann");
+    expect(loggedText("user ann".padStart(20_000))).toBe("user ann".padStart(20_000));
+    const [denied, abuser] = ["user ann has no access".padStart(20_000), "abuser ann".padStart(20_000)];
+    expect(loggedText(`${denied} to it`)).toBe(`${denied}…`);
+    expect(loggedText(`${abuser} and others`)).toBe(`${abuser}…`);
   });
 
   it("names a target with 200 characters at most", () => {

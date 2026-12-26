@@ -37,7 +37,8 @@ export async function startMetricsServer(runtime: Runtime): Promise<Server | und
   const { port, host } = runtime.config.metrics;
   if (port === undefined) return undefined;
   const server = createServer((req, res) => {
-    const path = new URL(req.url ?? "/", "http://localhost").pathname;
+    // There is no path if the address can't be parsed, such as `//`.
+    const path = URL.parse(req.url ?? "/", "http://localhost")?.pathname;
     if (req.method !== "GET") {
       res.writeHead(405).end();
       return;

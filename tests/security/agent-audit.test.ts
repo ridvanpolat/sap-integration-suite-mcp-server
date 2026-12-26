@@ -15,6 +15,7 @@ import { z } from "zod";
 import { classifyAccess } from "../../src/core/access.js";
 import { AgentAudit, outcomeOf } from "../../src/core/agent-audit/agent-audit.js";
 import { canonicalDigest } from "../../src/core/canonical-json.js";
+import { createLogger } from "../../src/core/logger.js";
 import { recordUnreachableCalls } from "../../src/core/refused-calls.js";
 import type { ToolShape } from "../../src/core/visibility.js";
 import { DEFAULT_TOOL_POLICY, defineTool, registerTool, runToolCall } from "../../src/core/tools.js";
@@ -603,6 +604,25 @@ describe("a call that this server refuses", () => {
     await vi.waitFor(() => expect(s.output.text.split("\n")).toHaveLength(sent + 1));
     expect(new Set(s.output.records().map(({ outcome }) => outcome))).toEqual(new Set(["denied"]));
     expect(s.recorder.calls).toEqual([]);
+  });
+
+  it("even if its line in the log fails", async () => {
+    const fails = () => {
+      throw new Error("no line");
+    };
+    const auditLogger = { ...createLogger({ level: "error" }), info: fails };
+    await connect({ env: { MCP_ALLOWED_TOOLS: "sap_cpi_query_entities" }, runtime: { auditLogger } });
+    await expect(s.call(undeploy, UNDEPLOY)).rejects.toThrow("not found");
+    expect(s.output.records()).toMatchObject([{ outcome: "denied", error_code: "FORBIDDEN_BY_PROFILE" }]);
+  });
+
+  it("and if that isn't possible, its caller still gets an answer", async () => {
+    await connect({ env: { MCP_ALLOWED_TOOLS: "sap_cpi_query_entities" } });
+    const record = vi.spyOn(s.runtime.agentAudit!, "toolCall").mockImplementation(() => {
+      throw new Error("no record");
+    });
+    await expect(s.call(undeploy, UNDEPLOY)).rejects.toThrow("not found");
+    expect(record).toHaveBeenCalledOnce();
   });
 
   it("even if its tool stumbles over the arguments: that doesn't end the process", () => {

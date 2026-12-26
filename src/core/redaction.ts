@@ -146,7 +146,13 @@ const PAYLOAD_KEYS =
 const SECRET_WORD =
   "(?:password|passwd|passphrase|pwd|secret|token|api[-_]?key|access[-_]?key|account[-_]?key|private[-_]?key)";
 
-/** Forms that a credential takes inside a longer text. Every repetition is bounded: the text is untrusted. */
+/** A text in quotes, or what a cut has left of one. */
+const quotation = (quote: string) => `${quote}(?:[^${quote}\\\\]|\\\\[^]?)*(?:${quote}|$)`;
+
+/**
+ * Forms that a credential takes inside a longer text. The text is untrusted, so every repetition is bounded except
+ * that in a quotation. It takes memory for each character, so whoever has a text of any length cuts it first.
+ */
 const CREDENTIAL_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
   [/-----BEGIN [A-Z ]{1,40}-----[^]*/, REDACTED],
   // The user part of a URL, and one in front of a host without a scheme.
@@ -154,7 +160,7 @@ const CREDENTIAL_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
   [/(^|[\s"'])[^\s/:@"']{1,200}:[^\s/@"']{1,200}@/g, "$1…@"],
   [
     new RegExp(
-      `((?:^|[^\\w.-])[\\w.-]{0,64}${SECRET_WORD}["']?\\s{0,5}[=:]\\s{0,5})("[^"]*"|'[^']*'|[^\\s;,&"']+)`,
+      `((?:^|[^\\w.-])[\\w.-]{0,64}${SECRET_WORD}["']?\\s{0,5}[=:]\\s{0,5})(${quotation('"')}|${quotation("'")}|[^\\s;,&"']+)`,
       "gi",
     ),
     `$1${REDACTED}`,
@@ -181,11 +187,14 @@ export function maskCredentials(text: string): string {
   return CREDENTIAL_FORMS.reduce((masked, [form, by]) => masked.replace(form, by), withoutQueries);
 }
 
-/** Credentials as headers and cookies hold them. They are masked in every text of the log. */
+/**
+ * Credentials as headers and cookies hold them. They are masked in every text of the log. One that was cut before
+ * keeps the sign for it, the last character.
+ */
 const LOGGED_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, `$1 ${REDACTED}`],
-  [/\bUser\s+[^,\s]{8,},\s*Organization\s+[^,\s]{8,}/g, `User ${REDACTED}, Organization ${REDACTED}`],
-  [/\b(JSESSIONID|__VCAP_ID__|SAP_SESSIONID_[A-Z0-9_]+)=[^;\s"]+/g, `$1=${REDACTED}`],
+  [/\bUser\s+[^,\s]{8,},\s*Organization\s+(?:(?!…$)[^,\s]){8,}/g, `User ${REDACTED}, Organization ${REDACTED}`],
+  [/\b(JSESSIONID|__VCAP_ID__|SAP_SESSIONID_[A-Z0-9_]+)=(?:(?!…$)[^;\s"])+/g, `$1=${REDACTED}`],
 ];
 
 /** No line of the log shows more of a text, and the patterns take memory for each of its characters. */

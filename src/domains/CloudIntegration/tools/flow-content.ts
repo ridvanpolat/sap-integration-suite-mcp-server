@@ -23,6 +23,8 @@ const MAX_MODEL_BYTES = 10 * 1024 * 1024;
 const MAX_VALUE = 500;
 /** More of a value isn't looked at. Whoever builds a flow decides how long and how many the values are. */
 const MAX_READ = 2_000;
+/** What a cut leaves of a credential can be too little for the patterns, so this much in front of one isn't shown. */
+const NEAR_CUT = 1_000;
 const MAX_CHANNELS = 500;
 
 const MODEL = /^src\/main\/resources\/scenarioflows\/integrationflow\/[^/]+\.iflw$/;
@@ -57,7 +59,9 @@ const masked = (text: string) => maskCredentials(text.slice(0, MAX_READ));
 
 function shown(text: string): string {
   const safe = masked(text);
-  return safe.length > MAX_VALUE || text.length > MAX_READ ? `${safe.slice(0, MAX_VALUE)}… [truncated]` : safe;
+  const safeEnd = text.length > MAX_READ ? Math.max(0, safe.length - NEAR_CUT) : safe.length;
+  const end = Math.min(MAX_VALUE, safeEnd);
+  return end < safe.length ? `${safe.slice(0, end)}… [truncated]` : safe;
 }
 
 export function describeParameter(row: Readonly<Record<string, unknown>>): Parameter | undefined {
@@ -68,12 +72,17 @@ export function describeParameter(row: Readonly<Record<string, unknown>>): Param
   return { name, value: shown(value), type, masked: masked(value) !== value.slice(0, MAX_READ) };
 }
 
-/** Puts in the values of `{{parameter}}`. One without a value, or that SAP didn't give, stays as it is. */
+/**
+ * Puts in the values of `{{parameter}}`. One without a value, or that SAP didn't give, stays as it is. The rest of a
+ * long text is left out, once there is more than anybody reads.
+ */
 function resolve(text: string, parameters: ReadonlyMap<string, string>): string {
-  const start = text.slice(0, MAX_READ);
-  return start.replace(/\{\{([^{}]{1,500})\}\}/g, (all, name: string) => {
-    return parameters.get(name)?.slice(0, MAX_VALUE) || all;
-  });
+  let out = "";
+  for (const [part, name] of text.matchAll(/\{\{([^{}]{1,500})\}\}|[^{]{1,500}|\{/g)) {
+    out += (name && parameters.get(name)?.slice(0, MAX_READ + 1)) || part;
+    if (out.length > MAX_READ) break;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------

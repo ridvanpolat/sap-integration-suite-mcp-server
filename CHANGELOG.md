@@ -77,29 +77,42 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: nothing.
 - A log line got as long as a caller made it, for example with a long ID or a list of them. Container runtimes split
   a line of more than 16 KB, so a program couldn't read it any more. Such a line is now shortened, after the
-  credentials in it are masked. It keeps all its fields and still names every target of a call. In every line,
+  credentials in it are masked. It keeps all its fields, and all names in `targets`. In every line,
   `U+FFFD` takes the place of a NUL or half of a surrogate pair, which strict JSON readers refuse.
   *Migrate*: nothing. A shortened line has the new field `shortened`. The `targets` of a refused call no longer show
   arguments that the tool doesn't have.
 - A request over HTTP whose body can't be read (too large, no JSON, an unknown encoding) gets a JSON-RPC error and
   one line in the log, `http.rejected`. It used to get a web page, and the log got many lines that weren't JSON.
   *Migrate*: the status codes are the same (400, 413 and 415). `mcp_http_rejections_total` has the new reason `body`.
-- A list in the arguments of a call has at most 10,000 entries, and so has `query` of `sap_export_get`. An error about
-  arguments names the first 20 problems and counts the others.
+- An argument that its tool declares as a list has at most 10,000 entries, and so has `query` of `sap_export_get`. An
+  error about arguments names the first 20 problems and counts the others.
   *Migrate*: a longer list goes in several calls. The input schemas name the limit (`maxItems`, `maxProperties`), so a
   snapshot of `tools/list` differs.
+- Besides the arguments of its calls, a request over HTTP has at most 10,000 values, for example in the capabilities of
+  the client. One with more gets the status 413 ([what counts](docs/operations.md#7-capacity-and-scaling)).
+  *Migrate*: nothing. No client that we know comes near that.
 - The Kubernetes example limits a request to 2 MiB, which fits its memory limit of 512 MiB
   ([capacity model](docs/performance.md#capacity-model-per-instance)).
   *Migrate*: with less than 1 GiB of memory set `MCP_MAX_BODY_BYTES` lower than its default of 10 MiB.
-- A STDIO server ends whenever its client is gone. If the client closed `stdout` before `stdin` and `MCP_METRICS_PORT`
-  was set, the server stayed for good. If the client crashed, the last audit records were missing.
+- A STDIO server ends whenever its client is gone or the connection is closed. With `MCP_METRICS_PORT` it stayed for
+  good if the client closed `stdout` before `stdin`, left during the start, or sent a message of more than 10 MiB. If
+  the client crashed, the last audit records were missing.
   *Migrate*: nothing.
-- A server that can't write its log any more, because nobody reads it or the disk is full, still finishes its calls
-  and audit records before it ends. It used to stop in the middle of them. The exit code is 1 as before.
+- A server that can't write its log any more, because the reader of `stderr` is gone or the disk is full, still
+  completes its audit records before it ends, and an HTTP server its calls as well. It used to stop in the middle of
+  them. The exit code is 1 as before.
+  *Migrate*: nothing.
+- The operations listener (`MCP_METRICS_PORT`) answers an address that can't be parsed with 404.
   *Migrate*: nothing.
 - An error that nobody caught is one line in the log like everything else, as `server.fatal` with the stack. Node used
   to print it over several lines, with whatever the error held.
   *Migrate*: a rule that looks for such an error in the log now looks for `server.fatal`. The exit code is 1 as before.
+- A warning of Node itself is one line in the log as well, as `node.warning`. It used to be plain text, for example when
+  a client over STDIO doesn't read its answers.
+  *Migrate*: `NODE_NO_WARNINGS=1` still switches warnings off. Node's options `--disable-warning`, `--redirect-warnings`
+  and `--trace-warnings` have no effect on them any more.
+- `sap_cpi_describe_integration_flow` masks more in long values of parameters and channels.
+  *Migrate*: nothing.
 
 ### Security
 

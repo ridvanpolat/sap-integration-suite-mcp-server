@@ -7,6 +7,9 @@
  * end-to-end traced tool call with linked spans.
  */
 
+import { once } from "node:events";
+import { request, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
@@ -309,6 +312,27 @@ describe("metrics", () => {
         domains: unknown[];
       };
       expect(status).toMatchObject({ status: "ready", domains: [{ domain: "cloud-integration", circuit: "closed" }] });
+    } finally {
+      server?.close();
+    }
+  });
+
+  it("answers an address that can't be parsed on the separate listener as well", async () => {
+    const server = await startMetricsServer(
+      createRuntime(parseEnvConfig({ MCP_METRICS_PORT: "0", LOG_LEVEL: "error" })),
+    );
+    try {
+      const { port } = server?.address() as AddressInfo;
+      // `fetch` would put the address in order.
+      const statusOf = async (path: string) => {
+        const [response] = (await once(request({ host: "127.0.0.1", port, path }).end(), "response")) as [
+          IncomingMessage,
+        ];
+        response.resume();
+        return response.statusCode;
+      };
+      for (const path of ["//", "http://[", "http://", "*", "/%"]) expect(await statusOf(path), path).toBe(404);
+      expect(await statusOf("/livez?x=//")).toBe(200);
     } finally {
       server?.close();
     }

@@ -460,6 +460,43 @@ describe("channels", () => {
     expect(structured.basis.notes).toEqual(["The flow has 501 channels. The first 500 are shown."]);
   });
 
+  it("puts in the values of parameters only until there is more than it shows", async () => {
+    // With all of them, the setting would be longer than any text can be.
+    const setting = receiver("X", { ComponentType: "HTTP", address: "{{a}}".repeat(300_000) });
+    const { channels } = await channelsOf([setting], [parameter("a", "x".repeat(2_000))]);
+    expect(channels[0]?.["address"]).toBe(`${"x".repeat(500)}… [truncated]`);
+  });
+
+  it("puts in the values of parameters, and leaves every other brace as it is", async () => {
+    const address = (text: string) => receiver("X", { ComponentType: "HTTP", address: text });
+    const texts = [
+      "{{Host}}/a",
+      "{{{Host}}}",
+      "{Host}",
+      "{{}}",
+      "{{",
+      "{{{{Host}}{{Port}}",
+      "{{Host}",
+      "{{None}}{{No}}",
+    ];
+    const { channels } = await channelsOf(texts.map(address), [
+      parameter("Host", "erp.acme.example"),
+      parameter("Port", "{{Host}}"),
+      parameter("", "of a parameter without a name"),
+      parameter("None", ""),
+    ]);
+    expect(channels.map((channel) => channel["address"])).toEqual([
+      "erp.acme.example/a",
+      "{erp.acme.example}",
+      "{Host}",
+      "{{}}",
+      "{{",
+      "{{erp.acme.example{{Host}}",
+      "{{Host}",
+      "{{None}}{{No}}",
+    ]);
+  });
+
   it("leaves out a credential that isn't used", async () => {
     const { channels } = await channelsOf([
       receiver("HTTP", {
@@ -527,6 +564,30 @@ describe("secrets", () => {
     expect(item.parameters?.[1]?.untrusted["value"]).toBe("jo:hunter2");
     expect(JSON.stringify(structured.item.channels)).not.toContain("hunter2");
     expect(text).toContain("[REDACTED]");
+  });
+
+  it("shows no part of a credential, wherever a long value is cut", async () => {
+    const url = "https://svc:hunter2@mq.acme.example";
+    const long = "n".repeat(480);
+    const at = Array.from({ length: 45 }, (_, n) => n);
+    const values = [
+      // A cut at 500 characters goes through one of these.
+      ...at.map((n) => `https://${"h".repeat(n + 1)}.example,${`${url},`.repeat(15)}`),
+      // Only 2,000 characters are read, and a long token before the end of them brings it into view.
+      ...at.map((n) => `token=${"a".repeat(1_950 + n)} ${url}`),
+      `token=${"a".repeat(1_200)} ${"-".repeat(300)} https://svc:hunter2${"x".repeat(480)}@mq.acme.example`,
+      `password="${"hunter2 ".repeat(300)}"`,
+    ];
+    // A short value in the place of a long name does the same.
+    const settings = at.map((n) => `${`{{${long}}}`.repeat(4)}${"-".repeat(28 + n)} ${url}`);
+    const addresses = [...values, ...values.map((_, n) => `{{P${n}}}`), ...settings];
+    const { channels, text } = await channelsOf(
+      addresses.map((address, n) => receiver(`C${n}`, { ComponentType: "HTTP", address })),
+      [...values.map((value, n) => parameter(`P${n}`, value)), parameter(long, "x")],
+    );
+    expect(channels).toHaveLength(addresses.length);
+    expect(channels.filter(({ address }) => !address || address.includes("hunt"))).toEqual([]);
+    expect(text).not.toContain("hunt");
   });
 
   it("cuts a long value", async () => {

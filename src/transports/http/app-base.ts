@@ -4,9 +4,9 @@
  * Express application of the Streamable HTTP transport, without its MCP routes.
  * Middleware order: CORS (allowlist only) → probes (/health, /livez, /readyz)
  * → Host validation → Origin guard → RFC 9728 metadata → bearer
- * authentication → rate limit → JSON body parser (per route) → answers to
- * errors. Creating an app without authentication and without the explicit
- * opt-out throws (fail closed).
+ * authentication → rate limit → JSON body parser and the limit for its values
+ * (per route) → answers to errors. Creating an app without authentication and
+ * without the explicit opt-out throws (fail closed).
  */
 
 import express, { type ErrorRequestHandler, type RequestHandler } from "express";
@@ -16,6 +16,7 @@ import { assertAuthenticationConfigured, type HttpConfig } from "../../config/ht
 import type { ScopeNames } from "../../core/access.js";
 import { createLogger, type Logger } from "../../core/logger.js";
 import type { ServerMetrics } from "../../core/metrics.js";
+import { hasMoreValues } from "../../core/schema.js";
 import type { Readiness } from "../metrics-server.js";
 import { createBearerAuth, protectedResourceMetadata, protectedResourceMetadataPaths } from "./auth.js";
 import {
@@ -61,14 +62,42 @@ export interface BaseApp {
   readonly draining: () => boolean;
   /** Authentication and rate limiting, applied to every MCP endpoint. */
   readonly protect: RequestHandler[];
-  readonly jsonBody: RequestHandler;
+  /** Reads the body of a request, within its limits. */
+  readonly jsonBody: RequestHandler[];
   /** Has to be the last one of the app. */
   readonly onError: ErrorRequestHandler;
   readonly sessionOptions: SessionServerOptions;
 }
 
-/** Why Express can't read the body of a request, in the words that the MCP SDK has for it. */
+/**
+ * More values than any client sends besides the arguments of a call: its name, its capabilities, a trace. The MCP SDK
+ * checks each of them, which takes time and memory. The arguments are checked by their tool.
+ */
+const MAX_VALUES = 10_000;
+const TOO_MANY_VALUES = "values.too.many";
+
+const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null;
+
+function withoutArguments(message: unknown): unknown {
+  if (!isObject(message) || !isObject(message["params"])) return message;
+  const { arguments: _arguments, ...params } = message["params"];
+  return { ...message, params };
+}
+
+/** Comes after the parser and ends in `onError`, like a body that is too large. */
+const limitValues: RequestHandler = (req, _res, next) => {
+  const messages: unknown[] = Array.isArray(req.body) ? req.body : [req.body];
+  if (!hasMoreValues(messages.map(withoutArguments), MAX_VALUES)) next();
+  else next(Object.assign(new Error("too many values"), { status: 413, type: TOO_MANY_VALUES }));
+};
+
+/** Why the body of a request can't be read. The codes, and the words before the colon, are those of the MCP SDK. */
 function whyUnreadable(status: number, type: unknown, maxBytes: number): readonly [code: number, message: string] {
+  if (type === TOO_MANY_VALUES) {
+    const limit = `Request must not have more than ${MAX_VALUES} values besides the arguments of its calls`;
+    return [-32000, `Payload Too Large: ${limit}`];
+  }
   if (status === 413) return [-32000, `Payload Too Large: Request body must not exceed ${maxBytes} bytes`];
   if (status === 415) return [-32000, "Unsupported Media Type: Unknown charset or encoding of the request body"];
   if (type === "entity.parse.failed") return [-32700, "Parse error: the request body is not a valid JSON object"];
@@ -146,7 +175,7 @@ export function createBaseApp(options: HttpAppOptions): BaseApp {
     logger,
     draining: () => readinessOf() === "draining",
     protect,
-    jsonBody: express.json({ limit: http.maxBodyBytes }),
+    jsonBody: [express.json({ limit: http.maxBodyBytes }), limitValues],
     onError,
     sessionOptions: { authenticated: Boolean(http.auth), scopes: http.auth?.scopes },
   };

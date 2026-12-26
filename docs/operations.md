@@ -561,9 +561,10 @@ session id, or `local` for STDIO.
 | `sap.certificate` | warn, error for `expired` and `not_yet_valid` | `domain`, `state` (`ends_soon`, `expired`, `not_yet_valid` with `starts`), `expires`; once a day |
 | `sap.http` | debug (warn for refreshes) | SAP method, path with masked query, sanitized headers; token and CSRF refreshes |
 | `http.error` | error (warn with `protocol: "2026-07-28"`) | unexpected transport error |
-| `http.rejected` | info | a request refused as malformed (4xx) before any tool code ran, with the reason in `message`. Either its body can't be read: it is larger than `MCP_MAX_BODY_BYTES`, isn't a JSON object, has an unknown encoding, or the client went away. Or the MCP 2026-07-28 handler refused it (`protocol`): headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject` |
-| `stdio.error` | warn | STDIO transport error reported by the SDK |
+| `http.rejected` | info | a request refused as malformed (4xx) before any tool code ran, with the reason in `message`. Either its body can't be read: it is larger than `MCP_MAX_BODY_BYTES`, has too many values, isn't a JSON object, has an unknown encoding, or the client went away. Or the MCP 2026-07-28 handler refused it (`protocol`): headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject` |
+| `stdio.error` | warn | STDIO transport error reported by the SDK, such as a message that is too large |
 | `sdk.diagnostic` | debug/warn | diagnostics of the MCP SDK, which would otherwise go to the console |
+| `node.warning` | warn | a warning of Node itself: `name`, and its `code` or `message`. `NODE_NO_WARNINGS=1` switches them off. Node's options `--disable-warning`, `--redirect-warnings` and `--trace-warnings` have no effect on them |
 | `server.shutdown`, `server.draining` | info | shutdown reason; in-flight calls left after the drain wait |
 | `server.shutdown_timeout`, `server.shutdown_error` | error | shutdown overran the grace period, or failed |
 | `server.killed` | warn | the process ends itself with a signal, because a [file with credentials](#credentials-from-files) doesn't answer |
@@ -571,10 +572,10 @@ session id, or `local` for STDIO.
 
 A line is never longer than 16 KB, where container runtimes split it. If a caller sends an ID or a list that would
 make it longer, long texts in the line are cut, and it has `shortened: true`. If that isn't enough, lists lose their
-last entries. The fields of the line all stay, and so do the names in `targets`. Those are the arguments that the tool
-has; of a list, `targets` shows the first 10 entries. A text with more than 20,000 characters is cut in any case and
-ends with `…`. Credentials are masked, also one that such a cut goes through. Strict JSON readers refuse a line with a
-NUL or half of a surrogate pair, so the character `U+FFFD` takes their place.
+last entries. The fields of the line all stay, and so do the names in `targets`. These are arguments that the tool
+has, without payloads, secrets and objects; of a list, `targets` shows the first 10 entries. A text with more than
+20,000 characters is cut in any case and ends with `…`. Credentials are masked, also one that such a cut goes through.
+Strict JSON readers refuse a line with a NUL or half of a surrogate pair, so the character `U+FFFD` takes their place.
 
 The event `audit` is written regardless of `LOG_LEVEL`. Ship stderr to a store with retention that
 matches your audit requirements; the server keeps no audit history of its own. For a SIEM there is a
@@ -723,8 +724,13 @@ instance: about 90 MiB RSS idle plus 0.3 MiB per open session; tool-pipeline ove
   `MCP_SESSION_IDLE_MS` (30 min), `MCP_RATE_LIMIT_PER_MINUTE` (600 per client),
   `MCP_MAX_BODY_BYTES` (10 MiB). For a 256 MiB memory limit set `MCP_MAX_SESSIONS` to about 400.
 - **The largest request has to fit the memory**: the default of 10 MiB fits a container with 1 GiB. With 512 MiB set
-  `MCP_MAX_BODY_BYTES=2097152`, as the [Kubernetes example](../deploy/kubernetes/README.md) does.
-- A list in the arguments of a call has at most 10,000 entries.
+  `MCP_MAX_BODY_BYTES=2097152`, as the [Kubernetes example](../deploy/kubernetes/README.md) does. Several large
+  requests at the same moment add up, so allow for more memory if clients send them often.
+- An argument that its tool declares as a list has at most 10,000 entries. A list in a free value, such as the
+  `payload` of a message, has no limit of its own.
+- Besides the arguments of its calls, a request over HTTP has at most 10,000 values, for example in the capabilities
+  of the client. Every member of an object and every entry of a list counts, at any depth, and the messages of a
+  batch count together. A request with more gets the status 413.
 
 ## 8. Shutdown
 
@@ -737,12 +743,15 @@ On SIGTERM or SIGINT the HTTP server:
    operations listener, and exit with code 0.
 
 If shutdown takes longer than `MCP_SHUTDOWN_GRACE_MS`, the process exits with code 1
-(`server.shutdown_timeout`). STDIO exits when the client closes stdin or stdout, or on a signal (5 s grace).
-Set the orchestrator's termination grace period above `MCP_SHUTDOWN_GRACE_MS`. While a drive with
-[credentials](#credentials-from-files) hangs, the exit code is 137.
+(`server.shutdown_timeout`). Set the orchestrator's termination grace period above `MCP_SHUTDOWN_GRACE_MS`.
+While a drive with [credentials](#credentials-from-files) hangs, the exit code is 137.
 
-A server that can't write its log any more, because nobody reads `stderr` or the disk is full, shuts down in the
-same way, with exit code 1. With `MCP_AUDIT_OUTPUT=stderr` it goes on instead, and refuses changes.
+A STDIO server exits on a signal, when the client closes stdin or stdout, and after a message of more than 10 MiB,
+which the MCP SDK doesn't read. It closes the connection at once, which cancels the calls in progress and their SAP
+requests, writes the last audit record, and has 5 seconds for that.
+
+A server that can't write its log any more, because the reader of `stderr` is gone or the disk is full, shuts down in
+the same way, with exit code 1. With `MCP_AUDIT_OUTPUT=stderr` it goes on instead, and refuses changes.
 
 ## 9. Container hardening
 
@@ -815,6 +824,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | 403 `Forbidden: origin not allowed` | browser `Origin` not in `MCP_CORS_ORIGINS` | add the origin |
 | 403 `Invalid Host…` | Host header not allowed | add the hostname to `MCP_ALLOWED_HOSTS` |
 | 404 `Session not found` | session idle-evicted, created on another replica, or opened by another token subject | re-initialize; configure session affinity |
+| 413 `Payload Too Large` | the body is larger than `MCP_MAX_BODY_BYTES`, or the request has more than 10,000 values besides the arguments of its calls | the message says which. Raise the first limit only if the [memory](#7-capacity-and-scaling) allows it |
 | 429 `Too many requests` / `Too many open sessions for this client` | per-client rate limit or session quota | honour `Retry-After`; raise the limit if legitimate |
 | 503 `Server is shutting down` | draining | retry against another replica |
 | Tool result `[CONCURRENCY_LIMIT]` | per-session limit or full domain bulkhead | reduce parallel calls; tune `MCP_MAX_CONCURRENT_TOOL_CALLS`, `SAP_MAX_CONCURRENCY`, `SAP_MAX_QUEUE` |

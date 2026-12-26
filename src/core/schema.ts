@@ -35,6 +35,18 @@ export const mapOf = <T extends z.ZodType>(value: T) =>
     z.record(z.string(), value).meta({ maxProperties: MAX_ENTRIES }),
   );
 
+/** Whether an object has more values than `max`, at any depth. Stops counting then. */
+export function hasMoreValues(whole: object, max: number): boolean {
+  const open: unknown[] = Object.values(whole);
+  for (let seen = 0; open.length > 0; seen++) {
+    if (seen + open.length > max) return true;
+    const value = open.pop();
+    if (typeof value !== "object" || value === null) continue;
+    for (const part of Object.values(value)) open.push(part);
+  }
+  return false;
+}
+
 const isPlainStringSchema = (value: unknown): boolean =>
   typeof value === "object" && value !== null && JSON.stringify(value) === '{"type":"string"}';
 

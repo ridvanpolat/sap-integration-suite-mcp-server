@@ -14,9 +14,20 @@ import { createMetrics, serverMetrics } from "../../src/core/metrics.js";
 import { createBaseApp } from "../../src/transports/http/app-base.js";
 import { createStreamableHttpApp } from "../../src/transports/http/streamable-app.js";
 
-const LIMIT = 2_000;
+const LIMIT = 100_000;
 const TOO_LARGE = `Payload Too Large: Request body must not exceed ${LIMIT} bytes`;
+const TOO_MANY = "Payload Too Large: Request must not have more than 10000 values besides the arguments of its calls";
 const UNKNOWN_FORM = "Unsupported Media Type: Unknown charset or encoding of the request body";
+
+/** A message that opens a session. It has nine values, itself included, besides those in the two objects. */
+const opening = (experimental: object, clientInfo: object = {}) => ({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: { protocolVersion: "2025-11-25", capabilities: { experimental }, clientInfo },
+});
+const calling = (params: object) => ({ jsonrpc: "2.0", id: 1, method: "tools/call", params });
+const lists = (count: number) => Array.from({ length: count }, () => []);
 
 // As in the image. With the value of Vitest, Express would print nothing.
 beforeAll(() => vi.stubEnv("NODE_ENV", "production"));
@@ -63,6 +74,15 @@ describe.each<[string, Record<string, string>, "serve" | "reject"]>([
 
   it.each<[string, string, Record<string, string>, number, number, string]>([
     ["is too large", JSON.stringify({ x: "y".repeat(LIMIT) }), {}, 413, -32000, TOO_LARGE],
+    ["has too many values", JSON.stringify(opening({ x: lists(10_000) })), {}, 413, -32000, TOO_MANY],
+    [
+      "has too many of them in all",
+      JSON.stringify(Array(3).fill(opening({ x: lists(4_000) }))),
+      {},
+      413,
+      -32000,
+      TOO_MANY,
+    ],
     [
       "isn't JSON",
       'secret-marker\n{"event":"audit"}',
@@ -101,6 +121,24 @@ describe.each<[string, Record<string, string>, "serve" | "reject"]>([
     ]);
     expect(rejected()).toBe(before + 1);
     expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, object, boolean]>([
+    ["with as many as are allowed", opening({ x: lists(9_990) }), false],
+    ["with one more", opening({ x: lists(9_991) }), true],
+    ["with one more in the answer of a client", { jsonrpc: "2.0", id: 1, result: { x: lists(9_996) } }, true],
+    ["with too many in its _meta", calling({ _meta: { x: lists(10_000) }, arguments: {} }), true],
+    ["with a long text", opening({}, { icons: [{ src: `data:image/png;base64,${"A".repeat(90_000)}` }] }), false],
+    ["with a call's many arguments", calling({ arguments: { x: lists(30_000) } }), false],
+    ["with two calls' many arguments", [1, 2].map(() => calling({ arguments: { x: lists(15_000) } })), false],
+  ])("looks at the values of a request %s", async (_, message, refused) => {
+    const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+    const body = JSON.stringify(message);
+    const answer = await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers, body });
+    expect(answer.status === 413).toBe(refused);
+    // What isn't refused goes on, to a server that isn't there in this test.
+    const messages = records().flatMap(({ message }) => (message === "secret-marker" ? [] : [message]));
+    expect(messages).toEqual(refused ? [TOO_MANY] : []);
   });
 
   it("notes a client that goes away during its request", async () => {
@@ -164,9 +202,17 @@ describe("an error that no handler expects", () => {
     await expect(fetch(`${address}/begun`).then((answer) => answer.text())).rejects.toThrow();
   });
 
-  it.each(["200", "1000", '"400"', "null"])("is an error of the server if its status is %s", async (status) => {
+  it.each([
+    ["200", 500],
+    ["399", 500],
+    ["599", 599],
+    ["600", 500],
+    ["1000", 500],
+    ['"400"', 500],
+    ["null", 500],
+  ])("is an error of the server if its status is %s", async (status, expected) => {
     const answer = await fetch(`${address}/status?is=${status}`);
-    expect(answer.status).toBe(500);
+    expect(answer.status).toBe(expected);
     const error = { code: -32603, message: "Internal server error" };
     expect(await answer.json()).toEqual({ jsonrpc: "2.0", error, id: null });
   });

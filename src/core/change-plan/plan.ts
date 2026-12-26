@@ -13,6 +13,7 @@ import { errorResult, SapApiError, ToolInputError } from "../errors.js";
 import type { SapApiClient } from "../http/client.js";
 import type { RequestContext } from "../http/types.js";
 import type { ResultSource } from "../results.js";
+import { hasMoreValues } from "../schema.js";
 import type { ToolContext, ToolDefinition } from "../tools.js";
 import { PlanningClient } from "./planning-client.js";
 import { shownArguments, shownFields, shownRequest, type Shown, type ShownRequest } from "./shown.js";
@@ -43,21 +44,9 @@ export const DIGEST = /^[0-9a-f]{64}\.[0-9a-f]{64}$/;
  */
 const MAX_VALUES = 20_000;
 
-/** Whether arguments have more values than that, at any depth. Stops counting then. */
-function hasTooManyValues(args: Readonly<Record<string, unknown>>): boolean {
-  const open = Object.values(args);
-  for (let seen = 0; open.length > 0; seen++) {
-    if (seen + open.length > MAX_VALUES) return true;
-    const value = open.pop();
-    if (typeof value !== "object" || value === null) continue;
-    for (const part of Object.values(value)) open.push(part);
-  }
-  return false;
-}
-
 /** Which change it is: the tenant, the service and its address, the tool and the arguments. */
 export function requestDigest({ definition, args, service, client, source }: ChangeCall): string {
-  if (hasTooManyValues(args)) {
+  if (hasMoreValues(args, MAX_VALUES)) {
     throw new ToolInputError(`This change can't be planned: its arguments have more than ${MAX_VALUES} values.`);
   }
   try {
