@@ -2,7 +2,7 @@
  * src/transports/lifecycle.ts
  *
  * Process lifecycle shared by every entry point: one shutdown path for
- * SIGINT/SIGTERM with a grace period, and a fatal start-up handler. Neither
+ * SIGINT/SIGTERM with a grace period, and one handler for fatal errors. Neither
  * writes to stdout, which STDIO reserves for MCP frames.
  */
 
@@ -18,17 +18,23 @@ const log = createLogger({ level: "info" });
  * network drive that never answers. Then only a signal helps, and the exit code is 137.
  */
 export async function endProcess(code: number): Promise<void> {
-  if (!(await readsEnd())) process.kill(process.pid, "SIGKILL");
+  if (!(await readsEnd())) {
+    log.warn("server.killed", {
+      message: `A file with credentials doesn't answer. Node would wait for it, so the process ends with a signal and not with exit code ${code}.`,
+    });
+    process.kill(process.pid, "SIGKILL");
+  }
   process.exit(code);
 }
 
 /**
  * Runs `handler` once on SIGINT, SIGTERM or an explicit trigger, then exits.
- * The process is terminated with exit code 1 if shutdown exceeds `graceMs`.
+ * The process is terminated with exit code 1 if shutdown exceeds `graceMs`. It also
+ * ends with 1 once its log can't be written any more: a server doesn't go on without one.
  */
 export function installShutdown(label: string, graceMs: number, handler: ShutdownHandler): (reason: string) => void {
   let stopping = false;
-  const shutdown = (reason: string) => {
+  const shutdown = (reason: string, code = 0) => {
     if (stopping) return;
     stopping = true;
     log.info("server.shutdown", { component: label, reason });
@@ -46,11 +52,15 @@ export function installShutdown(label: string, graceMs: number, handler: Shutdow
       )
       .finally(() => {
         clearTimeout(force);
-        return endProcess(0);
+        return endProcess(code);
       });
   };
   process.once("SIGINT", () => shutdown("SIGINT received"));
   process.once("SIGTERM", () => shutdown("SIGTERM received"));
+  // Audit records on stderr have a listener of their own: without them the server refuses changes and goes on.
+  if (process.stderr.listenerCount("error") === 0) {
+    process.stderr.on("error", () => shutdown("the log can't be written any more", 1));
+  }
   return shutdown;
 }
 
@@ -59,10 +69,16 @@ export function checkRequested(args: readonly string[] = process.argv.slice(2)):
   return args.includes("--check");
 }
 
-/** Entry-point wrapper: a start-up failure is fatal (exit 1) and reported on stderr. */
+/** Entry-point wrapper: a start-up failure and an error that nobody caught are fatal (exit 1) and reported on stderr. */
 export function runEntry(label: string, main: () => Promise<unknown>): void {
-  main().catch((err: unknown) => {
-    log.error("server.fatal", { component: label, message: err instanceof Error ? err.message : String(err) });
-    return endProcess(1);
-  });
+  let failed = false;
+  const fail = (message: string) => {
+    if (failed) return;
+    failed = true;
+    log.error("server.fatal", { component: label, message });
+    void endProcess(1);
+  };
+  // By default Node prints such an error with everything it holds, and then waits for the threads that read files.
+  process.on("uncaughtException", (err: unknown) => fail(String(err instanceof Error ? err.stack : err)));
+  main().catch((err: unknown) => fail(err instanceof Error ? err.message : String(err)));
 }
