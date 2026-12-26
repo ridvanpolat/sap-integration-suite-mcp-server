@@ -217,6 +217,10 @@ npx -y sap-integration-suite-mcp-server --check
 | `SAP_EIC_TOKEN_URL` | OAuth2 Token Endpoint | `https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token` |
 | `SAP_EIC_CLIENT_ID` | OAuth2 Client ID | `sb-clone-eic!b1234...` |
 | `SAP_EIC_CLIENT_SECRET`| OAuth2 Client Secret | `secret...` |
+| **Credentials from files** | | |
+| `SAP_<SERVICE>_CLIENT_CERT_FILE` / `SAP_<SERVICE>_CLIENT_KEY_FILE` | A client certificate in place of the client secret, for every service with a client ID ([runbook](docs/operations.md#credentials-from-files)) | `/etc/sap/tls.crt`, `/etc/sap/tls.key` |
+| `SAP_<SERVICE>_CLIENT_ID_FILE` / `SAP_<SERVICE>_CLIENT_SECRET_FILE` | Files in place of the values. A new secret in the file needs no restart | `/etc/sap/client-secret` |
+| `SAP_OC_USER_SECRET_FILE` / `SAP_OC_ORG_SECRET_FILE` | The same for Open Connectors | `/etc/sap/user-secret` |
 | **Global Settings** | | |
 | `MCP_CUSTOMER` / `MCP_TENANT` / `MCP_LANDSCAPE` | Names of this deployment: customer, tenant (Default: the host in `SAP_CPI_URL`) and `dev`, `test` or `prod` | `acme`, `acme-test`, `test` |
 | `SAP_MAX_RESULTS` | Maximum records returned per array query (Default: `50`) | `50` |

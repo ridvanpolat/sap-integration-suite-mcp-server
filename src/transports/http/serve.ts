@@ -10,6 +10,8 @@ import type { Server } from "node:http";
 import { createServer as createMcpServer } from "../../app.js";
 import { loadEnvConfig } from "../../config/env.js";
 import { assertAuthenticationConfigured, parseHttpConfig, type HttpConfig } from "../../config/http.js";
+import { assertFilesAnswer } from "../../core/credentials/service.js";
+import { watchCertificates } from "../../core/credentials/watch.js";
 import { createRuntime, startAudit } from "../../runtime.js";
 import { checkRequested, installShutdown, runEntry } from "../lifecycle.js";
 import { readiness, startMetricsServer } from "../metrics-server.js";
@@ -42,8 +44,10 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
   const http = parseHttpConfig(env, DEFAULT_PORT);
   assertAuthenticationConfigured(http);
 
+  const config = loadEnvConfig();
+  await assertFilesAnswer(config);
   // One runtime per process: domain clients, token caches and breakers are shared by all sessions.
-  const runtime = createRuntime(loadEnvConfig());
+  const runtime = createRuntime(config);
   const log = runtime.logger;
   for (const warning of startupWarnings(http))
     log.warn("server.startup_warning", { transport: HTTP_TRANSPORT, message: warning });
@@ -68,6 +72,7 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
   // first session does not pay the module-loading cost and a broken domain is reported at start.
   await (await createMcpServer({ runtime })).close();
   await startAudit(runtime, { transport: HTTP_TRANSPORT, issuer: http.auth?.issuer });
+  watchCertificates(runtime.credentials, log);
 
   const server = await new Promise<Server>((resolve, reject) => {
     const s = created.app.listen(http.port, http.host, () => resolve(s));
@@ -78,7 +83,7 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
   });
   // Shutdown handling is in place before readiness is announced (no SIGTERM race).
   const ops: { metricsServer?: Server } = {};
-  installShutdown(LABEL, http.shutdownGraceMs, async () => {
+  installShutdown(LABEL, { graceMs: http.shutdownGraceMs, auditOutput: config.auditOutput }, async () => {
     // 1. Fail readiness and stop accepting connections; 2. let in-flight tool calls finish
     // within most of the grace period; 3. close the sessions, which aborts what is left.
     runtime.lifecycle.draining = true;

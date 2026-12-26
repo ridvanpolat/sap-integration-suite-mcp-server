@@ -91,7 +91,7 @@ export interface RequestOptions {
   requests?: RequestCounter;
 }
 
-/** Counts the requests of one tool call or resource read. Tokens are not among them. */
+/** The requests of one tool call or resource read. Those for tokens are not among them. */
 export interface RequestCounter {
   /** Sent, of any kind. */
   sent: number;
@@ -99,6 +99,8 @@ export interface RequestCounter {
   changes: number;
   /** Of these changes, the ones that SAP refused with another 4xx. */
   refused: number;
+  /** The OAuth2 client whose token the last request carried. */
+  clientId?: string | undefined;
 }
 
 export const noRequests = (): RequestCounter => ({ sent: 0, changes: 0, refused: 0 });

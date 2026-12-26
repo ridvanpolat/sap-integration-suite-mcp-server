@@ -7,12 +7,14 @@
  * failed (R6); the body of the handshake response is always cancelled.
  *
  * A domain can have several services, each with its own token (docs/adr/0015):
- * `CsrfTokens` picks the one a write goes to.
+ * `CsrfTokens` picks the one a write goes to. Token and session belong to the
+ * client that signed in for them, which can change (docs/adr/0020).
  */
 
 import type { SapService } from "../domains.js";
 import { SapApiError } from "../errors.js";
 import { redactUrl } from "../redaction.js";
+import type { SignIn } from "./auth.js";
 import { DeadlineExceededError, NetworkError, fetchAttempt, type FetchLike } from "./transport.js";
 import { raceSignal } from "./resilience.js";
 import { buildRequestUrl } from "./url.js";
@@ -25,8 +27,6 @@ export interface CsrfState {
 export interface CsrfManagerDeps {
   readonly url: string;
   readonly timeoutMs: number;
-  /** Authorization header for the handshake (the token may be refreshed in between). */
-  readonly authorization: () => Promise<string | undefined>;
   readonly fetchImpl?: FetchLike;
   readonly log?: (level: "debug" | "warn", message: string) => void;
   readonly onRefresh?: (outcome: "success" | "failure") => void;
@@ -53,10 +53,10 @@ export class CsrfManager {
 
   constructor(private readonly deps: CsrfManagerDeps) {}
 
-  /** Returns the cached token or performs the handshake (single flight). */
-  async get(signal?: AbortSignal, forceRefresh = false): Promise<CsrfState> {
-    if (this.cached && !forceRefresh) return this.cached;
-    this.inflight ??= this.handshake().finally(() => {
+  /** Returns the cached token or performs the handshake (single flight), with the Authorization header of the write. */
+  async get(authorization: string | undefined, signal?: AbortSignal): Promise<CsrfState> {
+    if (this.cached) return this.cached;
+    this.inflight ??= this.handshake(authorization).finally(() => {
       this.inflight = undefined;
     });
     return raceSignal(this.inflight, signal);
@@ -67,9 +67,8 @@ export class CsrfManager {
     if (token === undefined || this.cached?.token === token) this.cached = undefined;
   }
 
-  private async fetchToken(): Promise<Response> {
+  private async fetchToken(authorization: string | undefined): Promise<Response> {
     const headers: Record<string, string> = { Accept: "application/json", "X-CSRF-Token": "Fetch" };
-    const authorization = await this.deps.authorization();
     if (authorization) headers["Authorization"] = authorization;
     const { response } = await fetchAttempt({
       url: this.deps.url,
@@ -82,11 +81,11 @@ export class CsrfManager {
     return response;
   }
 
-  private async handshake(): Promise<CsrfState> {
+  private async handshake(authorization: string | undefined): Promise<CsrfState> {
     this.deps.log?.("debug", `Fetching CSRF token from ${redactUrl(this.deps.url)}`);
     let response: Response;
     try {
-      response = await this.fetchToken();
+      response = await this.fetchToken(authorization);
     } catch (err) {
       this.deps.onRefresh?.("failure");
       const timedOut = err instanceof DeadlineExceededError;
@@ -127,11 +126,25 @@ function isTokenRequired(header: string | null): boolean {
 
 /** The token of one service, and whether its writes need one. */
 export class ServiceCsrf {
+  private tokens: CsrfManager;
+  private clientId: string | undefined;
+
   constructor(
-    readonly tokens: CsrfManager,
+    private readonly deps: CsrfManagerDeps,
     /** False for an "on-demand" service until SAP asks for a token. */
     public needed: boolean,
-  ) {}
+  ) {
+    this.tokens = new CsrfManager(deps);
+  }
+
+  /** The token for a write with this sign-in. Another client gets a token and a session of its own. */
+  get({ authorization, clientId }: SignIn, signal?: AbortSignal): Promise<CsrfState> {
+    if (clientId !== this.clientId) {
+      this.tokens = new CsrfManager(this.deps);
+      this.clientId = clientId;
+    }
+    return this.tokens.get(authorization, signal);
+  }
 
   /**
    * Decides whether a write that SAP refused with 403 is sent again with a fresh token: when it
@@ -157,7 +170,7 @@ export class CsrfTokens {
       .filter((service) => service.csrf !== "none")
       .map((service) => {
         const url = buildRequestUrl(baseUrl, `${service.root}/`);
-        return { url, csrf: new ServiceCsrf(new CsrfManager({ ...deps, url }), service.csrf === "fetch") };
+        return { url, csrf: new ServiceCsrf({ ...deps, url }, service.csrf === "fetch") };
       });
   }
 

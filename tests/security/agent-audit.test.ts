@@ -627,7 +627,7 @@ describe("a call that this server refuses", () => {
       output: new MemoryOutput(),
       report: { record: () => undefined, state: () => undefined },
       source: {},
-      clientIds: new Map(),
+      clientIdOf: () => undefined,
     });
     const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "sap_stumbling", arguments: {} } };
     // Where messages arrive, src/app.ts catches what is thrown. Nobody would catch a promise that rejects.
@@ -866,7 +866,7 @@ describe("what a record says and doesn't say", () => {
       output,
       report: { record: () => undefined, state: () => undefined },
       source: { customer: "c".repeat(100), tenant: `${"t".repeat(63)}.`.repeat(3), landscape: "prod" },
-      clientIds: new Map([["cloud-integration", "sb-".padEnd(120, "x")]]),
+      clientIdOf: () => "sb-".padEnd(120, "x"),
     });
     for (const tool of await allTools()) {
       const args = Object.fromEntries(

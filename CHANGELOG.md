@@ -4,6 +4,47 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Client certificates in place of client secrets**: `SAP_<SERVICE>_CLIENT_CERT_FILE` and
+  `SAP_<SERVICE>_CLIENT_KEY_FILE`, for every service with a client ID. The request for the access token then uses
+  mutual TLS; calls to SAP carry the token as before
+  ([ADR 0020](docs/adr/0020-certificates-and-secret-files.md), [runbook](docs/operations.md#credentials-from-files)).
+  The log, a new metric (`sap_client_certificate_expiry_timestamp_seconds`) and `--check` say when a certificate
+  ends. It has not run against a tenant.
+  *Migrate*: nothing. A service key with a certificate has another token address, which goes into
+  `SAP_<SERVICE>_TOKEN_URL`.
+- **Secrets from files**: a `_FILE` variant for `SAP_<SERVICE>_CLIENT_ID`, `SAP_<SERVICE>_CLIENT_SECRET`,
+  `SAP_OC_USER_SECRET` and `SAP_OC_ORG_SECRET`. The server reads the files again while it runs, so a new secret needs
+  no restart.
+  *Migrate*: nothing. A variable and its file can't both be set, and a service with a file needs all parts of its
+  credentials. The report of `--check` has the new field `certificates` when a service signs in with one.
+
+### Fixed
+
+- When SAP stopped accepting an access token before it expired, a write that needed a CSRF token first failed, such as
+  the first one after the start, and so did the next ones until a call that reads got a new token. The request for the
+  CSRF token now gets one as well.
+- A STDIO server ends whenever its client is gone. If the client closed `stdout` before `stdin` and `MCP_METRICS_PORT`
+  was set, the server stayed for good. If the client crashed, the last audit records were missing.
+  *Migrate*: nothing.
+- A server that can't write its log any more, because nobody reads it or the disk is full, still finishes its calls
+  and audit records before it ends. It used to stop in the middle of them. The exit code is 1 as before.
+  *Migrate*: nothing.
+- An error that nobody caught is one line in the log like everything else, as `server.fatal` with the stack. Node used
+  to print it over several lines, with whatever the error held.
+  *Migrate*: a rule that looks for such an error in the log now looks for `server.fatal`. The exit code is 1 as before.
+
+### Security
+
+- A secret with a line break or another character that HTTP doesn't allow in a header was repeated in the error text
+  of the failed request, and so reached the client and the log. This concerned `SAP_OC_USER_SECRET` and
+  `SAP_OC_ORG_SECRET`, whose requests never worked with such a value. The error now names the header only.
+- A user name and a password in `SAP_<SERVICE>_TOKEN_URL` were repeated in the same way. Requests with such an address
+  never worked either. The error now says only that they are there.
+
 ## [3.3.0] - 2026-12-26
 
 For finding out why a document didn't arrive: the JMS queues of Cloud Integration, what changed before a failure,

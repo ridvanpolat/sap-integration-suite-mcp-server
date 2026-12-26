@@ -143,7 +143,6 @@ export class SapApiClient extends RequestVerbs {
     const services = options.csrfEnabled === false ? [] : (this.published?.services ?? ONE_SERVICE);
     this.csrf = new CsrfTokens(this.baseUrl, services, {
       timeoutMs: this.timeoutMs,
-      authorization: () => this.authProvider.authorization(),
       fetchImpl: this.fetchImpl,
       log,
       onRefresh: (outcome) => this.telemetry.onCsrfRefresh?.(outcome),
@@ -171,6 +170,11 @@ export class SapApiClient extends RequestVerbs {
   /** Current circuit state (cached health signal for readiness). */
   get circuitState(): CircuitState {
     return this.breaker.state;
+  }
+
+  /** The OAuth2 client of the access token in use, as long as there is one. */
+  get clientId(): string | undefined {
+    return this.authProvider.clientId;
   }
 
   /** Request-scoped view: same state, caller's signal and headers. */
@@ -242,19 +246,42 @@ export class SapApiClient extends RequestVerbs {
     }
   }
 
-  private async buildHeaders(options: RequestOptions, csrf: ServiceCsrf | undefined, isBinary: boolean) {
-    const headers: Record<string, string> = { Accept: isBinary ? "*/*" : "application/json" };
-    const authorization = await this.authProvider.authorization(options.signal);
+  /** The sign-in for an attempt, and the CSRF token if it is a write that needs one. */
+  private async authorize(plan: AttemptPlan, state: RetryState, signal?: AbortSignal) {
+    for (;;) {
+      const signedIn = await this.authProvider.signIn(signal);
+      try {
+        return { ...signedIn, csrf: plan.csrf?.needed ? await plan.csrf.get(signedIn, signal) : undefined };
+      } catch (err) {
+        // When SAP doesn't take the access token any more, a write learns it from the handshake already.
+        const refused = err instanceof SapApiError && err.status === 401;
+        if (!refused || !this.signsInAgain(signedIn.authorization, plan, state)) throw err;
+      }
+    }
+  }
+
+  /** Drops an access token that SAP refused. True if the request may be repeated with another one, which is once. */
+  private signsInAgain(authorization: string | undefined, plan: AttemptPlan, state: RetryState): boolean {
+    if (!authorization || state.authRetried || !this.authProvider.invalidate(authorization)) return false;
+    state.authRetried = true;
+    this.telemetry.onRetry?.("unauthorized");
+    this.log(
+      "warn",
+      `Received 401 for ${plan.method} ${redactUrl(plan.url)}; refreshing the access token and retrying once`,
+    );
+    return true;
+  }
+
+  private async buildHeaders(options: RequestOptions, plan: AttemptPlan, state: RetryState) {
+    const { authorization, clientId, csrf } = await this.authorize(plan, state, options.signal);
+    const headers: Record<string, string> = { Accept: plan.isBinary ? "*/*" : "application/json" };
     if (authorization) headers["Authorization"] = authorization;
     if (options.headers) Object.assign(headers, options.headers);
-    let csrfToken: string | undefined;
-    if (csrf?.needed) {
-      const state = await csrf.tokens.get(options.signal);
-      csrfToken = state.token;
-      headers["X-CSRF-Token"] = state.token;
-      if (state.cookies.length > 0) headers["Cookie"] = state.cookies.join("; ");
+    if (csrf) {
+      headers["X-CSRF-Token"] = csrf.token;
+      if (csrf.cookies.length > 0) headers["Cookie"] = csrf.cookies.join("; ");
     }
-    return { headers, authorization, csrfToken };
+    return { headers, authorization, clientId, csrfToken: csrf?.token };
   }
 
   private async execute<T>(options: RequestOptions, method: HttpMethod, url: string): Promise<ApiResponse<T>> {
@@ -271,7 +298,8 @@ export class SapApiClient extends RequestVerbs {
     const change = MUTATING.has(method) ? requests : undefined;
 
     for (;;) {
-      const { headers, authorization, csrfToken } = await this.buildHeaders(options, plan.csrf, plan.isBinary);
+      const signedIn = await this.buildHeaders(options, plan, state);
+      const { headers, authorization, csrfToken } = signedIn;
       const body = encodeBody(options.body, headers);
       this.log("debug", `HTTP ${method} ${redactUrl(url)} [Headers: ${JSON.stringify(sanitizeHeaders(headers))}]`);
 
@@ -291,7 +319,10 @@ export class SapApiClient extends RequestVerbs {
       }
 
       let result: AttemptResult;
-      if (requests) requests.sent++;
+      if (requests) {
+        requests.sent++;
+        requests.clientId = signedIn.clientId;
+      }
       if (change) change.changes++;
       try {
         result = await this.attemptOnce(plan, headers, body, ++state.attempts, options);
@@ -387,15 +418,7 @@ export class SapApiClient extends RequestVerbs {
     authorization?: string,
     csrfToken?: string,
   ): number | undefined {
-    if (response.status === 401 && authorization && !state.authRetried && this.authProvider.invalidate(authorization)) {
-      state.authRetried = true;
-      this.telemetry.onRetry?.("unauthorized");
-      this.log(
-        "warn",
-        `Received 401 for ${plan.method} ${redactUrl(plan.url)}; refreshing the access token and retrying once`,
-      );
-      return 0;
-    }
+    if (response.status === 401 && this.signsInAgain(authorization, plan, state)) return 0;
     if (response.status === 403 && !state.csrfRetried && plan.csrf?.retryAfterRefusal(response, csrfToken)) {
       state.csrfRetried = true;
       this.telemetry.onRetry?.("csrf");

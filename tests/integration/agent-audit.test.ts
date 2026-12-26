@@ -55,6 +55,12 @@ const env = (more: Record<string, string>) => ({
 });
 const typesOf = (text: string) => recordsIn(text).map(({ type }) => type);
 
+/** A preload with a thread, as one for tracing can have: Node itself then listens for errors of stderr, up to the first. */
+const PRELOAD = `
+  import { isMainThread, Worker } from "node:worker_threads";
+  if (isMainThread) new Worker("setInterval(() => {}, 60_000)", { eval: true }).unref();`;
+const WITH_THREAD = { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(PRELOAD)}` };
+
 /** Opens the connection of a STDIO client, and gives a function that sends requests. */
 async function initialize({ child, stdout }: SpawnedEntry) {
   const answer = (id: number) =>
@@ -89,7 +95,7 @@ async function httpClient({ baseUrl }: SpawnedEntry, token: string): Promise<Cli
   return client;
 }
 
-describe("STDIO with a file", () => {
+describe("STDIO", () => {
   it("holds the whole story of a process, and stdout stays free of it", async () => {
     proc = await spawnEntry("src/index.ts", env({ MCP_AUDIT_OUTPUT: file, LOG_LEVEL: "error" }));
     const request = await initialize(proc);
@@ -126,6 +132,41 @@ describe("STDIO with a file", () => {
     expect(typesOf(readFileSync(file, "utf8"))).toEqual(["server_started", "change_requested"]);
     await change;
   }, 40_000);
+
+  // Windows has no way to notice that nobody reads a pipe any more (docs/operations.md).
+  it.runIf(signals)(
+    "still has how the change ended when the client is gone",
+    async () => {
+      stub.route("DELETE", ARTIFACT, { kind: "slowHeaders", delayMs: 60_000 });
+      proc = await spawnEntry("src/index.ts", env({ MCP_AUDIT_OUTPUT: file, ...WITH_THREAD }));
+      const request = await initialize(proc);
+      const change = request("tools/call", UNDEPLOY).catch(() => undefined);
+      await vi.waitFor(() => expect(stub.requests.some(({ method }) => method === "DELETE")).toBe(true), {
+        timeout: 15_000,
+      });
+      for (const pipe of [proc.child.stdin, proc.child.stdout, proc.child.stderr]) pipe?.destroy();
+      await proc.exited;
+      const records = recordsIn(readFileSync(file, "utf8"));
+      expect(records.map(({ type, outcome }) => [type, outcome])).toEqual([
+        ["server_started", undefined],
+        ["change_requested", undefined],
+        ["change_completed", "unknown"],
+        ["server_stopped", undefined],
+      ]);
+      await change;
+    },
+    40_000,
+  );
+
+  it.runIf(signals)("goes on without its stderr if the records go there, and refuses changes", async () => {
+    proc = await spawnEntry("src/index.ts", env({ MCP_AUDIT_OUTPUT: "stderr", ...WITH_THREAD }));
+    const request = await initialize(proc);
+    proc.child.stderr?.destroy();
+    const change = await request("tools/call", UNDEPLOY);
+    expect(change).toMatchObject({ isError: true, structuredContent: { error_code: "AUDIT_UNAVAILABLE" } });
+    const query = { name: "sap_cpi_query_entities", arguments: { entity: "IntegrationPackages" } };
+    expect(await request("tools/call", query)).not.toHaveProperty("isError", true);
+  });
 
   it("doesn't start when the file can't be opened, and serves nobody", async () => {
     mkdirSync(file);
@@ -197,6 +238,22 @@ describe("HTTP", () => {
   });
 
   // Windows has no way to notice that nobody reads a pipe any more (docs/operations.md).
+  it.runIf(signals)("finishes its calls and its records before it ends because nobody reads its log", async () => {
+    proc = await http({ MCP_AUDIT_OUTPUT: file, LOG_LEVEL: "info", ...WITH_THREAD });
+    await listening(proc);
+    const client = await httpClient(proc, await issuer.sign({ scope: "sap.destructive" }));
+    proc.child.stderr?.destroy();
+    expect((await client.callTool(UNDEPLOY)).isError).toBeFalsy();
+    expect(await proc.exited).toBe(1);
+    expect(typesOf(readFileSync(file, "utf8"))).toEqual([
+      "server_started",
+      "change_requested",
+      "change_completed",
+      "server_stopped",
+    ]);
+    await client.close().catch(() => undefined);
+  });
+
   it.runIf(signals)("refuses changes and goes on reading once nobody reads its stderr", async () => {
     proc = await http({ MCP_AUDIT_OUTPUT: "stderr", MCP_METRICS_PORT: "0" });
     await listening(proc);
