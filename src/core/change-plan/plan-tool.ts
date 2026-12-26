@@ -12,6 +12,7 @@ import type { EnvConfig } from "../../config/env.js";
 import { classifyAccess, describeAction, type AccessLimits } from "../access.js";
 import { authorizePayload, authorizeTool } from "../authorize.js";
 import type { SapApiClient } from "../http/client.js";
+import { describeProblems } from "../schema.js";
 import { defineTool, registerTool, type ToolDefinition, type ToolPolicy, type ToolTelemetry } from "../tools.js";
 import { restrictTool } from "../visibility.js";
 import { observe, requestDigest, shownCall, type ChangeCall } from "./plan.js";
@@ -55,8 +56,7 @@ function planTool(tools: ReadonlyMap<string, ServiceTool>, policy: ToolPolicy, c
       const { definition, service } = tool;
       const parsed = z.object(definition.inputSchema).safeParse(sent);
       if (!parsed.success) {
-        const problems = parsed.error.issues.map(({ path, message }) => `${path.join(".") || "arguments"}: ${message}`);
-        const text = `The arguments don't fit ${name}: ${problems.join(", ")}`;
+        const text = `The arguments don't fit ${name}: ${describeProblems(parsed.error.issues)}`;
         return ctx.fail("INVALID_REQUEST", text, { quoted: true });
       }
       const args = parsed.data as Readonly<Record<string, unknown>>;

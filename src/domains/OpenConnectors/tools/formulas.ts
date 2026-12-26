@@ -6,6 +6,7 @@
 
 import { z } from "zod";
 import { target } from "../../../core/change-plan/state.js";
+import { listOf } from "../../../core/schema.js";
 import { defineTool } from "../../../core/tools.js";
 import { executeFormulaAction, NEW_OBJECT, resolveOcPath } from "../shared.js";
 
@@ -78,12 +79,10 @@ export const formulasTools = [
       active: z.boolean().optional().describe("Active status (true for a new formula or instance if you leave it out)"),
       trigger: z.record(z.string(), z.unknown()).optional().describe("Execution trigger payload"),
       configuration: z.record(z.string(), z.unknown()).optional().describe("Configuration variables map"),
-      steps: z
-        .array(z.record(z.string(), z.unknown()))
+      steps: listOf(z.record(z.string(), z.unknown()))
         .optional()
         .describe("Workflow steps list. An update replaces all steps with it"),
-      triggers: z
-        .array(z.record(z.string(), z.unknown()))
+      triggers: listOf(z.record(z.string(), z.unknown()))
         .optional()
         .describe("Workflow triggers list. An update replaces all triggers with it"),
       where: z.string().optional().describe("CEQL filter"),

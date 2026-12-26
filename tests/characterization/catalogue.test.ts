@@ -11,6 +11,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { connectHarness, type ConnectedHarness } from "./harness.js";
 import {
+  ADDED_LIMITS,
   ADDED_PARAMETERS,
   DROPPED_DEFAULTS,
   ADDED_TOOLS,
@@ -22,6 +23,7 @@ import {
   stableStringify,
   PUBLISHED_DIALECT,
   REWORDED_PARAMETERS,
+  withoutLimit,
 } from "./normalize.js";
 import { GOLDEN_ROOT, readGolden } from "./golden.js";
 
@@ -74,8 +76,8 @@ describe("Characterization: MCP catalogue", () => {
     for (const [tool, parameters] of Object.entries(REWORDED_PARAMETERS)) {
       const { now, before } = schemas(tool);
       for (const name of Object.keys(parameters)) {
-        const [a, b] = [now.properties[name], before.properties[name]];
-        expect(a?.["description"], `${tool}.${name}`).not.toBe(b?.["description"]);
+        const [a, b] = [withoutLimit(tool, name, now.properties[name]), before.properties[name]];
+        expect(a["description"], `${tool}.${name}`).not.toBe(b?.["description"]);
         const { default: dropped, ...rest } = b ?? {};
         const isDropped = Boolean(DROPPED_DEFAULTS[tool]?.[name]);
         expect({ ...a, description: "" }, `${tool}.${name}`).toEqual({ ...(isDropped ? rest : b), description: "" });
@@ -84,6 +86,14 @@ describe("Characterization: MCP catalogue", () => {
     }
     for (const [tool, parameters] of Object.entries(DROPPED_DEFAULTS)) {
       expect(Object.keys(REWORDED_PARAMETERS[tool] ?? {})).toEqual(expect.arrayContaining(Object.keys(parameters)));
+    }
+    for (const [tool, parameters] of Object.entries(ADDED_LIMITS)) {
+      const { now, before } = schemas(tool);
+      for (const name of Object.keys(parameters)) {
+        const [a, b] = [now.properties[name], before.properties[name]];
+        expect(a?.[a["type"] === "array" ? "maxItems" : "maxProperties"], `${tool}.${name}`).toBe(10_000);
+        expect(withoutLimit(tool, name, b), `${tool}.${name}`).toEqual(b);
+      }
     }
     for (const [tool, parameters] of Object.entries(EXTENDED_ENUMS)) {
       const { now, before } = schemas(tool);
@@ -132,7 +142,9 @@ describe("Characterization: MCP catalogue", () => {
     expect(ids.size).toBe(JUSTIFIED_DIFFERENCES.length);
     for (const differenceId of Object.values(EXPECTED_RECORD_CHANGES)) expect(ids.has(differenceId)).toBe(true);
     for (const differenceId of Object.values(ADDED_TOOLS)) expect(ids.has(differenceId)).toBe(true);
-    for (const parameters of [ADDED_PARAMETERS, REWORDED_PARAMETERS, DROPPED_DEFAULTS].flatMap(Object.values)) {
+    for (const parameters of [ADDED_PARAMETERS, ADDED_LIMITS, REWORDED_PARAMETERS, DROPPED_DEFAULTS].flatMap(
+      Object.values,
+    )) {
       for (const differenceId of Object.values(parameters as object))
         expect(ids.has(differenceId as string)).toBe(true);
     }

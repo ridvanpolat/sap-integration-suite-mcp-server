@@ -9,6 +9,7 @@ import { z } from "zod";
 import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
+import { listOf } from "../../../core/schema.js";
 import { NEW_OBJECT, resolveOcPath } from "../shared.js";
 
 /** A connector instance without what its own checks and refreshes write into it. */
@@ -154,7 +155,7 @@ export const connectorsTools = [
         .record(z.string(), z.unknown())
         .optional()
         .describe("Configuration properties map for the connector instance (e.g. oauth.api.key, oauth.api.secret)"),
-      tags: z.array(z.string()).optional().describe("Tags associated with the instance"),
+      tags: listOf(z.string()).optional().describe("Tags associated with the instance"),
       where: z.string().optional().describe("CEQL search filter (e.g. \"name='SFDC Production' or valid=true\")"),
       pageSize: z.number().int().min(1).max(50).optional().describe("Max number of instances to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),

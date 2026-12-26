@@ -4,7 +4,7 @@
  * Transport integration tests with the entry points as child processes and
  * the local stub SAP server (127.0.0.1):
  *   - STDIO: initialize, tools/list and a tool call over stdin/stdout; stdout
- *     carries only JSON-RPC frames; the process exits when stdin closes.
+ *     carries only JSON-RPC frames; the process exits when the client is gone.
  *   - Streamable HTTP: authenticated initialize and one tool call.
  *   - Every transport writes only JSON lines to stderr.
  */
@@ -122,6 +122,41 @@ describe("STDIO transport (subprocess)", () => {
     } finally {
       await proc.stop();
     }
+  });
+
+  // Windows doesn't tell a process that nobody reads its pipe, and it has no SIGUSR2.
+  describe.skipIf(process.platform === "win32")("exits by itself", () => {
+    it("when the client closes stdout and leaves stdin open, also while it serves metrics", async () => {
+      const proc = await spawnEntry("src/index.ts", { SAP_CPI_URL: stub.url, MCP_METRICS_PORT: "0" });
+      try {
+        expect(await proc.waitForStderr(/"event":"server\.started"/)).toBe(true);
+        proc.child.stdout?.destroy();
+        proc.child.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`);
+        expect(await proc.waitForStderr(/"event":"server\.shutdown".*stdout closed by the client/)).toBe(true);
+        expect(await proc.exited).toBe(0);
+      } finally {
+        await proc.stop();
+      }
+    });
+
+    it("after an error that nobody caught, which is one line in the log", async () => {
+      // The stack names the module, whose address is its text here.
+      const error = 'Object.assign(new Error("made up"), { password: "s3" + "cret" })';
+      const fails = `process.on("SIGUSR2", () => { throw ${error}; });`;
+      const NODE_OPTIONS = `--import data:text/javascript,${encodeURIComponent(fails)}`;
+      const proc = await spawnEntry("src/index.ts", { SAP_CPI_URL: stub.url, NODE_OPTIONS });
+      try {
+        expect(await proc.waitForStderr(/"event":"server\.started"/)).toBe(true);
+        proc.child.kill("SIGUSR2");
+        expect(await proc.exited).toBe(1);
+        const last = expectJsonLines(proc.stderr()).at(-1);
+        expect(last).toMatchObject({ level: "error", event: "server.fatal" });
+        expect(last?.["message"]).toMatch(/^Error: made up\n +at /);
+        expect(proc.stderr()).not.toContain("s3cret");
+      } finally {
+        await proc.stop();
+      }
+    });
   });
 });
 

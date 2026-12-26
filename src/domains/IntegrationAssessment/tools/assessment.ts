@@ -8,6 +8,7 @@ import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { fileIn } from "../../../core/base64.js";
 import { z } from "zod";
 import { target, unchecked } from "../../../core/change-plan/state.js";
+import { listOf } from "../../../core/schema.js";
 import { defineTool } from "../../../core/tools.js";
 import { IA_PATHS, NEW_ENTITY, resolveIaPath, formatEntityKey } from "../shared.js";
 
@@ -49,12 +50,10 @@ export const assessmentTools = [
       status: z.string().optional().describe("Status of the request (e.g. 'IN_PROGRESS', 'COMPLETED')"),
       lineItemId: z.string().optional().describe("Technical ID of the RequestLineItem (required for delete_line_item)"),
       styleId: z.string().optional().describe("Associated Style ID (for create_interface_request)"),
-      sourceApplicationInstanceIds: z
-        .array(z.string())
+      sourceApplicationInstanceIds: listOf(z.string())
         .optional()
         .describe("Source ApplicationInstance IDs (for create_interface_request)"),
-      targetApplicationInstanceIds: z
-        .array(z.string())
+      targetApplicationInstanceIds: listOf(z.string())
         .optional()
         .describe("Target ApplicationInstance IDs (for create_interface_request)"),
       payload: z

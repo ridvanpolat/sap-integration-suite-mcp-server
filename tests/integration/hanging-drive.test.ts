@@ -100,8 +100,32 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
       server.child.stdin?.end();
       expect(await ends(server)).toBe(true);
       expect(server.stderr()).not.toContain('"state":"failing"');
+      expect(server.stderr()).toMatch(/"event":"server\.killed".*credentials/);
     } finally {
       server.child.kill("SIGKILL");
     }
+  }, 60_000);
+
+  it("doesn't either when the client is gone or the server has failed", async () => {
+    const ways: Array<[name: string, stop: (server: SpawnedEntry) => void, fatal: number]> = [
+      ["client", ({ child }) => [child.stdin, child.stdout, child.stderr].forEach((pipe) => pipe?.destroy()), 0],
+      ["server", ({ child }) => child.kill("SIGUSR2"), 1],
+    ];
+    const fails = 'process.on("SIGUSR2", () => setInterval(() => { throw new Error("made up"); }, 10));';
+    const NODE_OPTIONS = `--import data:text/javascript,${encodeURIComponent(fails)}`;
+    await Promise.all(
+      ways.map(async ([name, stop, fatal]) => {
+        const file = path.join(folder, `without-${name}`);
+        const server = await callWhileItHangs(file, { ...env(file), NODE_OPTIONS });
+        try {
+          expect(await server.waitForStderr(/"state":"failing"/, 1_000)).toBe(false);
+          stop(server);
+          expect(await ends(server), name).toBe(true);
+          expect(server.stderr().match(/"event":"server\.fatal"/g) ?? [], name).toHaveLength(fatal);
+        } finally {
+          server.child.kill("SIGKILL");
+        }
+      }),
+    );
   }, 60_000);
 });

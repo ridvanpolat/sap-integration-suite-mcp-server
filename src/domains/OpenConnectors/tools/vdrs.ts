@@ -9,6 +9,7 @@ import { z } from "zod";
 import { OTHER_FIELDS_UNKNOWN, target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
+import { listOf } from "../../../core/schema.js";
 import { NEW_OBJECT, resolveOcPath } from "../shared.js";
 
 /** For a call that makes something from a VDR, or for one. */
@@ -75,8 +76,7 @@ export const vdrsTools = [
         .string()
         .optional()
         .describe("Target VDR name when cloning (the vdrId with _clone at its end if you leave it out)"),
-      fields: z
-        .array(z.record(z.string(), z.unknown()))
+      fields: listOf(z.record(z.string(), z.unknown()))
         .optional()
         .describe("Field definitions list for VDR creation/update"),
       transformationPayload: z

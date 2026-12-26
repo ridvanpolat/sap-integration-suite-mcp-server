@@ -13,8 +13,10 @@ import { z } from "zod";
 import { classifyAccess } from "../../src/core/access.js";
 import { observe, requestDigest, stateReaderOf, type ChangeCall } from "../../src/core/change-plan/plan.js";
 import { registerPlanTool } from "../../src/core/change-plan/plan-tool.js";
+import { PlanningClient } from "../../src/core/change-plan/planning-client.js";
 import { unchecked } from "../../src/core/change-plan/state.js";
 import type { SapApiClient } from "../../src/core/http/client.js";
+import type { RequestOptions, SapClient } from "../../src/core/http/types.js";
 import { DEFAULT_TOOL_POLICY, defineTool, type ToolDefinition } from "../../src/core/tools.js";
 import {
   CHARACTERIZATION_ENV,
@@ -67,11 +69,12 @@ const list = (...results: unknown[]) => Response.json({ d: { results } });
 const nothing = () => Response.json({ error: { message: { value: "Not found" } } }, { status: 404 });
 
 /** Answers by the end of the decoded path. */
+type Answers = Record<string, (url: URL) => Response>;
 const sap =
-  (answers: Record<string, () => Response>): StubResponder =>
+  (answers: Answers): StubResponder =>
   ({ url }) => {
     const path = decodeURIComponent(url.pathname);
-    return Object.entries(answers).find(([end]) => path.endsWith(end))?.[1]();
+    return Object.entries(answers).find(([end]) => path.endsWith(end))?.[1](url);
   };
 
 async function start(env: Record<string, string> = {}, options: Parameters<typeof connectHarness>[1] = {}) {
@@ -87,7 +90,7 @@ const call = async (tool: string, args: Fields) =>
 const requests = () =>
   h!.recorder.calls.filter(({ kind }) => kind !== "token").map(({ method, url }) => ({ method, url: new URL(url) }));
 
-async function plan(tool: string, args: Fields, answers: Record<string, () => Response> = {}): Promise<Plan> {
+async function plan(tool: string, args: Fields, answers: Answers = {}): Promise<Plan> {
   if (!h) await start();
   h!.recorder.calls.splice(0);
   h!.recorder.respondWith(sap(answers));
@@ -100,7 +103,7 @@ async function plan(tool: string, args: Fields, answers: Record<string, () => Re
   return item;
 }
 
-async function refusal(tool: string, args: Fields, answers: Record<string, () => Response> = {}): Promise<string> {
+async function refusal(tool: string, args: Fields, answers: Answers = {}): Promise<string> {
   if (!h) await start();
   h!.recorder.calls.splice(0);
   h!.recorder.respondWith(sap(answers));
@@ -529,6 +532,7 @@ describe("the request in a plan", () => {
       Value: shown,
     });
     const updated = await plan(tool, { action: "update_binary_parameter", ...parameter, value });
+    expect(updated.untrusted.arguments["value"]).toBe(shown);
     expect(updated.untrusted.request.body).toEqual({ ContentType: "crt", Value: shown });
     for (const action of ["create_binary_parameter", "update_binary_parameter"]) {
       expect(await refusal(tool, { action, ...parameter, value: text })).toContain("has to be base64");
@@ -656,6 +660,19 @@ describe("the state of single objects", () => {
     });
     expect(two.digest).toBe(one.digest);
     expect(half(three, STATE)).not.toBe(half(one, STATE));
+  });
+
+  it("covers every page of what is in a package", async () => {
+    const first = { results: [{ Id: "invoices", Version: "1.0.0" }], __next: "https://x.test/?$skiptoken=1" };
+    const pages = (version: string) => ({
+      ...contents(),
+      [`${PACKAGE}/IntegrationDesigntimeArtifacts`]: ({ searchParams }: URL) =>
+        searchParams.has("$skiptoken") ? list({ Id: "orders", Version: version }) : Response.json({ d: first }),
+    });
+    const one = await plan("sap_cpi_manage_package", deletion, pages("1.0.0"));
+    expect(one.state.untrusted?.["contents"]).toMatchObject([{ id: "invoices" }, { id: "orders" }, { id: "tools" }]);
+    const two = await plan("sap_cpi_manage_package", deletion, pages("1.0.1"));
+    expect(half(two, STATE)).not.toBe(half(one, STATE));
   });
 
   it("says when a package has more than was read", async () => {
@@ -849,6 +866,13 @@ describe("a digest", () => {
     ];
     expect(new Set(others.map(requestOf)).size).toBe(others.length);
   });
+
+  it("is made for up to 20,000 values", () => {
+    // The list is a value too.
+    const args = (values: number) => ({ args: { list: Array.from({ length: values - 1 }, () => 1) } });
+    expect(requestOf(args(20_000))).toMatch(/^[0-9a-f]{64}$/);
+    expect(() => requestOf(args(20_001))).toThrow("more than 20000 values");
+  });
 });
 
 describe("while it plans, a tool", () => {
@@ -879,6 +903,24 @@ describe("while it plans, a tool", () => {
     const call = { definition, args: {}, service: "s", client, context: { signal } } as unknown as ChangeCall;
     await observe(call);
     expect(seen).toEqual([true, true]);
+  });
+
+  it("gets the same answer again to the same question, and to no other", async () => {
+    const asked: RequestOptions[] = [];
+    const request = (options: RequestOptions) => Promise.resolve({ data: asked.push(options) });
+    const client = new PlanningClient({ request } as unknown as SapClient);
+    const question = { path: "/x", query: { a: 1 }, headers: { b: "1" }, skipUnwrap: true, maxResponseBytes: 9 };
+    const others: Array<Partial<RequestOptions>> = [
+      { path: "/y" },
+      { query: { a: 2 } },
+      { headers: { b: "2" } },
+      { responseType: "binary" },
+      { skipUnwrap: false },
+      { maxResponseBytes: 8 },
+    ];
+    const answers: unknown[] = [];
+    for (const other of [{}, {}, ...others]) answers.push((await client.request({ ...question, ...other })).data);
+    expect(answers).toEqual([1, 1, 2, 3, 4, 5, 6, 7]);
   });
 });
 

@@ -3,7 +3,7 @@
  *
  * STDIO transport: one MCP connection over stdin/stdout, for clients of MCP 2026-07-28 and of
  * the earlier revisions alike. stdout carries only JSON-RPC frames; diagnostics go to stderr.
- * The process exits when the client closes stdin or on SIGINT/SIGTERM.
+ * The process exits when the client closes one of its pipes or on SIGINT/SIGTERM.
  */
 
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
@@ -47,13 +47,16 @@ export async function runStdioServer(): Promise<void> {
   );
 
   const metricsServer = await startMetricsServer(runtime);
-  const shutdown = installShutdown("STDIO", 5_000, async () => {
+  const { auditOutput } = runtime.config;
+  const shutdown = installShutdown("STDIO", { graceMs: 5_000, auditOutput }, async () => {
     runtime.lifecycle.draining = true;
     await connection.close();
     await runtime.agentAudit?.stop();
     metricsServer?.close();
   });
   process.stdin.once("end", () => shutdown("stdin closed by the client"));
+  // The SDK stops reading stdin then, so nobody would see its end.
+  process.stdout.on("error", () => shutdown("stdout closed by the client"));
 
   runtime.logger.info("server.started", connected);
 }
