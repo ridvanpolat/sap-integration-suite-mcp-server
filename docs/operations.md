@@ -39,7 +39,8 @@ rule applies to the SAP and token URLs the server calls.
 ### Credentials from files
 
 Secrets can come from files instead of variables ([ADR 0020](adr/0020-certificates-and-secret-files.md)). The
-server reads them again while it runs, so a new secret needs no restart. The path is absolute.
+server reads them again while it runs, so a new secret needs no restart. The path is absolute, and names a real
+file: what a shell gives with `<(command)` can be read only once.
 
 | File | In place of |
 |---|---|
@@ -80,7 +81,9 @@ values stay in use. The log says so (`state: "failing"`), and says when the file
 server.
 
 **If the drive with the files hangs**, the server goes on with the last good values, and uses the files again once the
-drive answers. At the start it waits for them for 30 seconds and then ends with an error.
+drive answers. At the start it waits for them for 30 seconds and then ends with an error. A process that ends while
+the drive hangs needs a signal for it, so its exit code is 137 and not 0 or 1. On Kubernetes that can look like a lack
+of memory. The log has the reason.
 
 **Before a certificate ends** the log warns once a day (`sap.certificate`), from 30 days before or when a third of its
 validity is left, whichever is later. The metric `sap_client_certificate_expiry_timestamp_seconds` is always there.
@@ -623,7 +626,8 @@ On SIGTERM or SIGINT the HTTP server:
 
 If shutdown takes longer than `MCP_SHUTDOWN_GRACE_MS`, the process exits with code 1
 (`server.shutdown_timeout`). STDIO exits when the client closes stdin or on a signal (5 s grace).
-Set the orchestrator's termination grace period above `MCP_SHUTDOWN_GRACE_MS`.
+Set the orchestrator's termination grace period above `MCP_SHUTDOWN_GRACE_MS`. While a drive with
+[credentials](#credentials-from-files) hangs, the exit code is 137.
 
 ## 9. Container hardening
 
@@ -631,6 +635,9 @@ The image (published for `linux/amd64`) runs as the `node` user under `tini`, pi
 digest and applies Alpine security updates while building. It contains Node.js, the compiled server
 and its production dependencies. npm, npx, Corepack and Yarn are not in the image (since 2.0.1): the
 server never runs them, and the copies bundled with the base image bring their own advisories.
+An image of your own needs an init such as `tini` as well. While a drive with credentials hangs, the server can only
+end itself with a signal, and the first process of a container gets
+[no signal without a handler for it](https://man7.org/linux/man-pages/man2/kill.2.html#NOTES).
 Recommended runtime settings, which the CI container job starts the image with (for Kubernetes, see
 the example in [deploy/kubernetes](../deploy/kubernetes/README.md)):
 

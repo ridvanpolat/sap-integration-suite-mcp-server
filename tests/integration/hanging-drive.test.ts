@@ -59,26 +59,47 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
     );
   }, 40_000);
 
+  /** Starts a server, lets the drive hang, and makes a call that needs the secret from it. */
+  const callWhileItHangs = async (file: string, settings: Record<string, string>) => {
+    writeFileSync(file, "s3cret");
+    const server = await spawnEntry("src/index.ts", settings);
+    expect(await server.waitForStderr(/"event":"server\.started"/, 30_000)).toBe(true);
+    hang(file);
+    const params = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "tests", version: "1" } };
+    const call = { name: "sap_cpi_manage_package", arguments: { action: "get", packageId: "acme" } };
+    for (const message of [
+      { id: 1, method: "initialize", params },
+      { method: "notifications/initialized" },
+      { id: 2, method: "tools/call", params: call },
+    ]) {
+      server.child.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    }
+    return server;
+  };
+
   it("doesn't keep a running server from ending", async () => {
     const file = path.join(folder, "while-it-runs");
-    writeFileSync(file, "s3cret");
-    const server = await spawnEntry("src/index.ts", env(file));
+    const server = await callWhileItHangs(file, env(file));
     try {
-      expect(await server.waitForStderr(/"event":"server\.started"/, 30_000)).toBe(true);
-      hang(file);
-      const params = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "tests", version: "1" } };
-      const call = { name: "sap_cpi_manage_package", arguments: { action: "get", packageId: "acme" } };
-      for (const message of [
-        { id: 1, method: "initialize", params },
-        { method: "notifications/initialized" },
-        { id: 2, method: "tools/call", params: call },
-      ]) {
-        server.child.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-      }
       expect(await server.waitForStderr(/"event":"sap\.credentials".*"state":"failing"/)).toBe(true);
       expect(await server.waitForStderr(/"event":"tool\.call"/)).toBe(true);
       server.child.stdin?.end();
       expect(await ends(server)).toBe(true);
+    } finally {
+      server.child.kill("SIGKILL");
+    }
+  }, 60_000);
+
+  it("doesn't either while the server still waits for the files", async () => {
+    const file = path.join(folder, "for-a-moment");
+    // With the real deadline of five seconds, so that the server is stopped before it.
+    const { NODE_OPTIONS: _soon, ...settings } = env(file);
+    const server = await callWhileItHangs(file, settings);
+    try {
+      expect(await server.waitForStderr(/"state":"failing"/, 1_000)).toBe(false);
+      server.child.stdin?.end();
+      expect(await ends(server)).toBe(true);
+      expect(server.stderr()).not.toContain('"state":"failing"');
     } finally {
       server.child.kill("SIGKILL");
     }

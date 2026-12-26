@@ -24,9 +24,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
-- When SAP stopped accepting an access token before it expired, and a write was the next call, the write failed, and
-  so did all others until a call that reads got a new token. The request for the CSRF token, which comes before a
-  write, now gets one as well.
+- When SAP stopped accepting an access token before it expired, a write that needed a CSRF token first failed, such as
+  the first one after the start, and so did the next ones until a call that reads got a new token. The request for the
+  CSRF token now gets one as well.
 
 ### Security
 

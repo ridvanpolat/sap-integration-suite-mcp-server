@@ -536,9 +536,8 @@ describe("no secret gets out", () => {
 });
 
 describe("an address with a password in it", () => {
-  const withPassword = (url: string) => url.replace("https://", `https://acme:${SECRET}@`);
-
-  it("isn't repeated in the error, and nothing is sent", async () => {
+  it.each([`acme:${SECRET}`, SECRET])("isn't repeated in the error, and nothing is sent: %#", async (userinfo) => {
+    const withPassword = (url: string) => url.replace("https://", `https://${userinfo}@`);
     // Before, fetch's own error repeated it: 'Request cannot be constructed from a URL that includes credentials: …'
     const env = withSecretFile();
     const service = createApiClient({

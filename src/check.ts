@@ -324,5 +324,5 @@ export async function runCheck(options: CheckOptions = {}): Promise<void> {
   await new Promise<void>((resolve) => {
     process.stdout.write(`${formatReport(report)}\n`, () => resolve());
   });
-  endProcess(report.ok ? 0 : 1);
+  await endProcess(report.ok ? 0 : 1);
 }

@@ -26,7 +26,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { parseEnvConfig } from "../../src/config/env.js";
 import { certificateState, clientCertificate } from "../../src/core/credentials/certificate.js";
 import { assertFilesAnswer, loadCredentials, serviceCredentials } from "../../src/core/credentials/service.js";
-import { FileSource, readsHang, singleLine } from "../../src/core/credentials/source.js";
+import { FileSource, readsEnd, singleLine } from "../../src/core/credentials/source.js";
 import { watchCertificates } from "../../src/core/credentials/watch.js";
 import { manifestEntry } from "../../src/core/domains.js";
 import type { LogFields, Logger } from "../../src/core/logger.js";
@@ -535,7 +535,7 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
     const source = open("a", events);
     hang("a");
     await source.refresh();
-    expect([source.current, readsHang()]).toEqual(["first", true]);
+    expect([source.current, await readsEnd()]).toEqual(["first", false]);
     const pipe = openSync(at("a"), constants.O_WRONLY | constants.O_NONBLOCK);
     renameSync(write("next", "second"), at("a"));
     writeSync(pipe, "second");
@@ -543,7 +543,22 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
     // Nobody asks again.
     await vi.waitFor(() => expect(source.current).toBe("second"));
     expect(events).toEqual(["a failing", "a replaced", "a working"]);
-    expect(readsHang()).toBe(false);
+    expect(await readsEnd()).toBe(true);
+  });
+
+  it("is noticed when the process ends, also before the read is given up", async () => {
+    expect(await readsEnd(0)).toBe(true);
+    const source = new FileSource(new Map([["a", write("a", "first")]]), (texts) => texts.get("a"));
+    const quick = source.refresh();
+    // A drive that answers gets the time to do so.
+    expect(await readsEnd()).toBe(true);
+    await quick;
+    hang("a");
+    const slow = source.refresh();
+    expect(await readsEnd(50)).toBe(false);
+    await recover();
+    await slow;
+    expect(await readsEnd()).toBe(true);
   });
 
   it("stops the start, which names the file it waits for", async () => {

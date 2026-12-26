@@ -8,6 +8,7 @@
 
 import { readFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Bulkhead, raceSignal } from "../http/resilience.js";
 
 export interface CredentialSource<T> {
@@ -58,8 +59,15 @@ function abandon(read: Promise<unknown>, onEnd?: () => void): void {
   read.then(ended, ended);
 }
 
-/** True while a thread waits for a drive. Until it is back, `process.exit()` waits for it as well. */
-export const readsHang = () => hanging > 0;
+/**
+ * Waits until no thread reads a file, for a moment only. False: one of them waits for a drive, and until it is
+ * back, `process.exit()` waits as well.
+ */
+export async function readsEnd(timeoutMs = 1_000): Promise<boolean> {
+  const until = performance.now() + timeoutMs;
+  while (hanging === 0 && reads.inFlight > 0 && performance.now() < until) await sleep(10);
+  return hanging === 0 && reads.inFlight === 0;
+}
 
 const READ_ERRORS: Readonly<Record<string, string>> = {
   ENOENT: "there is no such file",
