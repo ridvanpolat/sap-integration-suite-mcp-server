@@ -9,8 +9,8 @@ import { describe, expect, it } from "vitest";
 import { fileIn, FileText } from "../../src/core/base64.js";
 
 describe("a file in base64", () => {
-  it("is the same in either alphabet, with or without padding and line breaks", () => {
-    void fc.assert(
+  it("is the same in either alphabet, with or without padding and line breaks", async () => {
+    await fc.assert(
       fc.property(fc.uint8Array({ maxLength: 200 }), fc.integer({ min: 1, max: 80 }), (bytes, width) => {
         const file = Buffer.from(bytes);
         const text = file.toString("base64");
