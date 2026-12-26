@@ -161,6 +161,8 @@ describe("a run on a tenant that has everything", () => {
     const without = rowsOf(report).filter(({ outcome }) => outcome.startsWith("no example"));
     expect(without.map(({ tool, call }) => `${tool} ${call}`)).toEqual([
       "sap_cpi_get_entity CertificateUserMappings",
+      // Its task ID comes from a deployment, and this run changes nothing.
+      "sap_cpi_manage_designtime_artifact deploy_status",
       "sap_cpi_manage_security_material certificate_mappings get",
     ]);
     const outcomes = new Set(rowsOf(report).map(({ outcome }) => outcome));

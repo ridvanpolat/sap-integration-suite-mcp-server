@@ -4,6 +4,8 @@
  * Paths, enums and helpers shared by the OpenConnectors tool groups.
  */
 
+import { unchecked } from "../../core/change-plan/state.js";
+import type { SapClient } from "../../core/http/types.js";
 import type { ToolContext } from "../../core/tools.js";
 import type { McpToolResult } from "../../core/errors.js";
 
@@ -20,6 +22,22 @@ export function resolveOcPath(endpoint: string, defaultBase: string = OC_PATHS.B
     return endpoint;
   }
   return `${defaultBase}/${endpoint.replace(/^\/+/, "")}`;
+}
+
+/** For the plan of a call that creates something (docs/adr/0021). */
+export const NEW_OBJECT = unchecked(
+  "Open Connectors gives a new object its ID, so nothing can be read before it is there",
+);
+
+/** The page of a list that a call asks for. */
+export function pageQuery({
+  pageSize,
+  nextPage,
+}: {
+  readonly pageSize?: number | undefined;
+  readonly nextPage?: string | undefined;
+}): Record<string, string | number> {
+  return { ...(pageSize !== undefined && { pageSize }), ...(nextPage && { nextPage }) };
 }
 
 // ---------------------------------------------------------------------------
@@ -43,16 +61,34 @@ export interface FormulaArgs {
   nextPage?: string;
 }
 
+/** What an update with PUT replaces (`UpdateFormula` in SAP's definition). */
+const FORMULA_FIELDS = ["name", "description", "active", "configuration", "steps", "triggers"] as const;
+
+const withoutId = (part: unknown): unknown => {
+  if (typeof part !== "object" || part === null) return part;
+  return Object.fromEntries(Object.entries(part).filter(([field]) => field !== "id"));
+};
+
+/** A formula as SAP has it, in the form that an update takes: the IDs of its parts are no fields there. */
+async function savedFormula(client: SapClient, path: string): Promise<Record<string, unknown>> {
+  const { data } = await client.get<Record<string, unknown> | null>(path);
+  const fields = FORMULA_FIELDS.map((field) => [field, data?.[field]] as const);
+  return Object.fromEntries(
+    fields.map(([field, value]) => [field, Array.isArray(value) ? value.map(withoutId) : (value ?? undefined)]),
+  );
+}
+
 export async function executeFormulaAction(ctx: ToolContext, args: FormulaArgs): Promise<McpToolResult> {
   const client = ctx.client;
-  const q: Record<string, string | number | undefined> = {};
-  if (args.where) q["where"] = args.where;
-  if (args.pageSize !== undefined) q["pageSize"] = args.pageSize;
-  if (args.nextPage) q["nextPage"] = args.nextPage;
+  // Only for lists: a change doesn't look at it, so that its plan can say that it doesn't count.
+  const listQuery = () => ({
+    ...(args.where && { where: args.where }),
+    ...pageQuery(args),
+  });
 
   switch (args.action) {
     case "list": {
-      const res = await client.get(resolveOcPath("formulas"), q);
+      const res = await client.get(resolveOcPath("formulas"), listQuery());
       return ctx.ok(res.data, res.hasMore);
     }
     case "create": {
@@ -76,7 +112,7 @@ export async function executeFormulaAction(ctx: ToolContext, args: FormulaArgs):
     }
     case "list_executions": {
       if (!args.instanceId) return ctx.fail("INVALID_REQUEST", "instanceId is required for list_executions");
-      const res = await client.get(resolveOcPath(`formulas/instances/${args.instanceId}/executions`), q);
+      const res = await client.get(resolveOcPath(`formulas/instances/${args.instanceId}/executions`), listQuery());
       return ctx.ok(res.data, res.hasMore);
     }
     case "get_execution": {
@@ -112,14 +148,18 @@ export async function executeFormulaAction(ctx: ToolContext, args: FormulaArgs):
     }
     case "update": {
       if (!args.formulaId) return ctx.fail("INVALID_REQUEST", "formulaId is required for update");
-      const body: Record<string, unknown> = {};
-      if (args.name !== undefined) body["name"] = args.name;
-      if (args.description !== undefined) body["description"] = args.description;
-      if (args.active !== undefined) body["active"] = args.active;
-      if (args.steps) body["steps"] = args.steps;
-      if (args.triggers) body["triggers"] = args.triggers;
-      const res = await client.put(resolveOcPath(`formulas/${args.formulaId}`), body);
-      return ctx.ok(res.data || { success: true, updatedFormulaId: args.formulaId });
+      const { formulaId, name, description, active, steps, triggers } = args;
+      const path = resolveOcPath(`formulas/${formulaId}`);
+      const named = Object.entries({ name, description, active, steps, triggers }).filter(
+        ([, value]) => value !== undefined,
+      );
+      const body = Object.fromEntries(named);
+      // SAP changes single fields with PATCH, but not the steps and triggers. PUT replaces the whole formula.
+      const res =
+        steps || triggers
+          ? await client.put(path, { ...(await savedFormula(client, path)), ...body })
+          : await client.patch(path, body);
+      return ctx.ok(res.data || { success: true, updatedFormulaId: formulaId });
     }
     case "delete": {
       if (!args.formulaId) return ctx.fail("INVALID_REQUEST", "formulaId is required for delete");
@@ -128,7 +168,7 @@ export async function executeFormulaAction(ctx: ToolContext, args: FormulaArgs):
     }
     case "list_instances": {
       if (!args.formulaId) return ctx.fail("INVALID_REQUEST", "formulaId is required for list_instances");
-      const res = await client.get(resolveOcPath(`formulas/${args.formulaId}/instances`), q);
+      const res = await client.get(resolveOcPath(`formulas/${args.formulaId}/instances`), listQuery());
       return ctx.ok(res.data, res.hasMore);
     }
     case "create_instance": {

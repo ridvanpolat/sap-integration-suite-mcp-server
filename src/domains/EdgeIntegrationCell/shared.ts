@@ -6,6 +6,7 @@
 
 import { z } from "zod";
 import type { EnvConfig } from "../../config/env.js";
+import { fileIn, FileText } from "../../core/base64.js";
 import { hexKeyValue, odataKey } from "../../core/odata.js";
 import type { ToolContext } from "../../core/tools.js";
 import { ToolInputError, type McpToolResult } from "../../core/errors.js";
@@ -103,7 +104,7 @@ export const PartnerDirectorySchema = {
   hexagency: z.string().optional().describe("Hexagency key, as list_alternative_partners shows it"),
   hexscheme: z.string().optional().describe("Hexscheme key, as list_alternative_partners shows it"),
   hexid: z.string().optional().describe("Hexid key, as list_alternative_partners shows it"),
-  value: z.string().optional().describe("Parameter value"),
+  value: z.string().optional().describe("Parameter value. For a binary parameter, its content in base64"),
   contentType: z.string().optional().describe("Content type for binary parameter"),
   filter: z.string().optional().describe("OData $filter expression"),
   select: z.string().optional().describe("OData $select property names"),
@@ -131,7 +132,27 @@ export type PartnerDirArgs = {
   skip?: number;
 };
 
-type Query = Record<string, string | number | undefined>;
+/** The query options of a list. A change doesn't look at them, so that its plan can say that they don't count. */
+export function queryOptions(args: {
+  readonly filter?: string | undefined;
+  readonly select?: string | undefined;
+  readonly expand?: string | undefined;
+  readonly orderBy?: string | undefined;
+  readonly top?: number | undefined;
+  readonly skip?: number | undefined;
+  readonly count?: boolean | undefined;
+}): Record<string, string | number | boolean> {
+  const { filter, select, expand, orderBy, top, skip, count } = args;
+  return {
+    ...(filter && { $filter: filter }),
+    ...(select && { $select: select }),
+    ...(expand && { $expand: expand }),
+    ...(orderBy && { $orderby: orderBy }),
+    ...(top !== undefined && { $top: top }),
+    ...(skip !== undefined && { $skip: skip }),
+    ...(count !== undefined && { $count: count }),
+  };
+}
 
 function alternativePartnerKey(args: PartnerDirArgs): string {
   return odataKey({
@@ -141,14 +162,9 @@ function alternativePartnerKey(args: PartnerDirArgs): string {
   });
 }
 
-async function handlePartnerUsersAndAlt(
-  ctx: ToolContext,
-  base: string,
-  args: PartnerDirArgs,
-  q: Query,
-): Promise<McpToolResult> {
+async function handlePartnerUsersAndAlt(ctx: ToolContext, base: string, args: PartnerDirArgs): Promise<McpToolResult> {
   const client = ctx.client;
-  const hasAltKey = Boolean(args.hexagency && args.hexscheme && args.hexid);
+  const hasAltKey = () => Boolean(args.hexagency && args.hexscheme && args.hexid);
   switch (args.action) {
     case "list_partners":
       return ctx.ok((await client.get(`${base}/Partners`)).data);
@@ -157,11 +173,11 @@ async function handlePartnerUsersAndAlt(
       await client.delete(`${base}/Partners${odataKey(args.pid)}`);
       return ctx.ok({ success: true, deletedPartner: args.pid });
     case "list_alternative_partners": {
-      const res = await client.get(`${base}/AlternativePartners`, q);
+      const res = await client.get(`${base}/AlternativePartners`, queryOptions(args));
       return ctx.ok(res.data, res.hasMore);
     }
     case "get_alternative_partner":
-      if (!hasAltKey) return ctx.fail("INVALID_REQUEST", "hexagency, hexscheme, hexid required");
+      if (!hasAltKey()) return ctx.fail("INVALID_REQUEST", "hexagency, hexscheme, hexid required");
       return ctx.ok((await client.get(`${base}/AlternativePartners${alternativePartnerKey(args)}`)).data);
     case "create_alternative_partner":
       if (!args.agency || !args.scheme || !args.id || !args.pid)
@@ -177,18 +193,18 @@ async function handlePartnerUsersAndAlt(
         ).data,
       );
     case "update_alternative_partner":
-      if (!hasAltKey || !args.pid) return ctx.fail("INVALID_REQUEST", "hexagency, hexscheme, hexid, pid required");
+      if (!hasAltKey() || !args.pid) return ctx.fail("INVALID_REQUEST", "hexagency, hexscheme, hexid, pid required");
       return ctx.ok(
         (await client.put(`${base}/AlternativePartners${alternativePartnerKey(args)}`, { Pid: args.pid })).data || {
           success: true,
         },
       );
     case "delete_alternative_partner":
-      if (!hasAltKey) return ctx.fail("INVALID_REQUEST", "hexagency, hexscheme, hexid required");
+      if (!hasAltKey()) return ctx.fail("INVALID_REQUEST", "hexagency, hexscheme, hexid required");
       await client.delete(`${base}/AlternativePartners${alternativePartnerKey(args)}`);
       return ctx.ok({ success: true, deleted: true });
     case "list_authorized_users": {
-      const res = await client.get(`${base}/AuthorizedUsers`, q);
+      const res = await client.get(`${base}/AuthorizedUsers`, queryOptions(args));
       return ctx.ok(res.data, res.hasMore);
     }
     case "get_authorized_user":
@@ -213,18 +229,20 @@ async function handlePartnerUsersAndAlt(
   }
 }
 
-async function handleParameters(
-  ctx: ToolContext,
-  base: string,
-  args: PartnerDirArgs,
-  q: Query,
-): Promise<McpToolResult> {
+/** SAP takes base64 only (`BinaryParameter.Value`). */
+function binaryValue(value: string): FileText {
+  const file = fileIn(value);
+  if (!file) throw new ToolInputError("The value of a binary parameter has to be base64, and this one isn't.");
+  return new FileText(value, file);
+}
+
+async function handleParameters(ctx: ToolContext, base: string, args: PartnerDirArgs): Promise<McpToolResult> {
   const client = ctx.client;
   const hasKey = Boolean(args.pid && args.id);
   const key = () => odataKey({ Pid: args.pid ?? "", Id: args.id ?? "" });
   switch (args.action) {
     case "list_string_parameters": {
-      const res = await client.get(`${base}/StringParameters`, q);
+      const res = await client.get(`${base}/StringParameters`, queryOptions(args));
       return ctx.ok(res.data, res.hasMore);
     }
     case "get_string_parameter":
@@ -246,7 +264,7 @@ async function handleParameters(
       await client.delete(`${base}/StringParameters${key()}`);
       return ctx.ok({ success: true, deletedParameter: args.id });
     case "list_binary_parameters": {
-      const res = await client.get(`${base}/BinaryParameters`, q);
+      const res = await client.get(`${base}/BinaryParameters`, queryOptions(args));
       return ctx.ok(res.data, res.hasMore);
     }
     case "get_binary_parameter":
@@ -262,15 +280,15 @@ async function handleParameters(
             Pid: args.pid,
             Id: args.id,
             ContentType: args.contentType,
-            Value: args.value,
+            Value: binaryValue(args.value),
           })
         ).data,
       );
     case "update_binary_parameter": {
       if (!hasKey) return ctx.fail("INVALID_REQUEST", "pid and id required");
-      const body: Record<string, string> = {};
+      const body: Record<string, string | FileText> = {};
       if (args.contentType) body["ContentType"] = args.contentType;
-      if (args.value !== undefined) body["Value"] = args.value;
+      if (args.value !== undefined) body["Value"] = binaryValue(args.value);
       return ctx.ok((await client.put(`${base}/BinaryParameters${key()}`, body)).data || { success: true });
     }
     case "delete_binary_parameter":
@@ -284,15 +302,6 @@ async function handleParameters(
 
 export async function handlePartnerDirectoryAction(ctx: ToolContext, args: PartnerDirArgs): Promise<McpToolResult> {
   const base = partnerDirectoryRoot(ctx.config, !/^(list|get)_/.test(args.action));
-  const q: Query = {};
-  if (args.filter) q["$filter"] = args.filter;
-  if (args.select) q["$select"] = args.select;
-  if (args.orderBy) q["$orderby"] = args.orderBy;
-  if (args.top !== undefined) q["$top"] = args.top;
-  if (args.skip !== undefined) q["$skip"] = args.skip;
-
-  if (args.action.includes("parameter")) {
-    return handleParameters(ctx, base, args, q);
-  }
-  return handlePartnerUsersAndAlt(ctx, base, args, q);
+  if (args.action.includes("parameter")) return handleParameters(ctx, base, args);
+  return handlePartnerUsersAndAlt(ctx, base, args);
 }

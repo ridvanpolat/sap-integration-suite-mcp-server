@@ -577,6 +577,16 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
     await expect(assertFilesAnswer(env, 50)).resolves.toBeUndefined();
   });
 
+  it("stops the start as well when it has the key for the questions to users", async () => {
+    const env = (mode: string) => parseEnvConfig({ ...CPI, MCP_APPROVAL: mode, MCP_STATE_KEY_FILE: at("a") });
+    hang("a");
+    await expect(assertFilesAnswer(env("confirm"), 50)).rejects.toThrow(
+      "MCP_STATE_KEY_FILE: the file can't be read in time",
+    );
+    // Without questions nobody reads it.
+    await expect(assertFilesAnswer(env("off"), 50)).resolves.toBeUndefined();
+  });
+
   it("can't mix the files of two service keys that are swapped while it reads", async () => {
     const files = new Map(["id", "secret"].map((name) => [name, write(name, "old")]));
     const source = new FileSource(files, (texts) => [...texts.values()]);

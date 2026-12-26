@@ -199,6 +199,62 @@ describe("whom a client acts for", () => {
     const { extra } = await verifier.verifyAccessToken(token);
     expect(extra).toMatchObject({ subject: USER_OID, application: AGENT_APP });
     expect(extra?.["actedFor"]).toBe(actedFor);
+    // Who isn't proven to be a person can't approve a change either (ADR 0021, section 5).
+    const act = "act" in claims && typeof claims.act === "object" ? claims.act : undefined;
+    const ids = [AGENT_APP, ...(actedFor ? [] : ["pairwise", USER_OID]), ...(act && "sub" in act ? [act.sub] : [])];
+    expect(extra?.["programIds"]).toEqual(ids);
+  });
+
+  it("every party of a chain that acts for a person is a program", async () => {
+    const act = { sub: "agent-1", client_id: "client-1", act: { sub: "agent-2", act: { sub: AGENT_APP } } };
+    const token = await issuer.sign({ scope: undefined, azp: AGENT_APP, appid: "old-name", oid: USER_OID, act });
+    const { extra } = await new JwtAccessTokenVerifier(authOf()).verifyAccessToken(token);
+    expect(extra?.["actedFor"]).toBe(USER_OID);
+    expect(extra?.["programIds"]).toEqual([AGENT_APP, "old-name", "agent-1", "client-1", "agent-2"]);
+  });
+
+  it("a program is known by its object ID as well, whichever claim names callers", async () => {
+    const verifier = new JwtAccessTokenVerifier(authOf({ MCP_AUTH_SUBJECT_CLAIM: "sub" }));
+    const token = await issuer.sign({ azp: AGENT_APP, oid: USER_OID, sub: "pairwise" });
+    expect((await verifier.verifyAccessToken(token)).extra?.["programIds"]).toEqual([AGENT_APP, "pairwise", USER_OID]);
+  });
+
+  it("an approval is no access token, even if one issuer signs both and names scopes", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const claims = {
+      iss: issuer.issuer,
+      aud: authOf().audience[0],
+      sub: "ann",
+      azp: AGENT_APP,
+      client_id: AGENT_APP,
+      scope: "sap.destructive",
+      iat: now,
+      exp: now + 300,
+    };
+    const verifier = new JwtAccessTokenVerifier(authOf());
+    await expect(verifier.verifyAccessToken(await issuer.signClaims(claims, { typ: "at+jwt" }))).resolves.toBeDefined();
+    for (const typ of ["change-approval+jwt", "application/Change-Approval+JWT"]) {
+      await expect(verifier.verifyAccessToken(await issuer.signClaims(claims, { typ }))).rejects.toThrow(
+        "An approval isn't an access token",
+      );
+    }
+  });
+
+  it("a type that isn't a text is refused, and isn't a failure of this server", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const claims = {
+      iss: issuer.issuer,
+      aud: authOf().audience[0],
+      sub: "ann",
+      azp: AGENT_APP,
+      iat: now,
+      exp: now + 300,
+    };
+    const verifier = new JwtAccessTokenVerifier(authOf());
+    for (const typ of [1, null, true, ["at+jwt"], {}]) {
+      const token = await issuer.signClaims(claims, { typ } as unknown as { typ: string });
+      await expect(verifier.verifyAccessToken(token)).rejects.toMatchObject({ code: "invalid_token" });
+    }
   });
 
   it("nobody's name is made up when the token names no client", async () => {

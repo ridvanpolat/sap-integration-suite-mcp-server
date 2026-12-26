@@ -33,6 +33,10 @@ export function unsafeSettings(config: EnvConfig, env: Record<string, string | u
       "SAP_RATE_LIMIT_PER_MINUTE=0: nothing keeps requests within SAP's limits (docs/sap-api-policy.md, section 2).",
     ],
     [
+      config.approval.mode === "grant" && config.auditOutput === undefined,
+      "MCP_APPROVAL=grant without MCP_AUDIT_OUTPUT: only the log on stderr names who approved a change.",
+    ],
+    [
       config.metrics.port !== undefined && !isLoopbackHostname(config.metrics.host),
       "MCP_METRICS_HOST is not a loopback address: metrics and status ask for no authentication, so keep that port on a private network.",
     ],

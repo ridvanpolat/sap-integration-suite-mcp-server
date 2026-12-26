@@ -6,7 +6,9 @@
  * tests/regression/role-table.test.ts fails when they are out of date.
  */
 
+import { PLAN_TOOL_NAME } from "../src/core/change-plan/state.js";
 import { DOMAIN_MANIFEST } from "../src/core/domains.js";
+import { EXPORT_TOOL_NAME } from "../src/core/export.js";
 import { offeredCalls, type PermissionCalls } from "../src/core/permissions.js";
 import { loadDomainModule } from "../src/core/registry.js";
 import { escapeTableCell } from "./markdown.js";
@@ -47,11 +49,18 @@ async function roleTables(): Promise<string[]> {
         const key = `${name(permission)}${optional ? " (optional)" : ""}`;
         needs.set(key, [...(needs.get(key) ?? []), ...valuesOf({ [tool.name]: values })]);
       }
+      for (const { name: permission, plans } of permissions) {
+        const values = plans?.[tool.name];
+        if (values) needs.set(`${name(permission)} to plan`, valuesOf({ [tool.name]: values }));
+      }
       const list = [...needs].map(([key, values]) => (values.length ? `${key}: ${values.map(code).join(", ")}` : key));
       byTool.push(row(code(tool.name), list.join("; ")));
     }
   }
-  byTool.push(row(code("sap_export_get"), "whatever opens the resource it reads"));
+  byTool.push(row(code(EXPORT_TOOL_NAME), "whatever opens the resource it reads"));
+  const planning =
+    'what the row of the planned tool says "to plan". Where it says nothing, the role for the change opens it';
+  byTool.push(row(code(PLAN_TOOL_NAME), planning));
   return [...byPermission, "", ...byTool];
 }
 

@@ -691,7 +691,9 @@ describe("Edge Integration Cell Tools Execution", () => {
         http.post(`${CLOUD_URL}/api/v1/StringParameters`, () => {
           return HttpResponse.json({ d: { Pid: "PARTNER_A", Id: "TargetURL", Value: "https://partner.com" } });
         }),
-        http.post(`${CLOUD_URL}/api/v1/BinaryParameters`, () => {
+        http.post(`${CLOUD_URL}/api/v1/BinaryParameters`, async ({ request }) => {
+          // As the caller wrote it.
+          expect(await request.json()).toMatchObject({ Value: "MIIBIjAN\nBgkq" });
           return HttpResponse.json({ d: { Pid: "PARTNER_A", Id: "ClientCert", ContentType: "application/pkix-cert" } });
         }),
       );
@@ -749,7 +751,7 @@ describe("Edge Integration Cell Tools Execution", () => {
           pid: "PARTNER_A",
           id: "ClientCert",
           contentType: "application/pkix-cert",
-          value: "MIIBIjANBgkq...",
+          value: "MIIBIjAN\nBgkq",
         },
         cloud,
       );

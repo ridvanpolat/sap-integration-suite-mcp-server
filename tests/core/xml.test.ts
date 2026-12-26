@@ -79,7 +79,7 @@ describe("reading an XML document", () => {
     expect(() => read(document)).toThrow(reason);
   });
 
-  it("answers any text with a tree or an XmlError", () => {
+  it("answers any text with a tree or an XmlError", async () => {
     const piece = fc.constantFrom(
       "<",
       ">",
@@ -102,7 +102,7 @@ describe("reading an XML document", () => {
       "?>",
       "!",
     );
-    void fc.assert(
+    await fc.assert(
       fc.property(fc.array(piece, { maxLength: 30 }), (pieces) => {
         try {
           expect(read(pieces.join("")).name).toBeTypeOf("string");

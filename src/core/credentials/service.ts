@@ -134,12 +134,14 @@ export function serviceCredentials(entry: DomainEntry, env: EnvConfig, report?: 
 const unusable = (problems: readonly string[]) =>
   new Error(`Credentials can't be read from their files:\n${problems.map((problem) => `  • ${problem}`).join("\n")}`);
 
-/** Rejects when a file of a configured service doesn't answer, before `loadCredentials` would wait for it forever. */
+/** Rejects when a file that the start reads doesn't answer, before the start would wait for it forever. */
 export async function assertFilesAnswer(env: EnvConfig, timeoutMs?: number): Promise<void> {
   const files = getActiveDomains(env).flatMap((key) => {
     const entry = manifestEntry(key);
     return [...filesOf(entry.envPrefix, domainConfig(env, entry))];
   });
+  const { mode, stateKeyFile } = env.approval;
+  if (mode === "confirm" && stateKeyFile) files.push(["MCP_STATE_KEY_FILE", stateKeyFile]);
   await assertAnswer(new Map(files), timeoutMs).catch((error: unknown) => {
     throw error instanceof CredentialFileError ? unusable(error.problems) : error;
   });

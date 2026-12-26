@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import type { Span } from "@opentelemetry/api";
 import type { AuthInfo, ServerContext } from "@modelcontextprotocol/server";
 import type { RequestContext } from "./apiClient.js";
+import type { Dialog } from "./approval/dialog.js";
 import { noRequests, type RequestCounter } from "./http/types.js";
 import { traceContextOf } from "./tracing.js";
 
@@ -38,6 +39,8 @@ export interface IdentifiedRequest {
   readonly _meta?: unknown;
   readonly authInfo?: AuthInfo;
   readonly signal?: AbortSignal;
+  /** Set where a change needs its user's word (docs/adr/0021, section 4). */
+  readonly dialog?: Dialog;
 }
 
 /** The identifying parts of the request a protocol handler is serving. */

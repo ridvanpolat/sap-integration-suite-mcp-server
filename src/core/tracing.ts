@@ -155,8 +155,12 @@ export async function withUpstreamSpan<T>(
 }
 
 /** Records the outcome of a tool call on its span. */
-export function recordToolOutcome(span: Span, outcome: "success" | "error" | "denied", errorCode?: string): void {
+export function recordToolOutcome(
+  span: Span,
+  outcome: "success" | "asked" | "error" | "denied",
+  errorCode?: string,
+): void {
   span.setAttribute("mcp.tool.outcome", outcome);
   if (errorCode) span.setAttribute("error.type", errorCode);
-  if (outcome !== "success") span.setStatus({ code: SpanStatusCode.ERROR, message: errorCode });
+  if (outcome === "error" || outcome === "denied") span.setStatus({ code: SpanStatusCode.ERROR, message: errorCode });
 }

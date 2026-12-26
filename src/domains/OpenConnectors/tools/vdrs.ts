@@ -6,9 +6,17 @@
 
 import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
+import { OTHER_FIELDS_UNKNOWN, target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
-import { resolveOcPath } from "../shared.js";
+import { listOf } from "../../../core/schema.js";
+import { NEW_OBJECT, resolveOcPath } from "../shared.js";
+
+/** For a call that makes something from a VDR, or for one. */
+const vdrState = target({
+  at: ({ vdrId }) => resolveOcPath(`vdrs/${pathSegment(String(vdrId))}`),
+  object: "the VDR",
+});
 
 export const vdrsTools = [
   defineTool({
@@ -29,6 +37,14 @@ export const vdrsTools = [
         delete: "destructive",
         delete_transformation: "destructive",
       },
+    },
+    changes: {
+      create: NEW_OBJECT,
+      update: target({ note: OTHER_FIELDS_UNKNOWN }),
+      delete: target(),
+      clone: vdrState,
+      create_transformation: vdrState,
+      delete_transformation: target(),
     },
     inputSchema: {
       action: z
@@ -56,9 +72,11 @@ export const vdrsTools = [
         .optional()
         .describe("Canonical object name (e.g. 'my-contacts', 'my-orders') — required for create or export"),
       transformationId: z.string().optional().describe("Transformation ID (required for delete_transformation)"),
-      targetVdrName: z.string().optional().describe("Target VDR name when cloning"),
-      fields: z
-        .array(z.record(z.string(), z.unknown()))
+      targetVdrName: z
+        .string()
+        .optional()
+        .describe("Target VDR name when cloning (the vdrId with _clone at its end if you leave it out)"),
+      fields: listOf(z.record(z.string(), z.unknown()))
         .optional()
         .describe("Field definitions list for VDR creation/update"),
       transformationPayload: z

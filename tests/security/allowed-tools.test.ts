@@ -112,7 +112,7 @@ describe("with a list, a deployment offers", () => {
 
   it("those tools and actions, and the resources that return the same rows", async () => {
     const all = await offered("");
-    expect(all.names).toHaveLength(55);
+    expect(all.names).toHaveLength(56);
     expect(all.resources).toHaveLength(21);
     const health = all.tool("sap_cpi_get_process_health");
 

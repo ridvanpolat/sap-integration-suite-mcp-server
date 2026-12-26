@@ -21,12 +21,67 @@ All notable changes to this project are documented in this file. The format foll
   no restart.
   *Migrate*: nothing. A variable and its file can't both be set, and a service with a file needs all parts of its
   credentials. The report of `--check` has the new field `certificates` when a service signs in with one.
+- **`sap_plan_change`** shows what a change would do before anybody makes it. It takes the tool and the arguments of
+  a call that writes or destroys, and only reads: the request that would go to SAP, the object as it is there now, what
+  the change would touch (inbound endpoints, messages in the last 24 hours), and a digest that stands for exactly this
+  change in this state. A read-only deployment offers it too ([ADR 0021](docs/adr/0021-changes-with-approval.md)). It has
+  not run against a tenant.
+  *Migrate*: `tools/list` has one tool more, so a client that compares it with a snapshot needs a new one. A plan needs
+  the roles for reading what the change touches; `--check` and the
+  [role tables](docs/operations.md#roles-at-sap) name them.
+- **Changes with a person's approval**: `MCP_APPROVAL=confirm` makes the client ask its user before every change, and
+  `MCP_APPROVAL=grant` lets a change through only with an approval that an issuer you trust has signed for this change,
+  this state and this client. It works once. If SAP has changed since the plan, nothing is changed
+  ([runbook](docs/operations.md#changes-with-approval)). New settings: `MCP_STATE_KEY`, `MCP_STATE_KEY_FILE`,
+  `MCP_APPROVAL_ISSUER` and `MCP_APPROVAL_JWKS_URI`. `grant` runs one replica. Integration flows whose content SAP
+  doesn't hand out (packages that can only be configured) can't be deployed with an approval. Neither can a call with
+  more than 20,000 values in its arguments be approved; a large message can go as one text.
+  *Migrate*: nothing, the default is `off`. With another value, clients that branch on error codes add
+  `APPROVAL_REQUIRED`, `APPROVAL_INVALID`, `APPROVAL_DECLINED` and `PLAN_STALE`, and a client that can't show questions
+  gets the protocol error -32021. Audit records have the new field `approval`, the new type `approval_requested`, and
+  `approval` and `approval_issuer` in the settings; the metric `mcp_tool_calls_total` has the new outcome `asked`.
+- **`deploy_status`** in `sap_cpi_manage_designtime_artifact` says how a deployment went, from the task ID that
+  `deploy` returns.
+  *Migrate*: the tool has one action and one parameter (`taskId`) more. SAP names no role for this request. It has not
+  run against a tenant.
 
 ### Fixed
 
+- A field with the name `__proto__` inside an answer of SAP was left out of the result without a word.
+  *Migrate*: nothing.
 - When SAP stopped accepting an access token before it expired, a write that needed a CSRF token first failed, such as
   the first one after the start, and so did the next ones until a call that reads got a new token. The request for the
   CSRF token now gets one as well.
+- **Updates changed more than the caller named.** They now send what is named and nothing else. None of this has run
+  against a tenant:
+  - `sap_oc_manage_formula` replaced the whole formula, so another name or description would have removed its steps and
+    triggers. It now uses SAP's `PATCH` for them. With new steps or triggers it reads the formula first and sends it
+    back complete.
+  - `sap_apim_manage_provider` set the port to 443 and the authentication to `Basic` with every update, and never sent
+    `useSSL`. Its input schema has no defaults for them any more, because a client that fills in a form would send them
+    with an update. A new provider gets the same values as before.
+  - `sap_em_manage_queue` set the access type of the queue to `EXCLUSIVE`.
+  - `sap_eic_manage_job` sent an empty list when no parameters were named. SAP resets parameters that aren't sent to
+    their defaults either way; the description of the action now says so and points to `patch`.
+
+  *Migrate*: look at the formulas, API providers, queues and jobs that an earlier version has updated. Whoever relied
+  on one of these defaults in an update names the value. Updating the steps of a formula takes one more request, which
+  reads it. The descriptions of these parameters say more and three defaults are gone, so a snapshot of `tools/list`
+  differs.
+- A zero in `quotaCount` of a new API product or in `port` of an API provider was replaced by the default.
+  *Migrate*: nothing.
+- `sap_ia_manage_content` dropped every character of `contentZipBase64` that isn't base64 and sent the rest.
+  `sap_eic_manage_partner_directory` sent any text as the value of a binary parameter, for which SAP takes base64 only.
+  *Migrate*: a text that isn't base64 is refused with `INVALID_REQUEST`. Line breaks are allowed.
+- An error page with very many tags, from SAP or from a gateway in front of it, kept the server busy for seconds.
+  *Migrate*: nothing.
+- A list in the arguments of a call has at most 10,000 entries, and so has `query` of `sap_export_get`. An error about
+  arguments names the first 20 problems and counts the others.
+  *Migrate*: a longer list goes in several calls. The input schemas name the limit (`maxItems`, `maxProperties`), so a
+  snapshot of `tools/list` differs.
+- The Kubernetes example limits a request to 2 MiB, which fits its memory limit of 512 MiB
+  ([capacity model](docs/performance.md#capacity-model-per-instance)).
+  *Migrate*: with less than 1 GiB of memory set `MCP_MAX_BODY_BYTES` lower than its default of 10 MiB.
 - A STDIO server ends whenever its client is gone. If the client closed `stdout` before `stdin` and `MCP_METRICS_PORT`
   was set, the server stayed for good. If the client crashed, the last audit records were missing.
   *Migrate*: nothing.

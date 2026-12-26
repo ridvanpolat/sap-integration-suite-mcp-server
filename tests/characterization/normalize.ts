@@ -280,6 +280,41 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
       "sap_cpi_describe_integration_flow shows what a flow is made of and a hash of its content (ADR 0019). Additive, read-only tool.",
     assertedBy: "tests/domains/FlowDescription.test.ts",
   },
+  {
+    id: "deployment-status",
+    phase: 12,
+    justification:
+      "sap_cpi_manage_designtime_artifact reads how a deployment went: the action deploy_status with the task ID that deploy returns. Additive.",
+    assertedBy: "tests/domains/CloudIntegration.test.ts",
+  },
+  {
+    id: "change-plan",
+    phase: 12,
+    justification:
+      "ADR 0021: the tool sap_plan_change shows what a call that changes something would do, and only reads. Additive.",
+    assertedBy: "tests/core/change-plan.test.ts",
+  },
+  {
+    id: "binary-parameters",
+    phase: 12,
+    justification:
+      "SAP takes the value of a binary parameter in base64 only. The description says so, and any other text is refused before it is sent, so that nobody approves words in the place of a file.",
+    assertedBy: "tests/core/change-plan.test.ts",
+  },
+  {
+    id: "updates-as-named",
+    phase: 12,
+    justification:
+      "An update sends what the caller names and nothing that the tool makes up. A formula gets another name with SAP's PATCH, because PUT replaces all of it, and with new steps or triggers as a whole. The descriptions say so. Defaults that only a new object gets aren't published any more, because a client that fills in a form with them would send them with every update.",
+    assertedBy: "tests/regression/updates.test.ts",
+  },
+  {
+    id: "entry-limits",
+    phase: 12,
+    justification:
+      "Lists, and objects whose values are checked, have a limit, because every entry is looked at. No real call comes near it. The input schemas name it.",
+    assertedBy: "tests/core/schema.test.ts",
+  },
 ];
 
 /** Tools added after Phase 0: left out of the golden comparison and asserted by their own tests. */
@@ -293,6 +328,7 @@ export const ADDED_TOOLS: Readonly<Record<string, string>> = {
   sap_cpi_manage_messaging_queues: "cloud-integration-queues",
   sap_cpi_list_recent_changes: "recent-changes",
   sap_cpi_describe_integration_flow: "flow-description",
+  sap_plan_change: "change-plan",
 };
 
 /** Optional parameters added after Phase 0, by tool: left out of schemas and generated arguments. */
@@ -305,6 +341,7 @@ export const ADDED_PARAMETERS: Readonly<Record<string, Readonly<Record<string, s
   },
   sap_apim_get_analytics: { timeZone: "published-apim-analytics" },
   sap_cpi_get_message_processing_logs: { from: "message-log-filters", to: "message-log-filters" },
+  sap_cpi_manage_designtime_artifact: { taskId: "deployment-status" },
 };
 
 /** Values appended to the enum of a parameter since Phase 0. Every other part of the parameter still counts. */
@@ -313,6 +350,9 @@ export const EXTENDED_ENUMS: Readonly<
 > = {
   sap_cpi_get_message_processing_logs: {
     status: { difference: "message-log-filters", values: ["RETRY", "CANCELLED", "DISCARDED", "ABANDONED"] },
+  },
+  sap_cpi_manage_designtime_artifact: {
+    action: { difference: "deployment-status", values: ["deploy_status"] },
   },
 };
 
@@ -332,9 +372,50 @@ export const REWORDED_PARAMETERS: Readonly<Record<string, Readonly<Record<string
     hexagency: "published-edge-partner-directory",
     hexscheme: "published-edge-partner-directory",
     hexid: "published-edge-partner-directory",
+    value: "binary-parameters",
   },
   sap_eic_manage_data_stores: { type: "published-data-stores" },
+  sap_em_manage_queue: { action: "updates-as-named" },
+  sap_apim_manage_provider: {
+    port: "updates-as-named",
+    authType: "updates-as-named",
+    useSSL: "updates-as-named",
+  },
+  sap_apim_manage_product: { quotaCount: "updates-as-named" },
+  sap_oc_manage_formula: {
+    active: "updates-as-named",
+    steps: "updates-as-named",
+    triggers: "updates-as-named",
+  },
+  sap_oc_manage_vdr: { targetVdrName: "updates-as-named" },
+  sap_eic_manage_job: { action: "updates-as-named" },
 };
+
+/** Optional parameters whose `default` isn't published any more: only some actions have one. */
+export const DROPPED_DEFAULTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  sap_apim_manage_provider: {
+    port: "updates-as-named",
+    authType: "updates-as-named",
+    useSSL: "updates-as-named",
+  },
+};
+
+/** Parameters whose number of entries got a limit since Phase 0. */
+export const ADDED_LIMITS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  sap_ia_manage_request: { sourceApplicationInstanceIds: "entry-limits", targetApplicationInstanceIds: "entry-limits" },
+  sap_oc_manage_instance: { tags: "entry-limits" },
+  sap_oc_manage_vdr: { fields: "entry-limits" },
+  sap_oc_manage_formula: { steps: "entry-limits", triggers: "entry-limits" },
+  sap_eic_manage_job: { parameters: "entry-limits" },
+  sap_eic_manage_messaging_queues: { messageIds: "entry-limits" },
+  sap_export_get: { query: "entry-limits" },
+};
+
+/** A published parameter without the limit that it got since Phase 0. */
+export function withoutLimit(tool: string, name: string, parameter: Record<string, unknown> = {}) {
+  const { maxItems: _items, maxProperties: _properties, ...rest } = parameter;
+  return ADDED_LIMITS[tool]?.[name] ? rest : parameter;
+}
 
 /**
  * Records (tool cases, resource URIs, prompt names) that intentionally differ from Phase 0. `*` stands
@@ -379,6 +460,7 @@ export const EXPECTED_RECORD_CHANGES: Readonly<Record<string, string>> = {
   "sap_apim_manage_product[action=publish]#*": "published-apim-publish",
   "sap_apim_manage_key_value_map[action=create_entry]#full": "published-apim-key-map",
   "sap_apim_get_analytics[metric=*]#*": "published-apim-analytics",
+  "sap_oc_manage_formula[action=update]#full": "updates-as-named",
   "sap_oc_manage_formula[action=set_active]#*": "published-formula-instance",
   "sap_oc_manage_formula[action=delete_instance]#*": "published-formula-instance",
   "sap_oc_get_usage_analytics[category=activity]#required": "published-usage-range",
@@ -418,7 +500,7 @@ export function withoutDialect(schema: unknown): Record<string, unknown> {
  * tools/list entry without the fields added or dropped after Phase 0 ("tool-annotations",
  * "tool-execution-field"), without the dialect declaration ("json-schema-dialect"), without the
  * parameter changed by "event-mesh-consume-default", without ADDED_PARAMETERS, the values of
- * EXTENDED_ENUMS and the descriptions of REWORDED_PARAMETERS.
+ * EXTENDED_ENUMS, the descriptions of REWORDED_PARAMETERS, the values of DROPPED_DEFAULTS and the ADDED_LIMITS.
  */
 export function normalizeTool(tool: Record<string, unknown>): Record<string, unknown> {
   const rest = structuredClone(tool);
@@ -440,6 +522,10 @@ export function comparableSchema(tool: string, inputSchema: unknown): Record<str
   };
   for (const name of Object.keys(ADDED_PARAMETERS[tool] ?? {})) delete schema.properties?.[name];
   for (const name of Object.keys(REWORDED_PARAMETERS[tool] ?? {})) delete schema.properties?.[name]?.["description"];
+  for (const name of Object.keys(DROPPED_DEFAULTS[tool] ?? {})) delete schema.properties?.[name]?.["default"];
+  for (const name of Object.keys(ADDED_LIMITS[tool] ?? {})) {
+    if (schema.properties?.[name]) schema.properties[name] = withoutLimit(tool, name, schema.properties[name]);
+  }
   for (const [name, { values }] of Object.entries(EXTENDED_ENUMS[tool] ?? {})) {
     const parameter = schema.properties?.[name];
     if (parameter) parameter["enum"] = (parameter["enum"] as string[]).filter((value) => !values.includes(value));

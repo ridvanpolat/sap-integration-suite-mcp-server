@@ -17,7 +17,9 @@
  *   6. records a span, a `tool.call` log record, metrics and — for write and
  *      destructive calls — an `audit` event,
  *   7. writes the call's audit records, if the deployment keeps them (docs/adr/0017):
- *      a change is recorded before the handler runs, or it doesn't run.
+ *      a change is recorded before the handler runs, or it doesn't run,
+ *   8. lets a change through only with a person's approval, if the deployment asks for one
+ *      (docs/adr/0021).
  */
 
 import type { CallToolResult, McpServer, ServerContext, StandardSchemaWithJSON } from "@modelcontextprotocol/server";
@@ -48,6 +50,15 @@ import {
   type ErrorDetails,
   type McpToolResult,
 } from "./errors.js";
+import { dialogOf } from "./approval/dialog.js";
+import {
+  isQuestion,
+  type ApprovalGate,
+  type ApprovalRecord,
+  type HeldApproval,
+  type ToolAnswer,
+} from "./approval/gate.js";
+import type { ChangeStates } from "./change-plan/state.js";
 import type { AgentAudit, AuditedCall } from "./agent-audit/agent-audit.js";
 import type { Identifiers } from "./agent-audit/identifiers.js";
 import type { ResultSource, StructuredData, StructuredMode } from "./results.js";
@@ -99,6 +110,8 @@ export interface ToolPolicy {
   readonly source?: ResultSource;
   /** Per-server limit of concurrent tool calls (MCP_MAX_CONCURRENT_TOOL_CALLS). */
   readonly concurrency?: Bulkhead;
+  /** Decides whether a change may run (MCP_APPROVAL, ADR 0021). Without it, the scope is enough. */
+  readonly approval?: ApprovalGate | undefined;
   /**
    * Identifier for calls whose transport has no session (stateless HTTP: one per request), so that
    * logs and correlation headers stay distinct per request. Only its hash is ever written.
@@ -180,6 +193,11 @@ export interface ToolDefinition<S extends ToolShape = ToolShape> {
    * record shows them and no other argument, so leave out free text, search values and secrets.
    */
   readonly identifiers: Identifiers<S>;
+  /**
+   * How to read what a change would meet in SAP (ADR 0021), for each action that changes something. A
+   * change without it can't be planned, and a deployment that asks for approvals refuses it.
+   */
+  readonly changes?: ChangeStates;
   /** The service that a call goes to, for a tool that isn't part of one. */
   readonly serviceOf?: (args: Readonly<Record<string, unknown>>) => unknown;
   /** All mutating actions can be repeated without additional effect. */
@@ -188,6 +206,8 @@ export interface ToolDefinition<S extends ToolShape = ToolShape> {
   readonly openWorld?: boolean;
   /** Additional output keys to mask (e.g. Key-Value Map `value`). */
   readonly redactKeys?: readonly string[];
+  /** Arguments with a file in base64, of all actions or by action. A plan shows its size and hash (ADR 0021). */
+  readonly fileArguments?: readonly string[] | Readonly<Record<string, readonly string[]>>;
   handler(args: ToolArgs<S>, ctx: ToolContext): Promise<CallToolResult>;
 }
 
@@ -208,35 +228,78 @@ export function defineTool<S extends ToolShape>(definition: ToolDefinition<S>): 
 
 const NEVER_ABORTED = new AbortController().signal;
 
+/**
+ * Codes with which this server refuses a call after its first checks. A handler can do that as well: the
+ * export tool decides from the requested path.
+ */
+const REFUSED_LATE: ReadonlySet<string> = new Set<ErrorCode>([
+  "PAYLOAD_ACCESS_DISABLED",
+  "AUDIT_UNAVAILABLE",
+  "APPROVAL_REQUIRED",
+  "APPROVAL_INVALID",
+  "APPROVAL_DECLINED",
+]);
+
+/** How a call ended, for the log and the metrics. */
+function outcomeOf(answer: ToolAnswer, denied: boolean) {
+  if (isQuestion(answer)) return { outcome: "asked" } as const;
+  if (!answer.isError) return { outcome: "success" } as const;
+  const errorCode = errorCodeOf(answer);
+  return { outcome: denied || REFUSED_LATE.has(errorCode ?? "") ? "denied" : "error", errorCode } as const;
+}
+
+/** For the `audit` event, which names who approved even where no audit records are kept. */
+const approvalFields = ({ mode, id, approver, ticket }: ApprovalRecord): LogFields => ({
+  approvalMode: mode,
+  approvalId: id,
+  approver,
+  ticket,
+});
+
+/** How a call ended. `approval`: the one that it used, or asks its user for. */
+interface Executed {
+  readonly answer: ToolAnswer;
+  readonly approval?: ApprovalRecord | undefined;
+}
+
 async function execute<S extends ToolShape>(
   definition: ToolDefinition<S>,
   args: ToolArgs<S>,
+  extra: ToolExtra | undefined,
   context: RequestContext & { readonly signal: AbortSignal },
   policy: ToolPolicy,
   deps: ToolDeps,
   audited: AuditedCall | undefined,
-): Promise<CallToolResult> {
+  sent: unknown,
+): Promise<Executed> {
   const { signal } = context;
   let release: (() => void) | undefined;
+  let approved: HeldApproval | undefined;
   try {
     release = await policy.concurrency?.acquire(signal);
   } catch (err) {
     if (err instanceof BulkheadRejectedError) {
-      return errorResult(
-        "CONCURRENCY_LIMIT",
-        "Too many concurrent tool calls in this session; retry when earlier calls finish.",
-      );
+      const text = "Too many concurrent tool calls in this session; retry when earlier calls finish.";
+      return { answer: errorResult("CONCURRENCY_LIMIT", text) };
     }
-    return toErrorResult(err);
+    return { answer: toErrorResult(err) };
   }
   try {
-    // Nothing has been sent to SAP yet, not even the request for a token.
-    if (audited && !(await audited.announce())) {
-      return errorResult(
-        "AUDIT_UNAVAILABLE",
-        "This server records every change before it starts, and it can't write that record now. Nothing was changed.",
-      );
+    if (policy.approval && !context.readOnly) {
+      const { domain: service = "unknown", config } = deps;
+      const client = deps.resolveClient();
+      const call = { definition, args, sent, service, client, source: policy.source, config, context };
+      const decision = await policy.approval.decide({ call, request: extra });
+      if ("answer" in decision) return { answer: decision.answer, approval: decision.asked };
+      approved = decision;
     }
+    // Without an approval, nothing has been sent to SAP yet, not even the request for a token.
+    if (audited && !(await audited.announce(approved?.record))) {
+      const text =
+        "This server records every change before it starts, and it can't write that record now. Nothing was changed.";
+      return { answer: errorResult("AUDIT_UNAVAILABLE", text) };
+    }
+    approved?.reservation.use();
     let client: SapClient | undefined;
     const ctx: ToolContext = {
       // Resolved on first use: a call rejected during validation never builds a client.
@@ -255,10 +318,11 @@ async function execute<S extends ToolShape>(
       found: (data) => audited?.found(data),
       fail: errorResult,
     };
-    return await definition.handler(args, ctx);
+    return { answer: await definition.handler(args, ctx), approval: approved?.record };
   } catch (err) {
-    return toErrorResult(err);
+    return { answer: toErrorResult(err), approval: approved?.record };
   } finally {
+    approved?.reservation.release();
     release?.();
   }
 }
@@ -270,7 +334,7 @@ export async function runToolCall<S extends ToolShape>(
   extra: ToolExtra | undefined,
   deps: ToolDeps,
   sent: unknown = args,
-): Promise<CallToolResult> {
+): Promise<ToolAnswer> {
   const policy = deps.policy ?? DEFAULT_TOOL_POLICY;
   const telemetry = deps.telemetry ?? {};
   const record = args as Readonly<Record<string, unknown>>;
@@ -317,14 +381,12 @@ export async function runToolCall<S extends ToolShape>(
           requests: noRequests(),
           readOnly: level === "read",
         };
-        const answer = denial ?? (await execute(definition, args, context, policy, deps, audited));
-        const result = withStructuredError(answer, policy, context.requests.changes > 0);
-        const errorCode = result.isError ? errorCodeOf(result) : undefined;
-        await audited?.end({ failed: result.isError === true, errorCode, requests: context.requests });
-        // A handler can refuse by policy as well: the export tool decides from the requested path.
-        const refused =
-          denial !== undefined || errorCode === "PAYLOAD_ACCESS_DISABLED" || errorCode === "AUDIT_UNAVAILABLE";
-        const outcome = refused ? "denied" : result.isError ? "error" : "success";
+        const { answer, approval }: Executed = denial
+          ? { answer: denial }
+          : await execute(definition, args, extra, context, policy, deps, audited, sent);
+        const { outcome, errorCode } = outcomeOf(answer, denial !== undefined);
+        if (outcome === "asked") await audited?.asked(approval);
+        else await audited?.end({ failed: outcome !== "success", errorCode, requests: context.requests });
         const durationMs = Math.round((performance.now() - started) * 100) / 100;
         recordToolOutcome(span, outcome, errorCode);
 
@@ -345,9 +407,10 @@ export async function runToolCall<S extends ToolShape>(
         telemetry.metrics?.toolCalls.inc({ tool: definition.name, domain, outcome });
         telemetry.metrics?.toolDuration.observe({ tool: definition.name, domain }, durationMs / 1000);
         if (errorCode) telemetry.metrics?.toolErrors.inc({ tool: definition.name, domain, code: errorCode });
-        if (level !== "read" || refused) {
+        if (level !== "read" || outcome === "denied") {
           telemetry.audit?.({
             ...identity,
+            ...(approval && approvalFields(approval)),
             toolName: definition.name,
             action,
             access: level,
@@ -359,7 +422,7 @@ export async function runToolCall<S extends ToolShape>(
             requestId,
           });
         }
-        return result;
+        return isQuestion(answer) ? answer : withStructuredError(answer, policy, context.requests.changes > 0);
       },
     );
   } finally {
@@ -400,9 +463,14 @@ export function registerTool<S extends ToolShape>(
       }),
     },
     async (args: unknown, ctx: ServerContext) => {
-      const request = requestOf(ctx);
+      const { approval } = policy;
+      const request = { ...requestOf(ctx), ...(approval && { dialog: dialogOf(server, ctx) }) };
       if (!(args instanceof InvalidArguments)) {
-        return runToolCall(definition, args as ToolArgs<S>, request, deps, sentArguments(args as ToolArgs<S>));
+        const valid = args as ToolArgs<S>;
+        const answer = await runToolCall(definition, valid, request, deps, sentArguments(valid));
+        const error = approval?.errorFor(answer, request);
+        if (error) throw error;
+        return answer;
       }
       if (agentAudit) await recordRefusal(agentAudit, entry, args.sent, request, policy.sessionId);
       return invalidArguments(definition.name, args, policy);

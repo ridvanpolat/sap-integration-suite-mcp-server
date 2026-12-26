@@ -31,6 +31,7 @@ import {
 } from "./apiClient.js";
 import { DEFAULT_TOOL_POLICY, registerTool, type ToolPolicy, type ToolTelemetry } from "./tools.js";
 import { redactSensitive } from "./redaction.js";
+import { mapOf } from "./schema.js";
 import { unwrapODataResponse } from "./http/codec.js";
 import { buildRequestUrl, isPublished, locateServices } from "./http/url.js";
 
@@ -283,8 +284,7 @@ export function registerExportTool(
       .describe(
         "Absolute pagination link from a previous result's 'nextLink'. Mutually exclusive with path and query.",
       ),
-    query: z
-      .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    query: mapOf(z.union([z.string(), z.number(), z.boolean()]))
       .optional()
       .describe("Query parameters such as $filter, $top, $expand or $select"),
     format: z

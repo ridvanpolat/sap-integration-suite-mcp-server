@@ -35,6 +35,10 @@ redacted, the URL is reduced to method and path with query values masked.
 | `CONCURRENCY_LIMIT` | bulkhead queue full |
 | `RATE_LIMITED` | the server's own request rate toward an SAP service is used up and the call's deadline would pass while waiting (since 3.0.0, [ADR 0005](0005-upstream-resilience.md)) |
 | `AUDIT_UNAVAILABLE` | the record that goes before every change can't be written, so SAP wasn't called; only with `MCP_AUDIT_OUTPUT` (since 3.2.0, [ADR 0017](0017-agent-audit-records.md)) |
+| `APPROVAL_REQUIRED` | a change without the approval that `MCP_APPROVAL` asks for; SAP wasn't called (since 3.4.0, [ADR 0021](0021-changes-with-approval.md)) |
+| `APPROVAL_INVALID` | the approval is forged, expired, used, or for another change, client or server; SAP wasn't called (since 3.4.0) |
+| `APPROVAL_DECLINED` | the user said no; nothing was changed (since 3.4.0) |
+| `PLAN_STALE` | SAP has changed since the change was approved; nothing was changed (since 3.4.0) |
 | `CANCELLED` | the MCP request was cancelled |
 | `INTERNAL_ERROR` | unexpected server error |
 

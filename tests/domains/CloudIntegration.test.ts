@@ -219,6 +219,22 @@ describe("Cloud Integration Tools & Resources Execution", () => {
       expect(result.isError).toBe(false);
       expect(result.content[0].text).toContain("task_12345");
     });
+
+    it("reads how a deployment went, by the task ID that deploy returned", async () => {
+      server.use(
+        http.get(requestTo(BASE_URL, `/api/v1/BuildAndDeployStatus\\(TaskId='task_12345'\\)$`), () =>
+          HttpResponse.json({ d: { TaskId: "task_12345", Status: "FAIL_ON_LICENSE_ERROR" } }),
+        ),
+      );
+      const deployStatus = (args: object) =>
+        callTool("sap_cpi_manage_designtime_artifact", { action: "deploy_status", ...args });
+
+      const result = await deployStatus({ taskId: "task_12345" });
+      expect(JSON.parse(result.content[0].text)).toMatchObject({ Status: "FAIL_ON_LICENSE_ERROR" });
+
+      const refused = await deployStatus({ artifactId: "Flow_OrderProcessing" });
+      expect(refused.content[0].text).toBe("[INVALID_REQUEST] taskId is required for deploy_status: deploy returns it");
+    });
   });
 
   // -------------------------------------------------------------------------

@@ -4,6 +4,7 @@
  * Paths, enums and helpers shared by the IntegrationAssessment tool groups.
  */
 
+import { unchecked } from "../../core/change-plan/state.js";
 import { ODataInputError, odataKeyFromInput } from "../../core/odata.js";
 
 // ---------------------------------------------------------------------------
@@ -26,6 +27,9 @@ export function resolveIaPath(endpoint: string, defaultBase: string = IA_PATHS.E
 export function formatEntityKey(id: string): string {
   return odataKeyFromInput(id);
 }
+
+/** For the plan of a call that creates one (docs/adr/0021). */
+export const NEW_ENTITY = unchecked("SAP gives a new entity its ID, so nothing can be read before it is there");
 
 // ---------------------------------------------------------------------------
 // Queryable Entities Enum (OData v2 / OpenAPI 3.0)

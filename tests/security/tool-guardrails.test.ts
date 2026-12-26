@@ -47,6 +47,7 @@ const READ_ONLY_TOOLS = [
   "sap_eic_manage_message_store",
   "sap_eic_manage_data_stores",
   "sap_export_get",
+  "sap_plan_change",
 ];
 
 /** Tools exposing at least one action that deletes, overwrites or disrupts state. */
@@ -88,7 +89,7 @@ describe("S4: tool annotations", () => {
   it("every tool declares readOnlyHint, destructiveHint and openWorldHint", async () => {
     h = await connectHarness();
     const { tools } = await h.client.listTools();
-    expect(tools).toHaveLength(55);
+    expect(tools).toHaveLength(56);
     for (const tool of tools) {
       expect(tool.annotations, tool.name).toBeDefined();
       expect(typeof tool.annotations?.readOnlyHint, tool.name).toBe("boolean");

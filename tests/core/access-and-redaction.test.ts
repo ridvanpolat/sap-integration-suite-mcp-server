@@ -173,6 +173,22 @@ describe("redaction", () => {
     expect(redactSensitive(input, { enabled: false })).toBe(input);
   });
 
+  it("masks more names where something is made to be passed on, and no number or switch", () => {
+    const secrets = ["secretKey", "aws.secret.key", "accessKey", "account_key", "sharedKey", "signingKey"];
+    const others = ["encryptionKey", "secrets", "refreshTokens", "pass", "jwt", "assertion", "signature"];
+    const input = Object.fromEntries([...secrets, ...others].map((name) => [name, "s3cret"]));
+    const usual = { accessKeyId: "AKIA", keyName: "a", bypass: "no", signatureType: "RSA", compass: "north" };
+    const plain = { ...usual, maxTokens: 5, signature: true, secrets: "" };
+    const lists = { tokens: ["s3cret"], secrets: { a: "s3cret" } };
+    expect(redactSensitive({ input, plain, lists }, { strict: true })).toEqual({
+      input: Object.fromEntries(Object.keys(input).map((name) => [name, REDACTED])),
+      plain,
+      lists: { tokens: REDACTED, secrets: REDACTED },
+    });
+    // The default for results stays as it was (docs/adr/0008).
+    expect(redactSensitive({ input, plain, lists })).toEqual({ input, plain, lists });
+  });
+
   it.each([
     ["https://jo:hunter2@erp.acme.example/api", "https://…@erp.acme.example/api"],
     ["amqps://jo:p/w?x@mq.acme.example", "amqps://jo:p/w?…"],

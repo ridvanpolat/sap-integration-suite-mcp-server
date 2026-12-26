@@ -58,8 +58,8 @@ describe("content-hash/v1", () => {
     expect(contentHash(packed)).toBe(contentHash(stored));
   });
 
-  it("changes with every byte outside a date line", () => {
-    void fc.assert(
+  it("changes with every byte outside a date line", async () => {
+    await fc.assert(
       fc.property(fc.uint8Array({ minLength: 1, maxLength: 40 }), fc.nat(), (bytes, position) => {
         const changed = Uint8Array.from(bytes);
         const at = position % bytes.length;

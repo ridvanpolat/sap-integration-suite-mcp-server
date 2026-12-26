@@ -8,7 +8,7 @@
 [![CI](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache--2.0-yellow.svg?style=flat-square)](LICENSE)
 
-A **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. It gives AI clients (Claude Desktop, Cursor, VS Code, Zed, or any MCP client) 54 tools, 21 resources and 17 prompts across six SAP services — Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell — over **STDIO** and **Streamable HTTP**. It is built on the official MCP TypeScript SDK 2 (`@modelcontextprotocol/server`).
+A **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. It gives AI clients (Claude Desktop, Cursor, VS Code, Zed, or any MCP client) 55 tools, 21 resources and 17 prompts across six SAP services — Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell — over **STDIO** and **Streamable HTTP**. It is built on the official MCP TypeScript SDK 2 (`@modelcontextprotocol/server`).
 
 What the server does to make that safe to run is described in [Security & Compliance](#security--compliance) and the [architecture decision records](docs/adr/README.md); how to operate it is in the [operations runbook](docs/operations.md).
 
@@ -146,7 +146,8 @@ The server covers six components of SAP Integration Suite. A component is active
 
 - **Tool guardrails**: every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). `MCP_TOOL_PROFILE=read-only` rejects every write or destructive call before any SAP request. On authenticated HTTP transports each call needs the scope for its level (`sap.read` ⊂ `sap.write` ⊂ `sap.destructive`, names configurable).
 - **Reads separated from writes**: a caller is offered only the tools and actions it may use. With a read token or the read-only profile, `delete`, `deploy`, `purge` and the other changing actions are not in the tool list at all, and tools that only change things are not listed. Every call is still checked. `MCP_TOOL_VISIBILITY=all` lists everything. See [ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md).
-- **Only the tools a deployment is for**: `MCP_ALLOWED_TOOLS` names the tools, or single actions of them, that a deployment offers. An agent that watches integration flows then sees four tools instead of 54 ([operations runbook](docs/operations.md#offering-only-some-tools)).
+- **Only the tools a deployment is for**: `MCP_ALLOWED_TOOLS` names the tools, or single actions of them, that a deployment offers. An agent that watches integration flows then sees four tools instead of 55 ([operations runbook](docs/operations.md#offering-only-some-tools)).
+- **Changes with a person's approval**: `sap_plan_change` shows what a change would do and changes nothing. With `MCP_APPROVAL=confirm` the client asks its user before every change; with `grant` a change needs an approval that your approval service signed for exactly this change in this state. It works once, and the records name who gave it ([operations runbook](docs/operations.md#changes-with-approval), [ADR 0021](docs/adr/0021-changes-with-approval.md)).
 - **Payloads off by default**: calls that return message bodies, attachments or stored entries are refused with `[PAYLOAD_ACCESS_DISABLED]` unless `MCP_ALLOW_PAYLOAD_ACCESS=true`. Metadata, headers and error texts stay available.
 - **Safe URLs**: key predicates and `$filter` literals are built with escaping (`O'Brien` → `'O''Brien'`), caller-supplied predicates are parsed and re-serialized, path segments are encoded and `.`/`..` rejected, absolute URLs are only followed to the configured origin, and SAP and token URLs must use HTTPS (loopback hosts excepted for development).
 - **Published requests only**: a test compares every request of every tool with SAP's API definitions, and the server refuses a request to anything SAP doesn't publish with `[NOT_AVAILABLE]` instead of sending it ([ADR 0015](docs/adr/0015-published-requests-only.md)).
@@ -234,6 +235,9 @@ npx -y sap-integration-suite-mcp-server --check
 | `MCP_ALLOWED_TOOLS` | The only tools this deployment offers, as `<tool>` or `<tool>:<action>`, separated by commas (Default: all). An unknown name stops the start | `sap_cpi_get_process_health,sap_cpi_manage_runtime_artifact:list` |
 | `MCP_STRUCTURED_RESULTS` | Results that also have a structured form: `declared` (Default: the tools with an output schema, and every error), `all` or `off` | `all` |
 | `MCP_AUDIT_OUTPUT` | Where audit records of agent calls go: `stderr` or the absolute path of a file (Default: off). Needs `MCP_CUSTOMER` and a tenant | `stderr` |
+| `MCP_APPROVAL` | What a change needs besides its scope: `off` (Default), `confirm` (the client asks its user) or `grant` (a signed approval). See [Changes with approval](docs/operations.md#changes-with-approval) | `confirm` |
+| `MCP_STATE_KEY` or `MCP_STATE_KEY_FILE` | For `confirm` over HTTP: at least 32 bytes, the same on every replica | output of `openssl rand -base64 48` |
+| `MCP_APPROVAL_ISSUER` / `MCP_APPROVAL_JWKS_URI` | For `grant`: who signs the approvals, and where the public keys are if the issuer publishes no metadata | `https://approvals.example.com` |
 | `SAP_RATE_LIMIT_PER_MINUTE` / `SAP_RATE_LIMIT_BURST` | Requests per minute to each SAP service (Default: `600`, `0` disables) and the burst before the rate applies (Default: `50`) | `300`, `20` |
 | `SAP_EM_WEBHOOK_ALLOWED_HOSTS` | Optional allowlist for Event Mesh webhook endpoints (`*.example.com` allowed); HTTPS only when set | `hooks.example.com` |
 | **HTTP transport** | | |
@@ -294,7 +298,7 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 - `sap_cpi_query_entities`: Generic OData v2 query engine supporting collections: `IntegrationPackages`, `IntegrationDesigntimeArtifacts`, `IntegrationRuntimeArtifacts`, `MessageProcessingLogs`, `DataStores`, `DataStoreEntries`, `Variables`, `KeystoreEntries`, `UserCredentials`, `CertificateUserMappings`, `Partners`, `AuthorizedUsers`, `AlternativePartners`. Supports `$filter`, `$select`, `$orderby`, `$expand`, `$top`, and `$skip`; SAP offers only paging for data stores, their entries and variables, and lists `IntegrationDesigntimeArtifacts` per package (`sap_cpi_manage_package`).
 - `sap_cpi_get_entity`: Retrieve a single CPI entity by ID, or by key predicate where SAP uses several keys.
 - `sap_cpi_manage_package`: Inspect, create, update, or delete Integration Packages.
-- `sap_cpi_manage_designtime_artifact`: Manage iFlows, value mappings, and script collections (get details, list configurations, deploy artifact).
+- `sap_cpi_manage_designtime_artifact`: Manage iFlows, value mappings, and script collections (get details, list configurations, deploy artifact, see how a deployment went).
 - `sap_cpi_manage_runtime_artifact`: Query worker node deployment status, inspect runtime errors, or undeploy artifacts.
 - `sap_cpi_get_message_processing_logs`: List message processing logs (MPL) by status, integration flow and time window, or read one message: summary, error with its text, run steps, attachments and custom header properties.
 - `sap_cpi_manage_data_store`: Query data stores, inspect and delete entries, and manage variables.

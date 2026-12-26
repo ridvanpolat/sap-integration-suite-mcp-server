@@ -18,7 +18,7 @@ import { generateCases, MANUAL_CASES, type ListedTool } from "../characterizatio
 import { parseEnvConfig } from "../../src/config/env.js";
 import { createDomainApiClient } from "../../src/core/apiClient.js";
 import { DOMAIN_MANIFEST } from "../../src/core/domains.js";
-import type { PermissionCalls } from "../../src/core/permissions.js";
+import type { PermissionCalls, SapPermission } from "../../src/core/permissions.js";
 import { loadDomainModule } from "../../src/core/registry.js";
 import { EXTRA_CASES, type ConformanceCase } from "./cases.js";
 import { requestCallSites, traceCallSites } from "./call-sites.js";
@@ -31,6 +31,9 @@ const operations = loadOperations();
 
 /** The caller names the path; the client keeps it inside the published services (tests/core/export.test.ts). */
 const CALLER_NAMES_THE_PATH = "sap_export_get";
+
+/** Reads what another tool would change (ADR 0021), so it runs with the cases of all the others. */
+const PLAN = "sap_plan_change";
 
 /** SAP's cloud access to an edge runtime, where the partner directory can be changed. */
 const EDGE_CLOUD_ACCESS = {
@@ -46,6 +49,8 @@ interface Sent extends Finding {
   readonly module: string;
   /** Undefined for a resource. */
   readonly tool?: string;
+  /** For the read of a plan: the tool that would make the change. Its arguments are `args`. */
+  readonly planned?: string;
   readonly args: Record<string, unknown>;
 }
 
@@ -57,7 +62,7 @@ async function runAll(env: Record<string, string>, prefix: string, reached: Set<
   const h = await connectHarness(env);
   const stopTrace = await traceCallSites(reached);
   const sent: Sent[] = [];
-  const check = (from: string, call?: ConformanceCase) => {
+  const check = (from: string, call?: ConformanceCase, planned?: string) => {
     for (const request of h.recorder.calls.splice(0)) {
       if (request.kind === "token") continue;
       const url = new URL(request.url);
@@ -67,7 +72,8 @@ async function runAll(env: Record<string, string>, prefix: string, reached: Set<
         request: `${request.method} ${decodeURIComponent(url.pathname)}${decodeURIComponent(url.search)}`,
         kind: request.kind,
         module,
-        tool: call?.tool,
+        tool: planned ? PLAN : call?.tool,
+        planned,
         args: call?.args ?? {},
         ...checkRequest(operations, module, request, call?.args),
       });
@@ -80,11 +86,13 @@ async function runAll(env: Record<string, string>, prefix: string, reached: Set<
       ...generateCases(tools as unknown as ListedTool[]),
       ...MANUAL_CASES,
       ...EXTRA_CASES,
-    ].filter((c) => c.tool.startsWith(prefix) && c.tool !== CALLER_NAMES_THE_PATH);
+    ].filter((c) => c.tool.startsWith(prefix) && c.tool !== CALLER_NAMES_THE_PATH && c.tool !== PLAN);
     for (const c of cases) {
       h.recorder.respondWith(c.answer);
       await h.client.callTool({ name: c.tool, arguments: c.args });
       check(c.id, c);
+      await h.client.callTool({ name: PLAN, arguments: { tool: c.tool, arguments: c.args } });
+      check(`plan of ${c.id}`, c, c.tool);
     }
     h.recorder.respondWith(undefined);
     const { resources } = await h.client.listResources();
@@ -168,12 +176,19 @@ describe("the permission lists name what SAP asks for", () => {
     return values === "all" || (values ?? []).some((value) => Object.values(args).includes(value));
   };
 
-  it("for every request of every tool", async () => {
+  /** A plan needs what its change needs, and what the list names for the state of that change. */
+  const opens = ({ calls, plans = {} }: SapPermission, s: Sent) => {
+    if (!s.planned) return covers(calls, s);
+    const change = { ...s, tool: s.planned };
+    return covers(calls, change) || covers(plans, change);
+  };
+
+  it("for every request of every tool, also when it plans a change", async () => {
     const wrong: string[] = [];
     for (const { entry, module } of await modules()) {
       for (const s of sent.filter(({ module: name, tool }) => name === entry.module && tool)) {
         const asked = permissionFor(entry.module, s.request) ?? "(unknown)";
-        const listed = module.permissions.filter(({ calls }) => covers(calls, s)).map(({ name }) => name);
+        const listed = module.permissions.filter((permission) => opens(permission, s)).map(({ name }) => name);
         if (!listed.some((name) => name === asked || INCLUDED[name]?.includes(asked))) {
           wrong.push(`${s.from}: ${s.request} needs ${asked}, listed: ${listed.join(", ") || "nothing"}`);
         }
@@ -186,8 +201,14 @@ describe("the permission lists name what SAP asks for", () => {
     const needless: string[] = [];
     for (const { entry, module } of await modules()) {
       const own = sent.filter(({ module: name }) => name === entry.module);
-      for (const { name, opens, calls, optional } of module.permissions) {
+      for (const { name, opens, calls, plans = {}, optional } of module.permissions) {
         const needed = own.filter(({ request }) => permissionFor(entry.module, request) === name);
+        for (const [tool, values] of Object.entries(plans)) {
+          for (const value of values) {
+            const reads = needed.some((s) => s.planned === tool && covers({ [tool]: [value] }, { ...s, tool }));
+            if (!reads) needless.push(`${name} (${opens}): plan of ${tool} ${value}`);
+          }
+        }
         if (optional) {
           // The answer is kept for ten minutes, so only the first of the tools asks SAP in this run.
           expect(needed.some((s) => covers(calls, s))).toBe(true);

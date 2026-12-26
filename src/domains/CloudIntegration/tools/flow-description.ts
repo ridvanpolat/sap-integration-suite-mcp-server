@@ -11,19 +11,17 @@ import { SapApiError, type BinaryPayload, type SapClient } from "../../../core/a
 import { CONTENT_HASH } from "../../../core/content-hash.js";
 import { odataAnd, odataDateCompare, odataEq, odataKey } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
-import { maskCredentials, REDACTED } from "../../../core/redaction.js";
+import { REDACTED } from "../../../core/redaction.js";
 import { defineTool, type ToolContext } from "../../../core/tools.js";
 import { compact, countMessages, isMissing, latestMessages, MPL } from "./diagnostics-support.js";
 import { deploymentOf } from "./diagnostics.js";
 import { describeParameter, MAX_ARCHIVE_BYTES, namesSecret, readFlowContent } from "./flow-content.js";
+import { endpointsOf, rowsOf, type Row } from "./flow-endpoints.js";
 import { flow, flowOutput, type FlowDescription } from "./flow-output.js";
 import { describeBasis, externalLogging, logLevelsOf, withNotes } from "./message-basis.js";
 import { DAY_MS } from "./time-window.js";
 
-type Row = Readonly<Record<string, unknown>>;
-
 const DAYS = 7;
-const MAX_URL = 2_000;
 /** Messages whose custom header properties are read, one request each: SAP offers them for a list of messages nowhere. */
 const HEADER_MESSAGES = 5;
 
@@ -45,23 +43,6 @@ async function part<T>(what: string, role: string, read: () => Promise<T>): Prom
     if (err.status === 400 || err.status === 409) return { note: `${what}: SAP answered with status ${err.status}.` };
     throw err;
   }
-}
-
-const rowsOf = (items: readonly unknown[]): Row[] =>
-  items.filter((item): item is Row => typeof item === "object" && item !== null);
-
-async function endpointsOf(client: SapClient, id: string) {
-  const { items } = await readCollection<unknown>(client, "/api/v1/ServiceEndpoints", {
-    $filter: odataEq("Name", id),
-    $expand: "EntryPoints",
-  });
-  return rowsOf(items).flatMap(({ Protocol: protocol, Title: title, EntryPoints: expanded }) => {
-    const points = (expanded as { results?: unknown } | null | undefined)?.results ?? expanded;
-    const urls = rowsOf(Array.isArray(points) ? points : []).flatMap(({ Url: url }) =>
-      typeof url === "string" && url ? [maskCredentials(url.slice(0, MAX_URL))] : [],
-    );
-    return (urls.length > 0 ? urls : [undefined]).map((url) => compact({ protocol, title, url }));
-  });
 }
 
 /** Messages of the last days, in UTC. The last day is today, up to now. */

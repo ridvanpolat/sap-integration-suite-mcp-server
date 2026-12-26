@@ -35,6 +35,10 @@ export const permissions: readonly SapPermission[] = [
       ],
       sap_eic_manage_job: ["list", "count", "get", "get_schedule"],
     },
+    plans: {
+      sap_eic_manage_component: ["restart"],
+      sap_eic_manage_job: ["update", "patch", "update_schedule", "patch_schedule", "delete"],
+    },
   },
   {
     name: "MonitoringDataRead",
@@ -72,6 +76,7 @@ export const permissions: readonly SapPermission[] = [
       sap_eic_query_entities: ["MessagingQueues"],
       sap_eic_manage_messaging_queues: ["broker_status", "list_queues", "get_queue", "list_messages", "get_message"],
     },
+    plans: { sap_eic_manage_messaging_queues: ["move_messages", "retry_messages", "delete_queue", "delete_message"] },
   },
   {
     name: "DataStorePayloadsRead",

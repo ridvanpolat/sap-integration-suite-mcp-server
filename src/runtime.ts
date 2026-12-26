@@ -9,6 +9,7 @@
  */
 
 import { getActiveDomains, type EnvConfig } from "./config/env.js";
+import { createApprovalGate, type ApprovalGate, type InboundAccess } from "./core/approval/gate.js";
 import { AgentAudit } from "./core/agent-audit/agent-audit.js";
 import { auditOutput, type AuditOutput } from "./core/agent-audit/output.js";
 import { auditSettings, type ClientIdOf, type Inbound } from "./core/agent-audit/settings.js";
@@ -48,6 +49,8 @@ export interface Runtime {
   readonly audit: (fields: LogFields) => void;
   /** The records of every agent call (docs/adr/0017); undefined without MCP_AUDIT_OUTPUT. */
   readonly agentAudit?: AgentAudit;
+  /** Lets a change through only with an approval (docs/adr/0021); undefined with MCP_APPROVAL=off. */
+  readonly approval?: ApprovalGate | undefined;
   readonly metrics: MetricsRegistry;
   readonly instruments: ServerMetrics;
   readonly lifecycle: Lifecycle;
@@ -60,6 +63,8 @@ export interface RuntimeOptions {
   readonly auditLogger?: Logger;
   /** Takes the audit records of agent calls instead of what MCP_AUDIT_OUTPUT names. */
   readonly auditOutput?: AuditOutput;
+  /** How clients reach the process (default: STDIO, where nobody signs in). MCP_APPROVAL depends on it. */
+  readonly inbound?: InboundAccess;
   /** Force metrics on or off (default: on when MCP_METRICS_PORT is configured). */
   readonly metrics?: boolean;
   /** fetch implementation for every domain client (tests, custom dispatchers). Token requests with a certificate don't use it. */
@@ -178,6 +183,7 @@ export function createRuntime(config: EnvConfig, options: RuntimeOptions = {}): 
       instruments,
       logger,
     ),
+    approval: createApprovalGate(config, options.inbound ?? { transport: "stdio" }, logger),
     metrics,
     instruments,
     lifecycle: { draining: false, inFlight: 0 },

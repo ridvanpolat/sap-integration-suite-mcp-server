@@ -13,10 +13,27 @@
  */
 
 import { z } from "zod";
-import type { StandardSchemaWithJSON } from "@modelcontextprotocol/server";
+import type { StandardSchemaV1, StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 
 export type JsonSchema = Record<string, unknown>;
 type Target = NonNullable<NonNullable<Parameters<typeof z.toJSONSchema>[1]>["target"]>;
+
+/** More entries than any call means. Every one is checked, so a list and an object with checked values have a limit. */
+export const MAX_ENTRIES = 10_000;
+
+/** A list as an argument. */
+export const listOf = <T extends z.ZodType>(entry: T) => z.array(entry).max(MAX_ENTRIES);
+
+/** An object with any names as an argument, whose values are checked. Zod has no limit for its size. */
+export const mapOf = <T extends z.ZodType>(value: T) =>
+  z.preprocess(
+    (input, ctx) => {
+      if (typeof input !== "object" || input === null || Object.keys(input).length <= MAX_ENTRIES) return input;
+      ctx.addIssue({ code: "custom", message: `Too big: expected object to have <=${MAX_ENTRIES} entries` });
+      return z.NEVER;
+    },
+    z.record(z.string(), value).meta({ maxProperties: MAX_ENTRIES }),
+  );
 
 const isPlainStringSchema = (value: unknown): boolean =>
   typeof value === "object" && value !== null && JSON.stringify(value) === '{"type":"string"}';
@@ -48,6 +65,19 @@ export function publishedInputSchema(schema: z.ZodObject, target: Target = "draf
   return publishedSchema(schema, { target, io: "input" });
 }
 
+/** Nobody reads more problems than this at once, and a model pays for each. */
+const NAMED_PROBLEMS = 20;
+
+/** What is wrong about arguments: the first problems, and how many more there are. */
+export function describeProblems(issues: readonly StandardSchemaV1.Issue[]): string {
+  const problems = issues.slice(0, NAMED_PROBLEMS).map(({ path = [], message }) => {
+    const at = path.map((key) => String(typeof key === "object" ? key.key : key)).join(".");
+    return at ? `${at}: ${message}` : message;
+  });
+  if (issues.length > NAMED_PROBLEMS) problems.push(`and ${issues.length - NAMED_PROBLEMS} more`);
+  return problems.join(", ");
+}
+
 /** Arguments that don't fit a tool's input schema, with what is wrong about them. */
 export class InvalidArguments {
   constructor(
@@ -74,15 +104,9 @@ export function reportInvalid(schema: StandardSchemaWithJSON): StandardSchemaWit
       ...standard,
       validate: async (value) => {
         const result = await standard.validate(value);
-        if (!result.issues) {
-          SENT.set(result.value as object, value);
-          return result;
-        }
-        const problems = result.issues.map(({ path = [], message }) => {
-          const at = path.map((key) => String(typeof key === "object" ? key.key : key)).join(".");
-          return at ? `${at}: ${message}` : message;
-        });
-        return { value: new InvalidArguments(problems.join(", "), value) };
+        if (result.issues) return { value: new InvalidArguments(describeProblems(result.issues), value) };
+        SENT.set(result.value as object, value);
+        return result;
       },
     },
   };

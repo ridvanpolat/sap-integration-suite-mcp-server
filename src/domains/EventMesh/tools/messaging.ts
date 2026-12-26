@@ -5,6 +5,7 @@
  */
 
 import { z } from "zod";
+import { unchecked } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
 import { EM_PATHS, resolveEmPath } from "../shared.js";
@@ -17,11 +18,14 @@ import { EM_PATHS, resolveEmPath } from "../shared.js";
 const PUBLISH_QOS = { "x-qos": "0" };
 const CONSUME_QOS = { "x-qos": "1" };
 
+const NO_MESSAGE_READ = unchecked("Event Mesh shows a message only to whoever takes it from the queue");
+
 export const messagingTools = [
   defineTool({
     name: "sap_em_publish_message",
     description: "Publish messages synchronously to an Event Mesh queue, topic, or CloudEvents endpoint.",
     access: { level: "write" },
+    changes: unchecked("Publishing adds a message and changes nothing that is there"),
     inputSchema: {
       destinationType: z
         .enum(["queue", "topic", "cloudevent"])
@@ -120,6 +124,7 @@ export const messagingTools = [
       // The result carries the message body.
       payload: true,
     },
+    changes: NO_MESSAGE_READ,
     inputSchema: {
       queueName: z.string().describe("The name of the queue to consume messages from"),
       autoAcknowledge: z
@@ -133,6 +138,8 @@ export const messagingTools = [
     identifiers: { queueName: "targets.queue_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
+      // Read before the first request, so that a plan knows that it counts (docs/adr/0021, section 1).
+      const { autoAcknowledge } = args;
       const encodedQueue = pathSegment(args.queueName);
       const path = resolveEmPath(`queues/${encodedQueue}/messages/consumption`, EM_PATHS.MESSAGING);
 
@@ -140,7 +147,7 @@ export const messagingTools = [
       const messageId = res.headers["x-message-id"];
 
       let ackStatus = "not_acknowledged";
-      if (args.autoAcknowledge && messageId) {
+      if (autoAcknowledge && messageId) {
         const ackPath = resolveEmPath(
           `queues/${encodedQueue}/messages/${pathSegment(messageId)}/acknowledgement`,
           EM_PATHS.MESSAGING,
@@ -163,6 +170,7 @@ export const messagingTools = [
       "Acknowledge a message consumed with sap_em_consume_message, which removes it from the queue. Pass the queue name and the messageId that sap_em_consume_message returned.",
     // Acknowledging removes the message from the queue.
     access: { level: "destructive" },
+    changes: NO_MESSAGE_READ,
     inputSchema: {
       queueName: z.string().describe("The name of the queue the message was consumed from"),
       messageId: z.string().min(1).describe("The messageId returned by sap_em_consume_message"),

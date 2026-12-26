@@ -125,7 +125,9 @@ Recommended set-up:
 | Network | let only API Management reach the server's port |
 
 Not stated in the documentation, and not tested: support for the MCP revision 2026-07-28 and its
-`Mcp-Method` and `Mcp-Name` headers, and whether the gateway caches `tools/list`.
+`Mcp-Method` and `Mcp-Name` headers, whether the gateway caches `tools/list`, and whether it passes on what a
+client puts into `_meta`. Without that, a server with
+[`MCP_APPROVAL=grant`](operations.md#changes-with-approval) refuses every change.
 
 ## 4. MCP Gateway of SAP Integration Suite
 
@@ -149,6 +151,7 @@ From SAP's documentation, read on 2026-12-24
 | Connection | Streamable HTTP, and only destinations of proxy type `Internet` | `https://<public host>/mcp` must be reachable from SAP's cloud, so leave the server's authentication on |
 | Identity | the gateway signs in with the credentials of a destination: `OAuth2ClientCredentials`, `OAuth2JWTBearer`, a client certificate and others | with `OAuth2ClientCredentials` every agent arrives as the same client. Its scopes decide what all of them may do, and the audit records here name that client; look for the person in the gateway's logs. Give it `sap.read` only, unless every caller may make changes |
 | Size | up to 50 tools and 30 resources per MCP server | since 3.3 this server offers more than 50 tools when all six domains are configured. Configure fewer domains, name the tools you need in [`MCP_ALLOWED_TOOLS`](operations.md#offering-only-some-tools), or create two artifacts with a part of the tools each |
+| Approvals | nothing about questions to the user or `_meta` | try a harmless change before you rely on [`MCP_APPROVAL`](operations.md#changes-with-approval) behind the gateway. With `grant`, the `client_id` of an approval is the client of the destination |
 | Updates | tools and resources are copied when the artifact is created, and compared again with *Synchronize*; prompts are not synchronised | synchronise after every update of this server that changes `tools/list` (see the CHANGELOG) |
 
 Nothing here was run against an SAP MCP Gateway. The rules of section 1 apply, except that the gateway
