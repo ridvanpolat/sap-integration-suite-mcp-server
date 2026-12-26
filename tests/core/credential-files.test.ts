@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import {
   closeSync,
   constants,
-  lstatSync,
+  fstatSync,
   mkdtempSync,
   openSync,
   renameSync,
@@ -456,12 +456,17 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
   /** Lets every reader go on, with an empty file. Works while all of Node's threads wait. */
   const recover = async () => {
     for (const path of pipes.splice(0)) {
-      for (let quiet = 0; quiet < 5 && lstatSync(path).isFIFO();) {
+      for (let quiet = 0; quiet < 5;) {
+        let writer: number | undefined;
         try {
-          closeSync(openSync(path, constants.O_WRONLY | constants.O_NONBLOCK));
+          writer = openSync(path, constants.O_WRONLY | constants.O_NONBLOCK);
           quiet = 0;
+          // A test may have put a file in the place of the pipe.
+          if (!fstatSync(writer).isFIFO()) break;
         } catch {
           quiet++;
+        } finally {
+          if (writer !== undefined) closeSync(writer);
         }
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
