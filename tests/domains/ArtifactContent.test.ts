@@ -379,17 +379,26 @@ describe("an archive that names another version", () => {
     versions = {
       "1.0": saved("1.0.0"),
       "1.0.4": { "a.js": "x" },
-      "1.0.5": { "META-INF/MANIFEST.MF": "Bundle-Version: 1.0.5.draft of today", "a.js": "x" },
+      "1.0.5": saved("1.0.5.draft"),
+      "1.0.6": saved(`1.0.5${".0".repeat(30)}`),
       acme: saved("1.0.5"),
     };
     for (const version of Object.keys(versions)) {
-      expect((await notesOf({ action: "list", version })).notes).toEqual([]);
+      const { notes, shown } = await notesOf({ action: "list", version });
+      expect(notes).toEqual([]);
+      // Nobody names a version like that of 1.0.6.
+      expect("manifestVersion" in shown).toBe(!["1.0.4", "1.0.6"].includes(version));
     }
     // Without a manifest only the equal hash can tell.
     versions = { "1.0.4": { "a.js": "x" }, "1.0.5": { "a.js": "x" } };
     const { notes, shown } = await notesOf({ action: "compare", version: "1.0.5", otherVersion: "1.0.4" });
     expect(notes).toEqual([expect.stringContaining("the same archive for both versions")]);
     expect(shown).not.toHaveProperty("equal");
+    versions = { "1.0.4": saved("1.0.4"), "1.0.5": saved("1.0.5") };
+    expect(await notesOf({ action: "compare", version: "1.0.5", otherVersion: "1.0.4" })).toMatchObject({
+      notes: [],
+      shown: { equal: false },
+    });
     // The same number twice is equal, and so is it in a shorter form.
     versions = { "1.0": saved("1.0"), "1.0.0": saved("1.0") };
     expect(await notesOf({ action: "compare", version: "1.0", otherVersion: "1.0.0" })).toMatchObject({

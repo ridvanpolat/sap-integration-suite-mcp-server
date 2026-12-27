@@ -38,6 +38,8 @@ const MASKED: ReadonlyArray<readonly [string, string]> = [
   // What is filled in when the code runs is no part of the secret.
   [`token = "\${tenant}-${S}"`, `token = "\${tenant}${M}"`],
   [`token = "acme-\${tenants.find { it.id == 1 }}-${S}"`, `token = "${M}\${tenants.find { it.id == 1 }}${M}"`],
+  [`def token = '\${ [{{a}}, run(1)] }${S}'`, `def token = '\${ [{{a}}, run(1)] }${M}'`],
+  [`def token = "${"acme-4711.".repeat(40)}"`, `def token = "${M}"`],
   [`def password = " ${S} "`, `def password = " ${M} "`],
   [`def password = "a phrase of four"`, `def password = "${M}"`],
   // Signs that generators use, and that code has as well.
@@ -88,10 +90,25 @@ const VISIBLE = [
   `def token = "\${acme.collect { it.id }}"`,
   `def lines = body.tokenize("\\r\\n") + line.tokenize('----')`,
   `def tokenRequest = "grant_type=client_credentials&client_id=acme"`,
+  `def tokenBody = "grant_type=client_credentials"`,
   `def tokenBody = """{\n  "grant_type": "client_credentials"\n}"""`,
   `def soapToken = """<wsse:Security>\n  <wsse:Username>acme</wsse:Username>\n</wsse:Security>"""`,
   `message.setProperty("tokenState", "expired")`,
   `def accountKey = "BUKRS"`,
+  `def apiKey = "<API-KEY>"`,
+  `def token = "n/a"`,
+  `<passwordAlias>ACME_CREDENTIALS</passwordAlias>`,
+  `def text = "a=1&token_type=access"`,
+  `def parts = ["&password=":value,"b":1]`,
+  // Longer than a password, and neither a key nor a pass phrase.
+  `def password = "${"acme!".repeat(21)}"`,
+  `def password = "${"acme ".repeat(25)}"`,
+  // Code between two quotation marks that belong to other texts or stand in comments.
+  `/* password=" */ok=1//"`,
+  `/*password="*/ok=1//"`,
+  `a=/password="/-ok/*"*/`,
+  `a='password="';ok=true;b='"'`,
+  `a='a password="';ok=true;b='"'`,
   `text.replaceAll("password", "xxxx").replaceAll("secret", "****")`,
   `[passenger: "Meier", bypass: "every one", passed: "2026"]`,
   `log("password=", url.text, "y")`,
@@ -141,6 +158,7 @@ describe("a private key", () => {
       `"${first}\\n" +\n  "${M}\\n" +\n  "${M}\\n" +\n  "${last}"`,
     ],
     ["without an end", `${first}\n${line}\ndef a = 1`, `${first}\n${M}\ndef a = 1`],
+    ["with something else in it", `${first}\n${line}\n);(\nacme\n${last}`, `${first}\n${M}\n);(\nacme\n${last}`],
     ["without its first line", `def privateKey = """\n${line}\nacme==\n"""`, `def privateKey = """\n${M}\n${M}\n"""`],
     ["in one long line", `<privateKey>${line.repeat(30)}</privateKey>`, `<privateKey>${M}</privateKey>`],
   ])("is masked %s, and every line stays a line", (_where, written, shown) => {

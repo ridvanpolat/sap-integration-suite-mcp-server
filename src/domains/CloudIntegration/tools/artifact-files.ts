@@ -77,7 +77,7 @@ export async function readArtifact(client: SapClient, artifact: SavedArtifact): 
 /** The version that the manifest of an archive names. In a saved version it is the number of that version. */
 export function versionIn(files: readonly ZipFile[]): string | undefined {
   const manifest = files.find(({ path }) => path === "META-INF/MANIFEST.MF");
-  return /^Bundle-Version:[ \t]*(\S{1,50})[ \t]*$/im.exec(manifest ? (textOf(manifest.content) ?? "") : "")?.[1];
+  return /^Bundle-Version:[ \t]*(\S{1,50})(?!\S)/im.exec(manifest ? (textOf(manifest.content) ?? "") : "")?.[1];
 }
 
 const NUMBER = /^\d{1,9}(?:\.\d{1,9}){0,3}$/;
