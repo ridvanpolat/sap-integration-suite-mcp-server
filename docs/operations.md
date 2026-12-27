@@ -295,7 +295,8 @@ MCP_ALLOWED_TOOLS=sap_cpi_read_artifact_content,sap_cpi_change_artifact_content,
   collection.
 - In the third way, the deployment that deploys doesn't know what the other one has just changed. So the hash from the
   result of the last change has to be the
-  [`expectedContentHash`](#checks-before-a-deployment-and-what-to-register-after-it) of the call that deploys.
+  [`expectedContentHash`](#checks-before-a-deployment-and-what-to-register-after-it) of the call that deploys. If that
+  result has no hash, or comes from saving a version, read the artifact again first: SAP can take a moment to show it.
 
 **Every call makes one change:**
 
@@ -378,9 +379,9 @@ the registration of a change needs:
   nothing is deployed: `[CONTENT_CHANGED]`. If SAP doesn't show the content, the answer is `[NOT_AVAILABLE]`. After a
   [change of the content](#changing-the-content-of-artifacts), take the hash from its result.
 - **A deployment waits for a change** of the same flow that this server is making, and the next change waits for the
-  deployment. If SAP doesn't show the change afterwards, or still names the old number after a version was saved, nobody
-  knows what it would deploy. Then the server refuses it for up to two minutes, also `[CONTENT_CHANGED]`: read the
-  artifact again first. It knows only what the same process has changed.
+  deployment. If SAP still shows the content from before the change, or after a version was saved the same content
+  without the new number, nobody knows what it would deploy. Then the server refuses it for up to two minutes, also
+  `[CONTENT_CHANGED]`: read the artifact again first. It knows only what the same process has changed.
 - The version and the content are read right before the deployment, and the check after it. SAP offers no way to rule
   out that somebody else saves the artifact in between.
 - The version is what SAP says. SAP doesn't document what that is for a

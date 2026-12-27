@@ -84,7 +84,7 @@ or up to four besides if SAP sends a long list of checks in parts.
 |---|---|
 | the version and the content that a person or an issuer has approved (ADR 0021) | `PLAN_STALE` |
 | `expectedContentHash`, a new optional argument: the `content_hash` that the caller has read | `CONTENT_CHANGED`, or `NOT_AVAILABLE` if SAP doesn't show the content |
-| the content from before a change that this server has sent and SAP doesn't show yet (ADR 0023, section 4), or the number from before a version that it has saved | `CONTENT_CHANGED`, for up to two minutes |
+| the content from before a change that this server has sent and SAP doesn't show yet (ADR 0023, section 4); after a version was saved, the same content without the new number | `CONTENT_CHANGED`, for up to two minutes |
 
 Changes and deployments of the same flow run one after the other within a process of the server. Otherwise SAP could
 deploy a change that is being made, and the result would have the hash from before it. One process doesn't know what

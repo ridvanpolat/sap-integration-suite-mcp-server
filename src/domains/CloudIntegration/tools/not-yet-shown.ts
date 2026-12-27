@@ -8,7 +8,7 @@
  */
 
 import { InOrder } from "../../../core/in-order.js";
-import { areOtherVersions } from "./artifact-files.js";
+import { isSameVersion } from "./artifact-files.js";
 
 /** Changes and deployments of the same artifact, one after the other: each has to see what the one before has done. */
 export const calls = new InOrder();
@@ -43,13 +43,14 @@ export class NotYetShown {
 
   /**
    * Whether this is the content of the artifact from before a change that nobody can see yet. For a deployment of the
-   * current state, `version` is the number that SAP names, which can be the one from before a version was saved.
+   * current state, `version` is what SAP names, which can be the number from before a version was saved, or `Active` for
+   * a draft.
    */
   has(artifact: string, hash: string, version?: string): boolean {
     const found = this.replaced.get(artifact);
     if (found === undefined || found.hash !== hash || this.now() >= found.until) return false;
     const { newVersion } = found;
-    return newVersion === undefined || (version !== undefined && areOtherVersions(version, newVersion));
+    return newVersion === undefined || (version !== undefined && !isSameVersion(version, newVersion));
   }
 }
 

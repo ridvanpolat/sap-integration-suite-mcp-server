@@ -93,6 +93,10 @@ const partsOf = (version: string) =>
 export const areOtherVersions = (one: string, other: string | undefined): boolean =>
   other !== undefined && NUMBER.test(one) && NUMBER.test(other) && partsOf(one) !== partsOf(other);
 
+/** Whether both are the number of the same version. */
+export const isSameVersion = (one: string, other: string): boolean =>
+  NUMBER.test(one) && NUMBER.test(other) && partsOf(one) === partsOf(other);
+
 /**
  * The types that SAP calls resources, by their usual endings, and JSON and XML files next to them. The parameters of a
  * flow aren't among them, and its model is left out below: a channel can keep a password under any name (docs/adr/0019).

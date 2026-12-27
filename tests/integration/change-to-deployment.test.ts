@@ -202,13 +202,14 @@ describe("a change of an integration flow", () => {
   });
 
   it.each([
-    ["was saved", 200],
-    ["may have been saved", 500],
-  ])("isn't deployed under the old number after a version %s", async (_what, status) => {
+    ["was saved", 200, "1.0.7"],
+    ["may have been saved", 500, "1.0.7"],
+    ["of a draft was saved, which SAP names Active", 200, "Active"],
+  ])("isn't deployed under the old number after a version %s", async (_what, status, old) => {
     s = await connectAudited({ env, onQuestion: () => ({ action: "accept", content: {} }) });
     const sap = tenant();
     const saved = sap.artifacts["Integration acme_orders"]!;
-    let number = saved.version;
+    let number = old;
     s.recorder.respondWith((request) => {
       const path = decodeURIComponent(request.url.pathname);
       const [, named] = /DesigntimeArtifacts\(Id='acme_orders',Version='([^']*)'\)$/.exec(path) ?? [];
