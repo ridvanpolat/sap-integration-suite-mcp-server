@@ -13,7 +13,7 @@ import { createServer } from "../src/app.js";
 import { parseEnvConfig } from "../src/config/env.js";
 import { PLAN_TOOL_NAME } from "../src/core/change-plan/state.js";
 import { DOMAIN_MANIFEST } from "../src/core/domains.js";
-import type { AccessSpec } from "../src/core/access.js";
+import type { AccessSpec, ContentAccess } from "../src/core/access.js";
 import { loadDomainModule } from "../src/core/registry.js";
 import { escapeTableCell } from "./markdown.js";
 
@@ -87,6 +87,12 @@ function describeAccess(spec: AccessSpec | undefined): string {
   return `${spec.levels.join(" or ")} (depends on arguments)`;
 }
 
+/** The setting without which a tool isn't offered. */
+const SWITCHES: Readonly<Record<keyof ContentAccess | "none", string | undefined>> = {
+  reads: "MCP_ALLOW_CONTENT_READS=true",
+  none: undefined,
+};
+
 /** The calls of a tool that return business payloads, or undefined when none does. */
 function describePayload(name: string, spec: AccessSpec | undefined): string | undefined {
   if (name === "sap_export_get") return "`$value` paths of messages, attachments, stored entries and log files";
@@ -95,10 +101,11 @@ function describePayload(name: string, spec: AccessSpec | undefined): string | u
 }
 
 export async function toolReference(): Promise<string> {
-  // The reference lists the whole catalogue: the export tool and the payload calls are switched on.
+  // The reference lists the whole catalogue: the export tool, the payload calls and the tools for content are switched on.
   const env: Record<string, string> = {
     MCP_ENABLE_EXPORT_TOOL: "true",
     MCP_ALLOW_PAYLOAD_ACCESS: "true",
+    MCP_ALLOW_CONTENT_READS: "true",
     LOG_LEVEL: "error",
   };
   for (const d of DOMAIN_MANIFEST) env[`${d.envPrefix}_URL`] = "https://sap.example.test";
@@ -134,8 +141,9 @@ export async function toolReference(): Promise<string> {
     "This is the whole catalogue. A caller is offered the tools and actions it may use: actions above its access",
     "level are left out of the `action` values, and tools with nothing left are not listed",
     "(`MCP_TOOL_VISIBILITY=all` lists everything). Calls marked **Payload access** return message bodies or stored",
-    "content and need `MCP_ALLOW_PAYLOAD_ACCESS=true`. A deployment offers only the tools and actions in",
-    "`MCP_ALLOWED_TOOLS`, if that is set. See [ADR 0013](adr/0013-tool-visibility-and-payload-access.md).",
+    "content and need `MCP_ALLOW_PAYLOAD_ACCESS=true`. A tool marked **Switched on by** isn't offered to anybody",
+    "without that setting. A deployment offers only the tools and actions in `MCP_ALLOWED_TOOLS`, if that is set. See",
+    "[ADR 0013](adr/0013-tool-visibility-and-payload-access.md).",
     "",
     "The role at SAP that each tool needs is in the [operations runbook](operations.md#roles-at-sap).",
     "",
@@ -168,6 +176,8 @@ export async function toolReference(): Promise<string> {
     lines.push(`- **Access**: ${describeAccess(accessByTool.get(tool.name))}`);
     const payload = describePayload(tool.name, accessByTool.get(tool.name));
     if (payload) lines.push(`- **Payload access**: ${payload}`);
+    const switched = SWITCHES[accessByTool.get(tool.name)?.content ?? "none"];
+    if (switched) lines.push(`- **Switched on by**: \`${switched}\``);
     lines.push("");
     const requests = Object.entries(requestsByTool.get(tool.name) ?? {});
     if (requests.length > 0) {

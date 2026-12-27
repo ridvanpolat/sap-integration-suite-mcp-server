@@ -28,6 +28,7 @@ const DECLARED = [
   "sap_cpi_get_process_health",
   "sap_cpi_list_recent_changes",
   "sap_cpi_manage_messaging_queues",
+  "sap_cpi_read_artifact_content",
   "sap_cpi_summarize_failures",
   "sap_plan_change",
 ];

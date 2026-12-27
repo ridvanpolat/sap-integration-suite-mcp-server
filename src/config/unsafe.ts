@@ -25,6 +25,10 @@ export function unsafeSettings(config: EnvConfig, env: Record<string, string | u
       "MCP_ALLOW_PAYLOAD_ACCESS=true: message bodies and stored content can enter the model's context.",
     ],
     [
+      config.content.reads,
+      "MCP_ALLOW_CONTENT_READS=true: scripts, mappings and schemas can enter the model's context. Secrets in them are masked in the usual forms, not in all.",
+    ],
+    [
       config.exportTool.enabled,
       "MCP_ENABLE_EXPORT_TOOL=true: callers can read in bulk, which SAP's API Policy restricts (docs/sap-api-policy.md, section 4).",
     ],

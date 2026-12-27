@@ -72,6 +72,7 @@ export const permissions: readonly SapPermission[] = [
       sap_cpi_manage_package: ["get", "list_artifacts"],
       sap_cpi_manage_designtime_artifact: ["list", "get", "configurations"],
       sap_cpi_describe_integration_flow: "all",
+      sap_cpi_read_artifact_content: "all",
     },
     plans: {
       sap_cpi_manage_package: ["create", "update", "delete"],

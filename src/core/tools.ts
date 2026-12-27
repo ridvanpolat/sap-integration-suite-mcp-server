@@ -37,6 +37,7 @@ import {
   type AccessLimits,
   type AccessSpec,
   type AllowedTools,
+  type ContentAccess,
   type ScopeNames,
 } from "./access.js";
 import { authorizeCall, authorizePayload, authorizeTool } from "./authorize.js";
@@ -93,6 +94,8 @@ export interface ToolPolicy {
   readonly redactSecrets: boolean;
   /** Allow calls that return business payloads (MCP_ALLOW_PAYLOAD_ACCESS, ADR 0013). */
   readonly payloadAccess: boolean;
+  /** What the operator allows with the content of artifacts (MCP_ALLOW_CONTENT_READS, ADR 0022). */
+  readonly content?: ContentAccess | undefined;
   /** Which tools and actions are listed (MCP_TOOL_VISIBILITY, ADR 0013). */
   readonly visibility: ToolVisibility;
   /** The tools and actions this deployment is for (MCP_ALLOWED_TOOLS, ADR 0013); default: all. */
@@ -136,7 +139,7 @@ export function accessLimits(policy: ToolPolicy): AccessLimits {
     // A caller without any scope of this server never reaches a tool; list the read view.
     maxLevel = grantedLevel(policy.grantedScopes, policy.scopes) ?? "read";
   }
-  return { maxLevel, payload: policy.payloadAccess, tools: policy.allowedTools };
+  return { maxLevel, payload: policy.payloadAccess, tools: policy.allowedTools, content: policy.content };
 }
 
 /** Observability sinks of the pipeline; all optional. */
@@ -447,7 +450,9 @@ export function registerTool<S extends ToolShape>(
   const policy = deps.policy ?? DEFAULT_TOOL_POLICY;
   const view: ToolView | undefined = restrictTool(
     definition,
-    policy.visibility === "all" ? { ...UNLIMITED_ACCESS, tools: policy.allowedTools } : accessLimits(policy),
+    policy.visibility === "all"
+      ? { ...UNLIMITED_ACCESS, tools: policy.allowedTools, content: policy.content }
+      : accessLimits(policy),
   );
   const entry = { definition, view, deps, policy };
   addToCatalogue(server, entry);

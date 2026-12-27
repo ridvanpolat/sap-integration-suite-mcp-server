@@ -134,6 +134,15 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
     return failingTenant({ method: "GET", url });
   }),
 
+  // The kind of artifact decides about the address.
+  ...["integration_flow", "script_collection", "message_mapping", "value_mapping"].map((artifactType) =>
+    call(
+      "sap_cpi_read_artifact_content",
+      { action: "compare", artifactType, artifactId: "acme_orders", otherVersion: "1.0.4" },
+      () => new Response(Uint8Array.from(FLOW_ARCHIVE)),
+    ),
+  ),
+
   call("sap_plan_change", {
     tool: "sap_cpi_manage_package",
     arguments: { action: "delete", packageId: "acme", force: true },

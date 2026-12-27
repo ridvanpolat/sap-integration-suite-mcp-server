@@ -132,6 +132,14 @@ describe("a deployment that works", () => {
     expect(report.works[2]?.tools).toEqual({ sap_cpi_manage_package: ["get"] });
   });
 
+  it("is asked for the role of a tool for content only where that is switched on", async () => {
+    const env = { ...CPI, MCP_ALLOWED_TOOLS: "sap_cpi_read_artifact_content" };
+    expect(names((await run(env)).report.works)).toEqual([]);
+    expect((await run({ ...env, MCP_ALLOW_CONTENT_READS: "true" })).report.works).toMatchObject([
+      { permission: "WorkspacePackagesRead", tools: { sap_cpi_read_artifact_content: "all" } },
+    ]);
+  });
+
   it("names the roles that a plan needs, also where only another deployment makes the change", async () => {
     const MCP_ALLOWED_TOOLS = "sap_plan_change,sap_cpi_manage_designtime_artifact:deploy";
     const refuse = only(/MessageProcessingLogs$/, () => Response.json({}, { status: 403 }));
@@ -377,6 +385,7 @@ describe("the settings", () => {
       NODE_TLS_REJECT_UNAUTHORIZED: "0",
       MCP_REDACT_SECRETS: "false",
       MCP_ALLOW_PAYLOAD_ACCESS: "true",
+      MCP_ALLOW_CONTENT_READS: "true",
       MCP_ENABLE_EXPORT_TOOL: "true",
       SAP_RATE_LIMIT_PER_MINUTE: "0",
       MCP_METRICS_PORT: "9464",
@@ -387,6 +396,7 @@ describe("the settings", () => {
       "NODE_TLS_REJECT_UNAUTHORIZED",
       "MCP_REDACT_SECRETS",
       "MCP_ALLOW_PAYLOAD_ACCESS",
+      "MCP_ALLOW_CONTENT_READS",
       "MCP_ENABLE_EXPORT_TOOL",
       "SAP_RATE_LIMIT_PER_MINUTE",
       "MCP_METRICS_HOST",

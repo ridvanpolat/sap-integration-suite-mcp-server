@@ -75,16 +75,18 @@ messages.
 - **The model of a flow (`.iflw`) and its parameters are listed, and not shown.** A channel can keep a password under a
   name that nobody can foresee (ADR 0019, section 2). `sap_cpi_describe_integration_flow` shows the settings that are
   known.
-- A Java archive, and a file that isn't UTF-8, has only a size and a hash.
+- A Java archive, a file that isn't UTF-8 and one of more than 1 MB have only a size and a hash.
 - `read` returns 500 lines unless the caller asks for more, up to 2,000 lines and 200 KB. `page` says how to get the
-  rest.
+  rest. A line that is too long for one result is cut, and a note says so. That happens in 3 of the 1,221 files in the
+  examples above.
 
 ### 5. Secrets in code are masked by their value
 
 In code, `password = …` is usually followed by a call and not by a password. So only **literals** are masked: a text in
 quotes that is assigned to, or passed with, a name that speaks of a password, a secret, a token or a key; a parameter
 such as `client_secret=…` inside a text; what follows `Basic` or `Bearer`; JSON web tokens; private keys; and the user
-part of an address. In the examples above it masks 25 places in 13 of 367 scripts and style sheets.
+part of an address. In the examples above it masks 6 places in 5 of 367 scripts and style sheets, and none in the
+schemas and mappings.
 
 A file is masked before it is cut into lines. The result says how many places were masked, so that nobody takes the text
 for the original. ADR 0023 refuses to write a text back that holds such a mark.
@@ -122,3 +124,4 @@ in `untrusted` (ADR 0016). The tool only reads, so what a text says has no effec
 - A client that hands both forms of a result to its model pays twice for a file (ADR 0016).
 - **Not confirmed on a tenant**: that an older version can be downloaded by its number, and that two downloads of one
   version are equal (ADR 0019). `compare` would then show too much, or answer that SAP doesn't have the version.
+  `scripts/verify-tenant.ts` finds out.

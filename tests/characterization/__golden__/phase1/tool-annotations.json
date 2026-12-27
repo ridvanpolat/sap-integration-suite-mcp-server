@@ -129,6 +129,13 @@
     }
   },
   {
+    "name": "sap_cpi_read_artifact_content",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "sap_apim_query_entities",
     "annotations": {
       "readOnlyHint": true,

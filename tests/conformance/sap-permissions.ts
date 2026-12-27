@@ -25,7 +25,10 @@ const any = (permission: string): Rule => [/./, permission];
 /** Rules on "METHOD /path"; the first that matches counts. */
 const RULES: Readonly<Record<string, readonly Rule[]>> = {
   CloudIntegration: [
-    [/^GET \/api\/v1\/Integration(?:Packages|DesigntimeArtifacts)\b/, "WorkspacePackagesRead"],
+    [
+      /^GET \/api\/v1\/(?:IntegrationPackages|(?:Integration|ScriptCollection|MessageMapping|ValueMapping)DesigntimeArtifacts)\b/,
+      "WorkspacePackagesRead",
+    ],
     [/^(?:POST|PUT|DELETE) \/api\/v1\/IntegrationPackages\b/, "WorkspacePackagesEdit"],
     [
       /^(?:POST \/api\/v1\/DeployIntegrationDesigntimeArtifact|GET \/api\/v1\/BuildAndDeployStatus)\b/,

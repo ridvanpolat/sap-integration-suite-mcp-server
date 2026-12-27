@@ -215,6 +215,35 @@ MCP_APPROVAL_ISSUER=https://approvals.example.com   # its keys come from its met
 The [log](#5-logs) names the approver, the ID and the ticket with every change, and so do
 [audit records](#audit-records-of-agent-calls).
 
+### Reading the content of artifacts
+
+`MCP_ALLOW_CONTENT_READS=true` offers `sap_cpi_read_artifact_content` to every caller who may read. It shows what is
+inside the saved integration flows, script collections, message mappings and value mappings of the tenant
+([ADR 0022](adr/0022-reading-the-content-of-artifacts.md) has the reasons).
+
+| Action | Returns |
+|---|---|
+| `list` | every file with its size and SHA-256, and the [hash of the whole](content-hash.md) |
+| `read` | the text of one file, 500 lines unless the caller asks for more. `page.next.skip` is where the next part starts |
+| `compare` | the files that were added, removed or changed between two versions |
+
+- **Not every file is shown.** Scripts, mappings, schemas, and JSON and XML files are, up to 1 MB each. The model of an
+  integration flow, its parameters and Java archives have a size and a hash only, because a channel can keep a password
+  under any name. `sap_cpi_describe_integration_flow` shows the settings that are known.
+- **Secrets that somebody wrote into a script are masked, but not all can be found.** Found are texts in quotation marks
+  that belong to a name such as `password`, `apiKey` or `token`, and keys, tokens and passwords in their usual forms. A
+  password in a constant called `K1` is shown. So look for such texts before you switch the tool on; SAP has
+  [the security material](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-secure-parameters-in-scripts-fdf4ce3.md)
+  for them. `MCP_REDACT_SECRETS=false` changes nothing here. `masked_places` says how many places are masked.
+- **To compare two tenants**, ask each server for the list. Files with equal hashes are equal.
+- Every call downloads the whole archive, `compare` two of them, and nothing is kept. SAP doesn't hand out the content
+  of packages that can only be configured.
+- The service key needs `WorkspacePackagesRead`, as for looking at packages.
+- What a script says, in a comment for example, comes from whoever wrote it. It is marked as untrusted, and a model must
+  not follow it.
+
+It has not run against a tenant. Whether SAP hands out an older version by its number is one of the things to check.
+
 ### Results for programs
 
 A result is text: JSON, and a note behind it when something is missing. Next to the text it can have a
@@ -324,7 +353,7 @@ The check hasn't run against an SAP tenant yet.
    ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)).
 5. Keep `MCP_REDACT_SECRETS=true` unless the model deployment is approved for credentials, and
    leave `MCP_ALLOW_PAYLOAD_ACCESS=false` unless message bodies and stored entries may enter the
-   model's context.
+   model's context. The same goes for `MCP_ALLOW_CONTENT_READS` and [scripts](#reading-the-content-of-artifacts).
    For a deployment that changes something, decide who approves: [`MCP_APPROVAL`](#changes-with-approval).
 6. Turn on metrics (`MCP_METRICS_PORT`) and keep the listener on a private interface. To see in your SIEM
    which agent did what, and for whom, turn on [audit records](#audit-records-of-agent-calls).
@@ -425,6 +454,7 @@ API; the tables name the closest one. Don't give a key that only reads `Workspac
 | `sap_cpi_get_inbound_access_log` | `MonitoringDataRead` |
 | `sap_cpi_list_recent_changes` | `MonitoringDataRead` |
 | `sap_cpi_describe_integration_flow` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional); `WorkspacePackagesRead` |
+| `sap_cpi_read_artifact_content` | `WorkspacePackagesRead` |
 | `sap_apim_query_entities` | `APIPortal.Guest` |
 | `sap_apim_manage_proxy` | `APIPortal.Guest`: `get`, `list_endpoints`, `list_policies`; `APIPortal.Administrator`: `create`, `delete` |
 | `sap_apim_manage_product` | `APIPortal.Guest`: `get`, `list_proxies`; `APIPortal.Administrator`: `create`, `publish`, `delete` |
@@ -818,6 +848,8 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Tool result `[INVALID_REQUEST] Say which messages are meant` | a move or a retry of JMS messages without an ID, a filter or `allMessages` | intended: SAP would take such a call for the whole queue. Name the messages, or set `allMessages: true` |
 | `sap_cpi_manage_messaging_queues` answers `[UPSTREAM_NOT_FOUND]` or `[UPSTREAM_FORBIDDEN]` for `broker_status` | the tenant has no messaging instance, or the service key lacks `DataStoresAndQueuesRead` | look at *Message Queues* in the monitor ([SAP's page](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/managing-message-queues-cdcce24.md)); if it shows queues, add the role |
 | `sap_cpi_describe_integration_flow` shows no channels, no `started_by`, no `exception_subprocesses`, no `content_hash` or no parameters | `basis.notes` says why: SAP offers no download for flows of configure-only packages, the service key lacks a role, or the archive breaks a limit of [ADR 0019](adr/0019-describing-an-integration-flow.md) | add the [role](#roles-at-sap), or look at the flow in SAP's editor |
+| `sap_cpi_read_artifact_content` isn't in the tool list | the tools for content are off | set `MCP_ALLOW_CONTENT_READS=true` if [scripts and mappings](#reading-the-content-of-artifacts) may reach the model |
+| `sap_cpi_read_artifact_content` answers with an error of SAP | SAP hands out no content of packages that can only be configured, the key lacks `WorkspacePackagesRead`, or there is no such version | look at the package in SAP's web interface, and check the [roles](#roles-at-sap) |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
 | Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier. The pause it asked for (`Retry-After`), alone or with the requests that waited before this one, takes longer than the deadline | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |
 | 401 `The token's client application is not allowed` | the token's `azp`/`appid`/`client_id` is not in `MCP_AUTH_ALLOWED_CLIENTS` | add the application, or use the intended client |

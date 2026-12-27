@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **The files of integration artifacts**: with `MCP_ALLOW_CONTENT_READS=true`, `sap_cpi_read_artifact_content` lists the
+  files of a saved integration flow, script collection, message mapping or value mapping with their hashes, shows the
+  text of a script, mapping or schema, and names the files that differ between two versions. Secrets that somebody
+  wrote into a script are masked in the usual forms, not in all. The model of a flow and its parameters aren't shown
+  ([ADR 0022](docs/adr/0022-reading-the-content-of-artifacts.md),
+  [runbook](docs/operations.md#reading-the-content-of-artifacts)). It has not run against a tenant.
+  *Migrate*: nothing. It is off by default, and `tools/list` is then as before. The first audit record of a process has
+  the new setting `content_reads`.
+
 ## [3.5.0] - 2026-12-27
 
 For telling whether an integration flow is failing at this moment, and what the status of its messages means. No tool,

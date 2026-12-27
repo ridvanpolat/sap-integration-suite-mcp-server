@@ -26,12 +26,15 @@ function hashedContent({ path, content }: ZipFile): Buffer {
 
 const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
 
+/** The SHA-256 of one file, as it goes into the hash of the whole: without the line that says when it was saved. */
+export const fileHash = (file: ZipFile): string => sha256(hashedContent(file));
+
 /** The hash in hexadecimal digits; undefined when a path has a control character, which could fake a line. */
 export function contentHash(files: readonly ZipFile[]): string | undefined {
   // eslint-disable-next-line no-control-regex
   if (files.some(({ path }) => /[\u0000-\u001f\u007f]/.test(path))) return undefined;
   const lines = files
-    .map((file) => ({ path: Buffer.from(file.path, "utf8"), hash: sha256(hashedContent(file)) }))
+    .map((file) => ({ path: Buffer.from(file.path, "utf8"), hash: fileHash(file) }))
     .sort((a, b) => Buffer.compare(a.path, b.path))
     .map(({ path, hash }) => `${hash}  ${path.toString("utf8")}\n`);
   return sha256(lines.join(""));

@@ -5,7 +5,6 @@
  * deployment goes by the numbers in docs/tools.md, so they are counted here and compared with it.
  */
 
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CHARACTERIZATION_ENV,
@@ -14,16 +13,9 @@ import {
   type ConnectedHarness,
 } from "../characterization/harness.js";
 import { NOW, runs, sapMessageLog, type MessageLogOptions, type Run } from "../support/sap-message-log.js";
+import { documentedRequests, TOOL_REFERENCE } from "../support/tool-reference.js";
 
-const REFERENCE = readFileSync(new URL("../../docs/tools.md", import.meta.url), "utf8");
 const LOGGING = "In addition, if no call has read the state of External Logging in the last ten minutes";
-
-/** What docs/tools.md says about a tool: a kind of call, and its number of requests. */
-function documented(tool: string): Record<string, string> {
-  const section = REFERENCE.split("\n### ").find((part) => part.startsWith(`\`${tool}\`\n`));
-  const table = section?.split("| One call | Requests to SAP |\n|---|---|\n")[1]?.split("\n\n")[0] ?? "";
-  return Object.fromEntries(table.split("\n").map((row) => row.slice(2, -2).split(" | ") as [string, string]));
-}
 
 let h: ConnectedHarness;
 
@@ -96,12 +88,12 @@ describe("sap_cpi_get_process_health", () => {
 
   it.each(ALL)("%s: %i", async (call, requests, log) => {
     expect(await count(log)).toBe(requests);
-    expect(documented(TOOL)[call]).toBe(String(requests));
+    expect(documentedRequests(TOOL)[call]).toBe(String(requests));
   });
 
   it.each(MORE)("%s: %i", async (call, requests, log) => {
     expect((await count(log)) - (await count({ runs: MANY }))).toBe(requests);
-    expect(documented(TOOL)[call]).toBe(String(requests));
+    expect(documentedRequests(TOOL)[call]).toBe(String(requests));
   });
 
   it(`${OUTAGE}: 1`, async () => {
@@ -118,7 +110,7 @@ describe("sap_cpi_get_process_health", () => {
       ...runs(101, { status: "RETRY", hoursAgo: 5 }),
     ];
     expect(await count({ runs: log })).toBe(8 + 1);
-    expect(documented(TOOL)[OUTAGE]).toBe("1");
+    expect(documentedRequests(TOOL)[OUTAGE]).toBe("1");
   });
 
   it(`${NO_END}: 1 or 2`, async () => {
@@ -148,19 +140,19 @@ describe("sap_cpi_get_process_health", () => {
       expect(await count({ runs: [...completed(20), ...failure, ...waiting] })).toBeGreaterThan(usual);
       expect(await count({ runs: [...completed(20), ...failure, ...waiting] })).toBeLessThanOrEqual(usual + 2);
     }
-    expect(documented(TOOL)[NO_END]).toBe("1 or 2");
+    expect(documentedRequests(TOOL)[NO_END]).toBe("1 or 2");
   });
 
   it("docs/tools.md names no other number", () => {
     const calls = new Set([...ALL, ...MORE].map(([call]) => call));
-    expect(Object.keys(documented(TOOL))).toEqual([...calls, OUTAGE, NO_END, LOGGING]);
+    expect(Object.keys(documentedRequests(TOOL))).toEqual([...calls, OUTAGE, NO_END, LOGGING]);
   });
 
   it.each([
     ["have no number", null],
     ["count their own entries only", String],
   ])("up to thirteen more come on top if SAP's lists %s", async (_, inlineCount) => {
-    expect(REFERENCE.replace(/\s+/g, " ")).toContain(
+    expect(TOOL_REFERENCE.replace(/\s+/g, " ")).toContain(
       "up to thirteen requests on a tenant whose lists don't say how many messages match",
     );
     const rest = [...runs(2, { status: "DISCARDED" }), ...runs(1, { status: "PROCESSING", hoursAgo: 5 }, "waiting")];
@@ -189,7 +181,7 @@ describe("sap_cpi_summarize_failures", () => {
   const ONE = { integrationFlowId: "acme_orders" };
 
   it("sends the requests that docs/tools.md gives", async () => {
-    expect(documented(TOOL)).toEqual({
+    expect(documentedRequests(TOOL)).toEqual({
       "One integration flow with at most 200 messages in the window": "1",
       "One with more messages, or all integration flows": "4",
       "In addition, for all integration flows, for each status with exactly `maxMessages` messages": "1",
@@ -231,7 +223,7 @@ describe("sap_cpi_find_messages_by_business_key", () => {
   const TOOL = "sap_cpi_find_messages_by_business_key";
 
   it("sends the requests that docs/tools.md gives", async () => {
-    expect(documented(TOOL)).toEqual({
+    expect(documentedRequests(TOOL)).toEqual({
       "By an ID": "1",
       "By a custom header property, depending on the number of hits": "1 to 5",
       "In addition, for a search by an ID that finds exactly `top` messages": "1",
@@ -283,5 +275,5 @@ it.each([
   vi.setSystemTime(NOW + 10 * 60_000);
   expect(await requestsOf(tool, args, { runs: FEW })).toBe(usual + 1);
   expect(await requestsOf(tool, args, { runs: FEW })).toBe(usual);
-  expect(documented(tool)[LOGGING]).toBe("1");
+  expect(documentedRequests(tool)[LOGGING]).toBe("1");
 });

@@ -162,6 +162,7 @@ export function buildToolPolicy(
     scopes: options.scopes ?? DEFAULT_SCOPES,
     redactSecrets: config.redactSecrets,
     payloadAccess: config.payloadAccess,
+    content: config.content,
     visibility: config.toolVisibility,
     allowedTools: config.allowedTools,
     grantedScopes: options.grantedScopes,

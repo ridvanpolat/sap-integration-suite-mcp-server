@@ -41,7 +41,9 @@ const FIXED: Settings = {
 /** SAP's log files can take longer than the server waits. */
 const PATIENT = { timeoutMs: 180_000, retryMaxAttempts: 1 };
 
-const NOT_ALLOWED = "not run: returns payloads";
+/** Why the settings leave a call out. */
+const notAllowed = (tool: string) =>
+  tool === "sap_cpi_read_artifact_content" ? "not run: shows files of artifacts" : "not run: returns payloads";
 
 const tokenUrls = (config: EnvConfig): ReadonlySet<string> =>
   new Set(
@@ -84,8 +86,8 @@ export async function verifyTenant(settings: Settings, options: VerifyOptions = 
   const patient = runtimeOf({ resilience: { ...config.resilience, ...PATIENT } });
   const client = await connect(runtime);
   const { tools } = await client.listTools();
-  // The calls that return payloads are offered only with MCP_ALLOW_PAYLOAD_ACCESS=true.
-  const everything = await (await connect(runtimeOf({ payloadAccess: true }))).listTools();
+  // The calls that return payloads, and those for the content of artifacts, are offered only with a setting of their own.
+  const everything = await (await connect(runtimeOf({ payloadAccess: true, content: { reads: true } }))).listTools();
 
   const services: ServiceRun[] = [];
   for (const { entry } of runtime.domains) {
@@ -119,7 +121,7 @@ export async function verifyTenant(settings: Settings, options: VerifyOptions = 
       )),
     );
     const offered = new Set(calls.map(nameOf));
-    const payloads = callsIn(everything.tools).filter((call) => !offered.has(nameOf(call)));
+    const withheld = callsIn(everything.tools).filter((call) => !offered.has(nameOf(call)));
     const mediaTypes = recorder.takeTypes();
 
     const sap = patient.domain(entry.key)?.client as SapClient;
@@ -128,7 +130,7 @@ export async function verifyTenant(settings: Settings, options: VerifyOptions = 
     if (entry.key === "edge-integration-cell") answers = await askEdgeRuntime(sap, config, recorder.fetch);
     services.push({
       ...service,
-      results: [...results, ...payloads.map(({ tool, choice }) => ({ tool, choice, outcome: NOT_ALLOWED }))],
+      results: [...results, ...withheld.map(({ tool, choice }) => ({ tool, choice, outcome: notAllowed(tool) }))],
       mediaTypes,
       answers,
     });

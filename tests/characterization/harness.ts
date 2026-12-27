@@ -45,6 +45,7 @@ export const CHARACTERIZATION_ENV: Record<string, string> = {
   SAP_EIC_CLIENT_SECRET: "eic-secret-value",
   MCP_ENABLE_EXPORT_TOOL: "true",
   MCP_ALLOW_PAYLOAD_ACCESS: "true",
+  MCP_ALLOW_CONTENT_READS: "true",
   // The harness sends several hundred requests in one burst; the request rate limit has its own tests.
   SAP_RATE_LIMIT_PER_MINUTE: "0",
   SAP_MAX_RESULTS: "50",

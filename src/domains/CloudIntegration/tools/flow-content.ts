@@ -14,13 +14,11 @@ import { contentHash } from "../../../core/content-hash.js";
 import { REDACTED } from "../../../core/redaction.js";
 import { readXml, XmlError, type XmlElement } from "../../../core/xml.js";
 import { readZip, ZipError, type ZipFile } from "../../../core/zip.js";
+import { ARCHIVE_LIMITS } from "./artifact-files.js";
 import { compact } from "./diagnostics-support.js";
 import { eventsOf } from "./flow-events.js";
 import { masked, MAX_READ, settingsOf, shown } from "./flow-model.js";
 
-/** Of the archive as SAP sends it. */
-export const MAX_ARCHIVE_BYTES = 16 * 1024 * 1024;
-const ARCHIVE_LIMITS = { maxFiles: 2_000, maxBytes: 100 * 1024 * 1024 };
 const MODEL_LIMITS = { maxDepth: 64, maxElements: 200_000 };
 const MAX_MODEL_BYTES = 10 * 1024 * 1024;
 const MAX_CHANNELS = 500;

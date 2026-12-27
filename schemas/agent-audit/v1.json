@@ -251,6 +251,10 @@
         },
         "tool_visibility": { "enum": ["permitted", "all"] },
         "payload_access": { "type": "boolean" },
+        "content_reads": {
+          "type": "boolean",
+          "description": "Whether the files of integration artifacts, such as scripts, can be read (docs/adr/0022-reading-the-content-of-artifacts.md)"
+        },
         "redact_secrets": { "type": "boolean" },
         "export_tool": { "type": "boolean" },
         "approval": {

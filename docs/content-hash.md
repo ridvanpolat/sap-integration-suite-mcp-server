@@ -1,8 +1,9 @@
 # content-hash/v1
 
 A hash that identifies the content of an integration artifact, as SAP exports it in a ZIP archive. Equal hashes
-mean equal content, on the same tenant or on two. `sap_cpi_describe_integration_flow` returns it as
-`content_hash`. The reasons are in [ADR 0019](adr/0019-describing-an-integration-flow.md).
+mean equal content, on the same tenant or on two. `sap_cpi_describe_integration_flow` and
+`sap_cpi_read_artifact_content` return it as `content_hash`. The latter also returns the SHA-256 of each file from step
+4 below. The reasons are in [ADR 0019](adr/0019-describing-an-integration-flow.md).
 
 Any program can compute it. [v1-vectors.json](../schemas/content-hash/v1-vectors.json) has files, in Base64, with
 the hash they must give.

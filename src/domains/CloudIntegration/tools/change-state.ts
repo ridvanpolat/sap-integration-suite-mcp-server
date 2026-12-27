@@ -5,14 +5,15 @@
  */
 
 import type { Arguments } from "../../../core/agent-audit/identifiers.js";
-import type { BinaryPayload, SapClient } from "../../../core/apiClient.js";
+import type { SapClient } from "../../../core/apiClient.js";
 import { ifThere, target, type Impact, type StateReader } from "../../../core/change-plan/state.js";
 import { SapApiError, ToolInputError } from "../../../core/errors.js";
 import { odataAnd, odataDateCompare, odataEq, odataKey } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
 import { sapCode } from "../../../core/results.js";
 import { compact, countMessages, epochMs, iso } from "./diagnostics-support.js";
-import { MAX_ARCHIVE_BYTES, readFlowContent } from "./flow-content.js";
+import { artifactPath, downloadArchive } from "./artifact-files.js";
+import { readFlowContent } from "./flow-content.js";
 import { endpointsOf, type Row } from "./flow-endpoints.js";
 import { DAY_MS } from "./time-window.js";
 
@@ -30,20 +31,12 @@ const NO_CONTENT =
 
 /** The hash of what is saved, with its parameters: a flow can be changed without a new version. */
 async function hashOf(client: SapClient, saved: string): Promise<string | undefined> {
-  const path = `${saved}/$value`;
-  const archive = await ifThere(
-    client.request<BinaryPayload>({
-      method: "GET",
-      path,
-      responseType: "binary",
-      maxResponseBytes: MAX_ARCHIVE_BYTES,
-    }),
-  ).catch((error: unknown) => {
+  const archive = await ifThere(downloadArchive(client, saved).then((data) => ({ data }))).catch((error: unknown) => {
     if (error instanceof SapApiError && error.status === 400) throw new ToolInputError(NO_CONTENT, "NOT_AVAILABLE");
     throw error;
   });
   if (!archive) return undefined;
-  const { hash, notes } = await readFlowContent(Buffer.from(archive.data.base64, "base64"), new Map());
+  const { hash, notes } = await readFlowContent(archive.data, new Map());
   if (hash) return hash;
   throw new ToolInputError(`This change can't be planned. ${notes.join(" ")}`, "UPSTREAM_INVALID_RESPONSE");
 }
@@ -66,7 +59,7 @@ async function impactOf(client: SapClient, id: string, running: Row): Promise<Im
 /** Of a flow that is deployed: what is saved, and what runs. */
 export const deployState: StateReader = async ({ args, client }) => {
   const id = textOf(args, "artifactId");
-  const saved = `/api/v1/IntegrationDesigntimeArtifacts${odataKey({ Id: id, Version: textOf(args, "version") || "active" })}`;
+  const saved = artifactPath({ type: "integration_flow", id, version: textOf(args, "version") || "active" });
   const [artifact, hash, deployment] = await Promise.all([
     ifThere(client.get<Row | null>(saved)),
     hashOf(client, saved),

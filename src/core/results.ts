@@ -147,11 +147,13 @@ export interface StructuredData {
   /** Something of what was asked for is missing from `items`. */
   readonly truncated?: boolean;
   readonly total?: number;
+  /** How much of something longer `item` has, in units that `skip` counts as well, such as the lines of a file. */
+  readonly part?: { readonly returned: number; readonly total: number };
 }
 
 /** The data that a tool with this output schema hands over. */
 export type DataFor<T extends z.ZodObject> = Omit<z.input<T>, "source" | "page"> &
-  Pick<StructuredData, "truncated" | "total">;
+  Pick<StructuredData, "truncated" | "total" | "part">;
 
 export interface ResultFrame {
   readonly source: ResultSource;
@@ -174,20 +176,33 @@ function pageOf(data: StructuredData, frame: ResultFrame, returned: number, shor
   };
 }
 
+/** The page of one thing. Undefined when all of it is there. */
+function itemPageOf({ part }: StructuredData, frame: ResultFrame, shortened: boolean): object | undefined {
+  if (!part) return shortened ? pageOf({}, frame, 1, true) : undefined;
+  const { returned, total } = part;
+  const next = (frame.skip ?? 0) + returned;
+  const more = next < total;
+  // Of a text that was cut here, nobody knows where the next page starts.
+  return { truncated: more || shortened, returned, total, ...(more && !shortened && { next: { skip: next } }) };
+}
+
 /** The structured form of a success, no longer than `frame.maxBytes`. */
 export function structuredResult(data: StructuredData, frame: ResultFrame): object {
   const { source } = frame;
-  const { truncated: _truncated, total: _total, ...found } = data;
+  const { truncated: _truncated, total: _total, part: _part, ...found } = data;
   // The page can only get shorter than this one, which names every entry and the next page.
-  const longestPage = pageOf({ ...data, truncated: true }, frame, data.items?.length ?? 1, false);
+  const longestPage =
+    (data.part && itemPageOf(data, frame, false)) ??
+    pageOf({ ...data, truncated: true }, frame, data.items?.length ?? 1, false);
   const around = Buffer.byteLength(JSON.stringify({ source, page: longestPage }), "utf8");
   const { value, shortened } = fitJson(found, frame.maxBytes - around, { keepProperties: frame.declared });
   const { summary, items, item, basis } = value as StructuredData;
+  const itemPage = item && itemPageOf(data, frame, shortened);
   return {
     source,
     ...(summary && { summary }),
     ...(items && { items, page: pageOf(data, frame, items.length, shortened) }),
-    ...(item && { item, ...(shortened && { page: pageOf(data, frame, 1, true) }) }),
+    ...(item && { item, ...(itemPage && { page: itemPage }) }),
     ...(basis && { basis }),
   };
 }

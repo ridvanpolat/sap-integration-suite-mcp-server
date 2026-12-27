@@ -27,8 +27,15 @@ export interface ServiceTool {
 }
 
 /** Whether a deployment with this list of tools and payload access could make a change with the tool. */
-export function canChange(definition: ToolDefinition, policy: Pick<ToolPolicy, "payloadAccess" | "allowedTools">) {
-  const limits: AccessLimits = { maxLevel: "destructive", payload: policy.payloadAccess, tools: policy.allowedTools };
+export function canChange(
+  definition: ToolDefinition,
+  {
+    payloadAccess: payload,
+    allowedTools: tools,
+    content,
+  }: Pick<ToolPolicy, "payloadAccess" | "allowedTools" | "content">,
+) {
+  const limits: AccessLimits = { maxLevel: "destructive", payload, tools, content };
   const access = restrictTool(definition, limits)?.access;
   if (!access) return false;
   if ("level" in access) return access.level !== "read";

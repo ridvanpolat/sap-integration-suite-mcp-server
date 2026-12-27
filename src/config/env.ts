@@ -199,6 +199,8 @@ const GlobalSchema = z.object({
   redactSecrets: envBoolean(true),
   /** Allow tool calls that return message bodies, attachments and stored payloads (off by default). */
   payloadAccess: envBoolean(false),
+  /** What is allowed with the content of artifacts, such as scripts and mappings (docs/adr/0022). */
+  content: z.object({ reads: envBoolean(false) }).prefault({}),
   /** "permitted" (default): a caller is offered only the tools and actions it may use; "all": every tool. */
   toolVisibility: z.enum(["permitted", "all"]).default("permitted"),
   /** The tools and actions this deployment offers; undefined: all that the other settings allow. */
@@ -301,6 +303,7 @@ function mapEnv(e: Record<string, string | undefined>): Record<string, unknown> 
     toolProfile: e["MCP_TOOL_PROFILE"] || undefined,
     redactSecrets: e["MCP_REDACT_SECRETS"],
     payloadAccess: e["MCP_ALLOW_PAYLOAD_ACCESS"],
+    content: { reads: e["MCP_ALLOW_CONTENT_READS"] },
     toolVisibility: e["MCP_TOOL_VISIBILITY"] || undefined,
     allowedTools: e["MCP_ALLOWED_TOOLS"] || undefined,
     legacyProtocol: e["MCP_LEGACY_PROTOCOL"] || undefined,
