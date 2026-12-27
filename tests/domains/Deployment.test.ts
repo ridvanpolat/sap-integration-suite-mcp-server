@@ -3,8 +3,8 @@
  *
  * What sap_cpi_manage_designtime_artifact says about a deployment (docs/adr/0024, section 3): the version, the hash of
  * its content, the task and the latest check of the design guidelines. That one of them can't be read may not stop a
- * deployment, and what isn't known has to be said. What the caller has read or a person has approved is deployed, or
- * nothing.
+ * deployment, and what isn't known has to be said. What gets deployed is compared with what the caller has read or a
+ * person has approved.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -412,6 +412,23 @@ const posts = (calls: Audited["recorder"]["calls"]) =>
   calls.filter(({ kind, method }) => kind === "api" && method === "POST");
 
 describe("a deployment of what the caller has read", () => {
+  it("reads the content like everything else, because it has to be compared", async () => {
+    // What a call can do without is asked for once.
+    const own = await connectAudited();
+    try {
+      let downloads = 0;
+      const sap = sapWith();
+      own.recorder.respondWith((request) =>
+        request.url.pathname.endsWith("/$value") && ++downloads === 1 ? sapError(503) : sap(request),
+      );
+      const { isError, content } = await own.call(TOOL, { ...DEPLOY, expectedContentHash: HASH });
+      expect(isError ?? false, content[0]?.text).toBe(false);
+      expect([downloads, posts(own.recorder.calls).length]).toEqual([2, 1]);
+    } finally {
+      await own.close();
+    }
+  });
+
   it("starts if that is what SAP has", async () => {
     const { item } = await deploy({}, { expectedContentHash: HASH });
     expect([item.task_id, item.content_hash]).toEqual([TASK, HASH]);
@@ -459,12 +476,12 @@ describe("a deployment of what the caller has read", () => {
 
 describe("a deployment that a person has approved", () => {
   /** SAP whose flow is another one from the third time on that it is read: for the question, after it, and to deploy. */
-  async function deployed(later: Sap) {
+  async function deployed(later: Sap, before: Sap = {}) {
     const own = await connectAudited({
       env: { MCP_APPROVAL: "confirm", SAP_RETRY_MAX_ATTEMPTS: "1" },
       onQuestion: () => ({ action: "accept", content: {} }),
     });
-    const [first, last] = [sapWith(), sapWith(later)];
+    const [first, last] = [sapWith(before), sapWith(later)];
     const read: Record<string, number> = {};
     own.recorder.respondWith((request) => {
       const times = (read[request.url.pathname] = (read[request.url.pathname] ?? 0) + 1);
@@ -483,6 +500,13 @@ describe("a deployment that a person has approved", () => {
     ["version", { saved: () => Response.json({ d: { Version: "Active" } }) }],
   ])("isn't sent when the last look at SAP shows another %s", async (_what, later) => {
     expect(await deployed(later)).toEqual({ isError: true, code: "PLAN_STALE", sent: 0 });
+  });
+
+  it("isn't sent with other content either where SAP's archive names another version", async () => {
+    const before = { saved: () => Response.json({ d: { Version: "1.0.8", PackageId: "acme" } }) };
+    const changed = { ...before, archive: archiveOf(OTHER_FILES) };
+    expect(await deployed(changed, before)).toEqual({ isError: true, code: "PLAN_STALE", sent: 0 });
+    expect(await deployed(before, before)).toEqual({ isError: false, code: undefined, sent: 1 });
   });
 
   it("is sent when nothing has changed, and also when SAP shows nothing the last time", async () => {

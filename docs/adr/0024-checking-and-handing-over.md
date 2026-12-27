@@ -2,7 +2,8 @@
 
 - Status: Accepted. Critical for security. Changed on 2026-12-27, while the code was written and after its review: there
   are three paths instead of two (section 2). A deployment reads what it deploys also when a plan has read it, stops if
-  that isn't what was approved or named, and names no version of the check (section 3)
+  that isn't what was approved or named or if SAP doesn't show a change of this server yet, and names no version of the
+  check (section 3)
 - Related: ADR 0003 (access levels), ADR 0005 (resilience), ADR 0015 (published requests), ADR 0016 (structured
   results), ADR 0019 (content hash), ADR 0021 (approvals), ADR 0023 (changing content)
 
@@ -74,7 +75,8 @@ it today, and gets a note after it with the same facts, because some clients pas
 it worked.
 
 The version and the hash are read right before the request to SAP, also when a plan has read them before (ADR 0021),
-because the artifact can have changed since. The check is read afterwards. So a deployment sends three requests more.
+because the artifact can have changed since. The check is read afterwards. So a deployment sends three requests more,
+or up to four besides if SAP sends a long list of checks in parts.
 
 **What SAP shows right before the deployment is compared**, and if it is something else, nothing is deployed:
 
@@ -82,13 +84,19 @@ because the artifact can have changed since. The check is read afterwards. So a 
 |---|---|
 | the version and the content that a person or an issuer has approved (ADR 0021) | `PLAN_STALE` |
 | `expectedContentHash`, a new optional argument: the `content_hash` that the caller has read | `CONTENT_CHANGED`, or `NOT_AVAILABLE` if SAP doesn't show the content |
+| the content from before a change that this server has sent and SAP doesn't show yet (ADR 0023, section 4) | `CONTENT_CHANGED`, for up to two minutes |
 
-Between that and the deployment somebody can still save the artifact. SAP takes no condition with the request.
+That is a comparison and no guarantee. Between it and the deployment somebody can still save the artifact, and SAP takes
+no condition with the request. If the manifest in SAP's archive names another version than SAP's list, the result has no
+hash, because it isn't known which of the two gets deployed. With an approval, that archive has to be the approved one
+all the same.
 
-**None of the three reads may stop a deployment that worked without it before.** Each is sent once and waits ten seconds
-at most, and when it fails, the circuit breaker doesn't count that (ADR 0005). `basis` says what isn't known and why,
-and the hash is `null` then, for example for configure-only packages. One thing remains: if SAP answers one of them with
-429, the pause that it asks for holds the deployment back as well.
+**None of the three reads may stop a deployment that worked without it before.** Each is sent once and gets ten seconds
+at most for an answer, and when it fails, the circuit breaker doesn't count that (ADR 0005). `basis` says what isn't
+known and why, and the hash is `null` then, for example for configure-only packages. Two things remain: if SAP answers
+one of them with 429, the pause that it asks for holds the deployment back as well, and they count for this server's own
+limit of requests to SAP. With `expectedContentHash` the content is needed, so the version and the content are read like
+everything else then: again after a failure, and for as long as `SAP_TIMEOUT_MS` allows.
 
 If SAP's answer to the deployment is an error that leaves open whether it has started, the error says so, with the
 version and the hash.

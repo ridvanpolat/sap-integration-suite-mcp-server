@@ -371,11 +371,11 @@ the registration of a change needs:
 | `item.task_id` | what `deploy_status` takes, which then says whether the deployment has worked |
 | `item.guidelines` | status and time of the latest guideline check of this version, if there is one |
 
-- **To deploy what you have read and nothing else**, name its `content_hash` as `expectedContentHash`. If the content is
-  another one now, nothing is deployed: `[CONTENT_CHANGED]`. If SAP doesn't show the content, the answer is
-  `[NOT_AVAILABLE]`. After a [change of the content](#changing-the-content-of-artifacts), take the hash from its result.
-  If the result has none, SAP doesn't show the change yet and could deploy the content from before, so read the artifact
-  again first.
+- **To deploy what you have read**, name its `content_hash` as `expectedContentHash`. If the content is another one now,
+  nothing is deployed: `[CONTENT_CHANGED]`. If SAP doesn't show the content, the answer is `[NOT_AVAILABLE]`. After a
+  [change of the content](#changing-the-content-of-artifacts), take the hash from its result. If the result has none,
+  SAP doesn't show the change yet and could deploy the content from before. The server refuses that for up to two
+  minutes, also `[CONTENT_CHANGED]`, so read the artifact again first.
 - The version and the content are read right before the deployment, and the check after it. SAP offers no way to rule
   out that somebody saves the artifact in between.
 - The version is what SAP says. SAP doesn't document what that is for a
@@ -383,8 +383,9 @@ the registration of a change needs:
   an artifact with changes since its last version. Save a version before you deploy, and the record has a number.
 - What SAP doesn't show is `null` or missing, `basis.notes` says why, and the deployment goes on. It works without the
   role `WorkspacePackagesRead` too, and then the result names only the artifact and the task. None of these reads is
-  sent again after a failure or waits longer than ten seconds. If SAP answers one with 429, the deployment waits as long
-  as SAP asks for, or ends with `[UPSTREAM_RATE_LIMITED]` if that is longer than `SAP_TIMEOUT_MS`.
+  sent again after a failure or gets more than ten seconds for an answer. If SAP answers one with 429, the deployment
+  waits as long as SAP asks for, or ends with `[UPSTREAM_RATE_LIMITED]` if that is longer than `SAP_TIMEOUT_MS`. With
+  `expectedContentHash`, the version and the content are read like everything else, because the comparison needs them.
 - If SAP's answer leaves open whether the deployment has started, the error says so, with the version and the hash. Look
   at what runs before you deploy again.
 - In the text, SAP's answer comes first, as it always has, and a second block has these facts.

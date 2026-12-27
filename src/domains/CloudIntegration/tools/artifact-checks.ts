@@ -32,12 +32,16 @@ function wordsOf(data: unknown): string {
   return typeof data === "string" ? data : JSON.stringify(data);
 }
 
-/** Its lines that have a text. Of an object, each field is one, with its name. A tag of XML ends one. */
+/** An opening tag of XML with a text after it. */
+const NAMED_TEXT = /<([\w:.-]{1,100})(?:\s[^<>]{0,200})?>(?=\s*[^\s<])/g;
+
+/** Its lines that have a text. Of an object, each field is one, with its name, and so is each element of XML. */
 function linesOf(data: unknown, name = ""): string[] {
   if (typeof data === "object" && data !== null) {
     return Object.entries(data).flatMap(([field, value]) => linesOf(value, Array.isArray(data) ? name : field));
   }
   const lines = wordsOf(data)
+    .replace(NAMED_TEXT, "\n$1: ")
     .split(/\r?\n|<[^<>]{1,200}>/)
     .filter((line) => line.trim() !== "");
   return name === "" ? lines : lines.map((line) => `${name}: ${line}`);
@@ -55,14 +59,15 @@ const RESULT = /check execution result\s*:\s*/i;
 const FAILED = new RegExp(`${RESULT.source}["']?fail`, "i");
 /** Nothing may follow on the line, such as "with errors". */
 const PASSED = new RegExp(`${RESULT.source}["']?passed["'.!]{0,3}\\s*$`, "i");
-/** What a check that has passed has no reason to speak of. */
-const DOUBT = /error|fail|exception|invalid/i;
+/** What a check that has passed has no reason to speak of, also in the name of a field. */
+const DOUBT = /error|fail|exception|invalid|abort|cancel|\bnot\b|\bfalse\b/i;
 
-/** `passed` only if SAP says exactly that and nothing against it. */
+/** `passed` only if SAP says exactly that, each time it names a result, and nothing against it. */
 function outcomeOf(lines: readonly string[]): "passed" | "failed" | "unknown" {
   if (lines.some((line) => FAILED.test(line))) return "failed";
-  const others = lines.filter((line) => !PASSED.test(line));
-  return others.length < lines.length && !others.some((line) => DOUBT.test(line)) ? "passed" : "unknown";
+  const results = lines.filter((line) => RESULT.test(line));
+  const isClear = results.length > 0 && results.every((line) => PASSED.test(line));
+  return isClear && !lines.some((line) => DOUBT.test(line)) ? "passed" : "unknown";
 }
 
 async function validate(client: SapClient, artifact: CheckedArtifact): Promise<CheckResult> {

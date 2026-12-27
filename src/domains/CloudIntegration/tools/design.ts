@@ -24,6 +24,7 @@ import {
   refuseOther,
   taskIdOf,
 } from "./deployment.js";
+import { notYetShownBy } from "./not-yet-shown.js";
 
 export const designTools = [
   defineTool({
@@ -173,10 +174,12 @@ export const designTools = [
           return show(res.data, res.hasMore);
         }
         case "deploy": {
-          // A deployment works without what is read around it. A plan doesn't, so there it is read like everything else.
-          const reads = ctx.isPlan ? client : new OptionalReads(client);
+          // A deployment works without what is read around it, unless it is for a plan or to be compared with something.
+          const optional = new OptionalReads(client);
+          const expected = args.expectedContentHash;
+          const reads = ctx.isPlan || expected !== undefined ? client : optional;
           const found = await readToDeploy(reads, { type: "integration_flow", id: args.artifactId, version });
-          refuseOther(found, args.expectedContentHash, ctx.approvedState);
+          refuseOther(found, { expected, approved: ctx.approvedState, notYetShown: notYetShownBy(ctx.config) });
           ctx.record({ "targets.saved_version": found.version, "targets.content_hash": found.hash });
           let answer: unknown;
           try {
@@ -194,7 +197,7 @@ export const designTools = [
             throw error;
           }
           ctx.record({ "targets.task": taskIdOf(answer) });
-          const { added, structured } = deployed(answer, found, await readLatestCheck(reads, found));
+          const { added, structured } = deployed(answer, found, await readLatestCheck(optional, found));
           return ctx.ok(answer, { added, structured });
         }
         default:

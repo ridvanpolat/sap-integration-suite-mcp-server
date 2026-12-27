@@ -70,6 +70,15 @@ function tenant() {
   return sap;
 }
 
+/** Everything that a change needs, and somebody who is asked about it. */
+const env = {
+  MCP_ALLOW_CONTENT_READS: "true",
+  MCP_ALLOW_CONTENT_WRITES: "true",
+  MCP_WRITE_PACKAGES: "acme",
+  MCP_LANDSCAPE: "dev",
+  MCP_APPROVAL: "confirm",
+};
+
 let s: Audited;
 afterEach(() => s.close());
 
@@ -90,13 +99,7 @@ describe("a change of an integration flow", () => {
   it("has one hash from the first look to the deployment, in the results and in the records", async () => {
     const questions: string[] = [];
     s = await connectAudited({
-      env: {
-        MCP_ALLOW_CONTENT_READS: "true",
-        MCP_ALLOW_CONTENT_WRITES: "true",
-        MCP_WRITE_PACKAGES: "acme",
-        MCP_LANDSCAPE: "dev",
-        MCP_APPROVAL: "confirm",
-      },
+      env,
       onQuestion: (question) => {
         questions.push(question);
         return { action: "accept", content: {} };
@@ -160,5 +163,35 @@ describe("a change of an integration flow", () => {
     expect(targets.map(({ content_hash }) => content_hash)).toEqual(hashes);
     expect(targets.map(({ new_content_hash }) => new_content_hash)).toEqual([...hashes.slice(1), undefined]);
     expect(targets.at(-1)).toMatchObject({ saved_version: "1.0.8", task: TASK });
+  });
+
+  it("isn't deployed as long as SAP shows the content from before it, by which nobody can tell", async () => {
+    s = await connectAudited({ env, onQuestion: () => ({ action: "accept", content: {} }) });
+    const sap = tenant();
+    s.recorder.respondWith(sap.respond);
+    const before = (await done(READ, { ...FLOW, action: "list" })).summary?.content_hash;
+    const saved = sap.artifacts["Integration acme_orders"]!;
+    saved.shown = { ...saved.files };
+    const change = { action: "replace_resource", path: SCRIPT, content: "return 2\n", expectedContentHash: before };
+    expect((await done(CHANGE, { ...FLOW, ...change })).item?.["content_hash"]).toBeNull();
+
+    const deploy = { action: "deploy", artifactId: "acme_orders" };
+    const sent = () => sap.changes.filter(({ path }) => path.startsWith("Deploy")).length;
+    const plan = { tool: DESIGN, arguments: deploy };
+    for (const [tool, args] of [
+      [DESIGN, deploy],
+      [DESIGN, { ...deploy, expectedContentHash: before }],
+      ["sap_plan_change", plan],
+    ] as const) {
+      const { isError, text } = await call(tool, args);
+      expect([isError, text]).toEqual([
+        true,
+        expect.stringContaining("[CONTENT_CHANGED] This server has sent a change"),
+      ]);
+    }
+    expect(sent()).toBe(0);
+    delete saved.shown;
+    await done(DESIGN, deploy);
+    expect(sent()).toBe(1);
   });
 });

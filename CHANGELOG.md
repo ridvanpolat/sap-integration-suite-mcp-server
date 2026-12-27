@@ -56,9 +56,10 @@ All notable changes to this project are documented in this file. The format foll
   the deployment together send 14 requests instead of 9 and download four archives instead of two, which includes the
   files that differ (above). Without the role `WorkspacePackagesRead` a deployment works as before and says what it
   doesn't know.
-- **Deploying what was read or approved, and nothing else**: with the new argument `expectedContentHash`,
+- **A deployment is compared with what was read or approved**: with the new argument `expectedContentHash`,
   `sap_cpi_manage_designtime_artifact` deploys an integration flow only if its content is still the one that the caller
-  has read. A deployment with an approval compares the version and the content once more right before it starts.
+  has read. A deployment with an approval compares the version and the content once more right before it starts. After
+  a change of the content that SAP doesn't show yet, no deployment starts for up to two minutes.
   *Migrate*: the argument is optional. A client that uses it can get `CONTENT_CHANGED` or `NOT_AVAILABLE` from this
   tool. With an approval, `PLAN_STALE` also comes when SAP has changed after the server has checked the approval.
 
