@@ -104,10 +104,10 @@ export function resourceAt(path: string, files: readonly ZipFile[], artifact: Ch
 // ---------------------------------------------------------------------------
 
 /** What `linesOf` of the reading tool leaves in place of the end of a line. */
-const CUT = /… \[truncated \d+ characters\]/g;
-const MARKED: ReadonlyArray<readonly [mark: RegExp, problem: string]> = [
+const CUT = /… \[truncated \d+ characters\]/;
+const MARKED: ReadonlyArray<readonly [mark: string | RegExp, problem: string]> = [
   [
-    new RegExp(REDACTED.replace(/[[\]]/g, "\\$&"), "g"),
+    REDACTED,
     `The text has ${REDACTED} in it, this server's mark for a secret that it has masked. Written back, the secret would be lost. Leave the file as it is, or have a person move the secret into SAP's security material first.`,
   ],
   [CUT, "The text has the mark of a line that was too long to be shown, so it isn't the whole file."],
@@ -141,7 +141,7 @@ export function refuseUnseen(text: string, before = ""): void {
 /** Some editors write it at the start of a file. Nobody sees it, and a text that was read doesn't have it. */
 const BYTE_ORDER_MARK = "\uFEFF";
 
-const countOf = (pattern: RegExp, text: string) => [...text.matchAll(pattern)].length;
+const countOf = (mark: string | RegExp, text: string) => text.split(mark).length - 1;
 
 export interface NewText {
   readonly content: Buffer;
