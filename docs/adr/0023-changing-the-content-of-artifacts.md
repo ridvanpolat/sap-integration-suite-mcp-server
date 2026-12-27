@@ -85,7 +85,9 @@ first has left. That holds within one process.
   well. Somebody could have read one part of it and written that back.
 - No parameter whose name or value speaks of a secret. SAP shows it to everybody who can look at the flow, and the value
   would have been in the context of a model. A value isn't replaced either if it holds something that is masked when it
-  is read, because nobody would know what is lost. A new value can't have the marks of this server.
+  is read, because nobody would know what is lost. A new value can't have the marks of this server. The rules are those
+  for reading a flow (ADR 0019), which rather mask too much: `tokenLifetime` counts as a secret, and so does the query
+  of every address. The error says which of them it was.
 
 ### 4. Nobody overwrites what they haven't seen
 
@@ -100,14 +102,15 @@ now**. If there are more than the caller named, somebody else was at work, or SA
 
 **If SAP doesn't show the change yet**, the result says so and has no new hash. Whoever reads the artifact in the
 meantime gets the old content with its old hash, and could overwrite the change without knowing of it. So for two
-minutes this server changes nothing on top of that content and answers `CONTENT_CHANGED`. It knows only of its own
-changes, and only until it is restarted.
+minutes this server changes nothing on top of that content and answers `CONTENT_CHANGED`. Once SAP shows a
+later one of its changes, the two minutes are over. It knows only of its own changes, and only until it is restarted.
 
 After `set_parameter` the server also looks at SAP's list of parameters if the content is the same as before. If the new
 value is there, the change is made, and the result says that the hash doesn't cover it.
 
 If SAP's answer leaves open whether the change was made, such as a time-out or the status 500, the error says so and
-tells the caller to read the artifact before it goes on.
+tells the caller to read the artifact before it goes on. If the content is as before then, the two minutes apply as
+well, because SAP could still show the change. They don't after `save_version`, which changes no file but the manifest.
 
 ### 5. Approvals
 
@@ -122,9 +125,13 @@ nothing is given away, and a mark could hide code from the person who decides. O
 masked by the rules of ADR 0022, because the plan returns to the caller, who gets to see no more than when it reads the
 file. A note says so if something is masked.
 
-What nobody could see as a whole can't be planned, so not be approved either: a difference of more than 200 KB, one that
-is longer than `MCP_MAX_RESULT_BYTES` allows, and a file with so many lines that comparing them would hold up the
-server. The question of `confirm` shows the first 40 lines, 300 characters of each, and says how much follows.
+A difference of more than 200 KB can't be approved, and neither can a file with so many lines that comparing them would
+hold up the server. There is no plan either for a difference that is longer than `MCP_MAX_RESULT_BYTES` allows. So with
+`grant` a person can see all of what they approve.
+
+**With `confirm` a person can see less.** A question should be short, so it has the first 40 lines, 300 characters of
+each, and says how much follows. Whoever says yes to a longer change hasn't seen all of it there. For such changes
+`grant` is the better choice, or a look at the plan first.
 
 A deployment that only plans (`MCP_TOOL_PROFILE=read-only`) needs the three settings of section 1 as well, with the same
 packages.

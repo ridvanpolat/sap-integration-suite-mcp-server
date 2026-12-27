@@ -12,7 +12,7 @@ import { REDACTED } from "../../../core/redaction.js";
 import { codePointOf, UNSEEN } from "../../../core/unseen.js";
 import type { ZipFile } from "../../../core/zip.js";
 import { hiddenBecause, LINES_OF_A_PART, MAX_TEXT_BYTES, textOf, type ArtifactType } from "./artifact-files.js";
-import { describeParameter, type Parameter } from "./flow-content.js";
+import { describeParameter, namesSecret, type Parameter } from "./flow-content.js";
 
 // ---------------------------------------------------------------------------
 // Files
@@ -211,8 +211,11 @@ export function checkedText(sent: string, before = "", isMarked = false): NewTex
 /** Refuses a secret as the value of a parameter: SAP shows it to everybody who can look at the flow. */
 export function checkParameter(name: string, value: string): void {
   if (describeParameter({ ParameterKey: name, ParameterValue: value })?.masked) {
+    const found = namesSecret(name)
+      ? "The name of this parameter speaks of a secret"
+      : "This value has something in it that this server masks, such as a password or the query of an address";
     throw new ToolInputError(
-      "The name or the value of this parameter speaks of a secret, which doesn't belong in a parameter or in a model's context. A person sets it in SAP.",
+      `${found}. A secret doesn't belong in a parameter or in a model's context, so a person sets this one in SAP.`,
     );
   }
   refuseUnseen(value);

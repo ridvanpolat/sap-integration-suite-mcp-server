@@ -304,22 +304,25 @@ MCP_ALLOWED_TOOLS=sap_cpi_read_artifact_content,sap_cpi_change_artifact_content,
 - **Nobody overwrites what they haven't seen.** Every action except `create` needs `expectedContentHash`, the
   `content_hash` that the caller got when it read the artifact. If the content is another one now, nothing is changed:
   `[CONTENT_CHANGED]`. The result has the hash for the next change and names every file that differs, also those that
-  somebody else has changed at the same time. If SAP doesn't show the change yet, there is no hash, and for two minutes
-  the server refuses a change of the content from before. It knows only of its own changes, so run one process that
-  writes for each tenant.
+  somebody else has changed at the same time. If SAP doesn't show the change yet, there is no hash, and for up to two
+  minutes the server refuses a change of the content from before. It knows only of its own changes, so run one process
+  that writes for each tenant.
 - **What can be written:** text up to 1 MB with one of the endings `groovy`, `gsh`, `js`, `xsl`, `xslt`, `xsd`, `wsdl`,
   `edmx`, `mmap` and `opmap`; scripts only in a script collection. Not the model of a flow, no Java archives, and no
   characters that nobody sees. A new flow is empty, so a person draws its steps in SAP.
 - **A text with a masked secret in it is refused**, because the secret would be lost. A person moves it to SAP's
-  security material first. A parameter whose name or value speaks of a secret is refused as well, and so is one whose
-  value is masked now, in whole or in part.
+  security material first. A parameter whose name speaks of a secret is refused as well, also a harmless one such as
+  `tokenLifetime`, and so is a value, old or new, with something in it that this server masks, such as the query of an
+  address. A person sets these in SAP.
 - **With approvals**, the plan shows what a change does to the file, line by line. The new text is there as it was sent,
-  also with a secret in it, so that nothing is hidden from the person. In the lines that go, secrets are masked. The
-  question of `confirm` has the first 40 lines, 300 characters of each, and says how much more there is. Nobody can
-  approve more than 200 KB of it, a plan that is longer than `MCP_MAX_RESULT_BYTES`, or a change of a file with more
-  than 50,000 lines. The plan of a deployment names the files that differ from the saved version with the number of the
-  one that runs. It never says that nothing differs, because a flow can be deployed without a new number.
+  also with a secret in it, so that nothing is hidden from the person. In the lines that go, secrets are masked. Nobody
+  can approve more than 200 KB of it, a plan that is longer than `MCP_MAX_RESULT_BYTES`, or a change of a file with more
+  than 50,000 lines. **The question of `confirm` has only the first 40 lines**, 300 characters of each, and says how
+  much more there is: use `grant` for longer changes, or look at the plan before you say yes. The plan of a deployment
+  names the files that differ from the saved version with the number of the one that runs. It never says that nothing
+  differs, because a flow can be deployed without a new number.
 - **If SAP's answer leaves open whether it has made a change**, the error says so. Read the artifact before you go on.
+  If its content is as before, the server takes the next change of it after two minutes, because SAP can be late.
 - [Audit records](#audit-records-of-agent-calls) name the package, the artifact and the file, the content hash before
   the change and, in the second one, after it, and the size and SHA-256 of what was sent, never the text. The name of a
   file or a parameter with a space in it is `null` there, and the log event `audit` has it. In SAP, the author of every
