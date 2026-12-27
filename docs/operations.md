@@ -886,10 +886,10 @@ shows no later success, and are no proof of an outage. It can also be that no me
 
 If SAP's log has no end for a message, its start counts instead. SAP doesn't say where its lists have such messages. If
 a status has more than 100 messages (completed ones: more than 20), some with an end and some without, a report can miss
-one of the two groups. `newestError` or `lastCompleted` can name an older message then, and `errorsSinceLastCompleted`
-can be too low or too high. Nobody has checked yet whether a tenant has messages that failed or completed and have no
-end. The numbers can also be too high if more than 100 messages of a status ended in the very second that they are
-counted from, because SAP's filter takes whole seconds.
+one of the two groups. `newestError` or `lastCompleted` can name an older message then, and `completedSince` and
+`errorsSinceLastCompleted` can be too low or too high. Nobody has checked yet whether a tenant has messages that failed
+or completed and have no end. The numbers can also be too high if more than 100 messages of a status ended in the very
+second that they are counted from, because SAP's filter takes whole seconds.
 
 `lastFailure` explains the verdict: it is the latest message in the most serious status, so it can be older than
 `newestError`.
