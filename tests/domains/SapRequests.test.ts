@@ -56,7 +56,8 @@ afterEach(async () => {
 const withError = (hoursAgo: number): Run[] =>
   ["FAILED", "ESCALATED", "RETRY"].flatMap((status) => runs(1, { status, hoursAgo, error: `${status}: Refused` }));
 const FEW = runs(197);
-const MANY = [...runs(249, { hoursAgo: 2 }), ...runs(1, { status: "PROCESSING", hoursAgo: 2 })];
+/** Those in process fill their list, whose number needs no proof: the first list has given one. */
+const MANY = [...runs(249, { hoursAgo: 2 }), ...runs(20, { status: "PROCESSING", hoursAgo: 2 })];
 
 describe("sap_cpi_get_process_health", () => {
   const TOOL = "sap_cpi_get_process_health";
