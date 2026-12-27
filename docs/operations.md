@@ -897,8 +897,11 @@ takes these three requests.
 
 A summary reads the error texts of the three latest messages of a flow and lists each distinct error once;
 `messages` says how many of the three it hit. Its `fingerprint` is the same wherever the same error occurs,
-because IDs, numbers and times are left out, so alerts and tickets can refer to it. Error texts are shortened to their first 300 and last 500 characters;
-`sap_cpi_get_message_processing_logs` with `detail: "error_info"` returns up to 6,000.
+because IDs, numbers and times are left out, so alerts and tickets can refer to it. `fingerprintFormat` names the
+rules, `error-fingerprint/v1`. They have been the same since 3.1.0, and only a major version can bring others, under
+another name. Whoever keeps fingerprints can keep the name with them, and sees then that the old ones don't match any
+more. Error texts are shortened to their first 300 and last 500 characters; `sap_cpi_get_message_processing_logs` with
+`detail: "error_info"` returns up to 6,000.
 
 ## 11. Responsibilities
 

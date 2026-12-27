@@ -21,6 +21,7 @@ interface JsonSchemaProperty {
   type?: string | string[];
   format?: string;
   enum?: unknown[];
+  const?: unknown;
   description?: string;
   default?: unknown;
   items?: JsonSchemaProperty;
@@ -39,6 +40,7 @@ function typeOf(p: JsonSchemaProperty): string {
 
 /** The fields of a structured result in TypeScript notation; times and descriptions become comments. */
 function resultType(schema: JsonSchemaProperty, indent = ""): string {
+  if (schema.const !== undefined) return JSON.stringify(schema.const);
   if (schema.enum) return schema.enum.map((value) => JSON.stringify(value)).join(" | ");
   if (schema.anyOf) return schema.anyOf.map((option) => resultType(option, indent)).join(" | ");
   if (schema.type === "array") return `${resultType(schema.items ?? {}, indent)}[]`;

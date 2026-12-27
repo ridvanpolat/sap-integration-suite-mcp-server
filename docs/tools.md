@@ -202,7 +202,7 @@ Structured result:
     notes: string[];
   };
   items?: { // From an action that lists
-    kind: string;
+    kind: "queue";
     number_of_messages?: number; // Waiting and failed messages together
     active?: boolean; // False for a queue that is stopped
     exclusive?: boolean; // True: one consumer, messages in their order
@@ -210,7 +210,7 @@ Structured result:
       queue_name?: string;
     };
   } | {
-    kind: string;
+    kind: "message";
     jms_message_id?: string;
     message_guid?: string; // Message processing log of the message
     failed?: boolean;
@@ -230,7 +230,7 @@ Structured result:
     };
   }[];
   item?: { // From every other action
-    kind: string;
+    kind: "broker";
     capacity?: number; // Storage in use, in SAP's unit
     max_capacity?: number;
     used_percent?: number;
@@ -254,7 +254,7 @@ Structured result:
       };
     }[];
   } | {
-    kind: string;
+    kind: "queue";
     number_of_messages?: number; // Waiting and failed messages together
     active?: boolean; // False for a queue that is stopped
     exclusive?: boolean; // True: one consumer, messages in their order
@@ -262,7 +262,7 @@ Structured result:
       queue_name?: string;
     };
   } | {
-    kind: string;
+    kind: "message";
     jms_message_id?: string;
     message_guid?: string; // Message processing log of the message
     failed?: boolean;
@@ -281,7 +281,7 @@ Structured result:
       application_id?: string;
     };
   } | {
-    kind: string;
+    kind: "payload";
     size_bytes: number;
     sha256: string;
     untrusted: {
@@ -289,7 +289,7 @@ Structured result:
       content?: any; // The message: text, or the value of a JSON document
     };
   } | {
-    kind: string;
+    kind: "change";
     action: "delete_queue" | "delete_message" | "move_messages" | "retry_messages";
     processed?: number; // The number SAP reports; basis.notes says what it counts
     untrusted: {
@@ -438,6 +438,7 @@ Structured result:
     last_message_guid?: string;
     errors: { // The distinct errors of the latest messages; the latest failed message comes first
       fingerprint: string; // The same for the same error, also in other messages
+      fingerprint_format: "error-fingerprint/v1"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
       status?: string;
       message_guid?: string;
       at?: string; // date-time
@@ -525,6 +526,7 @@ Structured result:
       status?: string;
       at?: string; // date-time
       fingerprint?: string;
+      fingerprint_format?: "error-fingerprint/v1"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
       untrusted: {
         application_message_id?: string;
         error?: string;
@@ -712,7 +714,7 @@ Structured result:
     deployment_status?: string;
     deployed_at?: string; // date-time
     content_hash?: string; // SHA-256 of the saved version, by the rules of content_hash_format
-    content_hash_format?: string;
+    content_hash_format?: "content-hash/v1";
     endpoints?: { // Inbound addresses of the deployed version
       protocol?: string;
       untrusted: {
@@ -1438,7 +1440,7 @@ Structured result:
 ```ts
 {
   item: {
-    schema: string;
+    schema: "change-plan/v1";
     tool: string;
     action?: string;
     access: "write" | "destructive";

@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- **A name for the rules of error fingerprints**: `fingerprint_format` (in the text `fingerprintFormat`), now
+  `error-fingerprint/v1`, stands next to every fingerprint of `sap_cpi_summarize_failures` and
+  `sap_cpi_get_process_health`. The values are those of every release since 3.1.0, and only a major version can bring
+  other rules, under another name.
+  *Migrate*: the output schemas have the new field, so a snapshot of `tools/list` differs. A program that keeps
+  fingerprints can keep the name with them.
+
 ### Fixed
 
 - A structured result of a tool with an output schema could be longer than `MCP_MAX_RESULT_BYTES` when it had many long

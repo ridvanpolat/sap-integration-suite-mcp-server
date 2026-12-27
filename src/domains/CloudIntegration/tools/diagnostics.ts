@@ -29,6 +29,7 @@ import {
   type MplRecord,
 } from "./diagnostics-support.js";
 import { failureList, failureListOutput, messageList, messageListOutput } from "./diagnostics-output.js";
+import { ERROR_FINGERPRINT } from "./error-fingerprint.js";
 import { STATE_REQUEST, describeBasis, externalLogging, failureRate, logLevelsOf, withNotes } from "./message-basis.js";
 import { messageError } from "./message-errors.js";
 import { findMessages, selectMessages } from "./message-selection.js";
@@ -128,6 +129,7 @@ async function distinctErrors(ctx: ToolContext, flow: FlowMessages) {
     errors: [...errors].map(([fingerprint, { message, text, messages }]) =>
       compact({
         fingerprint,
+        fingerprintFormat: ERROR_FINGERPRINT,
         status: message.Status,
         messageGuid: message.MessageGuid,
         at: iso(endOf(message)),

@@ -225,6 +225,7 @@ describe("what the structured form says", () => {
           errors: [
             {
               fingerprint: expect.stringMatching(/^[0-9a-f]{12}$/) as string,
+              fingerprint_format: "error-fingerprint/v1",
               status: "FAILED",
               message_guid: "AGfailed",
               at: "2025-12-31T22:00:01.000Z",
@@ -233,6 +234,7 @@ describe("what the structured form says", () => {
             },
             {
               fingerprint: expect.stringMatching(/^[0-9a-f]{12}$/) as string,
+              fingerprint_format: "error-fingerprint/v1",
               status: "RETRY",
               message_guid: "AGretry",
               at: "2025-12-31T23:00:01.000Z",
@@ -267,6 +269,7 @@ describe("what the structured form says", () => {
           status: "FAILED",
           at: "2025-12-31T22:00:01.000Z",
           fingerprint: expect.stringMatching(/^[0-9a-f]{12}$/) as string,
+          fingerprint_format: "error-fingerprint/v1",
           untrusted: { error: "Connection refused" },
         },
         newest_error: {

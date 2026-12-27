@@ -22,6 +22,7 @@ import {
   iso,
   newestFirst,
 } from "./diagnostics-support.js";
+import { ERROR_FINGERPRINT } from "./error-fingerprint.js";
 import {
   STATE_REQUEST,
   describeBasis,
@@ -195,6 +196,7 @@ export const processHealthTools = [
             applicationMessageId: latest.message.ApplicationMessageId,
             error: error?.text,
             fingerprint: error?.fingerprint,
+            fingerprintFormat: error && ERROR_FINGERPRINT,
           }),
         }),
         ...(newest && {
