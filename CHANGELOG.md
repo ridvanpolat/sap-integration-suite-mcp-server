@@ -4,7 +4,9 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.5.1] - 2026-12-27
+
+One fix for the security of a server that clients use over HTTP. No tool, parameter, action, field or setting changes.
 
 ### Security
 
