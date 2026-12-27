@@ -1,0 +1,29 @@
+{
+  "tool": "sap_cpi_find_messages_by_business_key",
+  "arguments": {
+    "key": "PO-4712",
+    "includeRelated": true
+  },
+  "structuredContent": {
+    "source": {
+      "customer": "acme",
+      "tenant": "acme-test",
+      "landscape": "test"
+    },
+    "summary": {
+      "searched_in": "application_message_id"
+    },
+    "items": [],
+    "page": {
+      "truncated": false,
+      "returned": 0,
+      "total": 0
+    },
+    "basis": {
+      "external_logging": "inactive",
+      "notes": [
+        "SAP's log holds no message for this selection. Either none ran, or it wasn't logged: at log level NONE SAP keeps no message, at ERROR failed ones only, and External Logging can store messages outside SAP."
+      ]
+    }
+  }
+}

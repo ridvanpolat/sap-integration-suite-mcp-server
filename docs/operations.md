@@ -269,7 +269,8 @@ false for a change that SAP may have carried out, for example after a timeout: l
 | `off` | nothing |
 
 The fields of each tool are in [tools.md](tools.md), and the schema of the whole is
-[tool-result/v1.json](../schemas/tool-result/v1.json). `sap_export_get` keeps its own format.
+[tool-result/v1.json](../schemas/tool-result/v1.json). [Example results](../schemas/tool-result/examples/README.md) of
+four tools, with invented values, help to write a program and to test it. `sap_export_get` keeps its own format.
 
 A client with a model gives it one of the two forms, or both. Visual Studio Code and Claude Code take the
 structured one, Cursor and Gemini CLI the text ([what we found](adr/0016-structured-results.md#what-clients-do-with-both-forms)).

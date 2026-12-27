@@ -28,6 +28,9 @@ All notable changes to this project are documented in this file. The format foll
   other rules, under another name.
   *Migrate*: the output schemas have the new field, so a snapshot of `tools/list` differs. A program that keeps
   fingerprints can keep the name with them.
+- [Example results](schemas/tool-result/examples/README.md) of four tools, for writing and testing a program that calls
+  them. All values are invented, and they come from a simulated SAP, not from a tenant.
+  *Migrate*: nothing.
 
 ### Fixed
 
