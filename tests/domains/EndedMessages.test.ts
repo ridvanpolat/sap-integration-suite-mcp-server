@@ -227,7 +227,7 @@ describe("a page", () => {
     const pages = await readAll({ from: at(T), to: at(T + 10_000), top: 2 });
     expect(pages.map(({ items }) => items.length)).toEqual([2, 2, 1]);
     const fields =
-      "MessageGuid,CorrelationId,ApplicationMessageId,IntegrationFlowName,IntegrationArtifact,Status,CustomStatus,LogLevel,LogStart,LogEnd";
+      "MessageGuid,CorrelationId,ApplicationMessageId,ApplicationMessageType,IntegrationFlowName,IntegrationArtifact,Status,CustomStatus,LogLevel,LogStart,LogEnd,Sender,Receiver";
     const from = (second: string) =>
       `/api/v1/MessageProcessingLogs?$filter=LogEnd ge datetime'2025-12-31T23:00:0${second}' and LogEnd lt datetime'2025-12-31T23:00:10'&$orderby=LogEnd&$select=${fields}&$top=3`;
     expect(lists()).toEqual([from("0"), from("2"), from("4")]);
@@ -563,6 +563,10 @@ describe("what a message has", () => {
     flow: "acme_orders",
     correlationId: "AGcorrelation0000000000000001",
     orderNumber: "4711",
+    messageType: "Orders",
+    sender: "SHOP",
+    // As the log has it for a message with two receivers.
+    receiver: "ERP,CRM",
     headers: { OrderNo: "4711", orderno: "lower case", Region: "EMEA" },
     error: "HTTP call to https://acme.example.test/orders?key=acme4711 failed with 503 at 12:00:01",
   };
@@ -586,7 +590,10 @@ describe("what a message has", () => {
           integration_flow_id: "acme_orders",
           custom_status: "Order rejected",
           application_message_id: "4711",
+          application_message_type: "Orders",
           correlation_id: order.correlationId,
+          sender: "SHOP",
+          receiver: "ERP,CRM",
           error,
           custom_headers: [{ name: "OrderNo", value: "4711" }],
         },
@@ -604,7 +611,10 @@ describe("what a message has", () => {
           start: at(T - 1500),
           end: at(T),
           applicationMessageId: "4711",
+          applicationMessageType: "Orders",
           correlationId: order.correlationId,
+          sender: "SHOP",
+          receiver: "ERP,CRM",
           errorRead: true,
           error,
           fingerprint,
@@ -622,7 +632,9 @@ describe("what a message has", () => {
 
   it("is without its custom status if that repeats the status, and without what SAP doesn't have", async () => {
     await connect();
-    tenant({ runs: [endedAt(T, { guid: "a", customStatus: "COMPLETED" })] });
+    tenant({
+      runs: [endedAt(T, { guid: "a", customStatus: "COMPLETED", sender: null, receiver: "", messageType: null })],
+    });
     const page = await read({ from: at(T), to: at(T + 1000), headerNames: ["OrderNo"], errorTexts: 50 });
     expect(page.items).toEqual([
       {
@@ -650,7 +662,7 @@ describe("custom header properties", () => {
       { name: "OrderNo", value: "4711" },
     ]);
     expect(lists()).toHaveLength(1);
-    expect(lists()[0]).toMatch(/LogEnd,CustomHeaderProperties&\$expand=CustomHeaderProperties&\$top=51$/);
+    expect(lists()[0]).toMatch(/Receiver,CustomHeaderProperties&\$expand=CustomHeaderProperties&\$top=51$/);
     expect(h.recorder.calls.filter(({ url }) => url.includes("CustomHeaderProperties"))).toHaveLength(1);
   });
 

@@ -128,6 +128,20 @@ const FLOWS: Readonly<Record<string, Flow>> = {
       start: "message",
     }),
   },
+  // Two interfaces share it.
+  acme_router: {
+    name: "Router",
+    version: "2.1.0",
+    deployed: true,
+    parameters: {},
+    model: modelOf({
+      systems: { S1: "Queue" },
+      channels: [
+        channel("JMS", ["S1", "P1"], { ComponentType: "JMS", direction: "Sender", QueueName_inbound: "acme_router" }),
+      ],
+      start: "message",
+    }),
+  },
 };
 
 const UNAVAILABLE =
@@ -142,15 +156,25 @@ const daysBefore = (counts: readonly number[], run: Omit<Run, "guid" | "hoursAgo
     Array.from({ length: count }, (_, n) => ({ ...run, guid: "", hoursAgo: 24 * (6 - day) - 0.1 - (23 * n) / count })),
   );
 
+/** What an integration flow wrote into the log about its messages. */
+const FROM_SHOP = { sender: "SHOP", receiver: "ERP", messageType: "Orders" };
+const TO_BANK = { sender: "ERP", receiver: "BANK", messageType: "Payments" };
+
 const RUNS: readonly Run[] = [
   // A hundred orders in the morning, and none has got through since: twenty failed in the last hour.
   ...numbered(
     "Orders",
-    Array.from({ length: 100 }, (_, n) => ({ guid: "", hoursAgo: 20 - n / 12, orderNumber: `PO-${4600 + n}` })),
+    Array.from({ length: 100 }, (_, n) => ({
+      ...FROM_SHOP,
+      guid: "",
+      hoursAgo: 20 - n / 12,
+      orderNumber: `PO-${4600 + n}`,
+    })),
   ),
   ...numbered(
     "OrdersFailed",
     Array.from({ length: 20 }, (_, n) => ({
+      ...FROM_SHOP,
       guid: "",
       status: "FAILED",
       hoursAgo: (58 - n * 3) / 60,
@@ -173,6 +197,23 @@ const RUNS: readonly Run[] = [
     "Invoices",
     Array.from({ length: 48 }, (_, n) => ({ guid: "", flow: "acme_invoices", hoursAgo: 23.75 - n / 2, ranMs: 4_200 })),
   ),
+  // Of the two interfaces of this flow, the payments get through and the orders have failed for two hours.
+  ...numbered(
+    "Payments",
+    runs(40, { ...TO_BANK, flow: "acme_router", hoursAgo: 0.5, headers: { Interface: "PAYMENTS" } }),
+  ),
+  ...numbered(
+    "RouterOrders",
+    Array.from({ length: 36 }, (_, n) => ({
+      ...FROM_SHOP,
+      guid: "",
+      flow: "acme_router",
+      hoursAgo: 12 - n / 3.2,
+      orderNumber: `PO-${8100 + n}`,
+      headers: { Interface: "ORDERS" },
+      ...(n >= 30 && { status: "FAILED", error: UNAVAILABLE + guid("RouterOrders", n + 1) }),
+    })),
+  ),
   ...numbered("InvoicesBefore", daysBefore([48, 48, 48, 48, 48], { flow: "acme_invoices", ranMs: 4_200 })),
 ];
 
@@ -182,7 +223,10 @@ const list = (results: readonly unknown[]) => json({ results });
 /** The tenant: the message log of the runs, and what the description of a flow reads besides. */
 function tenant(): StubResponder {
   const log = sapMessageLog({
-    runs: RUNS.map((run) => ({ ...run, ...(run.orderNumber && { headers: { OrderNumber: run.orderNumber } }) })),
+    runs: RUNS.map((run) => ({
+      ...run,
+      headers: { ...run.headers, ...(run.orderNumber && { OrderNumber: run.orderNumber }) },
+    })),
   });
   return (request) => {
     const path = decodeURIComponent(request.url.pathname);
@@ -250,6 +294,17 @@ const CALLS: ReadonlyArray<[string, string, Arguments | (() => Promise<Arguments
   ),
   ["document-found", MESSAGES, { key: "PO-4711", includeRelated: true }],
   ["document-not-found", MESSAGES, { key: "PO-4712", includeRelated: true }],
+  [
+    "one-of-two-interfaces",
+    HEALTH,
+    { integrationFlowId: "acme_router", messageFilter: { customHeader: { name: "Interface", value: "ORDERS" } } },
+  ],
+  [
+    "one-of-two-interfaces",
+    FAILURES,
+    { integrationFlowId: "acme_router", messageFilter: { sender: "SHOP", receiver: "ERP" } },
+  ],
+  ["one-of-two-interfaces", MESSAGES, { key: "PO-8135", messageFilter: { applicationMessageType: "Orders" } }],
   ["messages-first-page", ENDED, FIRST_PAGE],
   ["messages-last-page", ENDED, lastPage],
 ];

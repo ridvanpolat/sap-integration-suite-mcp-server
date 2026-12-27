@@ -71,6 +71,15 @@ const sameSecond = {
   }),
 };
 
+/** A flow that two interfaces share, with a business key in a custom header, and its messages in another flow. */
+const sharedFlow = sapMessageLog({
+  runs: ["ORDERS", "INVOICES"].flatMap((name) => [
+    ...runs(150, { sender: "acme_shop", headers: { interface: name, order: "4711" }, correlationId: name }, name),
+    ...runs(1, { status: "FAILED", headers: { interface: name }, correlationId: name, flow: "acme_erp" }, `${name}-`),
+  ]),
+});
+const byHeader = { sender: "acme_shop", customHeader: { name: "interface", value: "ORDERS" } };
+
 const FLOW_ARCHIVE = zipOf([{ path: "META-INF/MANIFEST.MF", content: "Bundle-Version: 1.0.7" }]);
 
 /** The predicate a caller writes for an entity, with hex digits where SAP asks for them. */
@@ -128,6 +137,35 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
   call("sap_cpi_get_process_health", busyFlow.args, busyFlow.answer),
   call("sap_cpi_get_process_health", { integrationFlowId: "acme_orders", sinceHours: 48 }, downFlow),
   call("sap_cpi_list_ended_messages", sameSecond.args, sameSecond.answer),
+  // The messages of one interface.
+  call("sap_cpi_get_process_health", { integrationFlowId: "acme_orders", messageFilter: byHeader }, sharedFlow),
+  call("sap_cpi_summarize_failures", { messageFilter: byHeader }, sharedFlow),
+  call(
+    "sap_cpi_summarize_failures",
+    { messageFilter: { receiver: "ERP", applicationMessageType: "ORDERS" } },
+    busyFlow.answer,
+  ),
+  call(
+    "sap_cpi_find_messages_by_business_key",
+    { key: "ORDERS", searchIn: "correlation_id", top: 50, includeRelated: true, messageFilter: byHeader },
+    sharedFlow,
+  ),
+  call(
+    "sap_cpi_find_messages_by_business_key",
+    {
+      key: "ORDERS",
+      searchIn: "correlation_id",
+      top: 1,
+      status: "FAILED",
+      messageFilter: { customHeader: byHeader.customHeader },
+    },
+    sharedFlow,
+  ),
+  call(
+    "sap_cpi_find_messages_by_business_key",
+    { key: "4711", searchIn: "custom_header", headerName: "order", messageFilter: byHeader },
+    sharedFlow,
+  ),
   call("sap_cpi_describe_integration_flow", { integrationFlowId: "acme_orders", version: "1.0.5" }, failingTenant),
   call(
     "sap_cpi_get_inbound_access_log",

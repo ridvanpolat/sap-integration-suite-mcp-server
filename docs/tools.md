@@ -313,6 +313,8 @@ Find message processing logs by a business key: the application message ID, a co
 | By an ID | 1 |
 | By a custom header property, depending on the number of hits | 1 to 5 |
 | In addition, for a search by an ID that finds exactly `top` messages | 1 |
+| In addition, with `customHeader` in `messageFilter`, for a search by an ID that finds any message | 1 |
+| In addition, with `customHeader` in `messageFilter`, for a search by a custom header property, for each message that has the key (up to 50) | 1 |
 | In addition, with `includeRelated`, for each correlation ID of the messages found (up to 10) | 1 |
 | In addition, with `includeRelated`, for each message with an error (up to 20) | 1 |
 | In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
@@ -329,6 +331,13 @@ Find message processing logs by a business key: the application message ID, a co
 | `to` | string | no | End of the time window (exclusive), ISO 8601 with a zone; now when omitted |
 | `top` | integer | no | Maximum messages to return (1-50) (default `10`) |
 | `includeRelated` | boolean | no | Also list, for each message found, the other messages with the same correlation ID in time order, and the error text of those that failed. Use it when a document may have failed in a later flow than the one that logged its key (default `false`) |
+| `messageFilter` | object | no | Only the messages of one interface, for an integration flow that several share. Compared exactly with SAP's log; if several are given, all must fit |
+| `messageFilter.sender` | string | no | Sender in SAP's log (header SAP_Sender) |
+| `messageFilter.receiver` | string | no | Receiver in SAP's log (header SAP_Receiver). Several are one text there, separated by commas |
+| `messageFilter.applicationMessageType` | string | no | Application message type in SAP's log (header SAP_MessageType) |
+| `messageFilter.customHeader` | object | no | A custom header property that the integration flow wrote into the log |
+| `messageFilter.customHeader.name` | string | yes | Its exact name |
+| `messageFilter.customHeader.value` | string | yes | Its exact value |
 
 Structured result:
 
@@ -342,6 +351,7 @@ Structured result:
     log_levels?: string[];
     external_logging?: "active" | "inactive" | "not_available" | "unknown";
     notes?: string[];
+    filtered_by?: ("sender" | "receiver" | "application_message_type" | "custom_header")[]; // The parts of messageFilter that every number and message here is limited to. Left out without a filter
   };
   items: {
     message_guid?: string;
@@ -391,6 +401,8 @@ Summarize the messages with errors in a time window: how many failed, were escal
 |---|---|
 | One integration flow with at most 200 messages in the window | 1 |
 | One with more messages, or all integration flows | 4 |
+| All integration flows with a `messageFilter` | as for one flow |
+| In addition, with `customHeader` in `messageFilter`, if any message fits | 1 |
 | In addition, for all integration flows, for each status with exactly `maxMessages` messages | 1 |
 | In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default) | 1 to 3 |
 | In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
@@ -403,6 +415,13 @@ Summarize the messages with errors in a time window: how many failed, were escal
 | `integrationFlowId` | string | no | Only this integration flow (technical ID) |
 | `maxMessages` | integer | no | Most recent messages to analyse, per status (1-1000, defaults to 200) (default `200`) |
 | `errorSamples` | integer | no | Integration flows, most affected first, for which error texts are fetched (0-10) (default `5`) |
+| `messageFilter` | object | no | Only the messages of one interface, for an integration flow that several share. Compared exactly with SAP's log; if several are given, all must fit |
+| `messageFilter.sender` | string | no | Sender in SAP's log (header SAP_Sender) |
+| `messageFilter.receiver` | string | no | Receiver in SAP's log (header SAP_Receiver). Several are one text there, separated by commas |
+| `messageFilter.applicationMessageType` | string | no | Application message type in SAP's log (header SAP_MessageType) |
+| `messageFilter.customHeader` | object | no | A custom header property that the integration flow wrote into the log |
+| `messageFilter.customHeader.name` | string | yes | Its exact name |
+| `messageFilter.customHeader.value` | string | yes | Its exact value |
 
 Structured result:
 
@@ -428,6 +447,7 @@ Structured result:
     log_levels?: string[];
     external_logging?: "active" | "inactive" | "not_available" | "unknown";
     notes?: string[];
+    filtered_by?: ("sender" | "receiver" | "application_message_type" | "custom_header")[]; // The parts of messageFilter that every number and message here is limited to. Left out without a filter
   };
   items: {
     failed: number;
@@ -475,6 +495,7 @@ Health of one integration flow: deployment status, message counts by status for 
 | In addition, if one with more than 200 messages has more than 20 in process | 1 |
 | In addition, if the messages read so far don't reach back to the last success, for each of FAILED, ESCALATED and RETRY with more than 100 messages | 1 |
 | In addition, if SAP's log has no end for some messages, for each of FAILED, ESCALATED and RETRY with more than 100 of them, and for COMPLETED with more than 20 | 1 or 2 |
+| In addition, with `customHeader` in `messageFilter`, if any message fits | 1 |
 | In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
 
 | Parameter | Type | Required | Description |
@@ -483,6 +504,13 @@ Health of one integration flow: deployment status, message counts by status for 
 | `sinceHours` | integer | no | Look-back window in hours (1-720, defaults to 24) (default `24`) |
 | `from` | string | no | Start of the time window, ISO 8601 with a zone, e.g. 2026-12-24T08:00:00Z or 2026-12-24T09:00:00+01:00 |
 | `to` | string | no | End of the time window (exclusive), ISO 8601 with a zone; now when omitted |
+| `messageFilter` | object | no | Only the messages of one interface, for an integration flow that several share. Compared exactly with SAP's log; if several are given, all must fit |
+| `messageFilter.sender` | string | no | Sender in SAP's log (header SAP_Sender) |
+| `messageFilter.receiver` | string | no | Receiver in SAP's log (header SAP_Receiver). Several are one text there, separated by commas |
+| `messageFilter.applicationMessageType` | string | no | Application message type in SAP's log (header SAP_MessageType) |
+| `messageFilter.customHeader` | object | no | A custom header property that the integration flow wrote into the log |
+| `messageFilter.customHeader.name` | string | yes | Its exact name |
+| `messageFilter.customHeader.value` | string | yes | Its exact value |
 
 Structured result:
 
@@ -492,6 +520,7 @@ Structured result:
     log_levels?: string[];
     external_logging?: "active" | "inactive" | "not_available" | "unknown";
     notes?: string[];
+    filtered_by?: ("sender" | "receiver" | "application_message_type" | "custom_header")[]; // The parts of messageFilter that every number and message here is limited to. Left out without a filter
   };
   item: {
     verdict: "healthy" | "degraded" | "failing" | "no_messages" | "not_deployed";
@@ -856,7 +885,10 @@ Structured result:
       integration_flow_id?: string;
       custom_status?: string;
       application_message_id?: string;
+      application_message_type?: string;
       correlation_id?: string;
+      sender?: string;
+      receiver?: string;
       error?: string;
       custom_headers?: { // The properties named in headerNames that the message has. One can be there more than once
         name: string;
@@ -1038,6 +1070,10 @@ Publish messages synchronously to an Event Mesh queue, topic, or CloudEvents end
 | `payload` | any | no | Message payload body (JSON object, string, or binary data) |
 | `contentType` | string | no | Payload MIME type (defaults to 'application/json') (default `"application/json"`) |
 | `cloudEventOptions` | object | no | CloudEvents metadata attributes (used when destinationType is 'cloudevent') |
+| `cloudEventOptions.source` | string | no | CloudEvents source URI (e.g. '/sap/s4/order') |
+| `cloudEventOptions.type` | string | no | CloudEvents type (e.g. 'sap.s4.beh.order.Created.v1') |
+| `cloudEventOptions.id` | string | no | CloudEvents unique event ID |
+| `cloudEventOptions.subject` | string | no | CloudEvents subject filter |
 
 ### `sap_em_consume_message`
 

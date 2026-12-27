@@ -35,6 +35,9 @@
         "untrusted": {
           "integration_flow_id": "acme_orders",
           "application_message_id": "PO-4705",
+          "application_message_type": "Orders",
+          "sender": "SHOP",
+          "receiver": "ERP",
           "error": "org.apache.camel.component.ahc.AhcOperationFailedException: HTTP operation failed invoking https://erp.acme.example/orders with statusCode: 503, The MPL ID for the failed message is : AGOrdersFailed--------000014",
           "custom_headers": [
             {
@@ -55,6 +58,9 @@
         "untrusted": {
           "integration_flow_id": "acme_orders",
           "application_message_id": "PO-4706",
+          "application_message_type": "Orders",
+          "sender": "SHOP",
+          "receiver": "ERP",
           "error": "org.apache.camel.component.ahc.AhcOperationFailedException: HTTP operation failed invoking https://erp.acme.example/orders with statusCode: 503, The MPL ID for the failed message is : AGOrdersFailed--------000015",
           "custom_headers": [
             {
@@ -82,6 +88,9 @@
         "untrusted": {
           "integration_flow_id": "acme_orders",
           "application_message_id": "PO-4707",
+          "application_message_type": "Orders",
+          "sender": "SHOP",
+          "receiver": "ERP",
           "custom_headers": [
             {
               "name": "OrderNumber",

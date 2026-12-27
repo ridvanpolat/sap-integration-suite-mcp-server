@@ -29,3 +29,4 @@ fixes are described in the [CHANGELOG](../../CHANGELOG.md).
 | [0020](0020-certificates-and-secret-files.md) | Client certificates, and secrets that change while the server runs | Accepted |
 | [0021](0021-changes-with-approval.md) | Changes with a person's approval | Accepted |
 | [0026](0026-listing-ended-messages.md) | A list of the messages that ended | Accepted: off by default |
+| [0027](0027-messages-of-one-interface.md) | The messages of one interface | Proposed |

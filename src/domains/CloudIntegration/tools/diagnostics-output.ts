@@ -23,19 +23,33 @@ import {
 import { MPL_ERROR_STATUSES, UNKNOWN_FLOW } from "./diagnostics-support.js";
 import type { AccessLogEntry } from "./diagnostics-tenant.js";
 import { ERROR_FINGERPRINT } from "./error-fingerprint.js";
+import { FILTERS } from "./message-filter.js";
 import type { describeBasis } from "./message-basis.js";
 import type { FoundMessage } from "./related-messages.js";
 import type { describeWindow } from "./time-window.js";
 
 export const windowSchema = z.object({ from: timeSchema().optional(), to: timeSchema(), hours: z.number().optional() });
 
+const BASIS = "What the result rests on, and what SAP's log can't show";
 export const basisSchema = z
   .object({
     log_levels: z.array(z.string()).optional(),
     external_logging: z.enum(["active", "inactive", "not_available", "unknown"]).optional(),
     notes: z.array(z.string()).optional(),
   })
-  .describe("What the result rests on, and what SAP's log can't show");
+  .describe(BASIS);
+
+/** The basis of the tools that have `messageFilter`. */
+const filteredBasisSchema = basisSchema
+  .extend({
+    filtered_by: z
+      .array(z.enum(FILTERS))
+      .optional()
+      .describe(
+        "The parts of messageFilter that every number and message here is limited to. Left out without a filter",
+      ),
+  })
+  .describe(BASIS);
 
 export const fingerprintFormatSchema = z
   .literal(ERROR_FINGERPRINT)
@@ -47,6 +61,7 @@ export const basisOf = (basis: Partial<ReturnType<typeof describeBasis>>) => ({
   log_levels: basis.logLevels?.flatMap((level) => sapCode(level) ?? []),
   external_logging: basis.externalLogging,
   notes: basis.notes,
+  ...(basis.filteredBy && { filtered_by: basis.filteredBy }),
 });
 
 /** SAP names no flow for some messages; the text then says "(unknown)". */
@@ -89,7 +104,7 @@ const messageListSchema = listSchema(
       searched_in: z.enum(["application_message_id", "correlation_id", "message_guid", "custom_header"]),
       hits_read: z.int().optional().describe("Custom header properties that were read"),
     }),
-    basis: basisSchema,
+    basis: filteredBasisSchema,
   },
 );
 
@@ -172,7 +187,7 @@ const failureListSchema = listSchema(
       integration_flows_with_failures: z.int(),
       integration_flows_affected: z.int(),
     }),
-    basis: basisSchema,
+    basis: filteredBasisSchema,
   },
 );
 
@@ -327,7 +342,7 @@ const healthSchema = itemSchema(
       ),
     untrusted: untrustedSchema("integration_flow_id"),
   }),
-  { basis: basisSchema },
+  { basis: filteredBasisSchema },
 );
 
 export const healthOutput = toolOutputSchema(healthSchema);

@@ -11,7 +11,8 @@ import { SapApiError } from "../../../core/apiClient.js";
 import { canPass } from "../../../core/errors.js";
 import { REDACTED, isSensitiveKey } from "../../../core/redaction.js";
 import { defineTool, type ToolContext } from "../../../core/tools.js";
-import { MPL_ERROR_STATUSES } from "./diagnostics-support.js";
+import { headersWith, type RecordWithHeaders } from "./custom-headers.js";
+import { MPL_ERROR_STATUSES, fewAtOnce, unusable } from "./diagnostics-support.js";
 import { describePage, endedListOutput, type CustomHeader } from "./ended-messages-output.js";
 import {
   SETTLING_MS,
@@ -21,18 +22,15 @@ import {
   readStretch,
   spanOf,
   startOf,
-  unusable,
   type EndedMessage,
-  type ListedRecord,
 } from "./ended-messages-page.js";
 import { STATE_REQUEST, describeBasis, externalLogging, logLevelsOf, withNotes } from "./message-basis.js";
 import { messageError, type MessageError } from "./message-errors.js";
 import { fromSchema, sinceHoursSchema, toSchema } from "./time-window.js";
 
 const MAX_HEADERS = 20;
-/** Error texts cost a request each. SAP limits the requests of a tenant, so they aren't sent all at once. */
+/** Error texts cost a request each. */
 const MAX_ERRORS = 50;
-const ERRORS_AT_ONCE = 5;
 /** Room for one message and what stands around it, however long its texts are. */
 const LEAST_RESULT_BYTES = 8 * 1024;
 
@@ -46,17 +44,16 @@ const NO_ROOM =
   "More messages were read than MCP_MAX_RESULT_BYTES leaves room for. The next page reads them again, which a smaller `top` avoids.";
 
 /** The properties with these names. A program would take a message without them for one that has none. */
-function headersOf(record: ListedRecord, names: readonly string[], mask: boolean): CustomHeader[] {
+function headersOf(record: RecordWithHeaders, names: readonly string[], mask: boolean): CustomHeader[] {
   if (names.length === 0) return [];
-  const linked = record.CustomHeaderProperties;
-  const properties = (linked as { results?: unknown } | null | undefined)?.results ?? linked;
-  if (!Array.isArray(properties)) {
+  const properties = headersWith(record);
+  if (!properties) {
     throw unusable(
       "SAP's list came without the custom header properties that were asked for. Call the tool without headerNames, and read them message by message with sap_cpi_get_message_processing_logs.",
     );
   }
   return names.flatMap((name) =>
-    (properties as Array<{ Name?: unknown; Value?: unknown } | null>).flatMap((property) => {
+    properties.flatMap((property) => {
       const value = property?.Name === name ? property.Value : undefined;
       if (value === undefined || value === null) return [];
       if (mask && isSensitiveKey(name)) return [{ name, value: REDACTED }];
@@ -86,9 +83,7 @@ async function readErrors(ctx: ToolContext, messages: readonly EndedMessage[], m
       refused.push(error.code);
     }
   };
-  for (let start = 0; start < asked.length; start += ERRORS_AT_ONCE) {
-    await Promise.all(asked.slice(start, start + ERRORS_AT_ONCE).map(readOne));
-  }
+  await fewAtOnce(asked, readOne);
   return { read, refused };
 }
 

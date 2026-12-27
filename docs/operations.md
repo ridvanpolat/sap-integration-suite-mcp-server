@@ -322,6 +322,8 @@ comes late, it only has more to read, as long as SAP still has the messages.
   `false` for the others. A smaller `top` gets more of them.
 - **What the log doesn't hold, the list doesn't have**: at the log level `ERROR` SAP keeps messages that failed and no
   others, and `basis` says what the page [rests on](#what-the-message-diagnostics-rest-on).
+- **Interfaces that share a flow** can be told apart by `sender`, `receiver`, `application_message_type` and the custom
+  headers of each message, as far as the flow [writes them](#one-interface-of-a-shared-flow).
 - **Header values and names are data of other people.** They are in `untrusted`, and can be personal data. Decide how
   long you may keep them.
 - **Results are long.** A page of 1,000 messages is up to 1 MiB in each of its two forms, so this is for a program and
@@ -913,6 +915,7 @@ what it rests on:
 |---|---|
 | `logLevels` | log levels of the messages with an error that were read. At `ERROR` SAP keeps failed messages only, at `NONE` none ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/setting-log-levels-4e6d3fc.md)) |
 | `externalLogging` | `active`: messages can be stored outside SAP instead. `inactive`. `not_available`: the tenant has no External Logging, as on Neo. `unknown`: SAP didn't say; grant the technical user `ExternalLoggingActivationRead` ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/external-logging-ad719c1.md)). Asked for again after ten minutes |
+| `filteredBy` | only with a [`messageFilter`](#one-interface-of-a-shared-flow): the parts of it that the result is limited to |
 | `notes` | what follows from that, in words: why there is no failure rate, that the log may be incomplete, that the window reaches back further than the 30 days SAP keeps by default |
 
 `failureRate` is `null` when the log doesn't hold the messages that succeeded. Verdicts of
@@ -983,6 +986,46 @@ rules, `error-fingerprint/v1`. They have been the same since 3.1.0, and only a m
 another name. Whoever keeps fingerprints can keep the name with them, and sees then that the old ones don't match any
 more. Error texts are shortened to their first 300 and last 500 characters; `sap_cpi_get_message_processing_logs` with
 `detail: "error_info"` returns up to 6,000.
+
+### One interface of a shared flow
+
+Several interfaces can share an integration flow, for example one that routes messages. With `messageFilter`,
+`sap_cpi_get_process_health`, `sap_cpi_summarize_failures` and `sap_cpi_find_messages_by_business_key` return the
+numbers and messages of one of them ([ADR 0027](adr/0027-messages-of-one-interface.md)):
+
+```json
+{
+  "integrationFlowId": "acme_router",
+  "messageFilter": { "sender": "SHOP", "customHeader": { "name": "Interface", "value": "ORDERS" } }
+}
+```
+
+| Part | The flow sets it with |
+|---|---|
+| `sender`, `receiver`, `applicationMessageType` | the headers [`SAP_Sender`, `SAP_Receiver` and `SAP_MessageType`](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/headers-and-exchange-properties-provided-by-the-integration-framework-d0fcb09.md) |
+| `customHeader` | [a script](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/use-custom-header-properties-to-search-for-message-processing-logs-d4b5839.md) that writes a custom header property |
+
+- **All parts have to fit, and each is compared exactly.** A flow that sets the receiver twice writes both into the log,
+  as `ERP,CRM`. Only a filter with this whole text finds such a message.
+- **The deployment is that of the whole flow**, and goes into the verdict. The rest is about the messages that fit.
+- **Look for `basis.filtered_by`** (in the text `filteredBy`). It names the parts that were used. If it is missing, the
+  server doesn't know the filter, or its name was misspelled, and the numbers are those of the whole flow.
+- **A message without the values isn't found.** That is so for every message that failed before the flow set them. So
+  set them in the first steps, and ask without the filter from time to time: only the numbers of the whole flow have
+  such messages.
+- **Related messages** (`includeRelated`) have to fit as well. A note says how many don't. A later flow that doesn't
+  set the values is one of these cases.
+
+A tenant that refuses the filter fails the call. So does one that ignores it:
+
+| Error | What it means |
+|---|---|
+| "SAP refused a request with messageFilter" | SAP's own error follows |
+| `NOT_AVAILABLE`, "This tenant doesn't apply messageFilter" | SAP returned messages that don't fit. For a custom header the server asks for a value that no message has, once per call, because SAP names this filter in [its documentation](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/query-options-99f4b70.md) and not in its API definition |
+| `UPSTREAM_INVALID_RESPONSE`, "lists don't say how many messages match" | Only with `customHeader`: SAP documents no other way to count by it |
+
+How many requests a call with a filter takes is in the [tool reference](tools.md#sap_cpi_get_process_health). None of
+this has run against an SAP tenant yet.
 
 ### What a status says about a delivery
 

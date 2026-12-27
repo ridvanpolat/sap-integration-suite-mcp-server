@@ -89,6 +89,9 @@ interrupted. Which end it writes isn't documented. So the documentation advises 
   request. SAP documents `$expand` in general, and in its definition for a single message only. If a tenant leaves them out
   of a list, the call fails and says so, instead of returning messages that seem to have none. A value whose name is one
   of a credential is masked, as in every other result (ADR 0008).
+- **Sender, receiver and application message type** come with every message, as SAP's log holds them. With them, a
+  program that keeps the messages of an integration flow can tell the interfaces on it apart, and this tool needs no
+  filter for that ([ADR 0027](0027-messages-of-one-interface.md)).
 - **Error texts** cost one request each, so the caller says for how many messages it wants them (0 to 50, 0 by default).
   They are shortened and get a fingerprint as in `sap_cpi_summarize_failures`. `error_read` says for each message with an
   error whether its text was asked for. If SAP can't give one of them, the list isn't lost: the message is marked, and a

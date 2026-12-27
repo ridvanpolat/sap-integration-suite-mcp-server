@@ -59,6 +59,24 @@ const FEW = runs(197);
 /** Those in process fill their list, whose number needs no proof: the first list has given one. */
 const MANY = [...runs(249, { hoursAgo: 2 }), ...runs(20, { status: "PROCESSING", hoursAgo: 2 })];
 
+/** The same messages with everything that a `messageFilter` can ask for, among as many of another interface. */
+const sharing = (log: readonly Run[]): MessageLogOptions => {
+  const values = (name: string) => ({ sender: name, receiver: name, messageType: name });
+  return {
+    runs: [
+      ...log.map((run) => ({ ...run, ...values("ONE"), headers: { ...run.headers, interface: "ONE" } })),
+      ...log.map((run) => ({
+        ...run,
+        ...values("TWO"),
+        headers: { ...run.headers, interface: "TWO" },
+        guid: `${run.guid}-2`,
+      })),
+    ],
+  };
+};
+const BY_PROPERTIES = { messageFilter: { sender: "ONE", receiver: "ONE", applicationMessageType: "ONE" } };
+const BY_HEADER = { messageFilter: { customHeader: { name: "interface", value: "ONE" } } };
+
 describe("sap_cpi_get_process_health", () => {
   const TOOL = "sap_cpi_get_process_health";
   const ALL: ReadonlyArray<[string, number, MessageLogOptions]> = [
@@ -151,9 +169,22 @@ describe("sap_cpi_get_process_health", () => {
     expect(documented(TOOL)[NO_END]).toBe("1 or 2");
   });
 
+  const HEADER = "In addition, with `customHeader` in `messageFilter`, if any message fits";
+  it(`${HEADER}: 1, and nothing for the other filters`, async () => {
+    const down = outage(150, "FAILED", "RETRY").runs!;
+    for (const log of [...[...ALL, ...MORE].map(([, , { runs = [] }]) => runs), down]) {
+      const usual = await count({ runs: log });
+      const args = { integrationFlowId: "acme_orders" };
+      expect(await requestsOf(TOOL, { ...args, ...BY_PROPERTIES }, sharing(log))).toBe(usual);
+      expect(await requestsOf(TOOL, { ...args, ...BY_HEADER }, sharing(log))).toBe(usual + 1);
+    }
+    expect(await requestsOf(TOOL, { integrationFlowId: "acme_orders", ...BY_HEADER }, { runs: MANY })).toBe(2);
+    expect(documented(TOOL)[HEADER]).toBe("1");
+  });
+
   it("docs/tools.md names no other number", () => {
     const calls = new Set([...ALL, ...MORE].map(([call]) => call));
-    expect(Object.keys(documented(TOOL))).toEqual([...calls, OUTAGE, NO_END, LOGGING]);
+    expect(Object.keys(documented(TOOL))).toEqual([...calls, OUTAGE, NO_END, HEADER, LOGGING]);
   });
 
   it.each([
@@ -192,6 +223,8 @@ describe("sap_cpi_summarize_failures", () => {
     expect(documented(TOOL)).toEqual({
       "One integration flow with at most 200 messages in the window": "1",
       "One with more messages, or all integration flows": "4",
+      "All integration flows with a `messageFilter`": "as for one flow",
+      "In addition, with `customHeader` in `messageFilter`, if any message fits": "1",
       "In addition, for all integration flows, for each status with exactly `maxMessages` messages": "1",
       "In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default)":
         "1 to 3",
@@ -207,6 +240,21 @@ describe("sap_cpi_summarize_failures", () => {
     for (const statuses of [["FAILED"], ["FAILED", "ESCALATED", "RETRY"]]) {
       const log = { runs: [...FEW, ...statuses.flatMap((status) => runs(5, { status }))] };
       expect(await requestsOf(TOOL, { maxMessages: 5, errorSamples: 0 }, log)).toBe(4 + statuses.length);
+    }
+  });
+
+  it("asks for the messages of an interface as for those of a flow, and once more by a custom header", async () => {
+    for (const args of [{}, ONE]) {
+      for (const [log, requests] of [
+        [runs(200), 1],
+        [MANY, 4],
+        [[...FEW, ...runs(5, { status: "FAILED" })], 4],
+      ] as const) {
+        const own = { ...args, maxMessages: 5, errorSamples: 0 };
+        expect(await requestsOf(TOOL, { ...own, ...BY_PROPERTIES }, sharing(log))).toBe(requests);
+        expect(await requestsOf(TOOL, { ...own, ...BY_HEADER }, sharing(log))).toBe(requests + 1);
+      }
+      expect(await requestsOf(TOOL, { ...args, ...BY_HEADER }, { runs: MANY })).toBe(1);
     }
   });
 
@@ -229,12 +277,17 @@ describe("sap_cpi_summarize_failures", () => {
 
 describe("sap_cpi_find_messages_by_business_key", () => {
   const TOOL = "sap_cpi_find_messages_by_business_key";
+  const BY_ID = "In addition, with `customHeader` in `messageFilter`, for a search by an ID that finds any message";
+  const BY_KEY =
+    "In addition, with `customHeader` in `messageFilter`, for a search by a custom header property, for each message that has the key (up to 50)";
 
   it("sends the requests that docs/tools.md gives", async () => {
     expect(documented(TOOL)).toEqual({
       "By an ID": "1",
       "By a custom header property, depending on the number of hits": "1 to 5",
       "In addition, for a search by an ID that finds exactly `top` messages": "1",
+      [BY_ID]: "1",
+      [BY_KEY]: "1",
       "In addition, with `includeRelated`, for each correlation ID of the messages found (up to 10)": "1",
       "In addition, with `includeRelated`, for each message with an error (up to 20)": "1",
       [LOGGING]: "1",
@@ -250,6 +303,21 @@ describe("sap_cpi_find_messages_by_business_key", () => {
     const byHeader = { key: "4711", searchIn: "custom_header", headerName: "order" };
     expect(await requestsOf(TOOL, byHeader, { runs: orders(30) })).toBe(1);
     expect(await requestsOf(TOOL, byHeader, { runs: orders(700) })).toBe(5);
+
+    for (const [matches, requests] of [
+      [0, 1],
+      [3, 1],
+      [30, 1],
+      [10, 2],
+    ] as const) {
+      const byId = { key: "4711", top: 10 };
+      expect(await requestsOf(TOOL, { ...byId, ...BY_PROPERTIES }, sharing(orders(matches)))).toBe(requests);
+      const more = matches > 0 ? 1 : 0;
+      expect(await requestsOf(TOOL, { ...byId, ...BY_HEADER }, sharing(orders(matches)))).toBe(requests + more);
+    }
+    expect(await requestsOf(TOOL, { ...byHeader, ...BY_PROPERTIES }, sharing(orders(15)))).toBe(1);
+    expect(await requestsOf(TOOL, { ...byHeader, ...BY_HEADER }, sharing(orders(15)))).toBe(1 + 30);
+    expect(await requestsOf(TOOL, { ...byHeader, ...BY_HEADER }, sharing(orders(40)))).toBe(1 + 50);
   });
 
   it("asks once for each correlation ID and each error", async () => {
@@ -262,6 +330,8 @@ describe("sap_cpi_find_messages_by_business_key", () => {
     expect(await requestsOf(TOOL, search, { runs: documents(1, 0) })).toBe(1 + 1);
     expect(await requestsOf(TOOL, search, { runs: documents(3, 2) })).toBe(1 + 3 + 6);
     expect(await requestsOf(TOOL, search, { runs: documents(12, 4) })).toBe(1 + 10 + 20);
+    // The custom headers of related messages come with them.
+    expect(await requestsOf(TOOL, { ...search, ...BY_HEADER }, sharing(documents(3, 2)))).toBe(1 + 1 + 3 + 6);
   });
 });
 
