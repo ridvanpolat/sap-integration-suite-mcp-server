@@ -28,3 +28,6 @@ fixes are described in the [CHANGELOG](../../CHANGELOG.md).
 | [0019](0019-describing-an-integration-flow.md) | Describing an integration flow, and a hash of its content | Accepted |
 | [0020](0020-certificates-and-secret-files.md) | Client certificates, and secrets that change while the server runs | Accepted |
 | [0021](0021-changes-with-approval.md) | Changes with a person's approval | Accepted |
+| [0022](0022-reading-the-content-of-artifacts.md) | Reading the content of artifacts | Accepted |
+| [0023](0023-changing-the-content-of-artifacts.md) | Changing the content of artifacts | Accepted |
+| [0024](0024-checking-and-handing-over.md) | Checking an artifact, and what a deployment leaves behind | Accepted |
