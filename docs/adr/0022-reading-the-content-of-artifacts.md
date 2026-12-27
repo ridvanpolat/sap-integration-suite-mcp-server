@@ -51,6 +51,11 @@ It takes `artifactType` (`integration_flow`, `script_collection`, `message_mappi
 and `version` (`active` by default). `compare` also takes `otherVersion`. To compare two tenants, a caller asks both
 servers for the list: equal files have equal hashes.
 
+SAP's description leaves open what it sends for the number of an older version. If it sent the current one, `compare`
+would find no difference and be wrong. So a result also has the version that the manifest in the archive names, which is
+the one of the package in all 166 artifacts of the recipes that have a manifest. If that is another number than the one
+asked for, or two versions have the same archive, a note says so, and `compare` doesn't call them equal.
+
 ### 2. The ZIP archive is the source
 
 Each action downloads the archive, `compare` two of them. It is the only published way that works for all four types,
@@ -84,12 +89,22 @@ messages.
 
 In code, `password = …` is usually followed by a call and not by a password. So only **literals** are masked: a text in
 quotes that is assigned to, or passed with, a name that speaks of a password, a secret, a token or a key; a parameter
-such as `client_secret=…` inside a text; what follows `Basic` or `Bearer`; JSON web tokens; private keys; and the user
-part of an address. In the examples above it masks 6 places in 5 of 367 scripts and style sheets, and none in the
-schemas and mappings.
+such as `client_secret=…` inside a text; what follows `Basic` or `Bearer`; JSON web tokens; the lines of private keys;
+and the user part of an address. In the examples above it masks 6 places in 5 of 367 scripts and style sheets, and none
+in the schemas and mappings.
 
-A file is masked before it is cut into lines. The result says how many places were masked, so that nobody takes the text
-for the original. ADR 0023 refuses to write a text back that holds such a mark.
+**A mark must not hide code.** Whoever reads a script has to see what it does, and a quotation mark or a `<password>` in
+a comment could make the code after it look like a secret. So a mark stands only for something that has the form of one:
+
+- It never covers a line break. Of a private key each line is masked by itself, and of what stands between them nothing.
+- It is one word, or the words of a pass phrase. Neither has a call, the start or end of a comment or a second statement
+  in it. With signs other than those of a key or a token, it has 100 characters at most.
+- What is filled in when the code runs, such as `${…}`, stays visible.
+
+A file is masked before it is cut into lines. The result says how many places were masked and how many characters they
+have, so that nobody takes the text for the original. ADR 0023 refuses to write a text back that holds such a mark. The
+hashes are those of the original: whoever knows all of a file but a short password in it can try out passwords until the
+hash fits.
 
 This finds the usual forms, not all. A key in a constant named `K1` is shown. `MCP_REDACT_SECRETS=false` doesn't switch
 this masking off.
@@ -122,6 +137,6 @@ in `untrusted` (ADR 0016). The tool only reads, so what a text says has no effec
 - To read a file means to download the whole artifact each time. Half of the archives in the recipes have between 6 and
   44 KB.
 - A client that hands both forms of a result to its model pays twice for a file (ADR 0016).
-- **Not confirmed on a tenant**: that an older version can be downloaded by its number, and that two downloads of one
-  version are equal (ADR 0019). `compare` would then show too much, or answer that SAP doesn't have the version.
-  `scripts/verify-tenant.ts` finds out.
+- **Not confirmed on a tenant**: that an older version can be downloaded by its number (section 1), and that two
+  downloads of one version are equal (ADR 0019), without which `compare` would show too much. `scripts/verify-tenant.ts`
+  finds out.

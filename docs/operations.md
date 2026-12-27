@@ -235,8 +235,12 @@ inside the saved integration flows, script collections, message mappings and val
   that belong to a name such as `password`, `apiKey` or `token`, and keys, tokens and passwords in their usual forms. A
   password in a constant called `K1` is shown. So look for such texts before you switch the tool on; SAP has
   [the security material](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-secure-parameters-in-scripts-fdf4ce3.md)
-  for them. `MCP_REDACT_SECRETS=false` changes nothing here. `masked_places` says how many places are masked.
+  for them. `MCP_REDACT_SECRETS=false` changes nothing here. `masked_places` says how many places are masked, and
+  `masked_characters` how long they are together. The hashes are those of the original, so a short password can be found
+  by trying.
 - **To compare two tenants**, ask each server for the list. Files with equal hashes are equal.
+- **An archive names its version itself**, in its manifest, and a result has it as `manifest_version`. If you ask for a
+  number and the archive names another one, SAP has probably sent the current version instead, and a note says so.
 - Every call downloads the whole archive, `compare` two of them, and nothing is kept. SAP doesn't hand out the content
   of packages that can only be configured.
 - The service key needs `WorkspacePackagesRead`, as for looking at packages.
@@ -725,7 +729,8 @@ changes work again; no restart is needed.
 - `sap.ci` names what the call was about: `package.id`, `iflow.id` (the ID of the artifact) or `iflow.name`,
   `mpl.id` (the GUID of the message) and `correlation.id`. Other objects, such as a queue, are in `targets`.
   Only what the action uses is named. `targets.webhook_host` and `targets.target_host` show where a new webhook,
-  API proxy or API provider sends data to; an alert on hosts you don't know is worthwhile.
+  API proxy or API provider sends data to; an alert on hosts you don't know is worthwhile. A value that isn't one word
+  of at most 200 characters is `null`, also the name of a file with a space in it, in `targets.path`.
 - `acted_for` is there only if the token proves that a person delegated the access: a token of Microsoft Entra ID
   for a user, or one of any issuer with an `act` claim. An agent that signs in as itself is `client_id`, with
   nobody behind it. On STDIO nobody signs in, so no record there names anybody.
