@@ -5,13 +5,15 @@
  * what is left is still valid JSON:
  *   - a list loses whole entries from its end; its first entry is shortened only when it doesn't fit alone;
  *   - an object keeps its numbers and short texts, and its long texts and lists share the rest of the space;
- *   - a text keeps its start, with a mark that says how much is missing.
+ *   - a text keeps its start, with a mark that says how much is missing; `…` alone if there is no space for that.
  */
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 /** The least that is left of a long text: a few words and the mark. */
 const MIN_TEXT_BYTES = 48;
+/** What is left of some when a value keeps all its properties and that is too much for it to fit. */
+const OMITTED = "…";
 /** `[]` or `{}`. */
 const EMPTY_BYTES = 2;
 
@@ -40,10 +42,12 @@ class Fitter {
   private readonly minima = new Map<object, number>();
   private readonly indent: number;
   private readonly keepProperties: boolean;
+  private readonly minText: number;
 
-  constructor({ indent = 0, keepProperties = false }: FitOptions) {
+  constructor({ indent = 0, keepProperties = false }: FitOptions, minText: number) {
     this.indent = indent;
     this.keepProperties = keepProperties;
+    this.minText = minText;
   }
 
   /** Bytes of the line break and the indentation in front of an entry at this depth. */
@@ -79,8 +83,12 @@ class Fitter {
   }
 
   /** Bytes that are left of a value when it is shortened as far as possible. */
-  private least(value: Json, depth: number): number {
-    if (typeof value === "string") return Math.min(bytesOf(value), MIN_TEXT_BYTES);
+  least(value: Json, depth = 0): number {
+    if (typeof value === "string") {
+      // Its JSON form is no shorter than the text, and to write it takes time for a long one.
+      const size = value.length > MIN_TEXT_BYTES ? value.length : bytesOf(value);
+      return size > MIN_TEXT_BYTES ? this.minText : size;
+    }
     if (value === null || typeof value !== "object") return bytesOf(value);
     if (Array.isArray(value) || !this.keepProperties) return EMPTY_BYTES;
     let least = this.minima.get(value);
@@ -96,16 +104,15 @@ class Fitter {
 
   /** The value, shortened to `budget` bytes, or to the least that is left of it if that is more. */
   fit(value: Json, budget: number, depth = 0): Json {
-    if (value === null || typeof value !== "object") {
-      if (typeof value !== "string" || bytesOf(value) <= budget) return value;
-      return this.fitText(value, Math.max(budget, MIN_TEXT_BYTES));
-    }
+    if (typeof value === "string") return this.fitText(value, Math.max(budget, this.least(value)));
+    if (value === null || typeof value !== "object") return value;
     if (this.size(value, depth) <= budget) return value;
     const space = budget - EMPTY_BYTES + 1 - this.lineBreak(depth);
     return Array.isArray(value) ? this.fitList(value, space, depth + 1) : this.fitObject(value, space, depth + 1);
   }
 
   private fitText(text: string, budget: number): string {
+    if (bytesOf(text) <= budget) return text;
     const cutAt = (length: number) =>
       // Not between the two halves of a character outside the basic plane.
       `${text.slice(0, length).replace(/[\uD800-\uDBFF]$/, "")}… [truncated ${text.length - length} characters]`;
@@ -116,7 +123,8 @@ class Fitter {
       if (bytesOf(cutAt(middle)) <= budget) low = middle;
       else high = middle - 1;
     }
-    return cutAt(low);
+    const cut = cutAt(low);
+    return bytesOf(cut) <= budget ? cut : OMITTED;
   }
 
   private fitList(list: readonly Json[], space: number, depth: number): Json[] {
@@ -166,6 +174,10 @@ export function fitJson(value: unknown, maxBytes: number, options: FitOptions = 
   const text = JSON.stringify(value, null, indent) ?? "null";
   if (Buffer.byteLength(text, "utf8") <= maxBytes) return { value, text, shortened: false };
   // The parsed text has no undefined entries and no dates, only what is written.
-  const fitted = new Fitter(options).fit(JSON.parse(text) as Json, maxBytes);
+  const written = JSON.parse(text) as Json;
+  const withWords = new Fitter(options, MIN_TEXT_BYTES);
+  const withMarks = new Fitter(options, bytesOf(OMITTED));
+  const wordsAreTooMuch = withWords.least(written) > maxBytes && withMarks.least(written) <= maxBytes;
+  const fitted = (wordsAreTooMuch ? withMarks : withWords).fit(written, maxBytes);
   return { value: fitted, text: JSON.stringify(fitted, null, indent), shortened: true };
 }

@@ -136,7 +136,8 @@ result is always valid JSON:
 - Figures, codes and short texts stay. Long texts keep their start, with a mark that says how much is missing.
 - The note after the text says that something is missing, and `page.truncated` does in the structured form.
 
-A tool that declares a schema keeps every field of it. Below 2 KB, that can take more than the limit.
+A tool that declares a schema keeps every field of it. When a few words of each long text are too much for the limit,
+`…` is all that is left of some. Below 2 KB, a result can still take more than the limit.
 
 ## Alternatives considered
 

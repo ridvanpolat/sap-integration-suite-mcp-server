@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- A structured result of a tool with an output schema could be longer than `MCP_MAX_RESULT_BYTES` when it had many long
+  texts, because a few words of each were always kept. Now `…` is left of some if that makes the result fit.
+  *Migrate*: nothing.
+
 ## [3.4.0] - 2026-12-27
 
 For changes that a person has seen and approved, for signing in at SAP with a certificate or a secret from a file, and
