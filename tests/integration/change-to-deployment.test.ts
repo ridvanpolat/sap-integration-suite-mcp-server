@@ -6,10 +6,10 @@
  * the audit records say. An agent makes the calls, and a person accepts every question.
  */
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { StubResponder } from "../characterization/harness.js";
 import { connectAudited, type Audited } from "../support/audit-records.js";
-import { flowWith, SapArtifacts } from "../support/sap-artifacts.js";
+import { flowWith, SapArtifacts, type StoredArtifact } from "../support/sap-artifacts.js";
 import { sapError } from "../support/sap-message-log.js";
 import { zipOf } from "../support/zip.js";
 
@@ -77,6 +77,7 @@ const env = {
   MCP_WRITE_PACKAGES: "acme",
   MCP_LANDSCAPE: "dev",
   MCP_APPROVAL: "confirm",
+  MCP_STATE_KEY: "k".repeat(32),
 };
 
 let s: Audited;
@@ -180,6 +181,8 @@ describe("a change of an integration flow", () => {
     const plan = { tool: DESIGN, arguments: deploy };
     for (const [tool, args] of [
       [DESIGN, deploy],
+      // Also when the call names the saved version by its number.
+      [DESIGN, { ...deploy, version: saved.version }],
       [DESIGN, { ...deploy, expectedContentHash: before }],
       ["sap_plan_change", plan],
     ] as const) {
@@ -189,9 +192,129 @@ describe("a change of an integration flow", () => {
         expect.stringContaining("[CONTENT_CHANGED] This server has sent a change"),
       ]);
     }
+    // And when the archive names another version than SAP's list, so that the deployment would have no hash.
+    saved.version = "1.0.9";
+    expect((await call(DESIGN, deploy)).text).toContain("[CONTENT_CHANGED] This server has sent a change");
     expect(sent()).toBe(0);
     delete saved.shown;
     await done(DESIGN, deploy);
     expect(sent()).toBe(1);
+  });
+
+  it.each([
+    ["was saved", 200],
+    ["may have been saved", 500],
+  ])("isn't deployed under the old number after a version %s", async (_what, status) => {
+    s = await connectAudited({ env, onQuestion: () => ({ action: "accept", content: {} }) });
+    const sap = tenant();
+    const saved = sap.artifacts["Integration acme_orders"]!;
+    let number = saved.version;
+    s.recorder.respondWith((request) => {
+      const path = decodeURIComponent(request.url.pathname);
+      const [, named] = /DesigntimeArtifacts\(Id='acme_orders',Version='([^']*)'\)$/.exec(path) ?? [];
+      if (named !== undefined) {
+        const Version = named === "active" ? number : named;
+        return Response.json({ d: { Id: "acme_orders", PackageId: "acme", Version } });
+      }
+      const answer = sap.respond(request);
+      return path.endsWith("SaveAsVersion") && status !== 200 ? sapError(status) : answer;
+    });
+    const before = (await done(READ, { ...FLOW, action: "list" })).summary?.content_hash;
+    saved.shown = { ...saved.files };
+    const version = { action: "save_version", newVersion: "1.0.8", expectedContentHash: before };
+    expect((await call(CHANGE, { ...FLOW, ...version })).isError).toBe(status !== 200);
+
+    const deploy = { action: "deploy", artifactId: "acme_orders" };
+    expect(await call(DESIGN, deploy)).toMatchObject({
+      isError: true,
+      text: expect.stringContaining("[CONTENT_CHANGED] This server has sent a change") as string,
+    });
+    // Whoever names the number means that version.
+    expect((await done(DESIGN, { ...deploy, version: "1.0.7" })).item?.untrusted.version).toBe("1.0.7");
+    // SAP's list can have the new number before its archive has it.
+    number = "1.0.8";
+    const { item } = await done(DESIGN, deploy);
+    expect([item?.untrusted.version, item?.["content_hash"]]).toEqual(["1.0.8", null]);
+  });
+});
+
+describe("a deployment at the same time as a change", () => {
+  const deploy = { action: "deploy", artifactId: "acme_orders" };
+  const change = { ...FLOW, action: "replace_resource", path: SCRIPT, content: "return 2\n" };
+  let saved: StoredArtifact;
+  let before: string | undefined;
+  /** The script that SAP had each time it was asked to deploy. */
+  let deployed: unknown[];
+  let onRequest: (request: string) => Promise<void> | undefined;
+
+  beforeEach(async () => {
+    const sap = tenant();
+    saved = sap.artifacts["Integration acme_orders"]!;
+    deployed = [];
+    onRequest = () => undefined;
+    s = await connectAudited({
+      env,
+      onQuestion: () => ({ action: "accept", content: {} }),
+      beforeRequest: (url, init) => onRequest(`${init?.method ?? "GET"} ${url}`),
+    });
+    s.recorder.respondWith((request) => {
+      if (request.url.pathname.endsWith("/DeployIntegrationDesigntimeArtifact")) deployed.push(saved.files[SCRIPT]);
+      return sap.respond(request);
+    });
+    before = (await done(READ, { ...FLOW, action: "list" })).summary?.content_hash;
+  });
+
+  /** Makes another call when the first one is about to send a certain request, and gives it the time to overtake. */
+  function meet<T>(isIt: (request: string) => boolean, other: () => Promise<T>): () => Promise<T> | undefined {
+    let result: Promise<T> | undefined;
+    onRequest = async (request) => {
+      if (result || !isIt(request)) return;
+      result = other();
+      await Promise.race([result, new Promise((resolve) => setTimeout(resolve, 300))]);
+    };
+    return () => result;
+  }
+
+  it.each([
+    ["of the current state", {}],
+    ["of a version that it names", { version: "1.0.7" }],
+  ])("waits for its end if it is one %s, and then finds that SAP doesn't show it yet", async (_what, version) => {
+    saved.shown = { ...saved.files };
+    let isMade = false;
+    const deployment = meet(
+      (request) => (isMade ||= request.startsWith("PUT ")) && request.endsWith("/$value"),
+      () => call(DESIGN, { ...deploy, ...version }),
+    );
+    await done(CHANGE, { ...change, expectedContentHash: before });
+    expect((await deployment())?.text).toContain("[CONTENT_CHANGED] This server has sent a change");
+    expect(deployed).toEqual([]);
+  });
+
+  it("is what the change waits for, so SAP deploys what the result names", async () => {
+    const changed = meet(
+      (request) => request.includes("/DeployIntegrationDesigntimeArtifact"),
+      () => call(CHANGE, { ...change, expectedContentHash: before }),
+    );
+    expect((await done(DESIGN, deploy)).item?.["content_hash"]).toBe(before);
+    expect(deployed).toEqual(["def a = 1\nreturn a\n"]);
+    expect((await changed())?.isError).toBe(false);
+    expect(saved.files[SCRIPT]?.toString()).toBe("return 2\n");
+  });
+
+  it("isn't sent any more if its caller has given up while it waited", async () => {
+    const caller = new AbortController();
+    const deployment = meet(
+      (request) => request.startsWith("PUT "),
+      async () => {
+        setTimeout(() => caller.abort(), 50);
+        const calling = s.client.callTool({ name: DESIGN, arguments: deploy }, { signal: caller.signal });
+        await expect(calling).rejects.toThrow();
+      },
+    );
+    await done(CHANGE, { ...change, expectedContentHash: before });
+    await deployment();
+    // This one comes after it.
+    expect((await call(DESIGN, { ...deploy, expectedContentHash: before })).text).toContain("[CONTENT_CHANGED]");
+    expect(deployed).toEqual([]);
   });
 });

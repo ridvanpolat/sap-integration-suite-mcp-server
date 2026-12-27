@@ -6,25 +6,13 @@
 
 import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
-import { OptionalReads } from "../../../core/apiClient.js";
 import { OTHER_FIELDS_UNKNOWN, target } from "../../../core/change-plan/state.js";
 import { HASH_FORM } from "../../../core/content-hash.js";
 import { commonShape } from "../../../core/results.js";
 import { defineTool } from "../../../core/tools.js";
-import { odataKey, odataString } from "../../../core/odata.js";
-import { maybeDone } from "../../../core/unknown-outcome.js";
+import { odataKey } from "../../../core/odata.js";
 import { deployState, packageState } from "./change-state.js";
-import {
-  artifactOutput,
-  deployed,
-  deploymentStatus,
-  maybeDeployed,
-  readLatestCheck,
-  readToDeploy,
-  refuseOther,
-  taskIdOf,
-} from "./deployment.js";
-import { notYetShownBy } from "./not-yet-shown.js";
+import { artifactOutput, deploy, deploymentStatus } from "./deployment.js";
 
 export const designTools = [
   defineTool({
@@ -173,33 +161,8 @@ export const designTools = [
           const res = await client.get(`/api/v1/IntegrationDesigntimeArtifacts${keySegment}/Configurations`);
           return show(res.data, res.hasMore);
         }
-        case "deploy": {
-          // A deployment works without what is read around it, unless it is for a plan or to be compared with something.
-          const optional = new OptionalReads(client);
-          const expected = args.expectedContentHash;
-          const reads = ctx.isPlan || expected !== undefined ? client : optional;
-          const found = await readToDeploy(reads, { type: "integration_flow", id: args.artifactId, version });
-          refuseOther(found, { expected, approved: ctx.approvedState, notYetShown: notYetShownBy(ctx.config) });
-          ctx.record({ "targets.saved_version": found.version, "targets.content_hash": found.hash });
-          let answer: unknown;
-          try {
-            const res = await client.request<unknown>({
-              method: "POST",
-              path: "/api/v1/DeployIntegrationDesigntimeArtifact",
-              query: { Id: odataString(args.artifactId), Version: odataString(version) },
-              // The ID of a task, which SAP can call JSON although it isn't.
-              responseType: "text",
-            });
-            answer = res.data || { success: true, deployedArtifactId: args.artifactId };
-          } catch (error) {
-            const told = maybeDone(error, ctx.request, maybeDeployed(found));
-            if (told) return told;
-            throw error;
-          }
-          ctx.record({ "targets.task": taskIdOf(answer) });
-          const { added, structured } = deployed(answer, found, await readLatestCheck(optional, found));
-          return ctx.ok(answer, { added, structured });
-        }
+        case "deploy":
+          return deploy({ type: "integration_flow", id: args.artifactId, version }, args.expectedContentHash, ctx);
         default:
           return ctx.fail("INVALID_REQUEST", `Unsupported action: ${String(args.action)}`);
       }

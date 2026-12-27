@@ -58,10 +58,12 @@ All notable changes to this project are documented in this file. The format foll
   doesn't know.
 - **A deployment is compared with what was read or approved**: with the new argument `expectedContentHash`,
   `sap_cpi_manage_designtime_artifact` deploys an integration flow only if its content is still the one that the caller
-  has read. A deployment with an approval compares the version and the content once more right before it starts. After
-  a change of the content that SAP doesn't show yet, no deployment starts for up to two minutes.
+  has read. A deployment with an approval compares the version and the content once more right before it starts. It
+  waits for a change of the same flow that this server is making, and if SAP doesn't show that change yet, it is refused
+  for up to two minutes.
   *Migrate*: the argument is optional. A client that uses it can get `CONTENT_CHANGED` or `NOT_AVAILABLE` from this
-  tool. With an approval, `PLAN_STALE` also comes when SAP has changed after the server has checked the approval.
+  tool. After a change by this server, `CONTENT_CHANGED` also comes without it. With an approval, `PLAN_STALE` also
+  comes when SAP has changed after the server has checked the approval.
 
 ## [3.5.0] - 2026-12-27
 

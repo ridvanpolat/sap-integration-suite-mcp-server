@@ -123,6 +123,8 @@ describe("validate", () => {
     [`${PASSED}\nCheck execution result: Aborted`, "text/plain", "unknown"],
     [`${PASSED}\nCheck execution result: Passed for 2 of 3 steps`, "text/plain", "unknown"],
     [`${PASSED}\n2 mappings were not checked`, "text/plain", "unknown"],
+    [`${PASSED}\nThe last step was aborted`, "text/plain", "unknown"],
+    [`${PASSED}\nCancelled after 2 of 3 steps`, "text/plain", "unknown"],
     ["Passed", "text/plain", "unknown"],
     ["Accepted", "text/plain", "unknown"],
     [JSON.stringify({ d: {} }), "application/json", "unknown"],
@@ -530,7 +532,7 @@ describe("a check changes nothing", () => {
     expect(tool?.annotations).toEqual({ readOnlyHint: true, openWorldHint: false });
     const questions: string[] = [];
     const asking = await connectAudited({
-      env: { MCP_APPROVAL: "confirm" },
+      env: { MCP_APPROVAL: "confirm", MCP_STATE_KEY: "k".repeat(32) },
       onQuestion: (question) => {
         questions.push(question);
         return { action: "decline" };

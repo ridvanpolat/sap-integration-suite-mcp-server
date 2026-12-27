@@ -39,7 +39,7 @@ redacted, the URL is reduced to method and path with query values masked.
 | `APPROVAL_INVALID` | the approval is forged, expired, used, or for another change, client or server; SAP wasn't called (since 3.4.0) |
 | `APPROVAL_DECLINED` | the user said no; nothing was changed (since 3.4.0) |
 | `PLAN_STALE` | SAP has changed since the change was approved; nothing was changed (since 3.4.0) |
-| `CONTENT_CHANGED` | The artifact has another content than the one the caller has read; nothing was changed (since 3.6.0) |
+| `CONTENT_CHANGED` | the artifact has another content than the one the caller has read, or SAP doesn't show this server's last change of it yet; nothing was changed (since 3.6.0) |
 | `CANCELLED` | the MCP request was cancelled |
 | `INTERNAL_ERROR` | unexpected server error |
 

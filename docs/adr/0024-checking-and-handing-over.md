@@ -84,12 +84,17 @@ or up to four besides if SAP sends a long list of checks in parts.
 |---|---|
 | the version and the content that a person or an issuer has approved (ADR 0021) | `PLAN_STALE` |
 | `expectedContentHash`, a new optional argument: the `content_hash` that the caller has read | `CONTENT_CHANGED`, or `NOT_AVAILABLE` if SAP doesn't show the content |
-| the content from before a change that this server has sent and SAP doesn't show yet (ADR 0023, section 4) | `CONTENT_CHANGED`, for up to two minutes |
+| the content from before a change that this server has sent and SAP doesn't show yet (ADR 0023, section 4), or the number from before a version that it has saved | `CONTENT_CHANGED`, for up to two minutes |
 
-That is a comparison and no guarantee. Between it and the deployment somebody can still save the artifact, and SAP takes
-no condition with the request. If the manifest in SAP's archive names another version than SAP's list, the result has no
-hash, because it isn't known which of the two gets deployed. With an approval, that archive has to be the approved one
-all the same.
+Changes and deployments of the same flow run one after the other within a process of the server. Otherwise SAP could
+deploy a change that is being made, and the result would have the hash from before it. One process doesn't know what
+another one has sent. Where one deployment of this server changes content and another one deploys it, the caller names
+the hash from the result of the last change as `expectedContentHash`.
+
+All of that is a comparison and no guarantee. Between it and the deployment somebody else can still save the artifact,
+and SAP takes no condition with the request. If the manifest in SAP's archive names another version than SAP's list, the
+result has no hash, because it isn't known which of the two gets deployed. With an approval, that archive has to be the
+approved one all the same.
 
 **None of the three reads may stop a deployment that worked without it before.** Each is sent once and gets ten seconds
 at most for an answer, and when it fails, the circuit breaker doesn't count that (ADR 0005). `basis` says what isn't

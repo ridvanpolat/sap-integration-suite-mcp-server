@@ -175,6 +175,13 @@ describe("a deployment", () => {
     expect(JSON.stringify(trustedPart(item))).not.toContain("Ignore");
   });
 
+  it("says that SAP has taken it when SAP's answer is empty", async () => {
+    const { answer, item } = await deploy({ deploy: () => new Response(null, { status: 202 }) });
+    const taken = { success: true, deployedArtifactId: "acme_orders" };
+    expect(JSON.parse(answer)).toEqual(taken);
+    expect(item.untrusted).toMatchObject(taken);
+  });
+
   it("has its facts complete also when SAP's answer is too long", async () => {
     const limit = 2_000;
     const own = await connectAudited({ env: { MCP_MAX_RESULT_BYTES: String(limit) } });
@@ -429,6 +436,20 @@ describe("a deployment of what the caller has read", () => {
     }
   });
 
+  it("asks for the check after it once, because nothing depends on that", async () => {
+    const own = await connectAudited();
+    try {
+      own.recorder.respondWith(sapWith({ checks: () => sapError(503) }));
+      const { isError, structuredContent } = await own.call(TOOL, { ...DEPLOY, expectedContentHash: HASH });
+      expect(isError ?? false).toBe(false);
+      expect(structuredContent).toMatchObject({ basis: { notes: [expect.stringContaining("design guidelines")] } });
+      const checks = own.recorder.calls.filter(({ url }) => String(url).includes("GuidelineExecutionResults"));
+      expect(checks).toHaveLength(1);
+    } finally {
+      await own.close();
+    }
+  });
+
   it("starts if that is what SAP has", async () => {
     const { item } = await deploy({}, { expectedContentHash: HASH });
     expect([item.task_id, item.content_hash]).toEqual([TASK, HASH]);
@@ -478,7 +499,7 @@ describe("a deployment that a person has approved", () => {
   /** SAP whose flow is another one from the third time on that it is read: for the question, after it, and to deploy. */
   async function deployed(later: Sap, before: Sap = {}) {
     const own = await connectAudited({
-      env: { MCP_APPROVAL: "confirm", SAP_RETRY_MAX_ATTEMPTS: "1" },
+      env: { MCP_APPROVAL: "confirm", MCP_STATE_KEY: "k".repeat(32), SAP_RETRY_MAX_ATTEMPTS: "1" },
       onQuestion: () => ({ action: "accept", content: {} }),
     });
     const [first, last] = [sapWith(before), sapWith(later)];

@@ -10,7 +10,6 @@ import { CONTENT_CHANGE_TOOL } from "../../../config/content.js";
 import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { CONTENT_HASH, fileHash } from "../../../core/content-hash.js";
 import { ToolInputError } from "../../../core/errors.js";
-import { InOrder } from "../../../core/in-order.js";
 import { itemSchema, toolOutputSchema, untrustedSchema, untrustedTexts, type DataFor } from "../../../core/results.js";
 import { defineTool } from "../../../core/tools.js";
 import { maybeDone } from "../../../core/unknown-outcome.js";
@@ -29,7 +28,7 @@ import {
 import { CHANGEABLE } from "./content-rules.js";
 import { compact } from "./diagnostics-support.js";
 import { FILE_CHANGES } from "./file-changes.js";
-import { notYetShownBy } from "./not-yet-shown.js";
+import { calls, notYetShownBy } from "./not-yet-shown.js";
 
 /** Files that a result names. A call changes one, and SAP perhaps a few others with it. */
 const MAX_FILES = 100;
@@ -121,9 +120,6 @@ function resultOf(args: ChangeArgs, { packageId, before }: Prepared, { hash, fil
   return { text, structured };
 }
 
-/** Calls for the same artifact, one after the other: two at once would each find the content that they expect. */
-const calls = new InOrder();
-
 const NOT_SHOWN_YET =
   "This server has sent a change of this artifact a moment ago, and SAP still shows the content from before. To change that could undo the first change, so nothing was changed. Read the artifact again in a minute or two.";
 const MAYBE_CHANGED =
@@ -189,18 +185,20 @@ export const contentChangingTools = [
             "targets.file_sha256": fileHash({ path: "", content: change.content }),
           });
         }
+        // Nobody can undo a new version by changing the content that it was made from, so the next change doesn't wait.
+        const newVersion = args.action === "save_version" ? args.newVersion : undefined;
         try {
           await client.request(change.request);
         } catch (error) {
-          // Nobody can undo a new version by changing the content that it was made from.
-          const isHeld = before !== undefined && args.action !== "save_version";
+          const isHeld = before !== undefined && newVersion === undefined;
           const answer = maybeDone(error, ctx.request, isHeld ? MAYBE_CHANGED + WAIT : MAYBE_CHANGED);
           if (!answer) throw error;
-          if (isHeld) notYetShown.add(artifact, before.hash);
+          if (before) notYetShown.add(artifact, before.hash, newVersion);
           return answer;
         }
         const after = await readAfter(client, args, prepared);
-        if (before && after.hash === undefined) notYetShown.add(artifact, before.hash);
+        const isShown = after.hash !== undefined && (newVersion === undefined || after.hash !== before?.hash);
+        if (before && !isShown) notYetShown.add(artifact, before.hash, newVersion);
         else notYetShown.delete(artifact);
         ctx.record({ "targets.new_content_hash": after.hash });
         const { text, structured } = resultOf(args, prepared, after);

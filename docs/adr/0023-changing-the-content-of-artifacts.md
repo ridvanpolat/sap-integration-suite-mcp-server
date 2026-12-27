@@ -60,7 +60,7 @@ key of its own, for the development tenant.
 
 Each call sends one request that changes something, so a plan (ADR 0021) shows all of it, and a failure leaves nothing
 half done. Calls for the same artifact run one after the other, so the second of two at once finds the content that the
-first has left. That holds within one process.
+first has left, and a deployment waits as well (ADR 0024, section 3). That holds within one process.
 
 ### 3. What can be written
 
@@ -110,7 +110,8 @@ value is there, the change is made, and the result says that the hash doesn't co
 
 If SAP's answer leaves open whether the change was made, such as a time-out or the status 500, the error says so and
 tells the caller to read the artifact before it goes on. If the content is as before then, the two minutes apply as
-well, because SAP could still show the change. They don't after `save_version`, which changes no file but the manifest.
+well, because SAP could still show the change. After `save_version`, which changes no file but the manifest, only a
+deployment waits (ADR 0024).
 
 ### 5. Approvals
 

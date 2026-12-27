@@ -293,6 +293,9 @@ MCP_ALLOWED_TOOLS=sap_cpi_read_artifact_content,sap_cpi_change_artifact_content,
   they are offered next to this one without approvals.
 - `MCP_WRITE_PACKAGES` says what can be changed, not where it has an effect. Flows of any package can use a script
   collection.
+- In the third way, the deployment that deploys doesn't know what the other one has just changed. So the hash from the
+  result of the last change has to be the
+  [`expectedContentHash`](#checks-before-a-deployment-and-what-to-register-after-it) of the call that deploys.
 
 **Every call makes one change:**
 
@@ -373,11 +376,13 @@ the registration of a change needs:
 
 - **To deploy what you have read**, name its `content_hash` as `expectedContentHash`. If the content is another one now,
   nothing is deployed: `[CONTENT_CHANGED]`. If SAP doesn't show the content, the answer is `[NOT_AVAILABLE]`. After a
-  [change of the content](#changing-the-content-of-artifacts), take the hash from its result. If the result has none,
-  SAP doesn't show the change yet and could deploy the content from before. The server refuses that for up to two
-  minutes, also `[CONTENT_CHANGED]`, so read the artifact again first.
+  [change of the content](#changing-the-content-of-artifacts), take the hash from its result.
+- **A deployment waits for a change** of the same flow that this server is making, and the next change waits for the
+  deployment. If SAP doesn't show the change afterwards, or still names the old number after a version was saved, nobody
+  knows what it would deploy. Then the server refuses it for up to two minutes, also `[CONTENT_CHANGED]`: read the
+  artifact again first. It knows only what the same process has changed.
 - The version and the content are read right before the deployment, and the check after it. SAP offers no way to rule
-  out that somebody saves the artifact in between.
+  out that somebody else saves the artifact in between.
 - The version is what SAP says. SAP doesn't document what that is for a
   [draft](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/versioning-of-artifacts-cb536a3.md),
   an artifact with changes since its last version. Save a version before you deploy, and the record has a number.
@@ -1009,7 +1014,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | `sap_cpi_describe_integration_flow` shows no channels, no `started_by`, no `exception_subprocesses`, no `content_hash` or no parameters | `basis.notes` says why: SAP offers no download for flows of configure-only packages, the service key lacks a role, or the archive breaks a limit of [ADR 0019](adr/0019-describing-an-integration-flow.md) | add the [role](#roles-at-sap), or look at the flow in SAP's editor |
 | `sap_cpi_read_artifact_content` isn't in the tool list | the tools for content are off | set `MCP_ALLOW_CONTENT_READS=true` if [scripts and mappings](#reading-the-content-of-artifacts) may reach the model |
 | Start-up fails: `MCP_ALLOW_CONTENT_WRITES needs …` or `this deployment could write a script and deploy it without a person` | a setting that belongs to it is missing, or the same deployment can deploy without approvals | [Changing the content of artifacts](#changing-the-content-of-artifacts) has the settings and the three ways |
-| Tool result `[CONTENT_CHANGED]` | the artifact has another content than the one with `expectedContentHash`: somebody has changed it, or an earlier call of the same agent has | intended. Read the artifact again and decide again. If it happens every time, SAP exports the artifact differently each time; please open an issue |
+| Tool result `[CONTENT_CHANGED]` | the artifact has another content than the one with `expectedContentHash`: somebody has changed it, or an earlier call of the same agent has. Or the message says that SAP still shows it as it was before a change by this server | intended. Read the artifact again and decide again; the second case is over after two minutes at most. If the first one happens every time, SAP exports the artifact differently each time; please open an issue |
 | `sap_cpi_change_artifact_content` answers `[FORBIDDEN_BY_PROFILE]` | the artifact belongs to a package that isn't in `MCP_WRITE_PACKAGES`. The server asks SAP for the package | intended; add the ID of the package if it may be changed |
 | `sap_cpi_read_artifact_content` answers with an error of SAP | SAP hands out no content of packages that can only be configured, the key lacks `WorkspacePackagesRead`, or there is no such version | look at the package in SAP's web interface, and check the [roles](#roles-at-sap) |
 | `sap_cpi_check_artifact` answers `unknown` for `validate` | SAP's text doesn't say clearly that the check has passed, or it also speaks of errors | read `untrusted.answer`, and please open an issue with its wording, without the names in it |

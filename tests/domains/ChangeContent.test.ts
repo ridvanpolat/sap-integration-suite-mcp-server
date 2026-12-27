@@ -893,7 +893,9 @@ describe("a change that SAP doesn't show yet", () => {
   it("is remembered for each artifact", async () => {
     const other = flowWith({ ...FILES });
     sap.artifacts["Integration acme_other"] = { ...other, shown: { ...other.files } };
-    expect((await change({ ...next(), artifactId: "acme_other" })).item.content_hash).toBeNull();
+    // This action has no use for a number, so it is still a change of the content.
+    const numbered = { ...next(), artifactId: "acme_other", newVersion: "2.0.0" };
+    expect((await change(numbered)).item.content_hash).toBeNull();
     for (const artifactId of ["acme_orders", "acme_other"]) {
       expect(await refusal({ ...next(), artifactId })).toContain("[CONTENT_CHANGED]");
     }
