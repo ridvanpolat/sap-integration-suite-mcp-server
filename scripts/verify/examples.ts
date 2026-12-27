@@ -80,6 +80,9 @@ export const EXAMPLES: Readonly<Record<string, readonly Example[]>> = {
       take: { path: (file) => (file["readable"] === true ? file["path"] : undefined) },
     },
   ],
+  sap_cpi_check_artifact: [
+    { from: "sap_cpi_query_entities IntegrationRuntimeArtifacts", take: { artifactType, artifactId: "Id" } },
+  ],
   sap_cpi_get_message_processing_logs: [
     { from: "sap_cpi_get_message_processing_logs list", take: { messageGuid: "MessageGuid" } },
   ],

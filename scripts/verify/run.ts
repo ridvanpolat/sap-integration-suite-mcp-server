@@ -41,9 +41,19 @@ const FIXED: Settings = {
 /** SAP's log files can take longer than the server waits. */
 const PATIENT = { timeoutMs: 180_000, retryMaxAttempts: 1 };
 
-/** Why the settings leave a call out. */
-const notAllowed = (tool: string) =>
-  tool === "sap_cpi_read_artifact_content" ? "not run: shows files of artifacts" : "not run: returns payloads";
+/** Checks that SAP takes as a POST. They change nothing, and a run sends nothing but GET all the same. */
+const POSTS: ReadonlySet<string> = new Set([
+  "sap_cpi_check_artifact validate",
+  "sap_cpi_check_artifact check_guidelines",
+]);
+
+/** Why a run leaves a call out. */
+function reasonFor(call: Call): string {
+  if (POSTS.has(nameOf(call))) return "not run: sends a POST";
+  return call.tool === "sap_cpi_read_artifact_content"
+    ? "not run: shows files of artifacts"
+    : "not run: returns payloads";
+}
 
 const tokenUrls = (config: EnvConfig): ReadonlySet<string> =>
   new Set(
@@ -105,7 +115,7 @@ export async function verifyTenant(settings: Settings, options: VerifyOptions = 
     const module = await loadDomainModule(entry);
     const own = new Set(module.tools.map((tool) => tool.name));
     const callsIn = (listed: typeof tools): Call[] => callsOf(listed.filter((tool) => own.has(tool.name)));
-    const calls = callsIn(tools);
+    const calls = callsIn(tools).filter((call) => !POSTS.has(nameOf(call)));
     recorder.takeStatuses();
     recorder.takeTypes();
     log(`${name}: ${calls.length} calls`);
@@ -132,7 +142,10 @@ export async function verifyTenant(settings: Settings, options: VerifyOptions = 
     if (entry.key === "edge-integration-cell") answers = await askEdgeRuntime(sap, config, recorder.fetch);
     services.push({
       ...service,
-      results: [...results, ...withheld.map(({ tool, choice }) => ({ tool, choice, outcome: notAllowed(tool) }))],
+      results: [
+        ...results,
+        ...withheld.map((call) => ({ tool: call.tool, choice: call.choice, outcome: reasonFor(call) })),
+      ],
       mediaTypes,
       answers,
     });

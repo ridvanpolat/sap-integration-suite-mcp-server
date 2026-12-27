@@ -182,6 +182,8 @@ export interface ResultOptions {
   readonly totalCount?: number;
   /** The same result under the names of the tool's output schema. */
   readonly structured?: StructuredData;
+  /** What this server adds to SAP's answer, as a second text. Programs that read the first find it as it was. */
+  readonly added?: object;
 }
 
 export type ToolArgs<S extends ToolShape> = z.infer<z.ZodObject<S>>;
@@ -211,6 +213,8 @@ export interface ToolDefinition<S extends ToolShape = ToolShape> {
   readonly openWorld?: boolean;
   /** Additional output keys to mask (e.g. Key-Value Map `value`). */
   readonly redactKeys?: readonly string[];
+  /** Paths of SAP's operations that take a POST and change nothing, so that a reading call can send it (ADR 0024). */
+  readonly checks?: readonly string[];
   /** How many requests a call sends to SAP, by kind of call. docs/tools.md shows it, and a test counts them. */
   readonly sapRequests?: Readonly<Record<string, string>>;
   /** Arguments with a file in base64, of all actions or by action. A plan shows its size and hash (ADR 0021). */
@@ -391,6 +395,7 @@ export async function runToolCall<S extends ToolShape>(
           log: { ...identity, toolName: definition.name, sessionId, requestId },
           requests: noRequests(),
           readOnly: level === "read",
+          checks: definition.checks,
         };
         const { answer, approval }: Executed = denial
           ? { answer: denial }

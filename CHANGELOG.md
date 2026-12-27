@@ -31,6 +31,24 @@ All notable changes to this project are documented in this file. The format foll
   both show the lines that differ (`difference`).
   *Migrate*: the output schema of `sap_plan_change` has two new fields, so a snapshot of `tools/list` differs. The plan
   of a deployment, and the question about one, send one request more to SAP. Digests are the same as before.
+- **SAP's checks of an artifact**: `sap_cpi_check_artifact` says whether SAP can build a saved integration flow
+  (`validate`), starts a check of an integration flow or a script collection against SAP's design guidelines
+  (`check_guidelines`), and shows what it has found, by severity (`guideline_results`). None of that changes the
+  artifact, so a deployment that only reads has the tool as well, and it needs no approval
+  ([ADR 0024](docs/adr/0024-checking-and-handing-over.md),
+  [runbook](docs/operations.md#checks-before-a-deployment-and-what-to-register-after-it)). It has not run against a
+  tenant.
+  *Migrate*: `tools/list` has one tool more. For `validate`, SAP asks for the role `WorkspaceArtifactsDeploy`, and
+  `--check` says so.
+- **What a deployment has deployed**: the result of `sap_cpi_manage_designtime_artifact` with `deploy` names the version
+  that `active` stood for, the hash of its content, the ID of the task and the latest check of the design guidelines.
+  Audit records have the first three. The plan of a deployment and the question about one name the latest check.
+  *Migrate*: the tool has an output schema now, and the one of `sap_plan_change` has the new field `guidelines`, so a
+  snapshot of `tools/list` differs. Every action of the tool returns SAP's answer in `structuredContent` too, under
+  `untrusted`. A client that gives its model only this form then shows it in place of the text. The text of a deployment
+  is SAP's answer as before, and a second block has the new facts. A deployment sends three requests more to SAP, and
+  the plan of one sends one more. Without the role `WorkspacePackagesRead` a deployment works as before and says what it
+  doesn't know.
 
 ## [3.5.0] - 2026-12-27
 

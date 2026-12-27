@@ -84,7 +84,7 @@ describe("STDIO transport (subprocess)", () => {
 
       send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
       const list = await response(2);
-      expect((list.result?.["tools"] as unknown[]).length).toBe(18);
+      expect((list.result?.["tools"] as unknown[]).length).toBe(19);
 
       send({
         jsonrpc: "2.0",
@@ -280,7 +280,7 @@ describe("STDIO transport, MCP 2026-07-28 (subprocess)", () => {
       expect(discover.result?.["supportedVersions"]).toEqual(["2026-07-28"]);
 
       send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: meta } });
-      expect(((await response(2)).result?.["tools"] as unknown[]).length).toBe(18);
+      expect(((await response(2)).result?.["tools"] as unknown[]).length).toBe(19);
 
       send({
         jsonrpc: "2.0",
@@ -323,7 +323,7 @@ describe("STDIO transport, MCP 2026-07-28 (subprocess)", () => {
 
       // The connection stays open for a client of the served revision.
       send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: meta } });
-      expect(((await response(2)).result?.["tools"] as unknown[]).length).toBe(18);
+      expect(((await response(2)).result?.["tools"] as unknown[]).length).toBe(19);
     } finally {
       await proc.stop();
     }
@@ -363,7 +363,7 @@ describe("STDIO transport and .env loading (subprocess)", () => {
         .map((l) => JSON.parse(l) as { id?: number; result?: { tools?: unknown[] } })
         .find((m) => m.id === 2);
       // The Cloud Integration domain is configured only through the .env file.
-      expect(list?.result?.tools?.length).toBe(18);
+      expect(list?.result?.tools?.length).toBe(19);
     } finally {
       await proc.stop();
       rmSync(dir, { recursive: true, force: true });

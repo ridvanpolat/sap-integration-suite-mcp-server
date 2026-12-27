@@ -12,6 +12,7 @@ import { isDeepStrictEqual } from "node:util";
 import { connectHarness, type ConnectedHarness } from "./harness.js";
 import {
   ADDED_LIMITS,
+  ADDED_OUTPUT_SCHEMAS,
   ADDED_PARAMETERS,
   DROPPED_DEFAULTS,
   ADDED_TOOLS,
@@ -45,7 +46,7 @@ describe("Characterization: MCP catalogue", () => {
 
   it("tools/list matches the Phase 0 golden (names, descriptions, input schemas)", async () => {
     const { tools } = await h.client.listTools();
-    expect(tools.length).toBe(57);
+    expect(tools.length).toBe(58);
     const golden = readGolden<Array<Record<string, unknown>>>("tools-list.json");
     const phase0 = tools.filter((t) => !(t.name in ADDED_TOOLS));
     expect(phase0.map((t) => normalizeTool(t))).toEqual(golden.map(normalizeTool));
@@ -56,6 +57,12 @@ describe("Characterization: MCP catalogue", () => {
     const golden = readGolden<Array<{ name: string }>>("tools-list.json");
     const added = tools.filter((t) => !golden.some((g) => g.name === t.name)).map((t) => t.name);
     expect(added.sort()).toEqual(Object.keys(ADDED_TOOLS).sort());
+  });
+
+  it("declares an output schema for a tool of Phase 0 only as listed", async () => {
+    const { tools } = await h.client.listTools();
+    const declared = tools.filter((t) => t.outputSchema && !(t.name in ADDED_TOOLS)).map((t) => t.name);
+    expect(declared.sort()).toEqual(Object.keys(ADDED_OUTPUT_SCHEMAS).sort());
   });
 
   it("changes parameters only as declared: additions are optional, enums only grow, rewordings change nothing but the text", async () => {
@@ -142,6 +149,7 @@ describe("Characterization: MCP catalogue", () => {
     expect(ids.size).toBe(JUSTIFIED_DIFFERENCES.length);
     for (const differenceId of Object.values(EXPECTED_RECORD_CHANGES)) expect(ids.has(differenceId)).toBe(true);
     for (const differenceId of Object.values(ADDED_TOOLS)) expect(ids.has(differenceId)).toBe(true);
+    for (const differenceId of Object.values(ADDED_OUTPUT_SCHEMAS)) expect(ids.has(differenceId)).toBe(true);
     for (const parameters of [ADDED_PARAMETERS, ADDED_LIMITS, REWORDED_PARAMETERS, DROPPED_DEFAULTS].flatMap(
       Object.values,
     )) {

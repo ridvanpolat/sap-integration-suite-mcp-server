@@ -72,8 +72,9 @@ function stateLines({ state, masked }: Observation): string[] {
   ];
 }
 
-function detailLines({ difference, not_deployed_yet: files }: Details): string[] {
+function detailLines({ difference, not_deployed_yet: files, guidelines }: Details): string[] {
   const lines = difference?.split("\n") ?? [];
+  const { status = "unknown", checked_at: checkedAt = "at an unknown time" } = guidelines ?? {};
   return [
     ...(lines.length > 0 ? ['What it does to the file ("-" goes, "+" is new):'] : []),
     ...lines.slice(0, MAX_LINES).map((line) => quoted(line)),
@@ -87,6 +88,7 @@ function detailLines({ difference, not_deployed_yet: files }: Details): string[]
           ...andMore(files.length - MAX_LINES, "files"),
         ]
       : []),
+    ...(guidelines ? [`Last check against SAP's design guidelines: ${quoted(status)}, ${checkedAt}`] : []),
   ];
 }
 

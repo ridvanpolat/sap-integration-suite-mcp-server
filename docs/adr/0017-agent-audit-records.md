@@ -108,7 +108,8 @@ stream all the same; both have the same `call_id`.
 
 There is a second barrier in the client that calls SAP: a call that is classed as reading can send `GET`
 only, with the stream on or off. No such call sends anything else today. The barrier makes sure that a wrong
-classification can't lead to a change without a record.
+classification can't lead to a change without a record. Since [ADR 0024](0024-checking-and-handing-over.md) there is
+one exception: checks of SAP that take a `POST` and change nothing, which the tool has to declare.
 
 ### 4. Who called, and for whom
 

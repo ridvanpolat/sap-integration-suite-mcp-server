@@ -43,9 +43,9 @@ give.
 ### 2. A check is no change
 
 None of the three changes an artifact, so they have the access level `read` and need no approval, although two of them
-are `POST` requests. The client that calls SAP lets a reading tool send `GET` only (ADR 0017, section 3). For these two
-paths it makes an exception, which the tool declares and a test compares with SAP's definitions. No other request gets
-through.
+are `POST` requests. The client that calls SAP lets a reading tool send `GET` only (ADR 0017, section 3). For the three
+paths behind them (one for the validation, and one for each kind of artifact with guidelines) it makes an exception. The
+tool declares them, and tests pin the list and compare it with SAP's definitions. No other request gets through.
 
 `check_guidelines` leaves its result with the artifact, as if somebody had pressed the button in SAP's editor. An
 operator who doesn't want that leaves the action out with `MCP_ALLOWED_TOOLS`.
@@ -61,7 +61,7 @@ get it wrong. Its result gets everything that the registration of a change needs
 | `item.untrusted.artifact_id`, `item.untrusted.version` | the artifact, and the number of the version that `active` stood for |
 | `item.content_hash` | `content-hash/v1` of what was saved when the deployment started |
 | `item.task_id` | the ID that `deploy_status` takes, if it has the form of one |
-| `item.guidelines` | status, time and version of the latest guideline check, if there is one for this version |
+| `item.guidelines` | status and time of the latest guideline check, if there is one for this version |
 
 `sap_cpi_manage_designtime_artifact` declares an output schema for that. Its text keeps SAP's answer, as programs read
 it today, and gets a note after it with the same facts, because some clients pass on only one of the two forms (ADR
@@ -70,9 +70,10 @@ it today, and gets a note after it with the same facts, because some clients pas
 `deploy_status` returns the same task ID with its status, so the two results together show what was deployed and whether
 it worked.
 
-The version and the hash are read right before the request to SAP. With an approval they have been read anyway (ADR
-0021). Without one, a deployment sends two requests more. If SAP doesn't hand out the content, as for configure-only
-packages, the hash is `null` and `basis` says why. The deployment goes on: it did so before, too.
+The version, the hash and the check are read right before the request to SAP, also when a plan has read them before (ADR
+0021), because the artifact can have changed since. So a deployment sends three requests more. If SAP refuses one of
+them, `basis` says what isn't known and why. The hash is `null` then, for example for configure-only packages. The
+deployment goes on: it did so before, too.
 
 ## Decisions for the owner
 
@@ -98,3 +99,4 @@ packages, the hash is `null` and `basis` says why. The deployment goes on: it di
   `--check` says so before.
 - **Not confirmed on a tenant**: the exact text of a validation, what `check_guidelines` answers and when its result can
   be read, and which role the guideline operations need. SAP's list of permissions doesn't name one.
+  `scripts/verify-tenant.ts` shows which words the results have that are there already, and starts no check.

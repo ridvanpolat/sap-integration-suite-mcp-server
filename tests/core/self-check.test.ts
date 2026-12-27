@@ -100,9 +100,12 @@ describe("a deployment that works", () => {
 
   it("is asked only for what it offers", async () => {
     const readOnly = (await run({ ...CPI, MCP_TOOL_PROFILE: "read-only" })).report;
-    // SAP names no role for the status of a deployment, so nobody can say that this one is needed.
-    expect(readOnly.notChecked.map(({ tools }) => tools)).toEqual([
-      { sap_cpi_manage_designtime_artifact: ["deploy_status"] },
+    // SAP names no role for the status of a deployment, so nobody can say that this one is needed. A validation needs it.
+    expect(readOnly.notChecked).toMatchObject([
+      {
+        permission: "WorkspaceArtifactsDeploy",
+        tools: { sap_cpi_manage_designtime_artifact: ["deploy_status"], sap_cpi_check_artifact: ["validate"] },
+      },
     ]);
     expect(names((await run(CPI)).report.notChecked)).toEqual([
       "WorkspacePackagesEdit",
@@ -166,9 +169,19 @@ describe("a deployment that works", () => {
       works: [{ permission: "WorkspacePackagesRead", tools }],
       notChecked: [],
     });
-    // Without the tool nobody reads the state, so no role is asked for.
-    const without = { ...CPI, MCP_ALLOWED_TOOLS: "sap_cpi_manage_designtime_artifact:deploy" };
-    expect(names((await run(without)).report.works)).toEqual([]);
+  });
+
+  it("can deploy without the role for reading what it deploys, which is optional then", async () => {
+    const env = { ...CPI, MCP_ALLOWED_TOOLS: "sap_cpi_manage_designtime_artifact:deploy" };
+    const role = {
+      permission: "WorkspacePackagesRead",
+      optional: true,
+      tools: { sap_cpi_manage_designtime_artifact: ["deploy"] },
+    };
+    // Without sap_plan_change nobody reads what runs, so no other role is asked for.
+    expect((await run(env)).report).toMatchObject({ ok: true, works: [role], missingRoles: [] });
+    const refuse = only(/IntegrationPackages$/, () => Response.json({}, { status: 403 }));
+    expect((await run(env, refuse)).report).toMatchObject({ ok: true, works: [], missingRoles: [role] });
   });
 
   it("may answer with a list that is too long for this server", async () => {
@@ -331,8 +344,14 @@ describe("an address", () => {
         only(/IntegrationPackages$/, () => refuse(500)),
       )
     ).report;
+    const reason = "SAP answered with an error; its text is in the log on stderr.";
     expect(broken.failed).toMatchObject([
-      { permission: "WorkspacePackagesRead", reason: "SAP answered with an error; its text is in the log on stderr." },
+      { permission: "WorkspacePackagesRead", opens: "packages and design-time artifacts", reason },
+      {
+        permission: "WorkspacePackagesRead",
+        opens: "what a deployment says about the version that it deploys",
+        reason,
+      },
     ]);
   });
 });

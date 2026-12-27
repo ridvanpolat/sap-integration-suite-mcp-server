@@ -25,6 +25,7 @@ import {
   sanitizeHeaders,
 } from "../../src/core/redaction.js";
 import type { SapApiClient } from "../../src/core/apiClient.js";
+import type { McpToolResult } from "../../src/core/errors.js";
 
 const actionSpec: AccessSpec = { field: "action", actions: { get: "read", create: "write", delete: "destructive" } };
 
@@ -127,22 +128,23 @@ describe("the structured form of a result", () => {
     redactKeys: ["pin"],
     handler: (_args, ctx) => {
       const found = { user: "shop", password: "hunter2", pin: "1234" };
-      return Promise.resolve(ctx.ok(found, { structured: { item: { untrusted: found } } }));
+      return Promise.resolve(ctx.ok(found, { added: { found }, structured: { item: { untrusted: found } } }));
     },
   });
   const deps = { resolveClient: () => ({}) as SapApiClient };
-  const call = (redactSecrets: boolean) =>
-    runToolCall(tool, {}, {}, { ...deps, policy: { ...DEFAULT_TOOL_POLICY, redactSecrets } });
+  const call = async (redactSecrets: boolean) =>
+    (await runToolCall(tool, {}, {}, { ...deps, policy: { ...DEFAULT_TOOL_POLICY, redactSecrets } })) as McpToolResult;
 
-  it("masks what the text masks, also in a tool that declares its schema", async () => {
+  it("masks what the text masks, also in a tool that declares its schema, and in a second text", async () => {
     const masked = { user: "shop", password: REDACTED, pin: REDACTED };
     const result = await call(true);
-    expect(result.content).toEqual([{ type: "text", text: JSON.stringify(masked, null, 2) }]);
+    expect(result.content.map(({ text }) => JSON.parse(text) as unknown)).toEqual([masked, { found: masked }]);
     expect(result.structuredContent).toEqual({ source: {}, item: { untrusted: masked } });
   });
 
   it("shows the values when the operator switched masking off", async () => {
-    expect(JSON.stringify((await call(false)).structuredContent)).toContain("hunter2");
+    const { content, structuredContent } = await call(false);
+    for (const form of [...content, structuredContent]) expect(JSON.stringify(form)).toContain("hunter2");
   });
 });
 

@@ -51,6 +51,15 @@ const planSchema = itemSchema(
         status: z.string().optional().describe("Status of the object at runtime, in SAP's word"),
       })
       .describe("What the change would touch. It changes all the time, so the digest doesn't cover it"),
+    guidelines: z
+      .object({
+        status: z.string().optional().describe("In SAP's word, e.g. FAIL"),
+        checked_at: timeSchema().optional(),
+      })
+      .optional()
+      .describe(
+        "The latest check of SAP's design guidelines for the version that gets deployed. The digest doesn't cover it, and the artifact can have changed since then",
+      ),
     notes: z.array(z.string()).optional(),
     untrusted: z.object({
       arguments: z
@@ -114,7 +123,7 @@ const MAX_FILES = 100;
 export function planData(plan: PlannedChange): PlanData {
   const { observation, unknownArguments } = plan;
   const { impact, details, notes: unknown } = plan.forPeople;
-  const { difference, not_deployed_yet: files } = details;
+  const { difference, not_deployed_yet: files, guidelines } = details;
   const { args, ignored, request, masked, secret } = plan.shown;
   const notes = [
     ...(observation.note ? [observation.note] : []),
@@ -134,6 +143,7 @@ export function planData(plan: PlannedChange): PlanData {
       digest: plan.digest,
       state: observation.state,
       impact,
+      ...(guidelines && { guidelines }),
       ...(notes.length > 0 && { notes }),
       untrusted: {
         arguments: { ...args },

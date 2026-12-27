@@ -838,6 +838,7 @@ describe("what a record says and doesn't say", () => {
       "sap_cpi_manage_data_store variable list_entries: integrationFlow",
       "sap_cpi_manage_partner_directory partners list: pid",
       "sap_cpi_manage_partner_directory partners get: pid",
+      "sap_cpi_check_artifact guideline_results: executionId",
       // The server takes the file from the archive of the whole artifact.
       "sap_cpi_read_artifact_content read: path",
       // SAP is asked for the other version once it has sent the first, which it doesn't here.

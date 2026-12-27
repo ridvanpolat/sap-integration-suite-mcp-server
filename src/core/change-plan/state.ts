@@ -55,6 +55,8 @@ export interface Details {
   readonly difference?: string | undefined;
   /** The files that differ between what gets deployed and what runs. */
   readonly not_deployed_yet?: readonly ChangedFile[] | undefined;
+  /** The latest check of the version that gets deployed against SAP's design guidelines. */
+  readonly guidelines?: { readonly status?: string | undefined; readonly checked_at?: string | undefined } | undefined;
   /** What of it isn't known, in this server's words. */
   readonly note?: string | undefined;
 }
@@ -65,7 +67,8 @@ export interface Observed {
   readonly note?: string | undefined;
   /** Read only when somebody will see it. */
   readonly impact?: () => Promise<Impact> | Impact;
-  readonly details?: () => Promise<Details> | Details;
+  /** By what isn't known when SAP refuses the read, as the start of a sentence. */
+  readonly details?: Readonly<Record<string, () => Promise<Details> | Details>>;
 }
 
 export type StateReader = (input: StateInput) => Promise<Observed>;

@@ -516,10 +516,16 @@ describe("Error Handling", () => {
 
   const PAGE = "<!DOCTYPE html>\n<html><head><title>Log On</title></head><body>Sign in</body></html>";
   /** The client's answer to a body with status 200, or its error. */
-  const answer = async (path: string, body: string, contentType: string, method: "GET" | "POST" = "GET") => {
+  const answer = async (
+    path: string,
+    body: string,
+    contentType: string,
+    method: "GET" | "POST" = "GET",
+    responseType?: "text",
+  ) => {
     server.use(http.all(`${BASE_URL}/*`, () => new HttpResponse(body, { headers: { "Content-Type": contentType } })));
     const client = createApiClient({ baseUrl: BASE_URL, csrfEnabled: false });
-    return client.request({ method, path }).then(
+    return client.request({ method, path, ...(responseType && { responseType }) }).then(
       (res) => res.data,
       (err: unknown) => err as SapApiError,
     );
@@ -554,6 +560,20 @@ describe("Error Handling", () => {
       expect(data).toContain(`[HTML Gateway Response: ${message}`);
     }
     expect(performance.now() - start).toBeLessThan(1_000);
+  });
+
+  it("takes what SAP calls JSON for a text where SAP documents one, and a web page for an error all the same", async () => {
+    const deploy = "/api/v1/DeployIntegrationDesigntimeArtifact";
+    const json = "application/json";
+    expect(await answer(deploy, "abcd-1c3d", json, "POST", "text")).toBe("abcd-1c3d");
+    expect(await answer(deploy, '"abcd-1c3d"', json, "POST", "text")).toBe("abcd-1c3d");
+    expect(await answer(deploy, '{"d":{"TaskId":"abcd-1c3d"}}', json, "POST", "text")).toEqual({ TaskId: "abcd-1c3d" });
+    expect(await answer(deploy, "", json, "POST", "text")).toBeNull();
+    expect(await answer(deploy, "abcd-1c3d", json, "POST")).toMatchObject({ code: "UPSTREAM_INVALID_RESPONSE" });
+    for (const contentType of ["text/html", json, "text/plain"]) {
+      const page = await answer(deploy, PAGE, contentType, "POST", "text");
+      expect(page, contentType).toMatchObject({ code: "UPSTREAM_INVALID_RESPONSE" });
+    }
   });
 
   it("returns what SAP stores as it is, HTML, broken JSON and envelopes included", async () => {

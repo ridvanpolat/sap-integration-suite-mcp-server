@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { RequestOptions } from "../../src/core/apiClient.js";
+import type { RequestOptions, SapClient } from "../../src/core/apiClient.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -43,21 +43,27 @@ export function requestCallSites(): string[] {
 
 /**
  * Collects the lines of src/domains on the stack of every request, from the call itself up to the
- * tool. Patches the client class of the module registry the app was loaded into.
+ * tool. Patches the client classes of the module registry the app was loaded into. The one of a plan sends
+ * what several lines ask for only once, so it counts by itself.
  */
 export async function traceCallSites(reached: Set<string>): Promise<() => void> {
   const { ScopedClient } = await import("../../src/core/http/verbs.js");
-  const original = ScopedClient.prototype.request;
+  const { PlanningClient } = await import("../../src/core/change-plan/planning-client.js");
   const limit = Error.stackTraceLimit;
   Error.stackTraceLimit = 60;
-  ScopedClient.prototype.request = function (this: InstanceType<typeof ScopedClient>, options: RequestOptions) {
-    for (const [line] of (new Error().stack ?? "").matchAll(/src[\\/]domains[\\/][^\s:]+\.ts:\d+/g)) {
-      reached.add(line.replaceAll("\\", "/"));
-    }
-    return original.call(this, options);
-  } as typeof original;
+  const clients: Pick<SapClient, "request">[] = [ScopedClient.prototype, PlanningClient.prototype];
+  const undo = clients.map((client) => {
+    const original = client.request;
+    client.request = function (this: SapClient, options: RequestOptions) {
+      for (const [line] of (new Error().stack ?? "").matchAll(/src[\\/]domains[\\/][^\s:]+\.ts:\d+/g)) {
+        reached.add(line.replaceAll("\\", "/"));
+      }
+      return original.call(this, options);
+    } as typeof original;
+    return () => (client.request = original);
+  });
   return () => {
-    ScopedClient.prototype.request = original;
+    undo.forEach((restore) => restore());
     Error.stackTraceLimit = limit;
   };
 }

@@ -83,6 +83,11 @@ Inspect, deploy, or view configurations of designtime integration artifacts (iFl
 - **Annotations**: mutating, destructive
 - **Access**: read: `list`, `get`, `configurations`, `deploy_status`; destructive: `deploy`
 
+| One call | Requests to SAP |
+|---|---|
+| `deploy` | 4: three of them read what gets deployed |
+| Every other action | 1 |
+
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `action` | `list` \| `get` \| `deploy` \| `configurations` \| `deploy_status` | yes | Operation to perform on the designtime artifact |
@@ -90,6 +95,30 @@ Inspect, deploy, or view configurations of designtime integration artifacts (iFl
 | `artifactId` | string | no | Technical ID of the artifact (required for get, deploy, configurations) |
 | `version` | string | no | Artifact version (defaults to 'active') (default `"active"`) |
 | `taskId` | string | no | Task ID that deploy returned (required for deploy_status). Status: DEPLOYING, SUCCESS, FAIL or FAIL_ON_LICENSE_ERROR |
+
+Structured result:
+
+```ts
+{
+  basis?: {
+    notes: string[];
+  };
+  items?: { // From an action that lists
+    untrusted: object;
+  }[];
+  item?: { // From every other action
+    task_id?: string; // From deploy and deploy_status: the ID of the deployment
+    status?: string; // From deploy_status: DEPLOYING, SUCCESS, FAIL or FAIL_ON_LICENSE_ERROR
+    content_hash?: string | null; // From deploy: what was saved right before. Null when that isn't known; basis says why
+    content_hash_format?: "content-hash/v1";
+    guidelines?: { // From deploy: the latest check of SAP's design guidelines for this version. The artifact can have changed since then without a new number
+      status?: string; // In SAP's word, e.g. FAIL. SAP deploys whatever it is
+      checked_at?: string; // date-time
+    };
+    untrusted: object;
+  };
+}
+```
 
 ### `sap_cpi_manage_runtime_artifact`
 
@@ -781,6 +810,98 @@ Structured result:
       package_id?: string;
       saved_version?: string;
       deployed_version?: string;
+    };
+  };
+}
+```
+
+### `sap_cpi_check_artifact`
+
+Checks a saved integration flow or script collection and changes nothing in it. validate: whether SAP can build the integration flow, with SAP's errors. check_guidelines: starts SAP's check against the design guidelines that an administrator has activated; the result stays with the artifact, as after a check in SAP's editor. guideline_results: what a check has found, by severity, with every guideline that isn't met. A check that passes doesn't say that the artifact does what it should. To accept a guideline that isn't met is up to a person, in SAP's editor.
+
+- **Annotations**: read-only
+- **Access**: read: `validate`, `check_guidelines`, `guideline_results`
+
+| One call | Requests to SAP |
+|---|---|
+| `validate` or `check_guidelines` | 1 |
+| `guideline_results` | 2, or 1 if there is no check |
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `action` | `validate` \| `check_guidelines` \| `guideline_results` | yes | What to check, or guideline_results for what a check has found |
+| `artifactType` | `integration_flow` \| `script_collection` | yes | Kind of the artifact; validate takes integration_flow only |
+| `artifactId` | string | yes | Technical ID of the artifact |
+| `version` | string | no | Saved version, e.g. 1.0.5; the current state when omitted (default `"active"`) |
+| `executionId` | string | no | An earlier guideline check, by its execution_id; the latest when omitted (guideline_results) |
+
+Structured result:
+
+```ts
+{
+  item: {
+    action: "validate" | "check_guidelines" | "guideline_results";
+    artifact_type: "integration_flow" | "script_collection";
+    outcome: "passed" | "failed" | "unknown" | "started" | "not_activated" | "found" | "not_found"; // validate: passed or failed, or unknown when SAP's text says neither. check_guidelines: started, or not_activated when no guideline is active on the tenant. guideline_results: found or not_found
+    status?: string; // Of the guideline check, in SAP's word, e.g. FAIL
+    checked_at?: string; // date-time. When the guidelines were checked
+    execution_id?: string; // Of the guideline check
+    counts?: { // How many guidelines, by SAP's severity
+      not_met: {
+        total: number;
+        high: number;
+        medium: number;
+        low: number;
+        other: number;
+      };
+      unknown: { // What SAP says about them isn't clear
+        total: number;
+        high: number;
+        medium: number;
+        low: number;
+        other: number;
+      };
+      skipped: { // Not met, and a person has accepted that
+        total: number;
+        high: number;
+        medium: number;
+        low: number;
+        other: number;
+      };
+      met: {
+        total: number;
+        high: number;
+        medium: number;
+        low: number;
+        other: number;
+      };
+      not_applicable: {
+        total: number;
+        high: number;
+        medium: number;
+        low: number;
+        other: number;
+      };
+    };
+    guidelines?: { // Those that aren't met, aren't clear or are skipped, the most severe first
+      finding: "not_met" | "unknown" | "skipped" | "met" | "not_applicable";
+      severity: "high" | "medium" | "low" | "other";
+      guideline_id?: string;
+      untrusted: {
+        name?: string;
+        category?: string;
+        expected?: string;
+        actual?: string;
+        components?: string;
+        skip_reason?: string;
+      };
+    }[];
+    notes?: string[];
+    untrusted: {
+      artifact_id?: string;
+      version?: string;
+      checked_version?: string;
+      answer?: string;
     };
   };
 }
@@ -1609,6 +1730,10 @@ Structured result:
       target_messages?: number; // Messages in the queue that would get the messages
       size_bytes?: number; // Size of the queue
       status?: string; // Status of the object at runtime, in SAP's word
+    };
+    guidelines?: { // The latest check of SAP's design guidelines for the version that gets deployed. The digest doesn't cover it, and the artifact can have changed since then
+      status?: string; // In SAP's word, e.g. FAIL
+      checked_at?: string; // date-time
     };
     notes?: string[];
     untrusted: {

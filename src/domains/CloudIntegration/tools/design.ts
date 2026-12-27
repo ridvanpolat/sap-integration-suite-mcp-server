@@ -7,9 +7,11 @@
 import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { OTHER_FIELDS_UNKNOWN, target } from "../../../core/change-plan/state.js";
+import { commonShape } from "../../../core/results.js";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey, odataString } from "../../../core/odata.js";
 import { deployState, packageState } from "./change-state.js";
+import { artifactOutput, deployed, deploymentStatus, readToDeploy } from "./deployment.js";
 
 export const designTools = [
   defineTool({
@@ -108,8 +110,12 @@ export const designTools = [
       version: usedBy({ action: ["get", "deploy", "configurations"] }, "targets.version"),
       taskId: usedBy({ action: ["deploy_status"] }, "targets.task"),
     },
+    outputSchema: artifactOutput,
+    sapRequests: { "`deploy`": "4: three of them read what gets deployed", "Every other action": "1" },
     handler: async (args, ctx) => {
       const client = ctx.client;
+      const show = (data: unknown, hasMore?: boolean) =>
+        ctx.ok(data, { hasMore, structured: commonShape(data, { hasMore }) });
 
       if (args.action === "list") {
         if (!args.packageId) {
@@ -118,13 +124,13 @@ export const designTools = [
         const res = await client.get(
           `/api/v1/IntegrationPackages${odataKey(args.packageId)}/IntegrationDesigntimeArtifacts`,
         );
-        return ctx.ok(res.data, res.hasMore);
+        return show(res.data, res.hasMore);
       }
 
       if (args.action === "deploy_status") {
         if (!args.taskId) return ctx.fail("INVALID_REQUEST", "taskId is required for deploy_status: deploy returns it");
         const res = await client.get(`/api/v1/BuildAndDeployStatus${odataKey({ TaskId: args.taskId })}`);
-        return ctx.ok(res.data);
+        return ctx.ok(res.data, { structured: deploymentStatus(res.data) });
       }
 
       if (!args.artifactId) {
@@ -137,18 +143,26 @@ export const designTools = [
       switch (args.action) {
         case "get": {
           const res = await client.get(`/api/v1/IntegrationDesigntimeArtifacts${keySegment}`);
-          return ctx.ok(res.data);
+          return show(res.data);
         }
         case "configurations": {
           const res = await client.get(`/api/v1/IntegrationDesigntimeArtifacts${keySegment}/Configurations`);
-          return ctx.ok(res.data, res.hasMore);
+          return show(res.data, res.hasMore);
         }
         case "deploy": {
-          const res = await client.post("/api/v1/DeployIntegrationDesigntimeArtifact", undefined, {
-            Id: odataString(args.artifactId),
-            Version: odataString(version),
+          const found = await readToDeploy(client, { type: "integration_flow", id: args.artifactId, version });
+          ctx.record({ "targets.saved_version": found.version, "targets.content_hash": found.hash });
+          const res = await client.request<unknown>({
+            method: "POST",
+            path: "/api/v1/DeployIntegrationDesigntimeArtifact",
+            query: { Id: odataString(args.artifactId), Version: odataString(version) },
+            // The ID of a task, which SAP can call JSON although it isn't.
+            responseType: "text",
           });
-          return ctx.ok(res.data || { success: true, deployedArtifactId: args.artifactId });
+          const answer = res.data || { success: true, deployedArtifactId: args.artifactId };
+          const { taskId, added, structured } = deployed(answer, found);
+          ctx.record({ "targets.task": taskId });
+          return ctx.ok(answer, { added, structured });
         }
         default:
           return ctx.fail("INVALID_REQUEST", `Unsupported action: ${String(args.action)}`);

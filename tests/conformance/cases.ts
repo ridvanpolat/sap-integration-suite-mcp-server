@@ -199,6 +199,18 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
     ),
   ),
 
+  ...["integration_flow", "script_collection"].flatMap((artifactType) => [
+    call("sap_cpi_check_artifact", { action: "check_guidelines", artifactType, artifactId: "acme_orders" }),
+    call(
+      "sap_cpi_check_artifact",
+      { action: "guideline_results", artifactType, artifactId: "acme_orders" },
+      ({ url }) =>
+        url.pathname.endsWith("/DesignGuidelineExecutionResults")
+          ? list({ ExecutionId: "b609174e95564c0e" })
+          : undefined,
+    ),
+  ]),
+
   call("sap_plan_change", {
     tool: "sap_cpi_manage_package",
     arguments: { action: "delete", packageId: "acme", force: true },

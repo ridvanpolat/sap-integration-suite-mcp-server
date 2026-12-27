@@ -355,6 +355,6 @@ export const contentState: StateReader = async ({ args, client }) => {
       untrusted: compact({ package_id: packageId, saved_version: before?.savedVersion, parameter }),
     },
     note: notes.length > 0 ? notes.join(" ") : undefined,
-    details: () => ({ difference }),
+    details: { "What it does to the file": () => ({ difference }) },
   };
 };

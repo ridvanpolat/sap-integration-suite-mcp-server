@@ -13,8 +13,10 @@ import { readCollection } from "../../../core/odata-pages.js";
 import { sapCode } from "../../../core/results.js";
 import { compact, countMessages, epochMs, iso } from "./diagnostics-support.js";
 import { artifactPath, readArtifact, type SavedArtifact } from "./artifact-files.js";
+import { shownCheck } from "./deployment.js";
 import { changesOf, factsOf, type FileFacts } from "./file-changes.js";
 import { endpointsOf, type Row } from "./flow-endpoints.js";
+import { guidelineChecks, latestOf } from "./guidelines.js";
 import { DAY_MS } from "./time-window.js";
 
 const textOf = (args: Arguments, name: string) => {
@@ -103,7 +105,13 @@ export const deployState: StateReader = async ({ args, client }) => {
       untrusted: compact({ saved_version: number, deployed_version: running["Version"] }),
     },
     impact: () => (deployment ? impactOf(client, id, running) : {}),
-    details: () => (content && deployment ? filesToDeploy(client, flow, content, number, running) : {}),
+    details: content && {
+      "Which files differ from the version that runs": () =>
+        deployment ? filesToDeploy(client, flow, content, number, running) : {},
+      "Whether somebody has checked the design guidelines": async () => ({
+        guidelines: shownCheck(latestOf(await guidelineChecks(client, saved), number)),
+      }),
+    },
   };
 };
 

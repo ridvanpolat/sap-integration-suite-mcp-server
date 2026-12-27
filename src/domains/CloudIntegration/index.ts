@@ -14,6 +14,7 @@
  *   - Partner Directory (B2B Partners, authorized users, parameters, alternative partners)
  *   - Diagnostics (message search by business key, failure summary, flow health,
  *     expiring security material, inbound access log, recent changes, what a flow is made of)
+ *   - Checks (whether SAP can build an integration flow, SAP's design guidelines)
  *   - Content (files of an artifact, differences between two versions, changes of one)
  *
  */
@@ -29,6 +30,7 @@ import { processHealthTools } from "./tools/process-health.js";
 import { tenantDiagnosticsTools } from "./tools/diagnostics-tenant.js";
 import { changeTools } from "./tools/changes.js";
 import { flowDescriptionTools } from "./tools/flow-description.js";
+import { artifactCheckTools } from "./tools/artifact-checks.js";
 import { contentReadingTools } from "./tools/content-reading.js";
 import { contentChangingTools } from "./tools/content-changing.js";
 import { permissions } from "./permissions.js";
@@ -50,6 +52,7 @@ const CloudIntegrationDomain = defineDomain({
     ...tenantDiagnosticsTools,
     ...changeTools,
     ...flowDescriptionTools,
+    ...artifactCheckTools,
     ...contentReadingTools,
     ...contentChangingTools,
   ],

@@ -139,7 +139,7 @@ async function firstChange({ definition, args, config, context }: ChangeCall, pl
   return { refused: answer?.isError ? answer : errorResult("INVALID_REQUEST", "This call wouldn't change anything.") };
 }
 
-async function readForPeople({ impact, details }: Observed): Promise<ForPeople> {
+async function readForPeople({ impact, details = {} }: Observed): Promise<ForPeople> {
   const notes: string[] = [];
   /** The digest doesn't cover it, so the plan is right without it as well. */
   const orNote = async <T extends object>(what: string, read: (() => Promise<T> | T) | undefined) => {
@@ -152,8 +152,13 @@ async function readForPeople({ impact, details }: Observed): Promise<ForPeople> 
     }
   };
   const touched = await orNote("What the change would touch", impact);
-  const { note, ...shown } = await orNote("Which files differ from the version that runs", details);
-  return { impact: touched, details: shown, notes: [...notes, ...(note ? [note] : [])] };
+  let shown: Omit<Details, "note"> = {};
+  for (const [what, read] of Object.entries(details)) {
+    const { note, ...found } = await orNote(what, read);
+    shown = { ...shown, ...found };
+    if (note) notes.push(note);
+  }
+  return { impact: touched, details: shown, notes };
 }
 
 /**

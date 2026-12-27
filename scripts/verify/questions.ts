@@ -3,8 +3,9 @@
  *
  * Questions that the outcome of a tool doesn't answer: how SAP's log files look, which way to search
  * by a custom header works, which form of a request is faster, what the number in a list counts, whether a
- * flow keeps its content hash, how SAP names and hands out versions, where a script collection keeps its files, and
- * which sign-in an edge runtime accepts. Only reads, and like the rest of the report no value of the tenant.
+ * flow keeps its content hash, how SAP names and hands out versions, where a script collection keeps its files, which
+ * words the result of a guideline check has, and which sign-in an edge runtime accepts. Only reads, and like the rest of
+ * the report no value of the tenant.
  */
 
 import path from "node:path";
@@ -26,6 +27,11 @@ import {
 } from "../../src/domains/CloudIntegration/tools/artifact-files.js";
 import { countMessages, epochMs } from "../../src/domains/CloudIntegration/tools/diagnostics-support.js";
 import { parseAccessLogLine } from "../../src/domains/CloudIntegration/tools/diagnostics-tenant.js";
+import {
+  guidelineChecks,
+  readGuidelines,
+  type GuidelineCheck,
+} from "../../src/domains/CloudIntegration/tools/guidelines.js";
 import type { Entry } from "./examples.js";
 import { patternsOf } from "./names.js";
 import { mediaTypeOf } from "./recorder.js";
@@ -323,6 +329,37 @@ async function scriptFolders(client: SapClient): Promise<string[]> {
   return [`Download of one: ${said}, files by folder: ${countBy(shown)}.`];
 }
 
+/** Of a guideline. SAP sets them, and documents the values of hardly any (docs/adr/0024). */
+const GUIDELINE_FIELDS = ["Compliance", "Applicability", "Severity", "IsGuidelineSkipped"];
+const wordOf = (value: unknown) => (/^[A-Za-z][A-Za-z _-]{0,30}$/.test(String(value)) ? String(value) : "another form");
+
+async function guidelineResults(client: SapClient): Promise<string[]> {
+  const { found: flows, none } = await deployed(client, "integration_flow");
+  if (flows.length === 0) return [none];
+  const answers: string[] = [];
+  const checked: Array<GuidelineCheck & { readonly saved: string }> = [];
+  for (const { Id: id } of flows.slice(0, COMPARED_FLOWS)) {
+    const saved = pathOf(id, "active");
+    const { data, said } = await timed(() => guidelineChecks(client, saved));
+    answers.push(data ? (data.length > 0 ? "a result" : "none") : said.replace(/ in .*/, ""));
+    checked.push(...(data ?? []).map((check) => ({ ...check, saved })));
+  }
+  const facts = [`Results of checks, by flow: ${countBy(answers)}.`];
+  const example = checked.find(({ id }) => id !== undefined);
+  if (example?.id === undefined) return facts;
+  facts.push(
+    `\`ExecutionStatus\`: ${countBy(checked.map(({ status }) => wordOf(status)))}.`,
+    `\`ArtifactVersion\`: ${countBy(checked.map(({ version }) => versionName(version)))}.`,
+  );
+  const { id, saved } = example;
+  const { data: rows, said } = await timed(() => readGuidelines(client, saved, id));
+  return [
+    ...facts,
+    `Guidelines of one check: ${said}, ${rows?.length ?? 0} of them.`,
+    ...GUIDELINE_FIELDS.map((field) => `\`${field}\`: ${countBy((rows ?? []).map((row) => wordOf(row[field])))}.`),
+  ];
+}
+
 /**
  * SAP documents client certificates and Basic authentication for the local API of an edge runtime
  * (https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Edge_Integration_Cell/local-odata-api-access-fe61332.md).
@@ -359,6 +396,7 @@ const QUESTIONS: ReadonlyArray<readonly [string, (client: SapClient, host: strin
   ["Has a flow the same content hash when it is downloaded twice?", contentHashes],
   ["How does SAP name versions, and does it hand out an earlier one?", versions],
   ["Where does a script collection keep its files?", scriptFolders],
+  ["Which words does the result of a guideline check have?", guidelineResults],
 ];
 
 export async function askCloudIntegration(
