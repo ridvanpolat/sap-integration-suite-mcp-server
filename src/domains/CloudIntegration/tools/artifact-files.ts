@@ -67,6 +67,25 @@ export async function readArtifact(client: SapClient, artifact: SavedArtifact): 
   }
 }
 
+/** The version that the manifest of an archive names. In a saved version it is the number of that version. */
+export function versionIn(files: readonly ZipFile[]): string | undefined {
+  const manifest = files.find(({ path }) => path === "META-INF/MANIFEST.MF");
+  return /^Bundle-Version:[ \t]*(\S{1,50})[ \t]*$/im.exec(manifest ? (textOf(manifest.content) ?? "") : "")?.[1];
+}
+
+const NUMBER = /^\d{1,9}(?:\.\d{1,9}){0,3}$/;
+/** `1.0` and `1.0.0` are the same version. */
+const partsOf = (version: string) =>
+  version
+    .replace(/(?:\.0+)+$/, "")
+    .split(".")
+    .map(Number)
+    .join(".");
+
+/** Whether these are two numbers, and not of the same version. Nobody can tell for a name such as `active`. */
+export const areOtherVersions = (one: string, other: string | undefined): boolean =>
+  other !== undefined && NUMBER.test(one) && NUMBER.test(other) && partsOf(one) !== partsOf(other);
+
 /**
  * The types that SAP calls resources, by their usual endings, and JSON and XML files next to them. The parameters of a
  * flow aren't among them, and its model is left out below: a channel can keep a password under any name (docs/adr/0019).

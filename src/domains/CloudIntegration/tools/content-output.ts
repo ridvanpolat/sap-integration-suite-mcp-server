@@ -41,6 +41,7 @@ const contentSchema = listOrItemSchema(
     sha256: z.string().describe("As the action list shows it"),
     first_line: z.int().describe("Number of the first line in `text`"),
     masked_places: z.int().describe("Secrets that are masked in the whole file. With any, `text` isn't the original"),
+    masked_characters: z.int().describe("How many characters of the file these marks stand for"),
     untrusted: untrustedSchema("path", "text"),
   }),
   {
@@ -55,7 +56,14 @@ const contentSchema = listOrItemSchema(
       removed: z.int().optional(),
       changed: z.int().optional(),
       notes: z.array(z.string()).optional(),
-      untrusted: untrustedSchema("artifact_id", "version", "other_version"),
+      // The version of the manifest is the one that the archive names itself.
+      untrusted: untrustedSchema(
+        "artifact_id",
+        "version",
+        "manifest_version",
+        "other_version",
+        "other_manifest_version",
+      ),
     }),
   },
 );
@@ -74,6 +82,8 @@ export interface FileFacts {
 /** One version of an artifact. */
 export interface VersionFacts {
   readonly version: string;
+  /** The one that the archive names itself. */
+  readonly named?: string | undefined;
   readonly hash?: string | undefined;
   /** Number of its files. */
   readonly files: number;
@@ -91,7 +101,7 @@ export interface FilePart {
   readonly file: FileFacts;
   readonly firstLine: number;
   readonly text: string;
-  readonly maskedPlaces: number;
+  readonly masked: { readonly places: number; readonly characters: number };
   readonly lines: number;
   readonly returned: number;
 }
@@ -120,7 +130,9 @@ function headOf(
       untrusted: untrustedTexts({
         artifact_id: id,
         version: found.version,
+        manifest_version: found.named,
         other_version: other?.version.version,
+        other_manifest_version: other?.version.named,
       }),
     },
   };
@@ -169,7 +181,7 @@ export const compared = (
 export const shownText = (
   artifact: SavedArtifact,
   found: VersionFacts,
-  { file, firstLine, text, maskedPlaces, lines, returned }: FilePart,
+  { file, firstLine, text, masked, lines, returned }: FilePart,
   notes: readonly string[],
 ): ContentData => ({
   ...headOf(artifact, found, notes),
@@ -177,7 +189,8 @@ export const shownText = (
     bytes: file.bytes,
     sha256: file.sha256,
     first_line: firstLine,
-    masked_places: maskedPlaces,
+    masked_places: masked.places,
+    masked_characters: masked.characters,
     untrusted: { path: file.path, text },
   },
   part: { returned, total: lines },

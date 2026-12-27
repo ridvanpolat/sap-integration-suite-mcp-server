@@ -827,7 +827,9 @@ Structured result:
     untrusted: {
       artifact_id?: string;
       version?: string;
+      manifest_version?: string;
       other_version?: string;
+      other_manifest_version?: string;
     };
   };
   items?: { // From an action that lists
@@ -846,6 +848,7 @@ Structured result:
     sha256: string; // As the action list shows it
     first_line: number; // Number of the first line in `text`
     masked_places: number; // Secrets that are masked in the whole file. With any, `text` isn't the original
+    masked_characters: number; // How many characters of the file these marks stand for
     untrusted: {
       path?: string;
       text?: string;
