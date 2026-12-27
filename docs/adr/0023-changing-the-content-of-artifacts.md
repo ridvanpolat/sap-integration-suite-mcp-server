@@ -52,20 +52,24 @@ key of its own, for the development tenant.
 |---|---|---|
 | `create` | write | An empty integration flow or script collection in one of the packages, which SAP offers without an archive |
 | `add_resource` | write | A new file. If there is one of this name, the call is refused |
-| `replace_resource` | write | The whole text of a file that exists |
+| `replace_resource` | destructive | The whole text of a file that exists. It becomes `write` once a tenant has shown that the last saved version keeps the old text |
 | `delete_resource` | destructive | One file |
 | `set_parameter` | write | The value of one externalized parameter |
 | `save_version` | write | Saves the artifact as it is under a new version number |
 
 Each call sends one request that changes something, so a plan (ADR 0021) shows all of it, and a failure leaves nothing
-half done.
+half done. Calls for the same artifact run one after the other, so the second of two at once finds the content that the
+first has left. That holds within one process.
 
 ### 3. What can be written
 
-- Text of the types `groovy`, `js`, `xslt`, `xsd`, `wsdl`, `edmx`, `mmap` and `opmap`, up to 1 MB, in UTF-8. A script
-  collection takes `groovy` and `js`.
+- Text of the types `groovy`, `js`, `xslt`, `xsd`, `wsdl`, `edmx`, `mmap` and `opmap`, up to 1 MB, in UTF-8, and not
+  empty. A script collection takes `groovy` and `js`. The type follows from the ending of the name, also for `gsh` and
+  `xsl`.
 - A file that exists is named by its path, as ADR 0022 lists it. The name of a new one has letters, digits, `.`, `_` and
-  `-` only, and an ending that fits its type.
+  `-` only. SAP's operations don't take a folder, so a file whose name is there twice can't be changed.
+- If the lines of a file end with CR LF, or it begins with a mark for its byte order, the new text gets the same. A
+  model loses both when it reads a file, and then every line would differ.
 - **No Java archives.** Nobody can read what they do.
 - No characters that nobody sees, and none that turn the direction of a line. They make code look like something else
   ([Trojan Source](https://trojansource.codes/)).
@@ -74,6 +78,8 @@ half done.
   do: a person moves the password to SAP's security material first.
 - If the new text itself holds what looks like a secret, the plan and the result say so. The call isn't refused for
   that, because the rule also finds harmless places.
+- No parameter whose name or value speaks of a secret. SAP shows it to everybody who can look at the flow, and the value
+  would have been in the context of a model.
 
 ### 4. Nobody overwrites what they haven't seen
 
@@ -94,8 +100,9 @@ the state in the digest is the content hash.
 
 A size and a hash tell a person nothing about a script. So for these actions the plan shows the **difference, line by
 line**, between the file as it is and as it would be. Literal secrets in it are masked, and characters that nobody sees
-are written as their number. A difference of more than 200 KB can't be planned, so not be approved either. The question
-of `confirm` shows the first 40 lines and says how many follow.
+are written as their number. A difference of more than 200 KB can't be planned, so not be approved either. The same
+goes for a file with so many lines that comparing them would hold up the server. The question of `confirm` shows the
+first 40 lines and says how many follow.
 
 A deployment that only plans (`MCP_TOOL_PROFILE=read-only`) needs the three settings of section 1 as well, with the same
 packages.
@@ -112,7 +119,9 @@ The server doesn't start if the same deployment offers content changes and the a
 | Two deployments for the tenant: one changes content without approvals and can't deploy, the other deploys with `grant` | An agent that edits freely, and a person who sees the result before it runs |
 
 For the third way the plan of a deployment has to tell the person what they approve. It already has the content hash. It
-gets the list of the files that differ from the version that runs, as far as SAP still hands that version out.
+gets the list of the files that differ from the version that runs, as far as SAP still hands that version out. SAP names
+that version by its number only. A flow can be changed and deployed without a new one, so the list can miss something,
+and where both have the same number and the same content the plan says that nobody can tell.
 
 **SAP can keep this rule as well.** In the first and the third way the service key of the deployment that writes doesn't
 need the role `WorkspaceArtifactsDeploy`. Without it SAP refuses a deployment, whatever this server does. `validate`
@@ -133,10 +142,10 @@ offered.
 
 ### 7. Records
 
-`change_requested` and `change_completed` (ADR 0017) name the package, the artifact, the file or the parameter, and the
-content hash before and after. The text itself isn't recorded, only its size and SHA-256. In SAP the author of a change
-is the technical user of the service key (ADR 0011), so the record of this server is the only place that names the
-person.
+`change_requested` and `change_completed` (ADR 0017) name the artifact, the file or the parameter, and the content hash
+before the change. The second one also has what the server learns on the way: the package, the hash after the change,
+and the size and SHA-256 of the text that was sent. The text itself isn't recorded. In SAP the author of a change is the
+technical user of the service key (ADR 0011), so the record of this server is the only place that names the person.
 
 ## What can go wrong
 
@@ -186,3 +195,5 @@ person.
   - how long after the 202 the new content can be read;
   - what SAP answers for a locked artifact;
   - in which folder of its archive a script collection keeps the scripts.
+
+  `scripts/verify-tenant.ts` only reads, and answers the first and the last. The others take a change.

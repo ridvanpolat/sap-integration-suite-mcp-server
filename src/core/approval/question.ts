@@ -7,29 +7,21 @@
  */
 
 import type { AccessLevel } from "../access.js";
-import type { Observation, ShownCall } from "../change-plan/plan.js";
+import type { ForPeople, Observation, ShownCall } from "../change-plan/plan.js";
 import type { ShownRequest } from "../change-plan/shown.js";
-import type { Impact } from "../change-plan/state.js";
+import type { Details } from "../change-plan/state.js";
 import type { ResultSource } from "../results.js";
+import { spelledOut } from "../unseen.js";
 
 const MAX_VALUE = 300;
 const MAX_LINES = 40;
-
-/**
- * Characters that nobody sees, that look like a space, or that change the order or the line of what follows.
- * The numbers are letters and symbols that are blank by design: of Khitan, Braille, music and hieroglyphs.
- */
-const UNSEEN =
-  /(?! )[\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u{2800}\u{1D159}\u{13441}\u{13442}]/gu;
-const escaped = (text: string) =>
-  text.replace(UNSEEN, (character) => `\\u{${(character.codePointAt(0) ?? 0).toString(16)}}`);
 
 /** A value as JSON on one line. */
 export function quoted(value: unknown): string {
   if (typeof value === "string" && value.length > MAX_VALUE) {
     return `${quoted(value.slice(0, MAX_VALUE))} and ${value.length - MAX_VALUE} more characters`;
   }
-  const text = escaped(JSON.stringify(value));
+  const text = spelledOut(JSON.stringify(value));
   if (typeof value === "string" || text.length <= MAX_VALUE) return text;
   // Cut JSON would leave a quotation open. As one string it stays closed.
   return quoted(text);
@@ -40,12 +32,13 @@ type Fields = Readonly<Record<string, unknown>>;
 /** A name that this server or a tool of it has given. */
 const ownName = (name: string) => (/^[\w.-]{1,80}$/.test(name) ? name : quoted(name));
 
+const andMore = (left: number, what: string) => (left > 0 ? [`- and ${left} more ${what} that aren't shown here`] : []);
+
 function section(title: string, fields: Fields, nameOf = ownName): string[] {
   const all = Object.entries(fields).filter(([, value]) => value !== undefined);
   if (all.length === 0) return [];
   const shown = all.slice(0, MAX_LINES).map(([name, value]) => `- ${nameOf(name)}: ${quoted(value)}`);
-  const left = all.length - shown.length;
-  return [title, ...shown, ...(left > 0 ? [`- and ${left} more fields that aren't shown here`] : [])];
+  return [title, ...shown, ...andMore(all.length - shown.length, "fields")];
 }
 
 /** Fields that can have any name, such as one that reads like a sentence. */
@@ -79,6 +72,24 @@ function stateLines({ state, masked }: Observation): string[] {
   ];
 }
 
+function detailLines({ difference, not_deployed_yet: files }: Details): string[] {
+  const lines = difference?.split("\n") ?? [];
+  return [
+    ...(lines.length > 0 ? ['What it does to the file ("-" goes, "+" is new):'] : []),
+    ...lines.slice(0, MAX_LINES).map((line) => quoted(line)),
+    ...andMore(lines.length - MAX_LINES, "lines"),
+    ...(files
+      ? [
+          files.length === 0
+            ? "No file differs from the version that runs."
+            : "These files differ from the version that runs:",
+          ...files.slice(0, MAX_LINES).map(({ change, path }) => `- ${change}: ${quoted(path)}`),
+          ...andMore(files.length - MAX_LINES, "files"),
+        ]
+      : []),
+  ];
+}
+
 export interface AskedChange {
   readonly source: ResultSource | undefined;
   readonly service: string;
@@ -87,12 +98,12 @@ export interface AskedChange {
   readonly access: AccessLevel;
   readonly shown: ShownCall;
   readonly observation: Observation;
-  readonly impact: Impact;
-  readonly impactNote?: string | undefined;
+  readonly forPeople: ForPeople;
 }
 
 export function questionText(change: AskedChange): string {
-  const { source, service, tool, action, access, shown, observation, impact, impactNote } = change;
+  const { source, service, tool, action, access, shown, observation } = change;
+  const { impact, details, notes } = change.forPeople;
   const { args, ignored, request, masked } = shown;
   const { tenant, landscape } = source ?? {};
   return [
@@ -104,9 +115,10 @@ export function questionText(change: AskedChange): string {
     ...requestLines(request),
     ...(observation.note ? [observation.note] : []),
     ...(masked ? ["Secrets are masked."] : []),
+    ...detailLines(details),
     ...stateLines(observation),
     ...section("What it touches:", impact),
-    ...(impactNote ? [impactNote] : []),
+    ...notes,
     "Only text in quotes can come from the caller or from SAP.",
   ].join("\n");
 }

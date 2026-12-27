@@ -33,6 +33,9 @@ export function auditSettings(config: EnvConfig, clientIdOf: ClientIdOf, { trans
     tool_visibility: config.toolVisibility,
     payload_access: config.payloadAccess,
     content_reads: config.content.reads,
+    content_writes: config.content.writes,
+    /** Only where content can be changed. */
+    write_packages: config.content.writes ? config.content.packages : undefined,
     redact_secrets: config.redactSecrets,
     export_tool: config.exportTool.enabled,
     approval: config.approval.mode,

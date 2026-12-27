@@ -20,7 +20,7 @@ import { createDomainApiClient } from "../../src/core/apiClient.js";
 import { DOMAIN_MANIFEST } from "../../src/core/domains.js";
 import type { PermissionCalls, SapPermission } from "../../src/core/permissions.js";
 import { loadDomainModule } from "../../src/core/registry.js";
-import { EXTRA_CASES, type ConformanceCase } from "./cases.js";
+import { CONTENT_CHANGES, CONTENT_CHANGES_ENV, EXTRA_CASES, type ConformanceCase } from "./cases.js";
 import { requestCallSites, traceCallSites } from "./call-sites.js";
 import { checkRequest, type Finding } from "./check.js";
 import { loadOperations } from "./definitions.js";
@@ -28,6 +28,8 @@ import { REQUEST_EXCEPTIONS } from "./exceptions.js";
 import { INCLUDED, permissionFor } from "./sap-permissions.js";
 
 const operations = loadOperations();
+/** The lines of src/domains that have sent a request. */
+const reached = new Set<string>();
 
 /** The caller names the path; the client keeps it inside the published services (tests/core/export.test.ts). */
 const CALLER_NAMES_THE_PATH = "sap_export_get";
@@ -55,7 +57,7 @@ interface Sent extends Finding {
 }
 
 /** Runs all tools whose name starts with `prefix` and all resources, and checks what they send. */
-async function runAll(env: Record<string, string>, prefix: string, reached: Set<string>): Promise<Sent[]> {
+async function runAll(env: Record<string, string>, prefix: string, extra = EXTRA_CASES): Promise<Sent[]> {
   const domains = new Map<string, string>(
     DOMAIN_MANIFEST.map((d) => [new URL(env[`${d.envPrefix}_URL`] ?? "").host, d.module]),
   );
@@ -85,7 +87,7 @@ async function runAll(env: Record<string, string>, prefix: string, reached: Set<
     const cases: ConformanceCase[] = [
       ...generateCases(tools as unknown as ListedTool[]),
       ...MANUAL_CASES,
-      ...EXTRA_CASES,
+      ...extra,
     ].filter((c) => c.tool.startsWith(prefix) && c.tool !== CALLER_NAMES_THE_PATH && c.tool !== PLAN);
     for (const c of cases) {
       h.recorder.respondWith(c.answer);
@@ -109,12 +111,13 @@ async function runAll(env: Record<string, string>, prefix: string, reached: Set<
 
 /** What the server sent for all tools and resources, once for all tests. */
 let everything: Sent[] = [];
-const reached = new Set<string>();
 
 beforeAll(async () => {
+  const changing = { ...CHARACTERIZATION_ENV, ...CONTENT_CHANGES_ENV };
   everything = [
-    ...(await runAll(CHARACTERIZATION_ENV, "", reached)),
-    ...(await runAll(EDGE_CLOUD_ACCESS, "sap_eic_", reached)),
+    ...(await runAll(CHARACTERIZATION_ENV, "")),
+    ...(await runAll(EDGE_CLOUD_ACCESS, "sap_eic_")),
+    ...(await runAll(changing, "sap_cpi_change_artifact_content", CONTENT_CHANGES)),
   ];
 }, 60_000);
 
@@ -199,26 +202,28 @@ describe("the permission lists name what SAP asks for", () => {
 
   it("without an entry that no request needs", async () => {
     const needless: string[] = [];
+    /** Each entry of a list by itself. */
+    const entriesOf = (calls: PermissionCalls) =>
+      Object.entries(calls).flatMap(([tool, values]): { tool: string; value: string; only: PermissionCalls }[] =>
+        values === "all"
+          ? [{ tool, value: values, only: { [tool]: values } }]
+          : values.map((value) => ({ tool, value, only: { [tool]: [value] } })),
+      );
     for (const { entry, module } of await modules()) {
       const own = sent.filter(({ module: name }) => name === entry.module);
       for (const { name, opens, calls, plans = {}, optional } of module.permissions) {
         const needed = own.filter(({ request }) => permissionFor(entry.module, request) === name);
-        for (const [tool, values] of Object.entries(plans)) {
-          for (const value of values) {
-            const reads = needed.some((s) => s.planned === tool && covers({ [tool]: [value] }, { ...s, tool }));
-            if (!reads) needless.push(`${name} (${opens}): plan of ${tool} ${value}`);
-          }
+        for (const { tool, value, only } of entriesOf(plans)) {
+          const reads = needed.some((s) => s.planned === tool && covers(only, { ...s, tool }));
+          if (!reads) needless.push(`${name} (${opens}): plan of ${tool} ${value}`);
         }
         if (optional) {
           // The answer is kept for ten minutes, so only the first of the tools asks SAP in this run.
           expect(needed.some((s) => covers(calls, s))).toBe(true);
           continue;
         }
-        for (const [tool, values] of Object.entries(calls)) {
-          for (const value of values === "all" ? [values] : values) {
-            const only = { [tool]: value === "all" ? value : [value] } as PermissionCalls;
-            if (!needed.some((s) => covers(only, s))) needless.push(`${name} (${opens}): ${tool} ${value}`);
-          }
+        for (const { tool, value, only } of entriesOf(calls)) {
+          if (!needed.some((s) => covers(only, s))) needless.push(`${name} (${opens}): ${tool} ${value}`);
         }
       }
     }

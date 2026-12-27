@@ -80,11 +80,13 @@ function headerNames(init: RequestInit | undefined): { names: string[]; get: (n:
   return { names: [...map.keys()].sort(), get: (n) => map.get(n.toLowerCase()) };
 }
 
+/** Answers a request in place of SAP; undefined for the usual answer. `body` is there for a request that has a text. */
+export type StubResponder = (request: { method: string; url: URL; body?: string }) => Response | undefined;
+
 /**
  * Creates a deterministic fetch stub that answers every SAP call and records
  * method, URL and header names.
  */
-export type StubResponder = (request: { method: string; url: URL }) => Response | undefined;
 
 export function createFetchRecorder() {
   const calls: RecordedRequest[] = [];
@@ -116,7 +118,8 @@ export function createFetchRecorder() {
         headers: { "x-csrf-token": "stub-csrf-token", "set-cookie": "JSESSIONID=stub-session; Path=/" },
       });
     }
-    const custom = responder?.({ method, url: new URL(url) });
+    const body = typeof init?.body === "string" ? init.body : undefined;
+    const custom = responder?.({ method, url: new URL(url), body });
     if (custom) return custom;
     if (new URL(url).pathname.endsWith("/$value")) {
       return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {

@@ -14,7 +14,7 @@ import type { ToolDefinition } from "../tools.js";
 import type { ChangeRequest } from "./state.js";
 
 /** What the definition of a tool says about its values. */
-type Declared = Pick<ToolDefinition, "redactKeys" | "fileArguments">;
+type Declared = Pick<ToolDefinition, "redactKeys" | "fileArguments" | "textArguments">;
 
 /** Longer texts are files and message bodies. */
 const MAX_TEXT = 2_000;
@@ -56,13 +56,18 @@ const isList = (names: Declared["fileArguments"]): names is readonly string[] =>
 const filesOf = ({ fileArguments }: Declared, args: Arguments): readonly string[] =>
   isList(fileArguments) ? fileArguments : (fileArguments?.[String(args["action"])] ?? []);
 
-/** Arguments. The text of a file in base64 tells nobody anything, and could be made to look as if it did. */
+/**
+ * Arguments. The text of a file in base64 tells nobody anything, and could be made to look as if it did. A plain text
+ * can hold a secret, and what it changes is shown apart.
+ */
 export function shownArguments(args: Arguments, declared: Declared): Shown {
-  const files = filesOf(declared, args).flatMap((name) => {
-    const text = args[name];
-    return typeof text === "string" ? [[name, Buffer.from(text, "base64")]] : [];
-  });
-  return shownFields({ ...args, ...(Object.fromEntries(files) as Arguments) }, declared);
+  const files = (names: readonly string[], encoding: "base64" | "utf8") =>
+    names.flatMap((name) => {
+      const text = args[name];
+      return typeof text === "string" ? [[name, Buffer.from(text, encoding)]] : [];
+    });
+  const contents = [...files(filesOf(declared, args), "base64"), ...files(declared.textArguments ?? [], "utf8")];
+  return shownFields({ ...args, ...(Object.fromEntries(contents) as Arguments) }, declared);
 }
 
 export interface ShownRequest {

@@ -93,7 +93,7 @@ export class ConfirmCheck implements ApprovalCheck {
     const { definition, args, service, source } = call;
     const observation = await observe(call);
     if ("refused" in observation) return { answer: observation.refused };
-    const { impact, note } = await observation.impact();
+    const forPeople = await observation.forPeople();
     const asked: ApprovalRecord = {
       mode: "confirm",
       id: randomUUID(),
@@ -107,8 +107,7 @@ export class ConfirmCheck implements ApprovalCheck {
       access: classifyAccess(definition.access, args),
       shown: shownCall(call, observation),
       observation,
-      impact,
-      impactNote: note,
+      forPeople,
     });
     const expiresAt = Date.now() + VALID_SECONDS * 1000;
     const answer = inputRequired({

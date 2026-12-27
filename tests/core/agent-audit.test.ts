@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { AgentAudit } from "../../src/core/agent-audit/agent-audit.js";
-import { identifiersOf, oneWord, sapObject } from "../../src/core/agent-audit/identifiers.js";
+import { identifiersOf, oneWord, sapObject, withNames } from "../../src/core/agent-audit/identifiers.js";
 import { auditSettings } from "../../src/core/agent-audit/settings.js";
 import { createLogger } from "../../src/core/logger.js";
 import { createRuntime, startAudit } from "../../src/runtime.js";
@@ -58,6 +58,7 @@ describe("a process", () => {
       tool_visibility: "permitted",
       payload_access: true,
       content_reads: true,
+      content_writes: false,
       redact_secrets: true,
       export_tool: true,
       approval: "off",
@@ -71,6 +72,20 @@ describe("a process", () => {
     });
     expect(stopped).toMatchObject({ type: "server_stopped", seq: 2, settings: started?.["settings"] });
     expect(output.text).not.toMatch(/secret-value/);
+  });
+
+  it("says which packages can be changed, where any can", () => {
+    const writes = {
+      MCP_ALLOW_CONTENT_WRITES: "true",
+      MCP_WRITE_PACKAGES: "acme,globex",
+      MCP_LANDSCAPE: "dev",
+      MCP_ALLOWED_TOOLS: "sap_cpi_change_artifact_content",
+    };
+    expect(settings(writes)).toMatchObject({ content_writes: true, write_packages: ["acme", "globex"] });
+    expect(settings({ MCP_WRITE_PACKAGES: "acme" })).toMatchObject({
+      content_writes: false,
+      write_packages: undefined,
+    });
   });
 
   it("names no issuer, no list of tools and no client ID that it doesn't have", () => {
@@ -300,5 +315,25 @@ describe("the identifiers of a call", () => {
     expect(targets({ name: "too-long" })).toEqual({ name: null });
     // What isn't there isn't named.
     expect(targets({ name: "", kind: null, ids: undefined, other: "x" })).toEqual({});
+  });
+});
+
+describe("names that a tool learns from SAP", () => {
+  it("join those among the arguments, and leave the first record as it was", () => {
+    const first = { sap: { ci: { iflow: { id: "acme_orders" } } }, targets: { path: "a.js" } };
+    const last = withNames(first, { [sapObject.package]: "acme", "targets.new_content_hash": "5d41" });
+    expect(last).toEqual({
+      sap: { ci: { iflow: { id: "acme_orders" }, package: { id: "acme" } } },
+      targets: { path: "a.js", new_content_hash: "5d41" },
+    });
+    expect(first).toEqual({ sap: { ci: { iflow: { id: "acme_orders" } } }, targets: { path: "a.js" } });
+  });
+
+  it("are shown like those, and left out when there is none", () => {
+    const names = { [sapObject.package]: "acme orders", "targets.new_content_hash": undefined };
+    expect(withNames({ sap: undefined, targets: undefined }, names)).toEqual({
+      sap: { ci: { package: { id: null } } },
+      targets: undefined,
+    });
   });
 });

@@ -11,6 +11,7 @@ import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { DOMAIN_MANIFEST, type DomainEntry, type DomainKey } from "../core/domains.js";
 import { ApprovalEnvSchema, approvalEnv } from "./approval.js";
+import { ContentEnvSchema, contentEnv, contentProblems } from "./content.js";
 import { envAllowedTools, envBoolean, envInt, envList, formatIssues, secureUrl } from "./shared.js";
 
 // ---------------------------------------------------------------------------
@@ -199,8 +200,8 @@ const GlobalSchema = z.object({
   redactSecrets: envBoolean(true),
   /** Allow tool calls that return message bodies, attachments and stored payloads (off by default). */
   payloadAccess: envBoolean(false),
-  /** What is allowed with the content of artifacts, such as scripts and mappings (docs/adr/0022). */
-  content: z.object({ reads: envBoolean(false) }).prefault({}),
+  /** What is allowed with the content of artifacts, such as scripts and mappings. */
+  content: ContentEnvSchema.prefault({}),
   /** "permitted" (default): a caller is offered only the tools and actions it may use; "all": every tool. */
   toolVisibility: z.enum(["permitted", "all"]).default("permitted"),
   /** The tools and actions this deployment offers; undefined: all that the other settings allow. */
@@ -235,8 +236,10 @@ const GlobalSchema = z.object({
 });
 
 const EnvSchema = GlobalSchema.extend(domainShape).superRefine((config, ctx) => {
-  const { approval, auditOutput, deployment } = config as unknown as z.infer<typeof GlobalSchema>;
+  const settings = config as unknown as z.infer<typeof GlobalSchema>;
+  const { approval, auditOutput, deployment } = settings;
   const missing = (path: string[], message: string) => ctx.addIssue({ code: "custom", path, message });
+  for (const [field, message] of contentProblems(settings)) missing(["content", field], message);
   // An audit record says where it comes from, and an approval is for one tenant.
   const naming = [...(auditOutput ? ["MCP_AUDIT_OUTPUT"] : []), ...(approval.mode === "off" ? [] : ["MCP_APPROVAL"])];
   if (auditOutput && !deployment.customer) {
@@ -303,7 +306,7 @@ function mapEnv(e: Record<string, string | undefined>): Record<string, unknown> 
     toolProfile: e["MCP_TOOL_PROFILE"] || undefined,
     redactSecrets: e["MCP_REDACT_SECRETS"],
     payloadAccess: e["MCP_ALLOW_PAYLOAD_ACCESS"],
-    content: { reads: e["MCP_ALLOW_CONTENT_READS"] },
+    content: contentEnv(e),
     toolVisibility: e["MCP_TOOL_VISIBILITY"] || undefined,
     allowedTools: e["MCP_ALLOWED_TOOLS"] || undefined,
     legacyProtocol: e["MCP_LEGACY_PROTOCOL"] || undefined,

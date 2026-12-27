@@ -17,7 +17,7 @@ import { hasMoreValues } from "../schema.js";
 import type { ToolContext, ToolDefinition } from "../tools.js";
 import { PlanningClient } from "./planning-client.js";
 import { shownArguments, shownFields, shownRequest, type Shown, type ShownRequest } from "./shown.js";
-import type { ChangeRequest, ChangeState, Impact, Observed, StateReader } from "./state.js";
+import type { ChangeRequest, ChangeState, Details, Impact, Observed, StateReader } from "./state.js";
 
 /** A call that would change something. */
 export interface ChangeCall {
@@ -78,8 +78,14 @@ export interface Observation {
   readonly unused: readonly string[];
   /** What the request doesn't tell a person. */
   readonly note?: string | undefined;
-  /** What the change would touch, with a note on what isn't known. */
-  impact(): Promise<{ readonly impact: Impact; readonly note?: string }>;
+  /** What the change would touch and what else a person should see, with a note on what isn't known. */
+  forPeople(): Promise<ForPeople>;
+}
+
+export interface ForPeople {
+  readonly impact: Impact;
+  readonly details: Details;
+  readonly notes: readonly string[];
 }
 
 /** How to read the state that a call meets. */
@@ -120,6 +126,7 @@ async function firstChange({ definition, args, config, context }: ChangeCall, pl
     config,
     ok: () => ({ content: [] }),
     found: () => undefined,
+    record: () => undefined,
     fail: errorResult,
   };
   let answer: CallToolResult | undefined;
@@ -132,14 +139,21 @@ async function firstChange({ definition, args, config, context }: ChangeCall, pl
   return { refused: answer?.isError ? answer : errorResult("INVALID_REQUEST", "This call wouldn't change anything.") };
 }
 
-async function readImpact(observed: Observed): Promise<{ impact: Impact; note?: string }> {
-  try {
-    return { impact: (await observed.impact?.()) ?? {} };
-  } catch (error) {
-    // The digest doesn't cover it, so the plan is right without it as well.
-    if (!(error instanceof SapApiError)) throw error;
-    return { impact: {}, note: `What the change would touch isn't known: SAP's answer was ${error.code}.` };
-  }
+async function readForPeople({ impact, details }: Observed): Promise<ForPeople> {
+  const notes: string[] = [];
+  /** The digest doesn't cover it, so the plan is right without it as well. */
+  const orNote = async <T extends object>(what: string, read: (() => Promise<T> | T) | undefined) => {
+    try {
+      return (await read?.()) ?? ({} as T);
+    } catch (error) {
+      if (!(error instanceof SapApiError || error instanceof ToolInputError)) throw error;
+      notes.push(`${what} isn't known: SAP's answer was ${error.code}.`);
+      return {} as T;
+    }
+  };
+  const touched = await orNote("What the change would touch", impact);
+  const { note, ...shown } = await orNote("Which files differ from the version that runs", details);
+  return { impact: touched, details: shown, notes: [...notes, ...(note ? [note] : [])] };
 }
 
 /**
@@ -160,7 +174,8 @@ export async function observe(call: ChangeCall): Promise<Observation | { readonl
   const state = { ...observed.state, ...(observed.state.untrusted && { untrusted }) };
   const { note } = observed;
   const stateDigest = canonicalDigest(state);
-  return { state, stateDigest, masked: masked.length > 0, change, unused, note, impact: () => readImpact(observed) };
+  const forPeople = () => readForPeople(observed);
+  return { state, stateDigest, masked: masked.length > 0, change, unused, note, forPeople };
 }
 
 /** What a person gets to see of a call. */

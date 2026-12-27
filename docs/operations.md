@@ -137,15 +137,16 @@ MCP_ALLOWED_TOOLS=sap_cpi_summarize_failures,sap_cpi_get_process_health,sap_cpi_
 | `confirm` | the client asks its user, who says yes | people at an interactive client |
 | `grant` | an approval signed by an issuer that you trust | agents, production |
 
-**Planning.** In every mode, `sap_plan_change` takes the tool and the arguments of a change and only reads: what is
-in SAP now, what the change would touch, and a `digest` that stands for exactly this change in this state. It also
-shows the request that would go to SAP, with what the tool adds by itself, and names the arguments that the action
-doesn't use. If the change or the state is another one when the change runs, nothing is changed: `[APPROVAL_INVALID]` for
-another change, `[PLAN_STALE]` for another state. So the service key also needs the roles for reading what it changes; the
-[role tables](#roles-at-sap) and [`--check`](#checking-a-deployment) name them. A read-only deployment can plan
-for one that changes, if both have the same `MCP_TENANT` and the same SAP address. Run the same version of the server in
-both. Keep a plan confidential if it says that arguments are masked: a short secret can be guessed from the digest.
-Secrets are found by the name of their field, so one in an address or inside a text is shown.
+**Planning.** In every mode, `sap_plan_change` takes the tool and the arguments of a change and only reads: what is in
+SAP now, what the change would touch, and a `digest` that stands for exactly this change in this state. It also shows
+the request that would go to SAP, with what the tool adds by itself, and names the arguments that the action doesn't
+use. For a deployment it names the files that differ from the version that runs, if SAP still has that version. If the
+change or the state is another one when the change runs, nothing is changed: `[APPROVAL_INVALID]` for another change,
+`[PLAN_STALE]` for another state. So the service key also needs the roles for reading what it changes; the [role
+tables](#roles-at-sap) and [`--check`](#checking-a-deployment) name them. A read-only deployment can plan for one that
+changes, if both have the same `MCP_TENANT` and the same SAP address. Run the same version of the server in both. Keep a
+plan confidential if it says that arguments are masked: a short secret can be guessed from the digest. Secrets are found
+by the name of their field, so one in an address or inside a text is shown.
 
 **What can't be approved.** SAP doesn't hand out the content of integration flows in packages that can only be
 configured, and the server reads none of more than 16 MB, 2,000 files or 100 MB unpacked. Nobody could tell what gets
@@ -243,6 +244,78 @@ inside the saved integration flows, script collections, message mappings and val
   not follow it.
 
 It has not run against a tenant. Whether SAP hands out an older version by its number is one of the things to check.
+
+### Changing the content of artifacts
+
+`sap_cpi_change_artifact_content` lets a development agent write scripts, mappings and schemas into integration flows
+and script collections ([ADR 0023](adr/0023-changing-the-content-of-artifacts.md) has the reasons). **A script is code
+that runs in the tenant once somebody deploys it.** It sees every message of its flow and can read credentials that are
+stored there. So the tool is off, and it takes three settings. With the first one alone, the server doesn't start:
+
+```bash
+MCP_ALLOW_CONTENT_WRITES=true
+MCP_WRITE_PACKAGES=acme.orders,acme.invoices   # IDs of the packages that may be changed, without placeholders
+MCP_LANDSCAPE=dev                              # or test. With prod, or without a value, the server doesn't start
+MCP_ALLOW_CONTENT_READS=true                   # the agent has to read what it changes
+```
+
+`MCP_LANDSCAPE` is what you say about the tenant, and the server can't check it. Give this deployment a service key of
+its own, for the development tenant.
+
+**Who writes doesn't deploy alone.** With `MCP_APPROVAL=off`, the server doesn't start if the same deployment can also
+deploy. There are three ways:
+
+| Way | For |
+|---|---|
+| `MCP_ALLOWED_TOOLS` without `sap_cpi_manage_designtime_artifact:deploy` | an agent that prepares, and people who deploy in SAP |
+| [`MCP_APPROVAL`](#changes-with-approval) set to `confirm` or `grant` | a person who approves every change and every deployment |
+| two deployments for the tenant: one changes content and can't deploy, the other deploys with `grant` | an agent that edits freely, and a person who sees the result before it runs |
+
+For the first way, and for the deployment that writes in the third, this list has what an agent needs:
+
+```bash
+MCP_ALLOWED_TOOLS=sap_cpi_read_artifact_content,sap_cpi_change_artifact_content,sap_cpi_describe_integration_flow,sap_cpi_manage_package:get,sap_cpi_manage_package:list_artifacts,sap_cpi_manage_designtime_artifact:get,sap_cpi_manage_designtime_artifact:configurations
+```
+
+- Leave the role `WorkspaceArtifactsDeploy` out of its service key. Then SAP refuses a deployment as well, whatever this
+  server does.
+- The list leaves out two tools that change what runs without a deployment: `sap_eic_manage_partner_directory` (a value
+  can be the style sheet of a mapping) and `sap_oc_manage_formula` (a step can hold JavaScript).
+  [`--check`](#checking-a-deployment) names them if they are offered next to this one without approvals.
+- `MCP_WRITE_PACKAGES` says what can be changed, not where it has an effect. Flows of any package can use a script
+  collection.
+
+**Every call makes one change:**
+
+| Action | What it does |
+|---|---|
+| `create` | an empty integration flow or script collection in one of the packages |
+| `add_resource` | a new file. SAP puts it into the folder for its type |
+| `replace_resource` | the whole text of a file that exists |
+| `delete_resource` | one file |
+| `set_parameter` | the value of one externalized parameter |
+| `save_version` | saves the artifact as it is under a new number |
+
+- **Nobody overwrites what they haven't seen.** Every action except `create` needs `expectedContentHash`, the
+  `content_hash` that the caller got when it read the artifact. If the content is another one now, nothing is changed:
+  `[CONTENT_CHANGED]`. The result has the hash for the next change and names every file that differs, also those that
+  somebody else has changed at the same time.
+- **What can be written:** text up to 1 MB with one of the endings `groovy`, `gsh`, `js`, `xsl`, `xslt`, `xsd`, `wsdl`,
+  `edmx`, `mmap` and `opmap`; scripts only in a script collection. Not the model of a flow, no Java archives, and no
+  characters that nobody sees. A new flow is empty, so a person draws its steps in SAP.
+- **A text with a masked secret in it is refused**, because the secret would be lost. A person moves it to SAP's
+  security material first. A parameter whose name or value speaks of a secret is refused as well.
+- **With approvals**, the plan shows what a change does to the file, line by line. The question of `confirm` has the
+  first 40 lines of that and says how many more there are. Nobody can approve more than 200 KB of it, or a change
+  of a file with more than 50,000 lines. The plan of a deployment names the files that differ from the version that
+  runs.
+- [Audit records](#audit-records-of-agent-calls) name the package, the artifact and the file, the content hash before
+  and after, and the size and SHA-256 of what was sent, never the text. In SAP, the author of every change is the
+  service key.
+
+It has not run against a tenant. To be found out there: whether two exports of an unchanged artifact have the same hash
+(otherwise every change is refused), whether the last saved version keeps the old text, and how long SAP takes to show a
+change. If the result has no `content_hash`, read the artifact again a little later.
 
 ### Results for programs
 
@@ -354,6 +427,8 @@ The check hasn't run against an SAP tenant yet.
 5. Keep `MCP_REDACT_SECRETS=true` unless the model deployment is approved for credentials, and
    leave `MCP_ALLOW_PAYLOAD_ACCESS=false` unless message bodies and stored entries may enter the
    model's context. The same goes for `MCP_ALLOW_CONTENT_READS` and [scripts](#reading-the-content-of-artifacts).
+   Leave `MCP_ALLOW_CONTENT_WRITES=false` everywhere but in a deployment for
+   [development](#changing-the-content-of-artifacts).
    For a deployment that changes something, decide who approves: [`MCP_APPROVAL`](#changes-with-approval).
 6. Turn on metrics (`MCP_METRICS_PORT`) and keep the listener on a private interface. To see in your SIEM
    which agent did what, and for whom, turn on [audit records](#audit-records-of-agent-calls).
@@ -412,7 +487,8 @@ API; the tables name the closest one. Don't give a key that only reads `Workspac
 | Cloud Integration | `DataStorePayloadsRead` | variables | yes |
 | Cloud Integration | `AuthGroup_TenantPartnerDirectoryConfigurator` | partner directory, reading and changing | yes |
 | Cloud Integration | `MessagePayloadsRead` | content of JMS messages | with `MCP_ALLOW_PAYLOAD_ACCESS=true` |
-| Cloud Integration | `WorkspacePackagesEdit` | changes to packages | no |
+| Cloud Integration | `WorkspacePackagesEdit` | changes to packages and to the content of artifacts | no |
+| Cloud Integration | `WorkspacePackagesConfigure` | changes of externalized parameters | no |
 | Cloud Integration | `WorkspaceArtifactsDeploy` | deployment | only for `deploy_status` |
 | Cloud Integration | `MonitoringArtifactsDeploy` | undeployment | no |
 | Cloud Integration | `QueuesRetry` | retrying and moving JMS messages | no |
@@ -455,6 +531,7 @@ API; the tables name the closest one. Don't give a key that only reads `Workspac
 | `sap_cpi_list_recent_changes` | `MonitoringDataRead` |
 | `sap_cpi_describe_integration_flow` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional); `WorkspacePackagesRead` |
 | `sap_cpi_read_artifact_content` | `WorkspacePackagesRead` |
+| `sap_cpi_change_artifact_content` | `WorkspacePackagesRead`; `WorkspacePackagesEdit`: `create`, `add_resource`, `replace_resource`, `delete_resource`, `save_version`; `WorkspacePackagesConfigure`: `set_parameter`; `WorkspacePackagesRead` to plan |
 | `sap_apim_query_entities` | `APIPortal.Guest` |
 | `sap_apim_manage_proxy` | `APIPortal.Guest`: `get`, `list_endpoints`, `list_policies`; `APIPortal.Administrator`: `create`, `delete` |
 | `sap_apim_manage_product` | `APIPortal.Guest`: `get`, `list_proxies`; `APIPortal.Administrator`: `create`, `publish`, `delete` |
@@ -849,6 +926,9 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | `sap_cpi_manage_messaging_queues` answers `[UPSTREAM_NOT_FOUND]` or `[UPSTREAM_FORBIDDEN]` for `broker_status` | the tenant has no messaging instance, or the service key lacks `DataStoresAndQueuesRead` | look at *Message Queues* in the monitor ([SAP's page](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/managing-message-queues-cdcce24.md)); if it shows queues, add the role |
 | `sap_cpi_describe_integration_flow` shows no channels, no `started_by`, no `exception_subprocesses`, no `content_hash` or no parameters | `basis.notes` says why: SAP offers no download for flows of configure-only packages, the service key lacks a role, or the archive breaks a limit of [ADR 0019](adr/0019-describing-an-integration-flow.md) | add the [role](#roles-at-sap), or look at the flow in SAP's editor |
 | `sap_cpi_read_artifact_content` isn't in the tool list | the tools for content are off | set `MCP_ALLOW_CONTENT_READS=true` if [scripts and mappings](#reading-the-content-of-artifacts) may reach the model |
+| Start-up fails: `MCP_ALLOW_CONTENT_WRITES needs …` or `this deployment could write a script and deploy it without a person` | a setting that belongs to it is missing, or the same deployment can deploy without approvals | [Changing the content of artifacts](#changing-the-content-of-artifacts) has the settings and the three ways |
+| Tool result `[CONTENT_CHANGED]` | the artifact has another content than the one with `expectedContentHash`: somebody has changed it, or an earlier call of the same agent has | intended. Read the artifact again and decide again. If it happens every time, SAP exports the artifact differently each time; please open an issue |
+| `sap_cpi_change_artifact_content` answers `[FORBIDDEN_BY_PROFILE]` | the artifact belongs to a package that isn't in `MCP_WRITE_PACKAGES`. The server asks SAP for the package | intended; add the ID of the package if it may be changed |
 | `sap_cpi_read_artifact_content` answers with an error of SAP | SAP hands out no content of packages that can only be configured, the key lacks `WorkspacePackagesRead`, or there is no such version | look at the package in SAP's web interface, and check the [roles](#roles-at-sap) |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
 | Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier. The pause it asked for (`Retry-After`), alone or with the requests that waited before this one, takes longer than the deadline | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |

@@ -16,6 +16,21 @@ All notable changes to this project are documented in this file. The format foll
   [runbook](docs/operations.md#reading-the-content-of-artifacts)). It has not run against a tenant.
   *Migrate*: nothing. It is off by default, and `tools/list` is then as before. The first audit record of a process has
   the new setting `content_reads`.
+- **Changes of scripts, mappings and schemas**, for a deployment that serves a development agent:
+  `sap_cpi_change_artifact_content` creates an empty integration flow or script collection, adds, replaces or deletes a
+  file, sets an externalized parameter, or saves a version, one change per call. It is refused with the new error code
+  `CONTENT_CHANGED` if the content isn't what the caller has read. The result has the new content hash and names every
+  file that differs. It is off, and it takes `MCP_ALLOW_CONTENT_WRITES=true`, the packages in `MCP_WRITE_PACKAGES`, and
+  `MCP_LANDSCAPE=dev` or `test`. A deployment that could write a script and deploy it without a person doesn't start
+  ([ADR 0023](docs/adr/0023-changing-the-content-of-artifacts.md),
+  [runbook](docs/operations.md#changing-the-content-of-artifacts)). It has not run against a tenant.
+  *Migrate*: nothing. Without the setting, `tools/list` doesn't have the tool. The first audit record of a process has
+  the new setting `content_writes`.
+- **What a deployment changes**: the plan of a deployment (`sap_plan_change`) names the files that differ from the
+  version that runs (`not_deployed_yet`), and so does the question of `MCP_APPROVAL=confirm`. For a change of a file,
+  both show the lines that differ (`difference`).
+  *Migrate*: the output schema of `sap_plan_change` has two new fields, so a snapshot of `tools/list` differs. The plan
+  of a deployment, and the question about one, send one request more to SAP. Digests are the same as before.
 
 ## [3.5.0] - 2026-12-27
 

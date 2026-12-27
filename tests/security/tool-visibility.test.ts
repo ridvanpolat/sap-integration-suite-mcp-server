@@ -43,6 +43,8 @@ interface ListedTool {
 }
 
 async function listed(env: Record<string, string>, serverOptions?: Record<string, unknown>) {
+  // Each server puts its settings back when it closes. Two open ones would leave some behind.
+  await h?.close();
   h = await connectHarness({ ...CHARACTERIZATION_ENV, ...env }, { serverOptions });
   const tools = (await h.client.listTools()).tools as unknown as ListedTool[];
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
@@ -117,6 +119,49 @@ describe("tool list: payload access", () => {
     h = await connectHarness(env);
     const names = (await h.client.listTools()).tools.map((t) => t.name);
     expect(names).not.toContain("sap_em_consume_message");
+  });
+});
+
+describe("tool list: content of artifacts", () => {
+  const READ = "sap_cpi_read_artifact_content";
+  const CHANGE = "sap_cpi_change_artifact_content";
+  const PLAN = "sap_plan_change";
+  const READS_OFF = { MCP_ALLOW_CONTENT_READS: "false" };
+  const WRITES = {
+    MCP_ALLOW_CONTENT_WRITES: "true",
+    MCP_WRITE_PACKAGES: "acme",
+    MCP_LANDSCAPE: "dev",
+    MCP_ALLOWED_TOOLS: [READ, CHANGE, PLAN].join(","),
+  };
+
+  it("has each tool for it only with its own setting", async () => {
+    const off = await listed({ ...READS_OFF, MCP_TOOL_VISIBILITY: "all" });
+    expect(off.names).not.toContain(READ);
+    expect(off.names).not.toContain(CHANGE);
+    expect(off.actions(PLAN, "tool")).not.toContain(CHANGE);
+    expect((await listed({ ...READS_OFF, ...WRITES })).names).toEqual([CHANGE, PLAN]);
+    expect((await listed(WRITES)).names).toEqual([READ, CHANGE, PLAN]);
+  });
+
+  it("asks for the right scope to change it", async () => {
+    const withScope = async (scope: string) => {
+      const { names, actions, tool } = await listed(WRITES, { enforceScopes: true, grantedScopes: [scope] });
+      return { names, actions: actions(CHANGE), annotations: tool(CHANGE)?.annotations };
+    };
+    expect((await withScope("sap.read")).names).toEqual([READ, PLAN]);
+    const write = await withScope("sap.write");
+    expect(write.actions).toEqual(["create", "add_resource", "set_parameter", "save_version"]);
+    expect(write.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    const all = await withScope("sap.destructive");
+    expect(all.actions).toHaveLength(6);
+    expect(all.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+  });
+
+  it("lets a deployment that only reads plan a change of it", async () => {
+    const env = { ...WRITES, MCP_TOOL_PROFILE: "read-only", MCP_ALLOWED_TOOLS: "" };
+    const planning = await listed(env);
+    expect(planning.names).not.toContain(CHANGE);
+    expect(planning.actions(PLAN, "tool")).toContain(CHANGE);
   });
 });
 

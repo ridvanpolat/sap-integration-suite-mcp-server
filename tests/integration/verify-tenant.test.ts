@@ -307,6 +307,24 @@ describe("the versions of a flow", () => {
   });
 });
 
+describe("the files of a script collection", () => {
+  it("are counted by folder, without a name that isn't SAP's own", async () => {
+    const { fetch } = tenant((at) => {
+      if (at.endsWith("/IntegrationRuntimeArtifacts")) {
+        return Response.json({ d: { results: [{ Id: "acme", Type: "SCRIPT_COLLECTION", Version: "1.0.0" }] } });
+      }
+      if (!/^\/api\/v1\/ScriptCollectionDesigntimeArtifacts\(.*\/\$value$/.test(at)) return undefined;
+      const paths = ["META-INF/MANIFEST.MF", "src/main/resources/script/acme.groovy", "acme/acme.js", ".project"];
+      return new Response(new Uint8Array(zipOf(paths.map((name) => ({ path: name, content: "acme" })))));
+    });
+    const report = await verifyTenant(CPI, { fetch });
+    expect(report).toMatch(
+      /- Download of one: 200 in \S+ s, files by folder: `META-INF` \(1\), `src\/main\/resources\/script` \(1\), `another folder` \(1\), `\.` \(1\)\./,
+    );
+    expect(report).not.toMatch(VALUES);
+  });
+});
+
 describe("a run on a tenant with gaps", () => {
   it("names each outcome and tries other entries when one has nothing to read", async () => {
     const empty = Response.json({ d: { results: [] } });

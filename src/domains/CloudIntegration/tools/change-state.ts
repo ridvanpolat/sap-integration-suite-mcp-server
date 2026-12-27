@@ -6,14 +6,14 @@
 
 import type { Arguments } from "../../../core/agent-audit/identifiers.js";
 import type { SapClient } from "../../../core/apiClient.js";
-import { ifThere, target, type Impact, type StateReader } from "../../../core/change-plan/state.js";
+import { ifThere, target, type Details, type Impact, type StateReader } from "../../../core/change-plan/state.js";
 import { SapApiError, ToolInputError } from "../../../core/errors.js";
 import { odataAnd, odataDateCompare, odataEq, odataKey } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
 import { sapCode } from "../../../core/results.js";
 import { compact, countMessages, epochMs, iso } from "./diagnostics-support.js";
-import { artifactPath, downloadArchive } from "./artifact-files.js";
-import { readFlowContent } from "./flow-content.js";
+import { artifactPath, readArtifact, type SavedArtifact } from "./artifact-files.js";
+import { changesOf, factsOf, type FileFacts } from "./file-changes.js";
 import { endpointsOf, type Row } from "./flow-endpoints.js";
 import { DAY_MS } from "./time-window.js";
 
@@ -29,16 +29,23 @@ const textOf = (args: Arguments, name: string) => {
 const NO_CONTENT =
   "SAP doesn't hand out the content of this integration flow, which is so for packages that can only be configured. Nobody could tell what gets deployed, so this deployment can't be planned or approved here. Deploy it in SAP's web interface.";
 
-/** The hash of what is saved, with its parameters: a flow can be changed without a new version. */
-async function hashOf(client: SapClient, saved: string): Promise<string | undefined> {
-  const archive = await ifThere(downloadArchive(client, saved).then((data) => ({ data }))).catch((error: unknown) => {
+const NO_HASH = "This change can't be planned: a file name in the archive that SAP sent has a control character.";
+
+interface SavedContent {
+  readonly hash: string;
+  readonly files: readonly FileFacts[];
+}
+
+/** What is saved, with its parameters: a flow can be changed without a new version. */
+async function readSaved(client: SapClient, flow: SavedArtifact): Promise<SavedContent | undefined> {
+  const found = await ifThere(readArtifact(client, flow).then((data) => ({ data }))).catch((error: unknown) => {
     if (error instanceof SapApiError && error.status === 400) throw new ToolInputError(NO_CONTENT, "NOT_AVAILABLE");
     throw error;
   });
-  if (!archive) return undefined;
-  const { hash, notes } = await readFlowContent(archive.data, new Map());
-  if (hash) return hash;
-  throw new ToolInputError(`This change can't be planned. ${notes.join(" ")}`, "UPSTREAM_INVALID_RESPONSE");
+  if (!found) return undefined;
+  const { hash, files } = found.data;
+  if (hash === undefined) throw new ToolInputError(NO_HASH, "UPSTREAM_INVALID_RESPONSE");
+  return { hash, files: factsOf(files) };
 }
 
 const readRunning = (client: SapClient, id: string) =>
@@ -56,26 +63,47 @@ async function impactOf(client: SapClient, id: string, running: Row): Promise<Im
   return { status: sapCode(running["Status"]), inbound_endpoints: endpoints.length, messages_24h: messages };
 }
 
+const SAME_NUMBER =
+  "The version that runs has the same number as the saved one, and SAP hands out the same files for both. So it isn't known whether somebody has changed the flow since it was deployed.";
+
+/** The files in which the saved version `number` differs from the one that runs, as far as SAP still has that one. */
+async function filesToDeploy(
+  client: SapClient,
+  flow: SavedArtifact,
+  { files }: SavedContent,
+  number: unknown,
+  running: Row,
+): Promise<Details> {
+  const version = running["Version"];
+  if (typeof version !== "string" || version === "") return {};
+  const { files: others } = await readArtifact(client, { ...flow, version });
+  const differing = changesOf(files, factsOf(others)).map(({ change, path }) => ({ change, path }));
+  return differing.length === 0 && version === number ? { note: SAME_NUMBER } : { not_deployed_yet: differing };
+}
+
 /** Of a flow that is deployed: what is saved, and what runs. */
 export const deployState: StateReader = async ({ args, client }) => {
   const id = textOf(args, "artifactId");
-  const saved = artifactPath({ type: "integration_flow", id, version: textOf(args, "version") || "active" });
-  const [artifact, hash, deployment] = await Promise.all([
+  const flow = { type: "integration_flow", id, version: textOf(args, "version") || "active" } as const;
+  const saved = artifactPath(flow);
+  const [artifact, content, deployment] = await Promise.all([
     ifThere(client.get<Row | null>(saved)),
-    hashOf(client, saved),
+    readSaved(client, flow),
     readRunning(client, id),
   ]);
   // Without the hash nobody would know what gets deployed, so there is no plan then.
-  if (artifact && hash === undefined) throw new ToolInputError(NO_CONTENT, "NOT_AVAILABLE");
+  if (artifact && !content) throw new ToolInputError(NO_CONTENT, "NOT_AVAILABLE");
   const running = deployment?.data ?? {};
+  const number = artifact?.data?.["Version"];
   return {
     state: {
       checked: true,
       exists: artifact !== undefined,
-      ...compact({ content_hash: hash, deployed_at: deployedAt(running) }),
-      untrusted: compact({ saved_version: artifact?.data?.["Version"], deployed_version: running["Version"] }),
+      ...compact({ content_hash: content?.hash, deployed_at: deployedAt(running) }),
+      untrusted: compact({ saved_version: number, deployed_version: running["Version"] }),
     },
     impact: () => (deployment ? impactOf(client, id, running) : {}),
+    details: () => (content && deployment ? filesToDeploy(client, flow, content, number, running) : {}),
   };
 };
 

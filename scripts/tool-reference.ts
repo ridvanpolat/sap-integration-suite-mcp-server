@@ -90,6 +90,7 @@ function describeAccess(spec: AccessSpec | undefined): string {
 /** The setting without which a tool isn't offered. */
 const SWITCHES: Readonly<Record<keyof ContentAccess | "none", string | undefined>> = {
   reads: "MCP_ALLOW_CONTENT_READS=true",
+  writes: "MCP_ALLOW_CONTENT_WRITES=true",
   none: undefined,
 };
 
@@ -105,11 +106,12 @@ export async function toolReference(): Promise<string> {
   const env: Record<string, string> = {
     MCP_ENABLE_EXPORT_TOOL: "true",
     MCP_ALLOW_PAYLOAD_ACCESS: "true",
-    MCP_ALLOW_CONTENT_READS: "true",
     LOG_LEVEL: "error",
   };
   for (const d of DOMAIN_MANIFEST) env[`${d.envPrefix}_URL`] = "https://sap.example.test";
-  const server = await createServer({ config: parseEnvConfig(env) });
+  // A deployment that offers all of this at once wouldn't start (docs/adr/0023, section 6).
+  const content = { reads: true, writes: true, packages: ["acme"] };
+  const server = await createServer({ config: { ...parseEnvConfig(env), content } });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: "tool-reference", version: "1.0.0" });
@@ -153,8 +155,9 @@ export async function toolReference(): Promise<string> {
     "",
     "For some tools a table says how many requests one call sends to SAP, for setting a",
     "[request rate](sap-api-policy.md#2-saps-rate-limits). A test counts them against a simulated SAP. An access",
-    "token, and a request that is sent again after an error, come on top. So do up to thirteen requests on a",
-    "tenant whose lists don't say how many messages match, which `scripts/verify-tenant.ts` finds out.",
+    "token, a CSRF token for a change, and a request that is sent again after an error, come on top. So do up to",
+    "thirteen requests on a tenant whose lists don't say how many messages match, which `scripts/verify-tenant.ts`",
+    "finds out.",
     "",
   ];
   let currentDomain = "";

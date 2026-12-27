@@ -3,10 +3,11 @@
  *
  * Questions that the outcome of a tool doesn't answer: how SAP's log files look, which way to search
  * by a custom header works, which form of a request is faster, what the number in a list counts, whether a
- * flow keeps its content hash, how SAP names and hands out versions, and which sign-in an edge runtime accepts.
- * Only reads, and like the rest of the report no value of the tenant.
+ * flow keeps its content hash, how SAP names and hands out versions, where a script collection keeps its files, and
+ * which sign-in an edge runtime accepts. Only reads, and like the rest of the report no value of the tenant.
  */
 
+import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
 import type { EnvConfig } from "../../src/config/env.js";
@@ -21,6 +22,7 @@ import {
   ARCHIVE_LIMITS,
   artifactPath,
   downloadArchive,
+  type ArtifactType,
 } from "../../src/domains/CloudIntegration/tools/artifact-files.js";
 import { countMessages, epochMs } from "../../src/domains/CloudIntegration/tools/diagnostics-support.js";
 import { parseAccessLogLine } from "../../src/domains/CloudIntegration/tools/diagnostics-tenant.js";
@@ -221,20 +223,20 @@ async function externalLogging(client: SapClient, host: string): Promise<string[
   ];
 }
 
-/** Integration flows that run on the tenant, or why there are none. */
-async function deployedFlows(client: SapClient): Promise<{ flows: Entry[]; none: string }> {
-  const deployed = await list(client, "/api/v1/IntegrationRuntimeArtifacts", { $select: "Id,Type,Version" });
-  const flows = (deployed.data ?? []).filter(({ Type: type }) => type === "INTEGRATION_FLOW");
-  return { flows, none: `Deployed artifacts: ${deployed.said}. No example on this tenant.` };
+/** Artifacts of one type that run on the tenant, or why there are none. */
+async function deployed(client: SapClient, type: ArtifactType): Promise<{ found: Entry[]; none: string }> {
+  const { data, said } = await list(client, "/api/v1/IntegrationRuntimeArtifacts", { $select: "Id,Type,Version" });
+  const found = (data ?? []).filter(({ Type: name }) => name === type.toUpperCase());
+  return { found, none: `Deployed artifacts: ${said}. No example on this tenant.` };
 }
 
-const pathOf = (id: unknown, version: unknown) =>
-  artifactPath({ type: "integration_flow", id: String(id), version: String(version) });
+const pathOf = (id: unknown, version: unknown, type: ArtifactType = "integration_flow") =>
+  artifactPath({ type, id: String(id), version: String(version) });
 
 /** The archive of a saved version, and its files. */
-const download = (client: SapClient, id: unknown, version: unknown) =>
+const download = (client: SapClient, id: unknown, version: unknown, type?: ArtifactType) =>
   timed(async () => {
-    const archive = await downloadArchive(client, pathOf(id, version));
+    const archive = await downloadArchive(client, pathOf(id, version, type));
     return { archive, files: await readZip(archive, ARCHIVE_LIMITS) };
   });
 
@@ -246,7 +248,7 @@ const hashesOf = (files: readonly ZipFile[]) => new Map(files.map((file) => [fil
 
 /** docs/content-hash.md takes out what SAP is known to write at an export. Here a tenant shows whether that is all. */
 async function contentHashes(client: SapClient): Promise<string[]> {
-  const { flows, none } = await deployedFlows(client);
+  const { found: flows, none } = await deployed(client, "integration_flow");
   if (flows.length === 0) return [none];
   const facts: string[] = [];
   for (const [index, { Id: id }] of flows.slice(0, HASHED_FLOWS).entries()) {
@@ -280,7 +282,7 @@ const versionName = (version: unknown) =>
  * takes the files of an earlier one (docs/adr/0022).
  */
 async function versions(client: SapClient): Promise<string[]> {
-  const { flows, none } = await deployedFlows(client);
+  const { found: flows, none } = await deployed(client, "integration_flow");
   if (flows.length === 0) return [none];
   const names: string[] = [];
   let earlier: Entry | undefined;
@@ -304,6 +306,21 @@ async function versions(client: SapClient): Promise<string[]> {
     ...facts,
     `A version that runs, by its number: ${other.said}, with ${files} the current one. Its manifest names ${named === number ? "this" : named ? "another" : "no"} number.`,
   ];
+}
+
+/** Folders that SAP's own archives have. */
+const KNOWN_FOLDER = /^(?:META-INF|src\/main\/resources(?:\/(?:script|mapping|xsd|wsdl|edmx|json|lib))?|\.)$/;
+
+/** SAP picks the folder of a new script. A caller names the script by its path afterwards (docs/adr/0023). */
+async function scriptFolders(client: SapClient): Promise<string[]> {
+  const { found, none } = await deployed(client, "script_collection");
+  const [collection] = found;
+  if (!collection) return [none];
+  const { data, said } = await download(client, collection["Id"], "active", "script_collection");
+  if (!data) return [`Download of one: ${said}.`];
+  const folders = data.files.map((file) => path.posix.dirname(file.path));
+  const shown = folders.map((folder) => (KNOWN_FOLDER.test(folder) ? folder : "another folder"));
+  return [`Download of one: ${said}, files by folder: ${countBy(shown)}.`];
 }
 
 /**
@@ -341,6 +358,7 @@ const QUESTIONS: ReadonlyArray<readonly [string, (client: SapClient, host: strin
   ["Does SAP ignore the key of the External Logging status?", externalLogging],
   ["Has a flow the same content hash when it is downloaded twice?", contentHashes],
   ["How does SAP name versions, and does it hand out an earlier one?", versions],
+  ["Where does a script collection keep its files?", scriptFolders],
 ];
 
 export async function askCloudIntegration(

@@ -8,8 +8,7 @@
 import { z } from "zod";
 import type { AccessLevel } from "../access.js";
 import { itemSchema, timeSchema, toolOutputSchema, type DataFor } from "../results.js";
-import type { Observation, ShownCall } from "./plan.js";
-import type { Impact } from "./state.js";
+import type { ForPeople, Observation, ShownCall } from "./plan.js";
 
 export const CHANGE_PLAN = "change-plan/v1";
 
@@ -34,7 +33,7 @@ const planSchema = itemSchema(
           .optional()
           .describe("What `exists` and `untrusted` are about, if it isn't the object that the change makes or changes"),
         exists: z.boolean().optional().describe("The object is there. One that would be created isn't yet"),
-        content_hash: z.string().optional().describe("content-hash/v1 of the saved integration flow"),
+        content_hash: z.string().optional().describe("content-hash/v1 of the saved artifact"),
         deployed_at: timeSchema().optional(),
         untrusted: z
           .record(z.string(), z.unknown())
@@ -66,6 +65,18 @@ const planSchema = itemSchema(
           body: z.unknown().optional(),
         })
         .describe("The first request with which the tool would change something, with all that it adds by itself"),
+      difference: z
+        .string()
+        .optional()
+        .describe(
+          "What the change does to the text of a file, line by line as `diff -u` shows it. Secrets are masked, and characters that nobody sees are spelled out",
+        ),
+      not_deployed_yet: z
+        .array(z.object({ change: z.enum(["added", "removed", "changed"]), path: z.string() }))
+        .optional()
+        .describe(
+          "The files that differ between what gets deployed and the saved version with the number of the one that runs, the first 100. A flow can be deployed without a new version, so this can miss something",
+        ),
       unknown_arguments: z
         .array(z.string())
         .optional()
@@ -88,8 +99,7 @@ export interface PlannedChange {
   readonly shown: ShownCall;
   readonly unknownArguments: readonly string[];
   readonly observation: Observation;
-  readonly impact: Impact;
-  readonly impactNote?: string;
+  readonly forPeople: ForPeople;
 }
 
 const MASKED_ARGUMENTS =
@@ -98,15 +108,21 @@ const MASKED_REQUEST = "Secrets in the request are masked.";
 const MASKED_STATE =
   "Secrets in the state are masked and the digest doesn't cover them, so nobody notices if they change.";
 
+/** The question to a person has fewer. */
+const MAX_FILES = 100;
+
 export function planData(plan: PlannedChange): PlanData {
-  const { observation, unknownArguments, impactNote } = plan;
+  const { observation, unknownArguments } = plan;
+  const { impact, details, notes: unknown } = plan.forPeople;
+  const { difference, not_deployed_yet: files } = details;
   const { args, ignored, request, masked, secret } = plan.shown;
   const notes = [
     ...(observation.note ? [observation.note] : []),
     ...(ignored.length > 0 ? [`This action doesn't use these arguments: ${ignored.join(", ")}.`] : []),
     ...(secret ? [MASKED_ARGUMENTS] : masked ? [MASKED_REQUEST] : []),
     ...(observation.masked ? [MASKED_STATE] : []),
-    ...(impactNote ? [impactNote] : []),
+    ...unknown,
+    ...(files && files.length > MAX_FILES ? [`${files.length} files differ. The first ${MAX_FILES} are named.`] : []),
   ];
   return {
     item: {
@@ -117,11 +133,13 @@ export function planData(plan: PlannedChange): PlanData {
       service: plan.service,
       digest: plan.digest,
       state: observation.state,
-      impact: plan.impact,
+      impact,
       ...(notes.length > 0 && { notes }),
       untrusted: {
         arguments: { ...args },
         request: { ...request },
+        ...(difference !== undefined && { difference }),
+        ...(files && { not_deployed_yet: files.slice(0, MAX_FILES).map((file) => ({ ...file })) }),
         ...(unknownArguments.length > 0 && { unknown_arguments: [...unknownArguments] }),
       },
     },

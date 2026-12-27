@@ -259,6 +259,79 @@ describe("the plan of a deployment", () => {
   });
 });
 
+describe("the files that a deployment changes", () => {
+  type Content = Readonly<Record<string, string>>;
+  const SCRIPTS = "src/main/resources/script";
+  const BEFORE: Content = { [`${SCRIPTS}/a.js`]: "var a", [`${SCRIPTS}/b.js`]: "var b", "META-INF/MANIFEST.MF": "1" };
+  const AFTER: Content = { [`${SCRIPTS}/a.js`]: "var a2", [`${SCRIPTS}/c.js`]: "var c", "META-INF/MANIFEST.MF": "1" };
+  const zipped = (files: Content) =>
+    new Response(Uint8Array.from(zipOf(Object.entries(files).map(([path, content]) => ({ path, content })))));
+
+  /** SAP with the saved flow, and the version that runs under its number. */
+  const versions = (saved: Content, running: () => Response, more: Flow = {}): Answers => ({
+    "Version='active')/$value": () => zipped(saved),
+    "/$value": running,
+    ...Object.fromEntries(Object.entries(flow(more)).filter(([end]) => end !== "/$value")),
+  });
+  const deploy = (answers: Answers) => plan("sap_cpi_manage_designtime_artifact", DEPLOY, answers);
+  const filesOf = ({ untrusted }: Plan) =>
+    (untrusted as { not_deployed_yet?: ReadonlyArray<{ change: string; path: string }> }).not_deployed_yet?.map(
+      ({ change, path }) => `${change} ${path}`,
+    );
+
+  it("are named, by the number of the version that runs", async () => {
+    const found = await deploy(versions(AFTER, () => zipped(BEFORE)));
+    expect(filesOf(found)).toEqual([`changed ${SCRIPTS}/a.js`, `removed ${SCRIPTS}/b.js`, `added ${SCRIPTS}/c.js`]);
+    expect(found).not.toHaveProperty("notes");
+    expect(requests().map(({ url }) => decodeURIComponent(url.pathname).split("/api/v1/")[1])).toContain(
+      "IntegrationDesigntimeArtifacts(Id='acme_orders',Version='1.0.6')/$value",
+    );
+    // What runs is in the digest by its number and the time of its deployment.
+    expect((await deploy(versions(AFTER, () => zipped(AFTER)))).digest).toBe(found.digest);
+  });
+
+  it("can be none, unless nobody can tell because both have the same number", async () => {
+    const same = await deploy(versions(BEFORE, () => zipped(BEFORE)));
+    expect(filesOf(same)).toEqual([]);
+    const runtime = () => entity({ ...DEPLOYED, Version: "1.0.7" });
+    const unknown = await deploy(versions(BEFORE, () => zipped(BEFORE), { runtime }));
+    expect(filesOf(unknown)).toBeUndefined();
+    expect(unknown.notes).toEqual([expect.stringContaining("the same number as the saved one")]);
+    // If the content differs, SAP has kept both.
+    const draft = await deploy(versions(AFTER, () => zipped(BEFORE), { runtime }));
+    expect(filesOf(draft)).toHaveLength(3);
+    expect(draft).not.toHaveProperty("notes");
+  });
+
+  it.each<[string, () => Response, string]>([
+    ["SAP doesn't have the version any more", nothing, "UPSTREAM_NOT_FOUND"],
+    ["what SAP sends isn't an archive", () => new Response("<html>"), "UPSTREAM_INVALID_RESPONSE"],
+  ])("are unknown when %s, and the plan is the same otherwise", async (_what, running, code) => {
+    const whole = await deploy(versions(AFTER, () => zipped(BEFORE)));
+    const part = await deploy(versions(AFTER, running));
+    expect(filesOf(part)).toBeUndefined();
+    expect(part.notes).toEqual([
+      `Which files differ from the version that runs isn't known: SAP's answer was ${code}.`,
+    ]);
+    expect([part.digest, part.impact]).toEqual([whole.digest, whole.impact]);
+  });
+
+  it("aren't looked for when nothing runs or nothing is saved", async () => {
+    const first = await deploy(versions(AFTER, () => zipped(BEFORE), { runtime: nothing }));
+    expect(filesOf(first)).toBeUndefined();
+    expect(requests().filter(({ url }) => url.pathname.endsWith("$value"))).toHaveLength(1);
+    const gone = { ...versions(AFTER, nothing, { saved: nothing }), "Version='active')/$value": nothing };
+    expect(filesOf(await deploy(gone))).toBeUndefined();
+  });
+
+  it("are a hundred at most, with a note about the others", async () => {
+    const many = Object.fromEntries(Array.from({ length: 130 }, (_, n) => [`${SCRIPTS}/${n + 100}.js`, "var a"]));
+    const found = await deploy(versions(many, () => zipped({ [`${SCRIPTS}/100.js`]: "var a" })));
+    expect(filesOf(found)).toHaveLength(100);
+    expect(found.notes).toEqual(["129 files differ. The first 100 are named."]);
+  });
+});
+
 describe("the plan of a deployment of nothing", () => {
   it("says that there is nothing", async () => {
     const found = await plan("sap_cpi_manage_designtime_artifact", DEPLOY, flow({ saved: nothing, archive: nothing }));

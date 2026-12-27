@@ -6,6 +6,7 @@
  * Reads specs/CloudIntegration/IntegrationContent.yaml.
  */
 
+import { sapObject, type Identifier } from "../../../core/agent-audit/identifiers.js";
 import type { BinaryPayload, SapClient } from "../../../core/apiClient.js";
 import { contentHash } from "../../../core/content-hash.js";
 import { ToolInputError } from "../../../core/errors.js";
@@ -16,7 +17,7 @@ import { readZip, ZipError, type ZipFile } from "../../../core/zip.js";
 const MAX_ARCHIVE_BYTES = 16 * 1024 * 1024;
 export const ARCHIVE_LIMITS = { maxFiles: 2_000, maxBytes: 100 * 1024 * 1024 };
 /** Of a file whose text is shown. */
-const MAX_TEXT_BYTES = 1024 * 1024;
+export const MAX_TEXT_BYTES = 1024 * 1024;
 
 export const ARTIFACT_TYPES = ["integration_flow", "script_collection", "message_mapping", "value_mapping"] as const;
 export type ArtifactType = (typeof ARTIFACT_TYPES)[number];
@@ -27,6 +28,10 @@ const COLLECTIONS: Readonly<Record<ArtifactType, string>> = {
   message_mapping: "MessageMappingDesigntimeArtifacts",
   value_mapping: "ValueMappingDesigntimeArtifacts",
 };
+
+/** Where an audit record has the ID of an artifact. */
+export const artifactName: Identifier = (id, { artifactType }) =>
+  artifactType === "integration_flow" ? [sapObject.flow, id] : ["targets.artifact", id];
 
 export interface SavedArtifact {
   readonly type: ArtifactType;

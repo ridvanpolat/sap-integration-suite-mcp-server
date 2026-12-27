@@ -21,8 +21,9 @@ in `untrusted`. See [Results for programs](operations.md#results-for-programs), 
 
 For some tools a table says how many requests one call sends to SAP, for setting a
 [request rate](sap-api-policy.md#2-saps-rate-limits). A test counts them against a simulated SAP. An access
-token, and a request that is sent again after an error, come on top. So do up to thirteen requests on a
-tenant whose lists don't say how many messages match, which `scripts/verify-tenant.ts` finds out.
+token, a CSRF token for a change, and a request that is sent again after an error, come on top. So do up to
+thirteen requests on a tenant whose lists don't say how many messages match, which `scripts/verify-tenant.ts`
+finds out.
 
 ## Cloud Integration
 
@@ -854,6 +855,66 @@ Structured result:
 }
 ```
 
+### `sap_cpi_change_artifact_content`
+
+Changes the saved content of an integration flow or a script collection, one change per call: creates an empty artifact, adds, replaces or deletes a script, mapping or schema, sets the value of an externalized parameter, or saves a version. Messages are processed by what is deployed, so nothing changes for them before somebody deploys the artifact. Every action except create needs expectedContentHash, the content_hash that you got when you read the artifact, and is refused if the content has changed since. The result has the hash for the next change and names every file that differs. Send the whole text of a file, and never one with masked secrets in it.
+
+- **Annotations**: mutating, destructive
+- **Access**: write: `create`, `add_resource`, `set_parameter`, `save_version`; destructive: `replace_resource`, `delete_resource`
+- **Switched on by**: `MCP_ALLOW_CONTENT_WRITES=true`
+
+| One call | Requests to SAP |
+|---|---|
+| `create` | 3 |
+| `add_resource`, `replace_resource`, `delete_resource` or `save_version` | 4 |
+| `set_parameter` | 5 |
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `action` | `create` \| `add_resource` \| `replace_resource` \| `delete_resource` \| `set_parameter` \| `save_version` | yes | What to change |
+| `artifactType` | `integration_flow` \| `script_collection` | yes | Kind of the artifact |
+| `artifactId` | string | yes | Technical ID of the artifact |
+| `expectedContentHash` | string | no | content_hash of the artifact as you have read it (required, except for create) |
+| `packageId` | string | no | Package for the new artifact (required for create) |
+| `name` | string | no | Display name of the new artifact, if it isn't the ID (create) |
+| `path` | string | no | Path of the file, as the list of files shows it (required for replace_resource and delete_resource) |
+| `fileName` | string | no | Name of the new file with its ending, e.g. enrich.groovy; SAP picks the folder (required for add_resource) |
+| `content` | string | no | The whole text of the file (required for add_resource and replace_resource) |
+| `parameter` | string | no | Name of the externalized parameter (required for set_parameter) |
+| `value` | string | no | New value of the parameter (required for set_parameter) |
+| `newVersion` | string | no | Number of the version to save, e.g. 1.0.6 (required for save_version) |
+
+Structured result:
+
+```ts
+{
+  item: {
+    action: "create" | "add_resource" | "replace_resource" | "delete_resource" | "set_parameter" | "save_version";
+    artifact_type: "integration_flow" | "script_collection";
+    content_hash: string | null; // The artifact as it is now, for the next change. Null when SAP doesn't show the change yet; notes say why
+    content_hash_format: "content-hash/v1";
+    previous_content_hash?: string; // The artifact before this change
+    changed_files?: { // Every file that differs from before, whoever has changed it
+      change: "added" | "removed" | "changed";
+      bytes?: number;
+      sha256?: string;
+      untrusted: {
+        path?: string;
+      };
+    }[];
+    notes?: string[];
+    untrusted: {
+      package_id?: string;
+      artifact_id?: string;
+      path?: string;
+      file_name?: string;
+      parameter?: string;
+      new_version?: string;
+    };
+  };
+}
+```
+
 ## API Management
 
 ### `sap_apim_query_entities`
@@ -1518,7 +1579,7 @@ Shows what a change would do before anybody makes it, and changes nothing: the o
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `tool` | `sap_cpi_manage_package` \| `sap_cpi_manage_designtime_artifact` \| `sap_cpi_manage_runtime_artifact` \| `sap_cpi_manage_data_store` \| `sap_cpi_manage_messaging_queues` \| `sap_apim_manage_proxy` \| `sap_apim_manage_product` \| `sap_apim_manage_provider` \| `sap_apim_manage_key_value_map` \| `sap_em_manage_queue` \| `sap_em_manage_queue_subscription` \| `sap_em_publish_message` \| `sap_em_consume_message` \| `sap_em_acknowledge_message` \| `sap_em_manage_webhook_subscription` \| `sap_em_manage_webhook_credentials` \| `sap_ia_manage_application` \| `sap_ia_manage_technology` \| `sap_ia_manage_request` \| `sap_ia_manage_characteristic` \| `sap_ia_manage_content` \| `sap_oc_manage_instance` \| `sap_oc_manage_vdr` \| `sap_oc_manage_formula` \| `sap_oc_manage_job` \| `sap_eic_manage_component` \| `sap_eic_manage_job` \| `sap_eic_manage_messaging_queues` \| `sap_eic_manage_partner_directory` | yes | The tool that would make the change |
+| `tool` | `sap_cpi_manage_package` \| `sap_cpi_manage_designtime_artifact` \| `sap_cpi_manage_runtime_artifact` \| `sap_cpi_manage_data_store` \| `sap_cpi_manage_messaging_queues` \| `sap_cpi_change_artifact_content` \| `sap_apim_manage_proxy` \| `sap_apim_manage_product` \| `sap_apim_manage_provider` \| `sap_apim_manage_key_value_map` \| `sap_em_manage_queue` \| `sap_em_manage_queue_subscription` \| `sap_em_publish_message` \| `sap_em_consume_message` \| `sap_em_acknowledge_message` \| `sap_em_manage_webhook_subscription` \| `sap_em_manage_webhook_credentials` \| `sap_ia_manage_application` \| `sap_ia_manage_technology` \| `sap_ia_manage_request` \| `sap_ia_manage_characteristic` \| `sap_ia_manage_content` \| `sap_oc_manage_instance` \| `sap_oc_manage_vdr` \| `sap_oc_manage_formula` \| `sap_oc_manage_job` \| `sap_eic_manage_component` \| `sap_eic_manage_job` \| `sap_eic_manage_messaging_queues` \| `sap_eic_manage_partner_directory` | yes | The tool that would make the change |
 | `arguments` | object | yes | Its arguments, exactly as the call would have them |
 
 Structured result:
@@ -1537,7 +1598,7 @@ Structured result:
       reason?: string; // Why it isn't checked, or what of it isn't
       object?: string; // What `exists` and `untrusted` are about, if it isn't the object that the change makes or changes
       exists?: boolean; // The object is there. One that would be created isn't yet
-      content_hash?: string; // content-hash/v1 of the saved integration flow
+      content_hash?: string; // content-hash/v1 of the saved artifact
       deployed_at?: string; // date-time
       untrusted?: object;
     };
@@ -1559,6 +1620,11 @@ Structured result:
         headers?: object;
         body?: any;
       };
+      difference?: string; // What the change does to the text of a file, line by line as `diff -u` shows it. Secrets are masked, and characters that nobody sees are spelled out
+      not_deployed_yet?: { // The files that differ between what gets deployed and the saved version with the number of the one that runs, the first 100. A flow can be deployed without a new version, so this can miss something
+        change: "added" | "removed" | "changed";
+        path: string;
+      }[];
       unknown_arguments?: string[]; // Sent, but the tool doesn't have them and would drop them
     };
   };
