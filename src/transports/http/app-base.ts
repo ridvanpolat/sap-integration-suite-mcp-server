@@ -10,7 +10,7 @@
  */
 
 import express, { type ErrorRequestHandler, type RequestHandler } from "express";
-import type { McpServer } from "@modelcontextprotocol/server";
+import { isJsonContentType, type McpServer } from "@modelcontextprotocol/server";
 import type { OAuthTokenVerifier } from "@modelcontextprotocol/server";
 import { assertAuthenticationConfigured, type HttpConfig } from "../../config/http.js";
 import type { ScopeNames } from "../../core/access.js";
@@ -79,8 +79,9 @@ const TOO_MANY_VALUES = "values.too.many";
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null;
 
+/** Only the arguments of a call are checked by somebody else, by its tool. */
 function withoutArguments(message: unknown): unknown {
-  if (!isObject(message) || !isObject(message["params"])) return message;
+  if (!isObject(message) || message["method"] !== "tools/call" || !isObject(message["params"])) return message;
   const { arguments: _arguments, ...params } = message["params"];
   return { ...message, params };
 }
@@ -175,7 +176,11 @@ export function createBaseApp(options: HttpAppOptions): BaseApp {
     logger,
     draining: () => readinessOf() === "draining",
     protect,
-    jsonBody: [express.json({ limit: http.maxBodyBytes }), limitValues],
+    // Every body that the MCP SDK takes for JSON: the SDK would read any other one itself, without these limits.
+    jsonBody: [
+      express.json({ limit: http.maxBodyBytes, type: (req) => isJsonContentType(req.headers["content-type"]) }),
+      limitValues,
+    ],
     onError,
     sessionOptions: { authenticated: Boolean(http.auth), scopes: http.auth?.scopes },
   };
