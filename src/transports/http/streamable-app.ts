@@ -136,6 +136,8 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
 
   app.post("/mcp", ...protect, ...jsonBody, async (req: Request, res: Response): Promise<void> => {
     const sessionId = req.headers["mcp-session-id"];
+    // For the functions of the transport below. They last as long as the session, so they must not hold the request.
+    const subject = authSubject(req.auth);
     try {
       if (await modern.claims(req)) {
         await modern.handle(req, res);
@@ -173,7 +175,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
             created = {
               id: sid,
               owner,
-              subject: authSubject(req.auth),
+              subject,
               value: { transport, server },
               lastActive: performance.now(),
               openRequests: 0,
