@@ -235,14 +235,14 @@ export const contentReadingTools = [
       }
       const other = await readFacts(client, { ...artifact, version: otherVersion });
       const otherHash = other.version.hash;
-      const isSame = areOtherVersions(args.version, otherVersion) && version.hash === otherHash;
+      const changes = changesOf(files, other.files);
+      const isSame = areOtherVersions(args.version, otherVersion) && changes.length === 0;
       const notes = [
         ...(version.hash && otherHash ? [] : [NO_HASH]),
         ...(isSame ? [SAME_ARCHIVE] : []),
         ...doubtsAbout(version, "version"),
         ...doubtsAbout(other.version, "otherVersion"),
       ];
-      const changes = changesOf(files, other.files);
       const page = pageOf(changes, args);
       const shown = textForm(artifact, version, {
         otherVersion,

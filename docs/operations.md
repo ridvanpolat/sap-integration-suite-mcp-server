@@ -235,8 +235,8 @@ inside the saved integration flows, script collections, message mappings and val
   password in a constant called `K1` is shown. So look for such texts before you switch the tool on; SAP has
   [the security material](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-secure-parameters-in-scripts-fdf4ce3.md)
   for them. `MCP_REDACT_SECRETS=false` changes nothing here. `masked_places` says how many places are masked, and
-  `masked_characters` how long they are together. The hashes are those of the original, so a short password can be found
-  by trying.
+  `masked_characters` how long they are together. Now and then a mark stands for a word that is no secret. The hashes
+  are those of the original, so a short password can be found by trying.
 - **To compare two tenants**, ask each server for the list. Files with equal hashes are equal.
 - **An archive names its version itself**, in its manifest, and a result has it as `manifest_version`. If you ask for a
   number and the archive names another one, SAP has probably sent the current version instead, and a note says so.
