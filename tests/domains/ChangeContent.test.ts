@@ -339,7 +339,12 @@ describe("without a request to SAP", () => {
     [
       "a value that has a secret in it",
       { action: "set_parameter", parameter: "address", value: `https://acme:${SECRET}@sap.example.test` },
-      "speaks of a secret",
+      "This value has something in it that this server masks",
+    ],
+    [
+      "a value that is an address with a query, in which a key can be",
+      { action: "set_parameter", parameter: "address", value: "https://sap.example.test/orders?page=1" },
+      "such as a password or the query of an address",
     ],
     [
       "a value with a character that nobody sees",
@@ -856,7 +861,7 @@ describe("a change that SAP doesn't show yet", () => {
   it("isn't overwritten by one that names the content from before", async () => {
     for (const args of [next(), { action: "save_version", newVersion: "1.0.8", expectedContentHash: old }]) {
       const text = await refusal(args);
-      expect(text).toContain("[CONTENT_CHANGED] This server has changed the artifact a moment ago");
+      expect(text).toContain("[CONTENT_CHANGED] This server has sent a change of this artifact a moment ago");
     }
     const planned = await send(next(), "sap_plan_change");
     expect(planned.content[0]?.text).toContain("[CONTENT_CHANGED]");
@@ -867,6 +872,14 @@ describe("a change that SAP doesn't show yet", () => {
     delete sap.artifacts[FLOW]!.shown;
     expect((await change({ ...next(), expectedContentHash: current() })).item.content_hash).toBe(current());
     expect(sap.changes).toHaveLength(2);
+  });
+
+  it("holds up nobody once SAP has shown it and somebody has taken it back", async () => {
+    delete sap.artifacts[FLOW]!.shown;
+    const before = FILES[SCRIPT] as string;
+    expect((await change({ ...replace(before), expectedContentHash: current() })).item.content_hash).toBe(old);
+    await change(next());
+    expect(sap.changes).toHaveLength(3);
   });
 
   it("holds up nobody for longer than two minutes", async () => {
@@ -925,6 +938,37 @@ describe("a change of which nobody knows whether SAP has made it", () => {
     expect(message).toMatch(/^SAP may have made this change all the same\. /);
     expect(untrusted?.message).not.toContain("may have made");
     expect(s.output.records()[1]).toMatchObject({ outcome: "unknown", error_code: code });
+  });
+
+  it("holds up the next one for as long as SAP shows the content from before, or two minutes", async () => {
+    answered(() => sapError(500));
+    expect(await refusal(REPLACE)).toContain("this server takes the next change of it after two minutes");
+    sap.options = {};
+    expect(await refusal(REPLACE)).toContain("[CONTENT_CHANGED] This server has sent a change of this artifact");
+    expect(sap.changes).toHaveLength(1);
+    // It was made after all.
+    sap.artifacts[FLOW]!.files[SCRIPT] = "return 2\n";
+    await change({ ...REPLACE, content: "return 3\n" });
+    answered(() => sapError(500));
+    await refusal(REPLACE);
+    sap.options = {};
+    waited(121_000);
+    await change(REPLACE);
+    expect(sap.changes).toHaveLength(4);
+  });
+
+  it("holds up nobody if it was a new version of the same content, or a new artifact", async () => {
+    sap.options = { before: ({ method }) => (method === "POST" ? sapError(500) : undefined) };
+    const version = { action: "save_version", newVersion: "1.0.8" };
+    const create = { action: "create", artifactId: "acme_new", packageId: "acme", name: "New" };
+    for (const args of [version, create]) {
+      const text = await refusal(args);
+      expect(text).toContain("SAP may have made this change all the same.");
+      expect(text).not.toContain("two minutes");
+    }
+    sap.options = {};
+    await change(version);
+    await change(REPLACE);
   });
 
   it.each([400, 403, 404, 409, 423, 429])("isn't one that SAP refuses with %i", async (status) => {

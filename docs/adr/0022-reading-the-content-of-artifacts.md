@@ -1,6 +1,7 @@
 # ADR 0022 — Reading the content of artifacts
 
-- Status: Accepted
+- Status: Accepted. Sections 1, 4 and 5 and the consequences changed on 2026-12-27 after reviews of the code: fewer
+  places in a script are masked, and `compare` doesn't call two versions equal when it can't know
 - Related: ADR 0008 (redaction), ADR 0013 (payload access), ADR 0015 (published requests), ADR 0016 (structured
   results), ADR 0019 (content hash), ADR 0023 (changing content)
 
@@ -93,13 +94,19 @@ such as `client_secret=…` inside a text; what follows `Basic` or `Bearer`; JSO
 and the user part of an address. In the examples above it masks 6 places in 5 of 367 scripts and style sheets, and none
 in the schemas and mappings.
 
-**A mark must not hide code.** Whoever reads a script has to see what it does, and a quotation mark or a `<password>` in
-a comment could make the code after it look like a secret. So a mark stands only for something that has the form of one:
+**A mark should not hide code.** Whoever reads a script has to see what it does, and a quotation mark or a `<password>`
+in a comment could make the code after it look like a secret. So a mark stands only for something that has the form of
+one:
 
 - It never covers a line break. Of a private key each line is masked by itself, and of what stands between them nothing.
 - It is one word, or the words of a pass phrase. Neither has a call, the start or end of a comment or a second statement
   in it. With signs other than those of a key or a token, it has 100 characters at most.
 - What is filled in when the code runs, such as `${…}`, stays visible.
+- Without quotation marks, as in `password=…`, it can be the name of a variable. So there it has to look random, stand
+  in a text, or follow on `?` or `&`, and what has dots between names, such as `json.access_token`, stays visible.
+
+One word is masked whatever it means: a name between two quotation marks that belong to other texts can disappear. The
+result says how many places are masked, and the file itself is in SAP.
 
 A file is masked before it is cut into lines. The result says how many places were masked and how many characters they
 have, so that nobody takes the text for the original. ADR 0023 refuses to write a text back that holds such a mark. The

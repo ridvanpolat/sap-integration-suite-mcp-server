@@ -29,7 +29,7 @@ import {
 import { CHANGEABLE } from "./content-rules.js";
 import { compact } from "./diagnostics-support.js";
 import { FILE_CHANGES } from "./file-changes.js";
-import { NotYetShown } from "./not-yet-shown.js";
+import { notYetShownBy } from "./not-yet-shown.js";
 
 /** Files that a result names. A call changes one, and SAP perhaps a few others with it. */
 const MAX_FILES = 100;
@@ -124,19 +124,11 @@ function resultOf(args: ChangeArgs, { packageId, before }: Prepared, { hash, fil
 /** Calls for the same artifact, one after the other: two at once would each find the content that they expect. */
 const calls = new InOrder();
 
-/** For each deployment, by its configuration. */
-const accepted = new WeakMap<object, NotYetShown>();
-const DEFAULTS = {};
-function acceptedBy(config: object = DEFAULTS): NotYetShown {
-  const known = accepted.get(config) ?? new NotYetShown();
-  accepted.set(config, known);
-  return known;
-}
-
 const NOT_SHOWN_YET =
-  "This server has changed the artifact a moment ago, and SAP still shows it as it was before. To change that content could undo the first change, so nothing was changed. Read the artifact again in a minute or two.";
+  "This server has sent a change of this artifact a moment ago, and SAP still shows the content from before. To change that could undo the first change, so nothing was changed. Read the artifact again in a minute or two.";
 const MAYBE_CHANGED =
   "SAP may have made this change all the same. Read the artifact before you go on: if its content isn't as before, it has.";
+const WAIT = " If it is as before, this server takes the next change of it after two minutes.";
 
 const EXISTING = ["add_resource", "replace_resource", "delete_resource", "set_parameter", "save_version"];
 
@@ -181,7 +173,7 @@ export const contentChangingTools = [
     handler: (args, ctx) => {
       const { client, config } = ctx;
       const artifact = artifactPath(artifactOf(args));
-      const notYetShown = acceptedBy(config);
+      const notYetShown = notYetShownBy(config);
       return calls.run(artifact, async () => {
         const prepared = await prepare(args, client, (id) => {
           // Also of a package that may not be changed.
@@ -200,12 +192,16 @@ export const contentChangingTools = [
         try {
           await client.request(change.request);
         } catch (error) {
-          const answer = maybeDone(error, ctx.request, MAYBE_CHANGED);
-          if (answer) return answer;
-          throw error;
+          // Nobody can undo a new version by changing the content that it was made from.
+          const isHeld = before !== undefined && args.action !== "save_version";
+          const answer = maybeDone(error, ctx.request, isHeld ? MAYBE_CHANGED + WAIT : MAYBE_CHANGED);
+          if (!answer) throw error;
+          if (isHeld) notYetShown.add(artifact, before.hash);
+          return answer;
         }
         const after = await readAfter(client, args, prepared);
         if (before && after.hash === undefined) notYetShown.add(artifact, before.hash);
+        else notYetShown.delete(artifact);
         ctx.record({ "targets.new_content_hash": after.hash });
         const { text, structured } = resultOf(args, prepared, after);
         return ctx.ok(text, { structured });
