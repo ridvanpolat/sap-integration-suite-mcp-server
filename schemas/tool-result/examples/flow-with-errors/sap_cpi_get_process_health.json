@@ -1,0 +1,68 @@
+{
+  "tool": "sap_cpi_get_process_health",
+  "arguments": {
+    "integrationFlowId": "acme_orders"
+  },
+  "structuredContent": {
+    "source": {
+      "customer": "acme",
+      "tenant": "acme-test",
+      "landscape": "test"
+    },
+    "item": {
+      "verdict": "degraded",
+      "deployment": {
+        "status": "STARTED",
+        "type": "INTEGRATION_FLOW",
+        "deployed_at": "2025-12-23T16:00:00.000Z",
+        "untrusted": {
+          "version": "1.0.5"
+        }
+      },
+      "window": {
+        "from": "2025-12-31T00:00:00.000Z",
+        "to": "2026-01-01T00:00:00.000Z",
+        "hours": 24
+      },
+      "messages": {
+        "completed": 100,
+        "failed": 20,
+        "retry": 0,
+        "escalated": 0,
+        "processing": 5,
+        "total": 125
+      },
+      "failure_rate": 0.16,
+      "last_failure": {
+        "message_guid": "AGOrdersFailed--------000020",
+        "status": "FAILED",
+        "at": "2025-12-31T23:59:01.000Z",
+        "fingerprint": "e14fa50c08cd",
+        "fingerprint_format": "error-fingerprint/v1",
+        "untrusted": {
+          "application_message_id": "PO-4711",
+          "error": "org.apache.camel.component.ahc.AhcOperationFailedException: HTTP operation failed invoking https://erp.acme.example/orders with statusCode: 503, The MPL ID for the failed message is : AGOrdersFailed--------000020"
+        }
+      },
+      "newest_error": {
+        "message_guid": "AGOrdersFailed--------000020",
+        "status": "FAILED",
+        "at": "2025-12-31T23:59:01.000Z",
+        "completed_since": 0
+      },
+      "last_completed_at": "2025-12-31T12:15:01.000Z",
+      "errors_since_last_completed": 20,
+      "oldest_processing": {
+        "message_guid": "AGOrdersWaiting-------000005",
+        "started_at": "2025-12-31T03:29:45.600Z"
+      },
+      "untrusted": {
+        "integration_flow_id": "acme_orders"
+      }
+    },
+    "basis": {
+      "log_levels": ["INFO"],
+      "external_logging": "inactive"
+    }
+  }
+}

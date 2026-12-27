@@ -26,6 +26,8 @@ const DAYS = 7;
 const LATEST_MESSAGES = 100;
 /** Those of them whose custom header properties are read, one request each: SAP offers them for a list of messages nowhere. */
 const HEADER_MESSAGES = 5;
+const NORMAL_END =
+  "An exception subprocess of this flow ends normally, so a message can be COMPLETED although there was an error.";
 
 /** A part of the description that SAP may refuse without the others being wrong. */
 interface Part<T> {
@@ -97,7 +99,7 @@ async function recentMessages(ctx: ToolContext, id: string, since: number) {
 }
 
 /** The text form: the names it has had since 3.0, and nobody who deployed something. */
-function textOf({ packageId, deployment, contentHash, endpoints, channels, ...rest }: FlowDescription) {
+function textOf({ packageId, deployment, contentHash, startedBy, endpoints, channels, ...rest }: FlowDescription) {
   const { integrationFlow, name, savedVersion, ...lists } = rest;
   return compact({
     integrationFlow,
@@ -110,6 +112,7 @@ function textOf({ packageId, deployment, contentHash, endpoints, channels, ...re
         : deployment &&
           compact({ status: deployment.status, version: deployment.version, deployedOn: deployment.deployedOn }),
     contentHash: contentHash && { format: CONTENT_HASH, value: contentHash },
+    startedBy,
     endpoints,
     channels,
     ...lists,
@@ -120,7 +123,7 @@ export const flowDescriptionTools = [
   defineTool({
     name: "sap_cpi_describe_integration_flow",
     description:
-      "What one integration flow is made of: package, saved and deployed version, inbound endpoints, sender and receiver channels with adapter, address, authentication method, credential alias and queue, externalized parameters with secrets masked, names of the custom header properties in recent messages, how many of them had an application message ID, and messages per day for the last seven days. Also a hash of its content, which is equal for equal content on any tenant.",
+      "What one integration flow is made of: package, saved and deployed version, whether a message or a timer starts it, inbound endpoints, sender and receiver channels with adapter, address, authentication method, credential alias and queue, how its exception subprocesses end, externalized parameters with secrets masked, names of the custom header properties in recent messages, how many of them had an application message ID, and messages per day for the last seven days. Also a hash of its content, which is equal for equal content on any tenant.",
     access: { level: "read" },
     inputSchema: {
       integrationFlowId: z.string().min(1).describe("Technical ID of the integration flow"),
@@ -147,7 +150,7 @@ export const flowDescriptionTools = [
         part("Deployment", "MonitoringDataRead", async () => (await deploymentOf(client, id)) ?? null),
         part("Endpoints", "MonitoringDataRead", () => endpointsOf(client, id)),
         part("Parameters", "WorkspacePackagesRead", () => readCollection<unknown>(client, `${saved}/Configurations`)),
-        part("Channels and content hash", "WorkspacePackagesRead", () =>
+        part("Content hash, channels, start events and exception subprocesses", "WorkspacePackagesRead", () =>
           client.request<BinaryPayload>({
             method: "GET",
             path: `${saved}/$value`,
@@ -174,6 +177,7 @@ export const flowDescriptionTools = [
       const notes = [
         ...[deployment, endpoints, configurations, archive, messages].flatMap(({ note }) => note ?? []),
         ...(content?.notes ?? []),
+        ...(content?.exceptionSubprocesses?.some(({ endsWith }) => endsWith.includes("normal")) ? [NORMAL_END] : []),
         ...(version !== undefined && version !== artifact["Version"]
           ? ["The deployed version isn't the described one: endpoints and messages belong to the deployed one."]
           : []),
@@ -191,8 +195,10 @@ export const flowDescriptionTools = [
         savedVersion: artifact["Version"],
         deployment: deployment.note ? undefined : deployment.value,
         contentHash: content?.hash,
+        startedBy: content?.startedBy,
         endpoints: endpoints.value,
         channels: content?.channels,
+        exceptionSubprocesses: content?.exceptionSubprocesses,
         parameters: rows?.flatMap((row) => describeParameter(row) ?? []),
         customHeaders: messages.value?.headers,
         latestMessages: messages.value?.latest,

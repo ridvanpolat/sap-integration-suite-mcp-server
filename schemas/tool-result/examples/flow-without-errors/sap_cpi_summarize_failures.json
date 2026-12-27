@@ -1,0 +1,38 @@
+{
+  "tool": "sap_cpi_summarize_failures",
+  "arguments": {
+    "integrationFlowId": "acme_invoices"
+  },
+  "structuredContent": {
+    "source": {
+      "customer": "acme",
+      "tenant": "acme-test",
+      "landscape": "test"
+    },
+    "summary": {
+      "window": {
+        "from": "2025-12-31T00:00:00.000Z",
+        "to": "2026-01-01T00:00:00.000Z",
+        "hours": 24
+      },
+      "failed": 0,
+      "escalated": 0,
+      "retry": 0,
+      "all_messages": 48,
+      "failure_rate": 0,
+      "analysed": 0,
+      "complete": true,
+      "integration_flows_with_failures": 0,
+      "integration_flows_affected": 0
+    },
+    "items": [],
+    "page": {
+      "truncated": false,
+      "returned": 0,
+      "total": 0
+    },
+    "basis": {
+      "external_logging": "inactive"
+    }
+  }
+}

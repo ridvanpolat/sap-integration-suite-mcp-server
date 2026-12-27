@@ -21,6 +21,7 @@ interface JsonSchemaProperty {
   type?: string | string[];
   format?: string;
   enum?: unknown[];
+  const?: unknown;
   description?: string;
   default?: unknown;
   items?: JsonSchemaProperty;
@@ -39,9 +40,14 @@ function typeOf(p: JsonSchemaProperty): string {
 
 /** The fields of a structured result in TypeScript notation; times and descriptions become comments. */
 function resultType(schema: JsonSchemaProperty, indent = ""): string {
+  if (schema.const !== undefined) return JSON.stringify(schema.const);
   if (schema.enum) return schema.enum.map((value) => JSON.stringify(value)).join(" | ");
   if (schema.anyOf) return schema.anyOf.map((option) => resultType(option, indent)).join(" | ");
-  if (schema.type === "array") return `${resultType(schema.items ?? {}, indent)}[]`;
+  if (schema.type === "array") {
+    const { items = {} } = schema;
+    const item = resultType(items, indent);
+    return items.enum || items.anyOf ? `(${item})[]` : `${item}[]`;
+  }
   if (!schema.properties) return typeOf(schema).replace("integer", "number");
   const required = new Set(schema.required ?? []);
   const fields = Object.entries(schema.properties).map(([name, field]) => {
@@ -139,8 +145,8 @@ export async function toolReference(): Promise<string> {
     "",
     "For some tools a table says how many requests one call sends to SAP, for setting a",
     "[request rate](sap-api-policy.md#2-saps-rate-limits). A test counts them against a simulated SAP. An access",
-    "token, and a request that is sent again after an error, come on top. So do up to ten requests on a tenant whose",
-    "lists don't say how many messages match, which `scripts/verify-tenant.ts` finds out.",
+    "token, and a request that is sent again after an error, come on top. So do up to thirteen requests on a",
+    "tenant whose lists don't say how many messages match, which `scripts/verify-tenant.ts` finds out.",
     "",
   ];
   let currentDomain = "";

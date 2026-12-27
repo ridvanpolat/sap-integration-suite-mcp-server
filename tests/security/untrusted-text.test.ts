@@ -51,7 +51,7 @@ const entity = (d: unknown) => Response.json({ d });
 const text = (body: string) => new Response(body, { headers: { "content-type": "text/plain" } });
 
 const MODEL = "src/main/resources/scenarioflows/integrationflow/acme.iflw";
-/** A flow in which every name and setting is an instruction. */
+/** A flow in which every name, setting and kind of event is an instruction. */
 const hostileModel = `<definitions><collaboration><participant id="P1" name="${HOSTILE}"/>
   <messageFlow id="M1" name="${HOSTILE}" sourceRef="P1" targetRef="P1"><extensionElements>${[
     ...[
@@ -67,7 +67,10 @@ const hostileModel = `<definitions><collaboration><participant id="P1" name="${H
     HOSTILE_WORD,
   ]
     .map((key) => `<property><key>${key}</key><value>${HOSTILE}</value></property>`)
-    .join("")}</extensionElements></messageFlow></collaboration></definitions>`;
+    .join("")}</extensionElements></messageFlow></collaboration>
+  <process name="${HOSTILE}"><startEvent name="${HOSTILE}"><${HOSTILE_WORD}EventDefinition/></startEvent>
+    <subProcess name="${HOSTILE}"><startEvent><errorEventDefinition/></startEvent>
+      <endEvent name="${HOSTILE}"><${HOSTILE_WORD}EventDefinition/></endEvent></subProcess></process></definitions>`;
 
 /**
  * A tenant in which people wrote HOSTILE wherever they can. With `runtime: true` SAP's runtime sends

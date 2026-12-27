@@ -1,0 +1,146 @@
+{
+  "tool": "sap_cpi_describe_integration_flow",
+  "arguments": {
+    "integrationFlowId": "acme_orders"
+  },
+  "structuredContent": {
+    "source": {
+      "customer": "acme",
+      "tenant": "acme-test",
+      "landscape": "test"
+    },
+    "item": {
+      "deployed": true,
+      "deployment_status": "STARTED",
+      "deployed_at": "2025-12-23T16:00:00.000Z",
+      "content_hash": "cddf3e66ae31be923787bdc1544af72c262f130c6ef33847194f57ef1f503f45",
+      "content_hash_format": "content-hash/v1",
+      "started_by": ["message"],
+      "endpoints": [
+        {
+          "protocol": "REST",
+          "untrusted": {
+            "title": "acme_orders",
+            "url": "https://acme-test.it-cpi001-rt.cfapps.eu10.example/http/acme/orders"
+          }
+        }
+      ],
+      "channels": [
+        {
+          "direction": "sender",
+          "untrusted": {
+            "adapter": "HTTPS",
+            "name": "HTTPS",
+            "system": "Shop",
+            "address": "/acme/orders",
+            "auth_method": "RoleBased"
+          }
+        },
+        {
+          "direction": "receiver",
+          "untrusted": {
+            "adapter": "HTTP",
+            "name": "HTTP",
+            "system": "ERP",
+            "address": "https://erp.acme.example/orders",
+            "auth_method": "Basic",
+            "credential_alias": "ERP_LOGON"
+          }
+        }
+      ],
+      "exception_subprocesses": [
+        {
+          "process": "main",
+          "ends_with": ["error"],
+          "untrusted": {
+            "name": "Exception Subprocess 1",
+            "process_name": "Integration Process"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "masked": false,
+          "untrusted": {
+            "name": "ERP_Host",
+            "value": "erp.acme.example",
+            "type": "xsd:string"
+          }
+        },
+        {
+          "masked": false,
+          "untrusted": {
+            "name": "ERP_Credential",
+            "value": "ERP_LOGON",
+            "type": "xsd:string"
+          }
+        },
+        {
+          "masked": true,
+          "untrusted": {
+            "name": "Shop_Password",
+            "value": "[REDACTED]",
+            "type": "xsd:string"
+          }
+        }
+      ],
+      "custom_headers": [
+        {
+          "untrusted": {
+            "name": "Country"
+          }
+        },
+        {
+          "untrusted": {
+            "name": "OrderNumber"
+          }
+        }
+      ],
+      "latest_messages": {
+        "read": 100,
+        "with_application_message_id": 95
+      },
+      "messages_per_day": [
+        {
+          "day": "2025-12-26",
+          "messages": 118
+        },
+        {
+          "day": "2025-12-27",
+          "messages": 31
+        },
+        {
+          "day": "2025-12-28",
+          "messages": 0
+        },
+        {
+          "day": "2025-12-29",
+          "messages": 124
+        },
+        {
+          "day": "2025-12-30",
+          "messages": 131
+        },
+        {
+          "day": "2025-12-31",
+          "messages": 125
+        },
+        {
+          "day": "2026-01-01",
+          "messages": 0
+        }
+      ],
+      "untrusted": {
+        "id": "acme_orders",
+        "name": "Orders to ERP",
+        "package_id": "acme",
+        "saved_version": "1.0.5",
+        "deployed_version": "1.0.5"
+      }
+    },
+    "basis": {
+      "log_levels": ["INFO"],
+      "external_logging": "inactive"
+    }
+  }
+}

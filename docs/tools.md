@@ -20,8 +20,8 @@ in `untrusted`. See [Results for programs](operations.md#results-for-programs), 
 
 For some tools a table says how many requests one call sends to SAP, for setting a
 [request rate](sap-api-policy.md#2-saps-rate-limits). A test counts them against a simulated SAP. An access
-token, and a request that is sent again after an error, come on top. So do up to ten requests on a tenant whose
-lists don't say how many messages match, which `scripts/verify-tenant.ts` finds out.
+token, and a request that is sent again after an error, come on top. So do up to thirteen requests on a
+tenant whose lists don't say how many messages match, which `scripts/verify-tenant.ts` finds out.
 
 ## Cloud Integration
 
@@ -201,8 +201,8 @@ Structured result:
   basis?: {
     notes: string[];
   };
-  items?: { // From an action that lists
-    kind: string;
+  items?: ({ // From an action that lists
+    kind: "queue";
     number_of_messages?: number; // Waiting and failed messages together
     active?: boolean; // False for a queue that is stopped
     exclusive?: boolean; // True: one consumer, messages in their order
@@ -210,7 +210,7 @@ Structured result:
       queue_name?: string;
     };
   } | {
-    kind: string;
+    kind: "message";
     jms_message_id?: string;
     message_guid?: string; // Message processing log of the message
     failed?: boolean;
@@ -228,9 +228,9 @@ Structured result:
       message_type?: string;
       application_id?: string;
     };
-  }[];
+  })[];
   item?: { // From every other action
-    kind: string;
+    kind: "broker";
     capacity?: number; // Storage in use, in SAP's unit
     max_capacity?: number;
     used_percent?: number;
@@ -254,7 +254,7 @@ Structured result:
       };
     }[];
   } | {
-    kind: string;
+    kind: "queue";
     number_of_messages?: number; // Waiting and failed messages together
     active?: boolean; // False for a queue that is stopped
     exclusive?: boolean; // True: one consumer, messages in their order
@@ -262,7 +262,7 @@ Structured result:
       queue_name?: string;
     };
   } | {
-    kind: string;
+    kind: "message";
     jms_message_id?: string;
     message_guid?: string; // Message processing log of the message
     failed?: boolean;
@@ -281,7 +281,7 @@ Structured result:
       application_id?: string;
     };
   } | {
-    kind: string;
+    kind: "payload";
     size_bytes: number;
     sha256: string;
     untrusted: {
@@ -289,7 +289,7 @@ Structured result:
       content?: any; // The message: text, or the value of a JSON document
     };
   } | {
-    kind: string;
+    kind: "change";
     action: "delete_queue" | "delete_message" | "move_messages" | "retry_messages";
     processed?: number; // The number SAP reports; basis.notes says what it counts
     untrusted: {
@@ -438,6 +438,7 @@ Structured result:
     last_message_guid?: string;
     errors: { // The distinct errors of the latest messages; the latest failed message comes first
       fingerprint: string; // The same for the same error, also in other messages
+      fingerprint_format: "error-fingerprint/v1"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
       status?: string;
       message_guid?: string;
       at?: string; // date-time
@@ -457,7 +458,7 @@ Structured result:
 
 ### `sap_cpi_get_process_health`
 
-Health of one integration flow: deployment status, message counts by status for a time window, failure rate, the latest message with an error and its text, how many messages completed since the newest error, when one last completed, and a verdict (healthy, degraded, failing, no_messages, not_deployed). `basis` says what the verdict rests on, and why there is no failure rate when SAP's log can't carry one.
+Health of one integration flow: deployment status, message counts by status for a time window, failure rate, the latest message with an error and its text, how many messages completed since the newest error, when one last completed, how many had an error since then, when the oldest one in process started, and a verdict (healthy, degraded, failing, no_messages, not_deployed). `basis` says what the verdict rests on, and why there is no failure rate when SAP's log can't carry one.
 
 - **Annotations**: read-only
 - **Access**: read
@@ -471,6 +472,9 @@ Health of one integration flow: deployment status, message counts by status for 
 | A flow with more messages, the newest error before the latest 200 | 9 |
 | In addition, if the flow is deployed and not started | 1 |
 | In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones, or new ones may have arrived during the call | 3 |
+| In addition, if one with more than 200 messages has more than 20 in process | 1 |
+| In addition, if the messages read so far don't reach back to the last success, for each of FAILED, ESCALATED and RETRY with more than 100 messages | 1 |
+| In addition, if SAP's log has no end for some messages, for each of FAILED, ESCALATED and RETRY with more than 100 of them, and for COMPLETED with more than 20 | 1 or 2 |
 | In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
 
 | Parameter | Type | Required | Description |
@@ -524,6 +528,7 @@ Structured result:
       status?: string;
       at?: string; // date-time
       fingerprint?: string;
+      fingerprint_format?: "error-fingerprint/v1"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
       untrusted: {
         application_message_id?: string;
         error?: string;
@@ -536,6 +541,11 @@ Structured result:
       completed_since?: number | null; // Messages of the window that completed after that, as far as SAP's log holds them. Null when it keeps failures only; basis.notes says why
     };
     last_completed_at?: string; // date-time. When the newest completed message of the window ended. Left out when an error came later and SAP's log keeps failures only
+    errors_since_last_completed?: number | null; // Messages with an error that ended after the last completed one, or all of the window if none has completed. Left out if no message has an error. Null when SAP's log keeps failures only; basis.notes says why
+    oldest_processing?: { // The message in process that started first. One that started before the window isn't seen, so a longer window can show an older one. A flow that aggregates messages can keep one in process for days, SAP says
+      message_guid?: string;
+      started_at: string; // date-time
+    };
     untrusted: {
       integration_flow_id?: string;
     };
@@ -687,7 +697,7 @@ Structured result:
 
 ### `sap_cpi_describe_integration_flow`
 
-What one integration flow is made of: package, saved and deployed version, inbound endpoints, sender and receiver channels with adapter, address, authentication method, credential alias and queue, externalized parameters with secrets masked, names of the custom header properties in recent messages, how many of them had an application message ID, and messages per day for the last seven days. Also a hash of its content, which is equal for equal content on any tenant.
+What one integration flow is made of: package, saved and deployed version, whether a message or a timer starts it, inbound endpoints, sender and receiver channels with adapter, address, authentication method, credential alias and queue, how its exception subprocesses end, externalized parameters with secrets masked, names of the custom header properties in recent messages, how many of them had an application message ID, and messages per day for the last seven days. Also a hash of its content, which is equal for equal content on any tenant.
 
 - **Annotations**: read-only
 - **Access**: read
@@ -711,7 +721,8 @@ Structured result:
     deployment_status?: string;
     deployed_at?: string; // date-time
     content_hash?: string; // SHA-256 of the saved version, by the rules of content_hash_format
-    content_hash_format?: string;
+    content_hash_format?: "content-hash/v1";
+    started_by?: ("message" | "timer" | "other")[]; // Start events of the described version. timer: its messages are runs of the flow, not documents
     endpoints?: { // Inbound addresses of the deployed version
       protocol?: string;
       untrusted: {
@@ -731,6 +742,14 @@ Structured result:
         credential_alias?: string;
         key_alias?: string;
         queue?: string;
+      };
+    }[];
+    exception_subprocesses?: { // Empty when the described version has none
+      process: "main" | "local"; // The kind of process whose errors it catches
+      ends_with: ("error" | "escalation" | "normal" | "other")[]; // Sets the status of a message that had an error. error: FAILED, or RETRY if SAP tries it again; escalation: ESCALATED; normal: COMPLETED by SAP's design guidelines, FAILED by other pages of SAP
+      untrusted: {
+        name?: string;
+        process_name?: string;
       };
     }[];
     parameters?: { // Externalized parameters. masked: the value holds or could hold a secret
@@ -1437,7 +1456,7 @@ Structured result:
 ```ts
 {
   item: {
-    schema: string;
+    schema: "change-plan/v1";
     tool: string;
     action?: string;
     access: "write" | "destructive";

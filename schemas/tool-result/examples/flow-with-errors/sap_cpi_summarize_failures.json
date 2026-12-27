@@ -1,0 +1,76 @@
+{
+  "tool": "sap_cpi_summarize_failures",
+  "arguments": {
+    "integrationFlowId": "acme_orders"
+  },
+  "structuredContent": {
+    "source": {
+      "customer": "acme",
+      "tenant": "acme-test",
+      "landscape": "test"
+    },
+    "summary": {
+      "window": {
+        "from": "2025-12-31T00:00:00.000Z",
+        "to": "2026-01-01T00:00:00.000Z",
+        "hours": 24
+      },
+      "failed": 20,
+      "escalated": 0,
+      "retry": 0,
+      "all_messages": 125,
+      "failure_rate": 0.16,
+      "analysed": 20,
+      "complete": true,
+      "integration_flows_with_failures": 1,
+      "integration_flows_affected": 1
+    },
+    "items": [
+      {
+        "failed": 20,
+        "escalated": 0,
+        "retry": 0,
+        "first_failure_at": "2025-12-31T23:02:01.000Z",
+        "last_failure_at": "2025-12-31T23:59:01.000Z",
+        "last_message_guid": "AGOrdersFailed--------000020",
+        "errors": [
+          {
+            "fingerprint": "e14fa50c08cd",
+            "fingerprint_format": "error-fingerprint/v1",
+            "status": "FAILED",
+            "message_guid": "AGOrdersFailed--------000020",
+            "at": "2025-12-31T23:59:01.000Z",
+            "messages": 2,
+            "untrusted": {
+              "error": "org.apache.camel.component.ahc.AhcOperationFailedException: HTTP operation failed invoking https://erp.acme.example/orders with statusCode: 503, The MPL ID for the failed message is : AGOrdersFailed--------000020"
+            }
+          },
+          {
+            "fingerprint": "b83317de96fe",
+            "fingerprint_format": "error-fingerprint/v1",
+            "status": "FAILED",
+            "message_guid": "AGOrdersFailed--------000019",
+            "at": "2025-12-31T23:56:01.000Z",
+            "messages": 1,
+            "untrusted": {
+              "error": "java.net.SocketTimeoutException: Read timed out"
+            }
+          }
+        ],
+        "untrusted": {
+          "integration_flow_id": "acme_orders",
+          "package_id": "acme"
+        }
+      }
+    ],
+    "page": {
+      "truncated": false,
+      "returned": 1,
+      "total": 1
+    },
+    "basis": {
+      "log_levels": ["INFO"],
+      "external_logging": "inactive"
+    }
+  }
+}

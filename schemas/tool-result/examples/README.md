@@ -1,0 +1,22 @@
+# Example results
+
+Calls of four tools with the structured results that they return, for writing a program that calls this server and for
+testing it without one. Each file has the name of its `tool`, the `arguments` of the call and the `structuredContent` of
+the answer.
+
+| Folder | What it shows |
+|---|---|
+| `flow-without-errors` | A timer starts the flow, and all of its 48 runs completed. Its exception subprocess ends normally, so `basis.notes` warns that this proves less than it seems |
+| `flow-with-errors` | Of 125 messages, 100 completed until noon, 20 failed in the last hour and 5 have been in process for 20 hours |
+| `flow-not-deployed` | The flow is saved, and SAP runs no version of it |
+| `document-found` | A failed message, found by an order number, and the message of another flow that belongs to it |
+| `document-not-found` | No message has this number. The notes say why that is no proof that none ran |
+
+**None of this comes from an SAP tenant.** The customer `acme`, its flows, numbers and errors are invented, and the
+results are what the tools make of a simulated SAP at 2026-01-01T00:00:00Z. A tenant can leave out values that are here.
+What can be missing or `null` is in the output schema of each tool (`tools/list`, or [tools.md](../../../docs/tools.md)),
+and [Results for programs](../../../docs/operations.md#results-for-programs) explains the common fields.
+
+A minor version can add fields. The files change with the tools: a
+[test](../../../tests/regression/example-results.test.ts) compares them, and writes them again with
+`npx vitest run tests/regression/example-results.test.ts -u`.

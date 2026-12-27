@@ -1,0 +1,80 @@
+{
+  "tool": "sap_cpi_describe_integration_flow",
+  "arguments": {
+    "integrationFlowId": "acme_returns"
+  },
+  "structuredContent": {
+    "source": {
+      "customer": "acme",
+      "tenant": "acme-test",
+      "landscape": "test"
+    },
+    "item": {
+      "deployed": false,
+      "content_hash": "8954984396e52bbbfda0f5a3c4672fa50bc184deec127dec19e0e4f1cf4223eb",
+      "content_hash_format": "content-hash/v1",
+      "started_by": ["message"],
+      "endpoints": [],
+      "channels": [
+        {
+          "direction": "sender",
+          "untrusted": {
+            "adapter": "JMS",
+            "name": "JMS",
+            "system": "Shop",
+            "queue": "acme_returns"
+          }
+        }
+      ],
+      "exception_subprocesses": [],
+      "parameters": [],
+      "custom_headers": [],
+      "latest_messages": {
+        "read": 0,
+        "with_application_message_id": 0
+      },
+      "messages_per_day": [
+        {
+          "day": "2025-12-26",
+          "messages": 0
+        },
+        {
+          "day": "2025-12-27",
+          "messages": 0
+        },
+        {
+          "day": "2025-12-28",
+          "messages": 0
+        },
+        {
+          "day": "2025-12-29",
+          "messages": 0
+        },
+        {
+          "day": "2025-12-30",
+          "messages": 0
+        },
+        {
+          "day": "2025-12-31",
+          "messages": 0
+        },
+        {
+          "day": "2026-01-01",
+          "messages": 0
+        }
+      ],
+      "untrusted": {
+        "id": "acme_returns",
+        "name": "Returns to ERP",
+        "package_id": "acme",
+        "saved_version": "0.9.0"
+      }
+    },
+    "basis": {
+      "external_logging": "inactive",
+      "notes": [
+        "SAP's log holds no message for this selection. Either none ran, or it wasn't logged: at log level NONE SAP keeps no message, at ERROR failed ones only, and External Logging can store messages outside SAP."
+      ]
+    }
+  }
+}

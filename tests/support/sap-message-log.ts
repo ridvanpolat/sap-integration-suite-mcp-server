@@ -42,11 +42,13 @@ export interface MessageLogOptions {
   readonly deployment?: string | null;
   /** What a list gives as the number of all matches, for a tenant that leaves it out or says something else. */
   readonly inlineCount?: string | null | ((entries: number) => string);
-  // SAP doesn't document the next two.
+  // SAP doesn't document the next three.
   /** Where a list of the latest has the runs without an end; first when omitted. Among them the oldest leads. */
   readonly withoutEnd?: "first" | "last";
   /** Compares the times in a filter by the second, not by the millisecond. */
   readonly wholeSeconds?: boolean;
+  /** Sorts by the second. Within one, the message that started first leads. */
+  readonly sortsWholeSeconds?: boolean;
 }
 
 /** Statuses SAP gives a message after an error. */
@@ -66,6 +68,12 @@ export const runs = (count: number, run: Omit<Run, "guid"> = {}, prefix = run.st
     ...run,
     hoursAgo: (run.hoursAgo ?? 1) + i / 1000,
   }));
+
+/** A run that ended so long ago. Without an end it started then. */
+export const ended = (msAgo: number, run: Partial<Run> = {}): Run => {
+  const ranMs = run.ranMs === undefined ? 1000 : run.ranMs;
+  return { guid: `at${msAgo}`, ...run, ranMs, hoursAgo: (msAgo + (ranMs ?? 0)) / HOUR };
+};
 
 export const startOf = (run: Run) => NOW - Math.round((run.hoursAgo ?? 1) * HOUR);
 /** For a run without an end, its start. */
@@ -113,9 +121,11 @@ function matches(run: Run, filter: string, wholeSeconds = false): boolean {
 }
 
 /** The orders of SAP's definition that the tools use. */
-function orders({ withoutEnd = "first" }: MessageLogOptions): Readonly<Record<string, (a: Run, b: Run) => number>> {
+function orders(options: MessageLogOptions): Readonly<Record<string, (a: Run, b: Run) => number>> {
+  const { withoutEnd = "first", sortsWholeSeconds = false } = options;
   const noEnd = withoutEnd === "first" ? Number.MAX_SAFE_INTEGER : 0;
-  const end = (run: Run) => (run.ranMs === null ? noEnd : endOf(run));
+  const sorted = (ms: number) => (sortsWholeSeconds ? Math.floor(ms / 1000) : ms);
+  const end = (run: Run) => (run.ranMs === null ? noEnd : sorted(endOf(run)));
   return {
     LogStart: (a, b) => startOf(a) - startOf(b),
     "LogStart desc": (a, b) => startOf(b) - startOf(a),

@@ -22,6 +22,7 @@ import {
 } from "../../../core/results.js";
 import { MPL_ERROR_STATUSES, UNKNOWN_FLOW } from "./diagnostics-support.js";
 import type { AccessLogEntry } from "./diagnostics-tenant.js";
+import { ERROR_FINGERPRINT } from "./error-fingerprint.js";
 import type { describeBasis } from "./message-basis.js";
 import type { FoundMessage } from "./related-messages.js";
 import type { describeWindow } from "./time-window.js";
@@ -35,6 +36,10 @@ export const basisSchema = z
     notes: z.array(z.string()).optional(),
   })
   .describe("What the result rests on, and what SAP's log can't show");
+
+const fingerprintFormatSchema = z
+  .literal(ERROR_FINGERPRINT)
+  .describe("Fingerprints of one format can be compared. It stays the same within a major version of the server");
 
 const rateSchema = z.number().nullable().describe("Null when SAP's log can't carry a rate; basis.notes says why");
 
@@ -143,6 +148,7 @@ const failureListSchema = listSchema(
       .array(
         z.object({
           fingerprint: z.string().describe("The same for the same error, also in other messages"),
+          fingerprint_format: fingerprintFormatSchema,
           status: z.string().optional(),
           message_guid: z.string().optional(),
           at: timeSchema().optional(),
@@ -228,6 +234,7 @@ export function failureList(report: {
       last_message_guid: sapGuid(flow.lastMessageGuid),
       errors: (flow.errors ?? []).map((error) => ({
         fingerprint: error.fingerprint ?? "",
+        fingerprint_format: ERROR_FINGERPRINT,
         status: sapCode(error.status),
         message_guid: sapGuid(error.messageGuid),
         at: error.at,
@@ -280,6 +287,7 @@ const healthSchema = itemSchema(
         status: z.string().optional(),
         at: timeSchema().optional(),
         fingerprint: z.string().optional(),
+        fingerprint_format: fingerprintFormatSchema.optional(),
         untrusted: untrustedSchema("application_message_id", "error"),
       })
       .optional()
@@ -303,6 +311,19 @@ const healthSchema = itemSchema(
       .optional()
       .describe(
         "When the newest completed message of the window ended. Left out when an error came later and SAP's log keeps failures only",
+      ),
+    errors_since_last_completed: z
+      .int()
+      .nullable()
+      .optional()
+      .describe(
+        "Messages with an error that ended after the last completed one, or all of the window if none has completed. Left out if no message has an error. Null when SAP's log keeps failures only; basis.notes says why",
+      ),
+    oldest_processing: z
+      .object({ message_guid: z.string().optional(), started_at: timeSchema() })
+      .optional()
+      .describe(
+        "The message in process that started first. One that started before the window isn't seen, so a longer window can show an older one. A flow that aggregates messages can keep one in process for days, SAP says",
       ),
     untrusted: untrustedSchema("integration_flow_id"),
   }),
@@ -331,9 +352,11 @@ export function health(report: {
     completedSince?: number | null;
   };
   lastCompleted?: string;
+  errorsSinceLastCompleted?: number | null;
+  oldestProcessing?: { messageGuid?: string; startedAt: string };
   basis: ReturnType<typeof describeBasis>;
 }): DataFor<typeof healthSchema> {
-  const { deployment, lastFailure, newestError } = report;
+  const { deployment, lastFailure, newestError, oldestProcessing } = report;
   return {
     item: {
       verdict: report.verdict,
@@ -355,6 +378,7 @@ export function health(report: {
         status: sapCode(lastFailure.status),
         at: lastFailure.at,
         fingerprint: lastFailure.fingerprint,
+        fingerprint_format: lastFailure.fingerprint ? ERROR_FINGERPRINT : undefined,
         untrusted: untrustedTexts({
           application_message_id: lastFailure.applicationMessageId,
           error: lastFailure.error,
@@ -367,6 +391,11 @@ export function health(report: {
         completed_since: newestError.completedSince,
       },
       last_completed_at: report.lastCompleted,
+      errors_since_last_completed: report.errorsSinceLastCompleted,
+      oldest_processing: oldestProcessing && {
+        message_guid: sapGuid(oldestProcessing.messageGuid),
+        started_at: oldestProcessing.startedAt,
+      },
       untrusted: untrustedTexts({ integration_flow_id: report.integrationFlow }),
     },
     basis: basisOf(report.basis),

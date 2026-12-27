@@ -18,6 +18,7 @@ import {
 } from "../../../core/results.js";
 import { basisOf, basisSchema } from "./diagnostics-output.js";
 import type { Channel, Parameter } from "./flow-content.js";
+import { ENDS, STARTS, type ExceptionSubprocess } from "./flow-events.js";
 import type { describeBasis } from "./message-basis.js";
 
 const flowSchema = itemSchema(
@@ -27,6 +28,10 @@ const flowSchema = itemSchema(
     deployed_at: timeSchema().optional(),
     content_hash: z.string().optional().describe("SHA-256 of the saved version, by the rules of content_hash_format"),
     content_hash_format: z.literal(CONTENT_HASH).optional(),
+    started_by: z
+      .array(z.enum(STARTS))
+      .optional()
+      .describe("Start events of the described version. timer: its messages are runs of the flow, not documents"),
     endpoints: z
       .array(z.object({ protocol: z.string().optional(), untrusted: untrustedSchema("title", "url") }))
       .optional()
@@ -49,6 +54,20 @@ const flowSchema = itemSchema(
         }),
       )
       .optional(),
+    exception_subprocesses: z
+      .array(
+        z.object({
+          process: z.enum(["main", "local"]).describe("The kind of process whose errors it catches"),
+          ends_with: z
+            .array(z.enum(ENDS))
+            .describe(
+              "Sets the status of a message that had an error. error: FAILED, or RETRY if SAP tries it again; escalation: ESCALATED; normal: COMPLETED by SAP's design guidelines, FAILED by other pages of SAP",
+            ),
+          untrusted: untrustedSchema("name", "process_name"),
+        }),
+      )
+      .optional()
+      .describe("Empty when the described version has none"),
     parameters: z
       .array(z.object({ masked: z.boolean(), untrusted: untrustedSchema("name", "value", "type") }))
       .optional()
@@ -80,8 +99,10 @@ export interface FlowDescription {
   /** `null`: not deployed. Undefined: SAP didn't say. */
   readonly deployment?: { readonly status?: unknown; readonly version?: unknown; readonly deployedOn?: string } | null;
   readonly contentHash?: string;
+  readonly startedBy?: ReadonlyArray<(typeof STARTS)[number]>;
   readonly endpoints?: ReadonlyArray<{ readonly protocol?: unknown; readonly title?: unknown; readonly url?: string }>;
   readonly channels?: readonly Channel[];
+  readonly exceptionSubprocesses?: readonly ExceptionSubprocess[];
   readonly parameters?: readonly Parameter[];
   readonly customHeaders?: readonly string[];
   readonly latestMessages?: { readonly read: number; readonly withApplicationMessageId: number };
@@ -98,6 +119,7 @@ export function flow(found: FlowDescription): DataFor<typeof flowSchema> {
       deployed_at: deployment?.deployedOn,
       content_hash: contentHash,
       content_hash_format: contentHash ? CONTENT_HASH : undefined,
+      started_by: found.startedBy && [...found.startedBy],
       endpoints: found.endpoints?.map(({ protocol, title, url }) => ({
         protocol: sapCode(protocol),
         untrusted: untrustedTexts({ title, url }),
@@ -110,6 +132,11 @@ export function flow(found: FlowDescription): DataFor<typeof flowSchema> {
           credential_alias: credentialAlias,
           key_alias: keyAlias,
         }),
+      })),
+      exception_subprocesses: found.exceptionSubprocesses?.map(({ name, process, processName, endsWith }) => ({
+        process,
+        ends_with: [...endsWith],
+        untrusted: untrustedTexts({ name, process_name: processName }),
       })),
       parameters: found.parameters?.map(({ masked, name, value, type }) => ({
         masked,

@@ -138,7 +138,7 @@ export function summarizeMessage(m: MplRecord) {
 export const endOf = (m: MplRecord | undefined) => epochMs(m?.LogEnd) ?? epochMs(m?.LogStart);
 export const newestFirst = (a: MplRecord, b: MplRecord) => (endOf(b) ?? 0) - (endOf(a) ?? 0);
 
-export type MessageOrder = "LogEnd desc" | "LogEnd" | "LogStart desc";
+export type MessageOrder = "LogEnd desc" | "LogEnd" | "LogStart desc" | "LogStart";
 
 /**
  * The latest messages that match, up to `max` (at most 1,000, which is all that SAP returns at once), and the

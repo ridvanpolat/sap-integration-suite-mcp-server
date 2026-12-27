@@ -1,6 +1,6 @@
 # ADR 0016 — Structured results
 
-- Status: Accepted
+- Status: Accepted (the format of fingerprints added to section 1 on 2026-12-27)
 - Related: ADR 0007 (error model), ADR 0008 (redaction), ADR 0012 (published schemas), ADR 0013
   (diagnostic tools)
 
@@ -62,6 +62,11 @@ content under stable names:
 Names are written in snake case. Times are ISO 8601 in UTC. A field without a value is left out; `null` is
 used only where the tool can't give a number and says why. New fields can appear in a minor version, so the
 published schemas don't forbid others.
+
+A value that programs keep, to compare it with a later one, stands next to the name of its rules:
+`content_hash_format` ([content-hash.md](../content-hash.md)) and `fingerprint_format`, which is
+`error-fingerprint/v1`. Otherwise a known error would stop matching without a sign when the rules change. Those of
+fingerprints have been the same since 3.1.0. Others get another name, and come with a major version only.
 
 The JSON Schema of the envelope is [`schemas/tool-result/v1.json`](../../schemas/tool-result/v1.json).
 
@@ -136,7 +141,8 @@ result is always valid JSON:
 - Figures, codes and short texts stay. Long texts keep their start, with a mark that says how much is missing.
 - The note after the text says that something is missing, and `page.truncated` does in the structured form.
 
-A tool that declares a schema keeps every field of it. Below 2 KB, that can take more than the limit.
+A tool that declares a schema keeps every field of it. When a few words of each long text are too much for the limit,
+`…` is all that is left of some. Below 2 KB, a result can still take more than the limit.
 
 ## Alternatives considered
 

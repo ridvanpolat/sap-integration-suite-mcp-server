@@ -51,6 +51,16 @@ const busyFlow = {
   }),
 };
 
+/** One that has been failing since a while, with messages that hang: more of both than the lists hold. */
+const downFlow = sapMessageLog({
+  runs: [
+    ...runs(300, { hoursAgo: 20 }),
+    ...runs(150, { status: "FAILED", error: "Refused" }),
+    ...runs(150, { status: "RETRY", ranMs: null }),
+    ...runs(30, { status: "PROCESSING", hoursAgo: 5, ranMs: null }),
+  ],
+});
+
 const FLOW_ARCHIVE = zipOf([{ path: "META-INF/MANIFEST.MF", content: "Bundle-Version: 1.0.7" }]);
 
 /** The predicate a caller writes for an entity, with hex digits where SAP asks for them. */
@@ -106,6 +116,7 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
   call("sap_cpi_get_process_health", { integrationFlowId: "acme_orders" }, failingTenant),
   call("sap_cpi_summarize_failures", busyFlow.args, busyFlow.answer),
   call("sap_cpi_get_process_health", busyFlow.args, busyFlow.answer),
+  call("sap_cpi_get_process_health", { integrationFlowId: "acme_orders", sinceHours: 48 }, downFlow),
   call("sap_cpi_describe_integration_flow", { integrationFlowId: "acme_orders", version: "1.0.5" }, failingTenant),
   call(
     "sap_cpi_get_inbound_access_log",

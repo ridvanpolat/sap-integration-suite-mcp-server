@@ -4,6 +4,51 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Whether an integration flow is failing now**: `sap_cpi_get_process_health` says how many messages with an error
+  ended after the last one that completed (`errors_since_last_completed`), and which message in process started first
+  and when (`oldest_processing`). The rules for the verdicts are the same as before
+  ([runbook](docs/operations.md#what-the-message-diagnostics-rest-on)).
+  *Migrate*: nothing is renamed or removed. The output schema has new fields and the description mentions them, so a
+  snapshot of `tools/list` differs. For an integration flow with more than 200 messages in the window, a report can send
+  up to 4 requests more: one if more than 20 messages are in process, and three in a long outage. These three can take
+  three more to count, on a tenant whose lists don't say how many messages match. The
+  [tool reference](docs/tools.md#sap_cpi_get_process_health) names every case.
+- **How to read a status**: `sap_cpi_describe_integration_flow` says whether a message or a timer starts the flow
+  (`started_by`), and how each exception subprocess ends (`exception_subprocesses`). With a normal end, SAP can show a
+  message as `COMPLETED` although there was an error, and `basis.notes` says so then
+  ([runbook](docs/operations.md#what-a-status-says-about-a-delivery)). It has not run against a tenant.
+  *Migrate*: as above, a snapshot of `tools/list` differs. One call sends as many requests as before. When the content
+  of the flow can't be read, the notes name the new fields as well.
+- **A name for the rules of error fingerprints**: `fingerprint_format` (in the text `fingerprintFormat`), now
+  `error-fingerprint/v1`, stands next to every fingerprint of `sap_cpi_summarize_failures` and
+  `sap_cpi_get_process_health`. The values are those of every release since 3.1.0, and only a major version can bring
+  other rules, under another name.
+  *Migrate*: the output schemas have the new field, so a snapshot of `tools/list` differs. A program that keeps
+  fingerprints can keep the name with them.
+- [Example results](schemas/tool-result/examples/README.md) of four tools, for writing and testing a program that calls
+  them. All values are invented, and they come from a simulated SAP, not from a tenant.
+  *Migrate*: nothing.
+
+### Fixed
+
+- A structured result of a tool with an output schema could be longer than `MCP_MAX_RESULT_BYTES` when it had many long
+  texts, because a few words of each were always kept. Now `…` is left of some if that makes the result fit.
+  *Migrate*: nothing.
+- If SAP's log has no end for some messages, `sap_cpi_get_process_health` could name an older one as the latest failure
+  or the last success. With more than 100 such errors in one status, `newest_error` could be too old as well, and
+  `completed_since` too high. SAP doesn't say how it sorts such messages. Now the one that started last is found, unless
+  a status has more than 100 messages (completed ones: more than 20) of which only some have an end
+  ([runbook](docs/operations.md#what-the-message-diagnostics-rest-on)). Whether a tenant has such messages hasn't been
+  checked.
+  *Migrate*: nothing. For each status with many of them, a report sends one or two requests more.
+- `sap_cpi_get_process_health` named an old last success (`last_completed_at`) when SAP's log had kept failures only for
+  some time since then. Now the field is left out, as it already was if the newest error comes from such a time.
+  *Migrate*: nothing.
+
 ## [3.4.0] - 2026-12-27
 
 For changes that a person has seen and approved, for signing in at SAP with a certificate or a secret from a file, and

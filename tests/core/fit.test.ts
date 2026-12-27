@@ -136,6 +136,48 @@ describe("fitJson", () => {
     expect(bytes(text)).toBeLessThan(500);
   });
 
+  it("keeps only a mark of long texts when a declared result fits no other way", () => {
+    const texts = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`text_${i}`, "x".repeat(500 + i)]));
+    const result = { verdict: "failing", failed: 7, at: "2026-01-01T00:00:00.000Z", untrusted: texts };
+    const { untrusted: _untrusted, ...figures } = result;
+    const fitted = (limit: number) => {
+      const { value, text } = fitJson(result, limit, { keepProperties: true });
+      const { untrusted, ...rest } = value as typeof result;
+      expect(rest).toEqual(figures);
+      expect(Object.keys(untrusted)).toEqual(Object.keys(texts));
+      return { size: bytes(text), left: Object.values(untrusted) };
+    };
+
+    // A few words of each, as long as there is space for them.
+    const words = fitted(700);
+    expect(words.size).toBeLessThanOrEqual(700);
+    for (const text of words.left) expect(text).toMatch(/^x+… \[truncated \d+ characters\]$/);
+    // Then only the mark of some, and of all in the end.
+    const some = fitted(300);
+    expect(some.size).toBeLessThanOrEqual(300);
+    expect(some.left).toContain("…");
+    for (const text of some.left) expect(text).toMatch(/^(…|x*… \[truncated \d+ characters\])$/);
+    const all = fitted(235);
+    expect(all.size).toBeLessThanOrEqual(235);
+    expect(all.left).toEqual(Object.keys(texts).map(() => "…"));
+    // No space even for these: a few words again.
+    const none = fitted(200);
+    expect(none.size).toBeGreaterThan(200);
+    for (const text of none.left) expect(text).toMatch(/^x+… \[truncated \d+ characters\]$/);
+  });
+
+  it("fits a declared result to the last byte where the marks alone do", () => {
+    const withTexts = (text: string) => ({ failed: 7, texts: { first: text, second: text, third: text } });
+    const marks = bytes(JSON.stringify(withTexts("…")));
+    for (let limit = marks; limit < marks + 200; limit++) {
+      const { value, text } = fitJson(withTexts("x".repeat(500)), limit, { keepProperties: true });
+      expect(bytes(text)).toBeLessThanOrEqual(limit);
+      if (limit === marks) expect(value).toEqual(withTexts("…"));
+    }
+    const { value } = fitJson(withTexts("x".repeat(500)), marks - 1, { keepProperties: true });
+    expect(Object.values((value as ReturnType<typeof withTexts>).texts)).not.toContain("…");
+  });
+
   it("leaves out properties when there are more than fit", () => {
     const wide = Object.fromEntries(Array.from({ length: 5_000 }, (_, i) => [`property${i}`, i]));
     const { text } = fitJson(wide, 1_024);

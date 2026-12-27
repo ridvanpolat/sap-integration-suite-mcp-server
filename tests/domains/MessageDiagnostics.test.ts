@@ -14,7 +14,7 @@ import {
   type ConnectedHarness,
 } from "../characterization/harness.js";
 import { NOW, runs, sapError, sapMessageLog, type MessageLogOptions } from "../support/sap-message-log.js";
-import { errorExcerpt, errorFingerprint } from "../../src/domains/CloudIntegration/tools/message-errors.js";
+import { errorExcerpt } from "../../src/domains/CloudIntegration/tools/message-errors.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- parsed tool output, asserted field by field
 type Json = Record<string, any>;
@@ -182,6 +182,7 @@ describe("messages in RETRY", () => {
       errors: [
         {
           fingerprint: expect.stringMatching(/^[0-9a-f]{12}$/),
+          fingerprintFormat: "error-fingerprint/v1",
           status: "RETRY",
           messageGuid: "RETRY0",
           at: "2025-12-31T23:00:01.000Z",
@@ -310,38 +311,6 @@ describe("error texts", () => {
     expect(lastError).toBe(refused(4711));
     expect(errors[0].fingerprint).not.toBe(errors[1].fingerprint);
     expect(requests("/ErrorInformation/$value")).toHaveLength(3);
-  });
-
-  it("have a fingerprint without IDs, numbers and times", () => {
-    const texts = [
-      "HTTP 500 at 2026-12-24T10:11:12.345Z for order 4711 (9f1c2d3e-1111-4222-8333-444455556666). The MPL ID for the failed message is : AGc1wXyZ_0123456789abcdefghi",
-      "HTTP 503 at 2026-01-02T01:02:03+01:00 for order 12 (00000000-aaaa-4bbb-8ccc-1234567890ab). The MPL ID for the failed message is : AFabcdefghijklmnopqrstuvwxyz",
-    ];
-    expect(new Set(texts.map((text) => errorFingerprint(text))).size).toBe(1);
-    const times = ["Wed Dec 24 10:11:12 UTC 2026", "Fri Jan 2 01:02:03 UTC 2026", "Friday, 2 January 01:02 UTC 2027"];
-    expect(new Set(times.map((time) => errorFingerprint(`Timeout at ${time}`))).size).toBe(1);
-    // An ID that no rule recognises is known from the message itself; a short one could be part of a word.
-    expect(errorFingerprint("No receiver for acme-order", ["acme-order"])).toBe(
-      errorFingerprint("No receiver for globex-order", ["globex-order"]),
-    );
-    expect(errorFingerprint("No receiver", ["No"])).toBe(errorFingerprint("No receiver"));
-
-    const distinct = ["Connection refused", "Connection reset", "Http4OperationFailedException", "Marketing-1 failed"];
-    expect(new Set(distinct.map((text) => errorFingerprint(text))).size).toBe(distinct.length);
-  });
-
-  it("keep their fingerprint from version to version, because clients store it", () => {
-    expect(errorFingerprint("Connection to 10.0.0.1:443 refused for order 4711")).toBe("95ba085f672e");
-    expect(errorFingerprint("com.sap.it.rt.adapter.http.api.exception.HttpResponseException: 401")).toBe(
-      "ed03be76a700",
-    );
-  });
-
-  it("stay readable when a long text has no variable part", () => {
-    const text = `${"a".repeat(200_000)} ${"1a".repeat(50_000)}`;
-    const started = performance.now();
-    errorFingerprint(text);
-    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
 

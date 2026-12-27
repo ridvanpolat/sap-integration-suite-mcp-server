@@ -269,7 +269,8 @@ false for a change that SAP may have carried out, for example after a timeout: l
 | `off` | nothing |
 
 The fields of each tool are in [tools.md](tools.md), and the schema of the whole is
-[tool-result/v1.json](../schemas/tool-result/v1.json). `sap_export_get` keeps its own format.
+[tool-result/v1.json](../schemas/tool-result/v1.json). [Example results](../schemas/tool-result/examples/README.md) of
+four tools, with invented values, help to write a program and to test it. `sap_export_get` keeps its own format.
 
 A client with a model gives it one of the two forms, or both. Visual Studio Code and Claude Code take the
 structured one, Cursor and Gemini CLI the text ([what we found](adr/0016-structured-results.md#what-clients-do-with-both-forms)).
@@ -816,7 +817,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Inbound calls to an integration flow are refused, and `sap_cpi_get_inbound_access_log` finds no log | SAP documents its API for these logs for Neo only; on Cloud Foundry it hasn't been tested with this server | open *System Log Files* under *Access Logs* in the monitor, where [SAP has enabled it](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-logs-c1649cd.md). Check the authentication and authorization settings of the sender adapter, and the caller's role: `ESBMessaging.send` unless the adapter names another |
 | Tool result `[INVALID_REQUEST] Say which messages are meant` | a move or a retry of JMS messages without an ID, a filter or `allMessages` | intended: SAP would take such a call for the whole queue. Name the messages, or set `allMessages: true` |
 | `sap_cpi_manage_messaging_queues` answers `[UPSTREAM_NOT_FOUND]` or `[UPSTREAM_FORBIDDEN]` for `broker_status` | the tenant has no messaging instance, or the service key lacks `DataStoresAndQueuesRead` | look at *Message Queues* in the monitor ([SAP's page](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/managing-message-queues-cdcce24.md)); if it shows queues, add the role |
-| `sap_cpi_describe_integration_flow` shows no channels, no `content_hash` or no parameters | `basis.notes` says why: SAP offers no download for flows of configure-only packages, the service key lacks a role, or the archive breaks a limit of [ADR 0019](adr/0019-describing-an-integration-flow.md) | add the [role](#roles-at-sap), or look at the flow in SAP's editor |
+| `sap_cpi_describe_integration_flow` shows no channels, no `started_by`, no `exception_subprocesses`, no `content_hash` or no parameters | `basis.notes` says why: SAP offers no download for flows of configure-only packages, the service key lacks a role, or the archive breaks a limit of [ADR 0019](adr/0019-describing-an-integration-flow.md) | add the [role](#roles-at-sap), or look at the flow in SAP's editor |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
 | Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier. The pause it asked for (`Retry-After`), alone or with the requests that waited before this one, takes longer than the deadline | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |
 | 401 `The token's client application is not allowed` | the token's `azp`/`appid`/`client_id` is not in `MCP_AUTH_ALLOWED_CLIENTS` | add the application, or use the intended client |
@@ -865,19 +866,39 @@ what it rests on:
 | `degraded` | messages failed, were escalated or are being retried |
 | `healthy` | the log holds messages, and none with an error |
 
-Whether a problem is over is another question, and two fields answer it. `newestError` is the newest message with
-an error, whichever of `FAILED`, `ESCALATED` and `RETRY` it has, with the time it ended (`at`) and the number of
-messages that completed after that (`completedSince`). `lastCompleted` is when a message last completed. If SAP's
-log has no end for a message with an error, its start counts instead.
+Whether a problem is over is another question, and these fields answer it:
 
-Both rest on what the log holds. If the newest error was logged at `ERROR`, SAP keeps none of the messages that
-succeeded after it: `completedSince` is `null` then, and `lastCompleted` is left out if it is older than the error.
-Nothing shows whether somebody set the level to `ERROR` or `NONE` later. So `"completedSince": 0` and an old
-`lastCompleted` say that the log shows no later success, and are no proof of an outage. It can also be that no message
-has arrived.
+| Field | Meaning |
+|---|---|
+| `newestError` | the newest message with an error, whichever of `FAILED`, `ESCALATED` and `RETRY` it has, with the time it ended (`at`) and the number of messages that completed after that (`completedSince`) |
+| `lastCompleted` | when a message last completed |
+| `errorsSinceLastCompleted` | messages with an error that ended after that. If none has completed in the window, every message with an error counts |
+
+After 100 deliveries in the morning and 20 failures in the last hour, the verdict is `degraded` with a failure rate of
+17 %. `"errorsSinceLastCompleted": 20` says that nothing has got through since.
+
+All of this rests on what the log holds. If the newest error was logged at `ERROR`, SAP keeps none of the messages that
+succeeded after it: `completedSince` is `null` then. If any error that came after the last success was logged at
+`ERROR`, others may have succeeded in between: `lastCompleted` is left out and `errorsSinceLastCompleted` is `null`.
+The report goes by the log level of the latest 100 messages of each status. Nothing shows whether somebody set the level
+to `ERROR` or `NONE` at a time without errors. So `"completedSince": 0` and an old `lastCompleted` say that the log
+shows no later success, and are no proof of an outage. It can also be that no message has arrived.
+
+If SAP's log has no end for a message, its start counts instead. SAP doesn't say where its lists have such messages. If
+a status has more than 100 messages (completed ones: more than 20), some with an end and some without, a report can miss
+one of the two groups. `newestError` or `lastCompleted` can name an older message then, and `completedSince` and
+`errorsSinceLastCompleted` can be too low or too high. Nobody has checked yet whether a tenant has messages that failed
+or completed and have no end. The numbers can also be too high if more than 100 messages of a status ended in the very
+second that they are counted from, because SAP's filter takes whole seconds.
 
 `lastFailure` explains the verdict: it is the latest message in the most serious status, so it can be older than
 `newestError`.
+
+A message in process has neither failed nor completed, so it doesn't change the verdict: a flow whose messages hang can
+be `healthy`. `oldestProcessing` names the one that started first, with the time. How long is too long depends on the
+flow. SAP says that one which aggregates messages can keep a message in process
+[for days](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/message-status-733a57b.md).
+Only messages that started in the window are seen, so one that has been hanging for longer needs a larger `sinceHours`.
 
 `other` counts the messages that neither completed nor have an error and aren't in process. Three of these
 [statuses](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/message-status-733a57b.md)
@@ -897,8 +918,37 @@ takes these three requests.
 
 A summary reads the error texts of the three latest messages of a flow and lists each distinct error once;
 `messages` says how many of the three it hit. Its `fingerprint` is the same wherever the same error occurs,
-because IDs, numbers and times are left out, so alerts and tickets can refer to it. Error texts are shortened to their first 300 and last 500 characters;
-`sap_cpi_get_message_processing_logs` with `detail: "error_info"` returns up to 6,000.
+because IDs, numbers and times are left out, so alerts and tickets can refer to it. `fingerprintFormat` names the
+rules, `error-fingerprint/v1`. They have been the same since 3.1.0, and only a major version can bring others, under
+another name. Whoever keeps fingerprints can keep the name with them, and sees then that the old ones don't match any
+more. Error texts are shortened to their first 300 and last 500 characters; `sap_cpi_get_message_processing_logs` with
+`detail: "error_info"` returns up to 6,000.
+
+### What a status says about a delivery
+
+A status says how processing ended, and whoever builds the flow decides that. `sap_cpi_describe_integration_flow` reads
+two facts about it from the flow's content:
+
+| Field | How to read a status |
+|---|---|
+| `startedBy` | `message`: a message is something that arrived. `timer`: a message is a run of the flow, which can fetch many documents or none. With both, some messages are runs. `other`: an event that this server doesn't know. An empty list: the flow has no start event |
+| `exceptionSubprocesses` | An exception subprocess catches the errors of its process, and its end event sets the status of the message (`endsWith`). `error`: `FAILED`, or [`RETRY`](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/message-status-733a57b.md) if SAP tries it again. `escalation`: `ESCALATED`. `normal`: `COMPLETED`, as if there had been no error. `other`: an event that this server doesn't know. An empty list: the flow has none |
+
+So if one ends with `normal`, `COMPLETED` is no proof of a delivery, and the verdict `healthy` isn't one either.
+`basis.notes` says it then.
+
+This is what SAP's [design guidelines](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/handle-exceptions-ca95c61.md)
+say, which come with example flows. SAP's pages about the
+[End Message event](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/define-end-message-event-4774b5f.md)
+and the [exception subprocess](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/define-exception-subprocess-690e078.md)
+say something else: that the log shows an error even then. It hasn't been checked on a tenant.
+
+A flow can also go on after an error without an exception subprocess, for example when an HTTP receiver is set
+[not to throw an exception](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/don-t-throw-exception-on-failure-0e6ec4f.md).
+The two fields don't show that.
+
+Both belong to the version that the call describes, by default the saved one in its current state. `basis.notes` says
+if another one is deployed.
 
 ## 11. Responsibilities
 
