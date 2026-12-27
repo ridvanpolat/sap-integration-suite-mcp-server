@@ -22,7 +22,10 @@ import {
 
 /** Up to this many messages are read as one list, at about 1 KB each. */
 const ONE_LIST = 200;
-/** Messages that are looked at to tell those of the same second apart. */
+/**
+ * Messages that are looked at to tell those of the same second apart. With more of them in this one second, a number
+ * can be too high by the rest.
+ */
 const SAME_SECOND = 100;
 
 export interface Found extends Collection<MplRecord> {
@@ -67,14 +70,16 @@ export async function findMessages(
   const { items, total: said } = await latestMessages(client, filter, max, order);
   const countsAll = known || (said !== undefined && said > items.length);
   const isTotal = said !== undefined && said >= items.length && (countsAll || items.length < max);
-  const total = isTotal ? said : await countMessages(client, filter);
+  // A count comes later than the list, and some of its messages can have left the status by then.
+  const total = isTotal ? said : Math.max(items.length, await countMessages(client, filter));
   return { items, total, countsAll, complete: items.length >= total };
 }
 
 /**
  * Whether the messages that didn't fit into a list of the latest have no end. SAP doesn't say how it sorts those, nor
  * whether they come before the others or after them. The last entry tells which kind goes on beyond the list. If the
- * list has both kinds, it has all of the other; if it is full of one kind, nothing shows whether there are others.
+ * list has both kinds, it has all of the other; if it is full of one kind, nothing shows whether there are others. A
+ * report misses them then (docs/operations.md).
  */
 const goesOnWithoutEnds = ({ complete, items }: Found) => !complete && epochMs(items.at(-1)?.LogEnd) === undefined;
 
@@ -104,25 +109,32 @@ export async function selectMessages(client: SapClient, scope: string | undefine
     async endedAfter(status, time, latest) {
       const isLater = (message: MplRecord) => (endOf(message) ?? 0) > time;
       if (latest.complete) return latest.items.filter(isLater).length;
-      // For a message in both lists, the one that was read later counts.
-      const byGuid = new Map([...newest.items, ...latest.items].map((message) => [message.MessageGuid, message]));
-      const read = [...byGuid.values()];
-      const later = read.filter((message) => message.Status === status && isLater(message));
-      if (newest.complete) return later.length;
+      // `latest` was read after the first list. A message that it should have, going by its end, has left the status.
+      const listed = new Set(latest.items.map(({ MessageGuid }) => MessageGuid));
+      const lastEnd = epochMs(latest.items.at(-1)?.LogEnd) ?? Number.POSITIVE_INFINITY;
+      const others = newest.items.filter(
+        ({ Status, MessageGuid, LogEnd }) =>
+          Status === status && !listed.has(MessageGuid) && (epochMs(LogEnd) ?? 0) <= lastEnd,
+      );
+      const later = [...latest.items, ...others].filter(isLater);
+      // Messages can arrive in the status, or leave it, between two answers of SAP.
+      const atMostAll = (count: number) => Math.min(latest.total, count);
+      if (newest.complete) return atMostAll(later.length);
 
       // Messages without an end count by their start.
       const property = goesOnWithoutEnds(latest) ? "LogStart" : "LogEnd";
       // A list of the latest that reaches back to this time holds all with an end that ended after it.
-      if (property === "LogEnd" && read.some((message) => epochMs(message.LogEnd) !== undefined && !isLater(message)))
-        return later.length;
+      const reachesBack = (message: MplRecord) => epochMs(message.LogEnd) !== undefined && !isLater(message);
+      if (property === "LogEnd" && (newest.items.some(reachesBack) || latest.items.some(reachesBack))) {
+        return atMostAll(later.length);
+      }
       // The time in a filter has whole seconds. With the earliest first, those that ended just before can be left out.
       const second = Math.floor(time / 1000) * 1000;
       const since = odataAnd(having(status), odataDateCompare(property, "ge", new Date(second)));
       const found = await findMessages(client, since, SAME_SECOND, { order: property, countsAll });
       const tooEarly = found.items.filter((message) => !isLater(message)).length;
       const filteredOut = later.filter((message) => (epochMs(message[property]) ?? 0) < second).length;
-      // Others may have arrived since the messages in this status were counted.
-      return Math.min(latest.total, found.total - tooEarly + filteredOut);
+      return atMostAll(found.total - tooEarly + filteredOut);
     },
     async startedFirst(status, latest) {
       const known = newest.complete ? newest.items.filter((message) => message.Status === status) : latest.items;

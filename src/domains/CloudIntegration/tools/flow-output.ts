@@ -61,7 +61,7 @@ const flowSchema = itemSchema(
           ends_with: z
             .array(z.enum(ENDS))
             .describe(
-              "Sets the status of a message that had an error. error: FAILED, escalation: ESCALATED, normal: COMPLETED",
+              "Sets the status of a message that had an error. As SAP documents it, error: FAILED, or RETRY if it tries again; escalation: ESCALATED; normal: COMPLETED",
             ),
           untrusted: untrustedSchema("name", "process_name"),
         }),

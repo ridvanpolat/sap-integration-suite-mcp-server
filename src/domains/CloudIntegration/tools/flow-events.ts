@@ -42,9 +42,21 @@ export interface ExceptionSubprocess {
   readonly endsWith: ReadonlyArray<(typeof ENDS)[number]>;
 }
 
+/** For an event whose definition is somewhere else in the model. No flow of SAP's has one. */
+const REFERENCE = "reference";
+
 /** What kind of event an element is: `timer` for one with a `timerEventDefinition`. */
 const kindOf = (event: XmlElement) =>
-  event.children.flatMap(({ name }) => /^(.+)EventDefinition$/.exec(name)?.[1] ?? [])[0];
+  event.children.flatMap(({ name }) =>
+    name === "eventDefinitionRef" ? REFERENCE : (/^(.+)EventDefinition$/.exec(name)?.[1] ?? []),
+  )[0];
+
+const subprocessesOf = (element: XmlElement): XmlElement[] =>
+  childrenOf(element, "subProcess").flatMap((subprocess) => [subprocess, ...subprocessesOf(subprocess)]);
+
+/** A flow without exception subprocesses is trusted more, so one that may start with an error counts as well. */
+const catchesErrors = (subprocess: XmlElement) =>
+  childrenOf(subprocess, "startEvent").some((start) => ["error", REFERENCE].includes(kindOf(start) ?? ""));
 
 const nameOf = ({ attributes }: XmlElement) => shown(attributes["name"] ?? "");
 
@@ -58,8 +70,8 @@ export function eventsOf(models: readonly XmlElement[]) {
   // A local process starts when another process calls it.
   const starts = processes.flatMap(({ process, local }) => (local ? [] : childrenOf(process, "startEvent")));
   const subprocesses = processes.flatMap(({ process, local }) =>
-    childrenOf(process, "subProcess")
-      .filter((subprocess) => childrenOf(subprocess, "startEvent").some((start) => kindOf(start) === "error"))
+    subprocessesOf(process)
+      .filter(catchesErrors)
       .map((subprocess) => ({ process, local, subprocess })),
   );
   const more = subprocesses.length > MAX_SUBPROCESSES;

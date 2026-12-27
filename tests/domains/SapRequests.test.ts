@@ -85,9 +85,9 @@ describe("sap_cpi_get_process_health", () => {
     ],
   ];
   const OUTAGE =
-    "In addition, if more than 200 messages ended after the last success, for each of FAILED, ESCALATED and RETRY with more than 100 of them";
+    "In addition, if these lists don't reach back to the last success, for each of FAILED, ESCALATED and RETRY with more than 100 messages";
   const NO_END =
-    "In addition, if SAP's log has no end for messages with an error, for each of FAILED, ESCALATED and RETRY with more than 100 of them";
+    "In addition, if SAP's log has no end for some messages, for each of FAILED, ESCALATED and RETRY with more than 100 of them, and for COMPLETED with more than 20";
   /** So many messages of each of these statuses, all after the last success. */
   const outage = (count: number, ...statuses: string[]): MessageLogOptions => ({
     runs: [...MANY, ...statuses.flatMap((status) => runs(count, { status, error: "Refused" }))],
@@ -110,6 +110,14 @@ describe("sap_cpi_get_process_health", () => {
     expect(await count(outage(250, "FAILED"))).toBe(8 + 1);
     expect(await count(outage(100, "FAILED", "ESCALATED", "RETRY"))).toBe(8);
     expect(await count(outage(101, "FAILED", "ESCALATED", "RETRY"))).toBe(8 + 3);
+    // Fewer than 200 since the last success, but SAP's first list is full of others.
+    const open = runs(150, { status: "FAILED", ranMs: null, hoursAgo: 5, error: "Refused" });
+    const log = [
+      ...outage(101, "ESCALATED").runs!,
+      ...open.slice(0, 100),
+      ...runs(101, { status: "RETRY", hoursAgo: 5 }),
+    ];
+    expect(await count({ runs: log })).toBe(8 + 1);
     expect(documented(TOOL)[OUTAGE]).toBe("1");
   });
 
@@ -126,6 +134,20 @@ describe("sap_cpi_get_process_health", () => {
       // The one list of a flow with few messages has them all.
       expect(await count({ runs: [...runs(20, { hoursAgo: 2 }), ...runs(150, { status, ranMs: null })] })).toBe(3);
     }
+    const completed = (count: number) => [
+      ...runs(count, { ranMs: null, hoursAgo: 8 }, "open"),
+      ...runs(200, { hoursAgo: 6 }),
+    ];
+    for (const [hoursAgo, usual] of [
+      [1, 8],
+      [7, 9],
+    ] as const) {
+      const failure = runs(1, { status: "FAILED", error: "Refused", hoursAgo });
+      const waiting = runs(1, { status: "PROCESSING", hoursAgo: 9 });
+      expect(await count({ runs: [...completed(19), ...failure, ...waiting] })).toBe(usual);
+      expect(await count({ runs: [...completed(20), ...failure, ...waiting] })).toBeGreaterThan(usual);
+      expect(await count({ runs: [...completed(20), ...failure, ...waiting] })).toBeLessThanOrEqual(usual + 2);
+    }
     expect(documented(TOOL)[NO_END]).toBe("1 or 2");
   });
 
@@ -137,9 +159,9 @@ describe("sap_cpi_get_process_health", () => {
   it.each([
     ["have no number", null],
     ["count their own entries only", String],
-  ])("up to twelve more come on top if SAP's lists %s", async (_, inlineCount) => {
+  ])("up to thirteen more come on top if SAP's lists %s", async (_, inlineCount) => {
     expect(REFERENCE.replace(/\s+/g, " ")).toContain(
-      "up to twelve requests on a tenant whose lists don't say how many messages match",
+      "up to thirteen requests on a tenant whose lists don't say how many messages match",
     );
     const rest = [...runs(2, { status: "DISCARDED" }), ...runs(1, { status: "PROCESSING", hoursAgo: 5 }, "waiting")];
     const quiet = { runs: [...MANY, ...withError(20), ...rest], deployment: "ERROR" };
@@ -147,15 +169,17 @@ describe("sap_cpi_get_process_health", () => {
       ["FAILED", "ESCALATED", "RETRY"].flatMap((status) => runs(150, { status, error: "Refused", ranMs }));
     const down = { runs: [...MANY, ...failures(), ...rest], deployment: "ERROR" };
     const open = { runs: [...MANY, ...failures(null), ...rest], deployment: "ERROR" };
+    const allOpen = { ...open, runs: open.runs.map((run) => (run.status ? run : { ...run, ranMs: null })) };
     for (const [log, usual] of [
       [quiet, 9 + 1 + 3 + 1],
       [down, 8 + 1 + 3 + 1 + 3],
       [open, 8 + 1 + 3 + 1 + 3 + 3],
+      [allOpen, 8 + 1 + 3 + 1 + 3 + 3 + 2],
     ] as const) {
       expect(await count(log)).toBe(usual);
       const more = await count({ ...log, inlineCount });
       expect(more).toBeGreaterThan(usual);
-      expect(more).toBeLessThanOrEqual(usual + 12);
+      expect(more).toBeLessThanOrEqual(usual + 13);
     }
   });
 });

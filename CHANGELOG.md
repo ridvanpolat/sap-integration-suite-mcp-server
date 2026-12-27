@@ -10,11 +10,12 @@ All notable changes to this project are documented in this file. The format foll
 
 - **Whether an integration flow is failing now**: `sap_cpi_get_process_health` says how many messages with an error
   ended after the last one that completed (`errors_since_last_completed`), and which message in process started first
-  and when (`oldest_processing`). The verdicts are the same as before
+  and when (`oldest_processing`). The rules for the verdicts are the same as before
   ([runbook](docs/operations.md#what-the-message-diagnostics-rest-on)).
   *Migrate*: nothing is renamed or removed. The output schema has new fields and the description mentions them, so a
   snapshot of `tools/list` differs. For an integration flow with more than 200 messages in the window, a report can send
-  up to 4 requests more: one if more than 20 messages are in process, and three in a long outage. The
+  up to 4 requests more: one if more than 20 messages are in process, and three in a long outage. These three can take
+  three more to count, on a tenant whose lists don't say how many messages match. The
   [tool reference](docs/tools.md#sap_cpi_get_process_health) names every case.
 - **How to read a status**: `sap_cpi_describe_integration_flow` says whether a message or a timer starts the flow
   (`started_by`), and how each exception subprocess ends (`exception_subprocesses`). With a normal end, SAP can show a
@@ -37,11 +38,16 @@ All notable changes to this project are documented in this file. The format foll
 - A structured result of a tool with an output schema could be longer than `MCP_MAX_RESULT_BYTES` when it had many long
   texts, because a few words of each were always kept. Now `…` is left of some if that makes the result fit.
   *Migrate*: nothing.
-- If SAP's log has no end for messages with an error, `sap_cpi_get_process_health` could name an older one as the latest
-  failure. With more than 100 of them in one status, `newest_error` could be too old as well, and `completed_since` too
-  high. SAP doesn't say how it sorts such messages. Now the one that started last is found. Whether a tenant has such
-  messages hasn't been checked.
-  *Migrate*: nothing. For each status with more than 100 of them, a report sends one or two requests more.
+- If SAP's log has no end for some messages, `sap_cpi_get_process_health` could name an older one as the latest failure
+  or the last success. With more than 100 such errors in one status, `newest_error` could be too old as well, and
+  `completed_since` too high. SAP doesn't say how it sorts such messages. Now the one that started last is found, unless
+  a status has more than 100 messages of which only some have an end
+  ([runbook](docs/operations.md#what-the-message-diagnostics-rest-on)). Whether a tenant has such messages hasn't been
+  checked.
+  *Migrate*: nothing. For each status with many of them, a report sends one or two requests more.
+- `sap_cpi_get_process_health` named an old last success (`last_completed_at`) when SAP's log had kept failures only for
+  some time since then. Now the field is left out, as it already was if the newest error comes from such a time.
+  *Migrate*: nothing.
 
 ## [3.4.0] - 2026-12-27
 

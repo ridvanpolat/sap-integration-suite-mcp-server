@@ -875,14 +875,20 @@ Whether a problem is over is another question, and these fields answer it:
 | `errorsSinceLastCompleted` | messages with an error that ended after that. If none has completed in the window, every message with an error counts |
 
 After 100 deliveries in the morning and 20 failures in the last hour, the verdict is `degraded` with a failure rate of
-17 %. `"errorsSinceLastCompleted": 20` says that nothing has got through since. If SAP's log has no end for a message
-with an error, its start counts instead.
+17 %. `"errorsSinceLastCompleted": 20` says that nothing has got through since.
 
 All of this rests on what the log holds. If the newest error was logged at `ERROR`, SAP keeps none of the messages that
-succeeded after it: `completedSince` is `null` then. If the last success is older than that error, `lastCompleted` is
-left out and `errorsSinceLastCompleted` is `null`. Nothing shows whether somebody set the level to `ERROR` or `NONE`
-later. So `"completedSince": 0` and an old `lastCompleted` say that the log shows no later success, and are no proof of
-an outage. It can also be that no message has arrived.
+succeeded after it: `completedSince` is `null` then. If any error that came after the last success was logged at
+`ERROR`, others may have succeeded in between: `lastCompleted` is left out and `errorsSinceLastCompleted` is `null`.
+The report goes by the log level of the latest 100 messages of each status. Nothing shows whether somebody set the level
+to `ERROR` or `NONE` at a time without errors. So `"completedSince": 0` and an old `lastCompleted` say that the log
+shows no later success, and are no proof of an outage. It can also be that no message has arrived.
+
+If SAP's log has no end for a message, its start counts instead. SAP doesn't say where its lists have such messages. If
+a status has more than 100, some with an end and some without, a report can miss the smaller group. `newestError` can
+name an older one then, and `errorsSinceLastCompleted` can be too low. Nobody has checked yet whether a tenant has
+messages with an error and no end. The numbers can be too high if more than 100 messages of a status ended in the very
+second that they are counted from, because SAP's filter takes whole seconds.
 
 `lastFailure` explains the verdict: it is the latest message in the most serious status, so it can be older than
 `newestError`.
@@ -925,7 +931,7 @@ two facts about it from the flow's content:
 | Field | How to read a status |
 |---|---|
 | `startedBy` | `message`: a message is something that arrived. `timer`: a message is a run of the flow, which can fetch many documents or none. With both, some messages are runs. `other`: an event that this server doesn't know. An empty list: the flow has no start event |
-| `exceptionSubprocesses` | An exception subprocess catches the errors of its process, and its end event sets the status of the message (`endsWith`). `error`: `FAILED`. `escalation`: `ESCALATED`. `normal`: `COMPLETED`, as if there had been no error. `other`: an event that this server doesn't know. An empty list: the flow has none |
+| `exceptionSubprocesses` | An exception subprocess catches the errors of its process, and its end event sets the status of the message (`endsWith`). `error`: `FAILED`, or [`RETRY`](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/message-status-733a57b.md) if SAP tries it again. `escalation`: `ESCALATED`. `normal`: `COMPLETED`, as if there had been no error. `other`: an event that this server doesn't know. An empty list: the flow has none |
 
 So if one ends with `normal`, `COMPLETED` is no proof of a delivery, and the verdict `healthy` isn't one either.
 `basis.notes` says it then.

@@ -42,7 +42,9 @@ that `sap_cpi_find_messages_by_business_key` can look for one. The value would b
 Two facts from the model say how the status of a message has to be read. If a timer starts the flow (`started_by`), a
 message is a run and not a document. If an exception subprocess ends normally (`exception_subprocesses`), a message can
 be `COMPLETED` although there was an error, and a note says so. An event of a kind that the server doesn't know is
-`other`: it never counts as a normal end.
+`other`: it never counts as a normal end. The same goes for one that only refers to its definition, as BPMN allows; no
+flow of SAP's has one. A subprocess that starts with such an event is shown as an exception subprocess, because an empty
+list would say that the flow has none.
 
 The other place for a business key is the application message ID. Of the latest 100 messages the tool counts
 those that have one, and shows the two numbers. That says whether the flow can be searched by a document number.

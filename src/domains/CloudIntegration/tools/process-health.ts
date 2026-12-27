@@ -98,32 +98,41 @@ function verdictOf(facts: {
 
 type ErrorStatus = (typeof MPL_ERROR_STATUSES)[number];
 
+interface Outcomes {
+  readonly completed: Found;
+  readonly lastCompleted: MplRecord | undefined;
+  readonly errors: Readonly<Record<ErrorStatus, Found>>;
+  /** Of each status with an error that occurs, the newest message. */
+  readonly newestOfEach: ReadonlyArray<{ readonly status: ErrorStatus; readonly message: MplRecord }>;
+  /** Every message with an error that was read. */
+  readonly withError: readonly MplRecord[];
+  readonly rate: number | null;
+}
+
 /** The newest error and the last success, and how many messages had the other outcome after each: is it failing now? */
 async function lastOutcomes(
   messages: MessageSelection,
-  completed: Found,
-  errors: Readonly<Record<ErrorStatus, Found>>,
-  newestOfEach: ReadonlyArray<{ readonly status: ErrorStatus; readonly message: MplRecord }>,
-  rate: number | null,
+  { completed, lastCompleted, errors, newestOfEach, withError, rate }: Outcomes,
 ) {
-  const completedAt = endOf(completed.items[0]);
+  const completedAt = endOf(lastCompleted);
   const [newest] = [...newestOfEach].sort((a, b) => newestFirst(a.message, b.message));
   if (!newest) return { lastCompleted: iso(completedAt) };
   const failedAt = endOf(newest.message);
-  // Where the log keeps failures only, "0 completed since" and an old last success would read as an outage.
-  const successesKept = keepsSuccesses(newest.message, rate);
-  const isLast = successesKept || (completedAt ?? 0) > (failedAt ?? 0);
+  // Where the log keeps failures only, "0 completed since" and an old last success would read as an outage. For the
+  // last success that is so if any error after it comes from such a time: others may have succeeded in between.
+  const isLater = (message: MplRecord) => (endOf(message) ?? 0) > (completedAt ?? 0);
+  const isLast = withError.filter(isLater).every((message) => keepsSuccesses(message, rate));
 
   const countCompleted = () =>
     failedAt === undefined ? undefined : messages.endedAfter("COMPLETED", failedAt, completed);
   const countErrors = async () => {
     if (completed.total === 0) return sum(Object.values(errors));
     if (completedAt === undefined) return undefined;
-    const since = newestOfEach.filter(({ message }) => (endOf(message) ?? 0) > completedAt);
+    const since = newestOfEach.filter(({ message }) => isLater(message));
     return add(await Promise.all(since.map(({ status }) => messages.endedAfter(status, completedAt, errors[status]))));
   };
   const [completedSince, errorsSinceLastCompleted] = await Promise.all([
-    successesKept ? countCompleted() : null,
+    keepsSuccesses(newest.message, rate) ? countCompleted() : null,
     isLast ? countErrors() : null,
   ]);
   return {
@@ -169,9 +178,9 @@ export const processHealthTools = [
       "In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones, or new ones may have arrived during the call":
         "3",
       "In addition, if one with more than 200 messages has more than 20 in process": "1",
-      "In addition, if more than 200 messages ended after the last success, for each of FAILED, ESCALATED and RETRY with more than 100 of them":
+      "In addition, if these lists don't reach back to the last success, for each of FAILED, ESCALATED and RETRY with more than 100 messages":
         "1",
-      "In addition, if SAP's log has no end for messages with an error, for each of FAILED, ESCALATED and RETRY with more than 100 of them":
+      "In addition, if SAP's log has no end for some messages, for each of FAILED, ESCALATED and RETRY with more than 100 of them, and for COMPLETED with more than 20":
         "1 or 2",
       ...STATE_REQUEST,
     },
@@ -206,26 +215,35 @@ export const processHealthTools = [
       const total = Math.max(messages.total, counted + sum(others));
 
       const errors = { FAILED: failed, ESCALATED: escalated, RETRY: retry };
-      const withError = failed.total + escalated.total + retry.total;
-      const logLevels = logLevelsOf(MPL_ERROR_STATUSES.flatMap((status) => errors[status].items));
-      const { rate, note } = failureRate({ failed: failed.total, total, withError, logLevels });
-
       const newestIn = async (status: ErrorStatus) => {
         const message = await messages.newestIn(status, errors[status]);
         return message ? [{ status, message }] : [];
       };
-      const newestOfEach = (await Promise.all(MPL_ERROR_STATUSES.map(newestIn))).flat();
+      const [lastCompleted, ...found] = await Promise.all([
+        messages.newestIn("COMPLETED", completed),
+        ...MPL_ERROR_STATUSES.map(newestIn),
+      ]);
+      const newestOfEach = found.flat();
+      // The newest of a status can be missing in its list, and what follows from its log level needs a reason.
+      const withError = [
+        ...MPL_ERROR_STATUSES.flatMap((status) => errors[status].items),
+        ...newestOfEach.map(({ message }) => message),
+      ];
+      const logLevels = logLevelsOf(withError);
+      const counts = { failed: failed.total, withError: sum(Object.values(errors)), total };
+      const { rate, note } = failureRate({ ...counts, logLevels });
+
       // The latest message in the most serious status explains the verdict; the newest error says how old it is.
       const [latest] = newestOfEach;
       const [error, outcomes, oldestProcessing] = await Promise.all([
         latest && messageError(client, latest.message),
-        lastOutcomes(messages, completed, errors, newestOfEach, rate),
+        lastOutcomes(messages, { completed, lastCompleted, errors, newestOfEach, withError, rate }),
         oldestOf(messages, processing),
       ]);
 
       const result = {
         integrationFlow: args.integrationFlowId,
-        verdict: verdictOf({ deployment, total, withError, rate }),
+        verdict: verdictOf({ deployment, total, withError: counts.withError, rate }),
         deployment: deployment ?? { status: "NOT_DEPLOYED" },
         window: describeWindow(window),
         messages: {

@@ -317,13 +317,13 @@ const healthSchema = itemSchema(
       .nullable()
       .optional()
       .describe(
-        "Messages with an error that ended after that; every one of the window if none has completed. Left out without any. Null when SAP's log keeps failures only; basis.notes says why",
+        "Messages with an error that ended after the last completed one, or all of the window if none has completed. Left out if no message has an error. Null when SAP's log keeps failures only; basis.notes says why",
       ),
     oldest_processing: z
       .object({ message_guid: z.string().optional(), started_at: timeSchema() })
       .optional()
       .describe(
-        "The message in process that started first. A flow that aggregates messages can keep one in process for days, SAP says",
+        "The message in process that started first. One that started before the window isn't seen, so a longer window can show an older one. A flow that aggregates messages can keep one in process for days, SAP says",
       ),
     untrusted: untrustedSchema("integration_flow_id"),
   }),

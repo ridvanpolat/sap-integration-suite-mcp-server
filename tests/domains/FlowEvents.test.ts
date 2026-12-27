@@ -20,6 +20,9 @@ const event = (element: "startEvent" | "endEvent", kind?: string) =>
   `${kind ? `<bpmn2:${kind}EventDefinition>${settings({ activityType: kind })}</bpmn2:${kind}EventDefinition>` : ""}</bpmn2:${element}>`;
 const start = (kind?: string) => event("startEvent", kind);
 const end = (kind?: string) => event("endEvent", kind);
+/** An event whose definition is somewhere else in the model. */
+const referring = (element: "startEvent" | "endEvent") =>
+  `<bpmn2:${element} id="E2"><bpmn2:eventDefinitionRef>D1</bpmn2:eventDefinitionRef></bpmn2:${element}>`;
 
 const subprocess = (name: string, ...events: string[]) =>
   `<bpmn2:subProcess id="S1" name="${name}">${settings({ activityType: "ErrorEventSubProcessTemplate" })}${events.join("")}</bpmn2:subProcess>`;
@@ -28,8 +31,9 @@ const catching = (name: string, ...ends: string[]) => subprocess(name, ...ends, 
 
 const main = (...content: string[]) =>
   `<bpmn2:process id="P1" name="Integration Process">${settings({ transactionTimeout: "30" })}${content.join("")}</bpmn2:process>`;
-const local = (...content: string[]) =>
-  `<bpmn2:process id="P2" name="Check order">${settings({ processType: "directCall" })}${start()}${content.join("")}${end()}</bpmn2:process>`;
+const processOfType = (processType: string, ...content: string[]) =>
+  `<bpmn2:process id="P2" name="Check order">${settings({ processType })}${start()}${content.join("")}${end()}</bpmn2:process>`;
+const local = (...content: string[]) => processOfType("directCall", ...content);
 
 const PATH = "src/main/resources/scenarioflows/integrationflow/acme_orders.iflw";
 const modelOf = (...processes: string[]) =>
@@ -50,6 +54,7 @@ describe("what starts a flow", () => {
     ["two timers", [main(start("timer")), main(start("timer"))], ["timer"]],
     ["an event of another kind", [main(start("signal")), main(start("timer"))], ["timer", "other"]],
     ["an event without a kind", [main(start())], ["other"]],
+    ["an event whose definition is somewhere else", [main(referring("startEvent"))], ["other"]],
     ["an event whose kind is the name of something in JavaScript", [main(start("constructor"))], ["other"]],
     ["nothing", [main(end("message"))], []],
   ])("finds %s", async (_what, processes, startedBy) => {
@@ -61,6 +66,8 @@ describe("what starts a flow", () => {
   it("isn't what starts a local process or an exception subprocess", async () => {
     const { startedBy } = await read(main(start("timer"), catching("Exceptions", end("message"))), local());
     expect(startedBy).toEqual(["timer"]);
+    // However its kind is spelled.
+    expect((await read(main(start("timer")), processOfType("DirectCall"))).startedBy).toEqual(["timer"]);
   });
 });
 
@@ -72,6 +79,7 @@ describe("exception subprocesses", () => {
     ["a terminate message event", [end("terminate")], ["normal"]],
     ["an end event without a kind", [end()], ["normal"]],
     ["an end event of a kind that nobody knows yet", [end("toString"), end("signal")], ["other"]],
+    ["an end event whose definition is somewhere else", [referring("endEvent")], ["other"]],
     ["several", [end("message"), end("escalation"), end("message"), end("error")], ["error", "escalation", "normal"]],
     ["no end event", [], []],
   ])("end with %s", async (_what, ends, endsWith) => {
@@ -92,6 +100,17 @@ describe("exception subprocesses", () => {
       { name: "Report", process: "main", processName: "Integration Process", endsWith: ["error"] },
       { name: "Go on", process: "local", processName: "Check order", endsWith: ["normal"] },
       { name: "Escalate", process: "local", processName: "Check order", endsWith: ["escalation"] },
+    ]);
+  });
+
+  it("are found wherever they are, also if the definition of what starts them isn't there", async () => {
+    const hidden = subprocess("Hidden", referring("startEvent"), end("message"));
+    const { exceptionSubprocesses } = await read(
+      main(start("message"), subprocess("Outer", start(), catching("Inner", end("message")), end()), hidden),
+    );
+    expect(exceptionSubprocesses?.map(({ name, endsWith }) => [name, endsWith])).toEqual([
+      ["Inner", ["normal"]],
+      ["Hidden", ["normal"]],
     ]);
   });
 
