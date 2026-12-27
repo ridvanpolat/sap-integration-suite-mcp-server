@@ -6,8 +6,8 @@
  * So only what stands in the file itself is masked: a text in quotes or between two tags, next to a name that speaks
  * of a secret, and the forms that show what they are, such as a private key. This finds the usual forms, not all.
  *
- * A mark must not hide code, whatever a comment or a quotation mark makes of it. So it stands for something that has the
- * form of a secret, on one line, and never for a part that is filled in when the code runs, such as `${…}`.
+ * A mark should not hide code, whatever a comment or a quotation mark makes of it. So it stands for something that has
+ * the form of a secret, on one line, and never for a part that is filled in when the code runs, such as `${…}`.
  *
  * Every place has the same mark, by which a text that was masked can be told from the original.
  */
@@ -122,6 +122,13 @@ const looksRandom: Test = (value) =>
   !/[\s"'<>]/.test(value) &&
   hasForm(written(value), "");
 
+/** `json.access_token`: code that reads it from somewhere. */
+const IS_PATH = /^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+$/;
+const isNoPath =
+  (isSecret: Test): Test =>
+  (value, name) =>
+    !IS_PATH.test(value) && isSecret(value, name);
+
 /** What stands after `Basic` or `Bearer`. "Basic Authentication." is no credential. */
 const isCredential: Test = (value) => value.length >= 12 && /[0-9+=]|[a-z][A-Z]/.test(value);
 
@@ -230,6 +237,13 @@ function* inPlace(text: string, pattern: RegExp, isSecret: Test): Iterable<Range
 }
 
 const TAG_NAME = `(?<name>[\\w.:-]{0,60}?${ANY_WORD}[\\w-]{0,40})`;
+/** `name=` without quotation marks around the value. */
+const ASSIGNED = `(?<name>[\\w.-]{0,40}?${ANY_WORD})=`;
+const BARE_VALUE = `(?<value>[^&"'\`\\s;,<>$+{}()[\\]]{1,4000})`;
+/** A call or an operator would follow in code. */
+const VALUE_ENDS = `(?=[&"'\`\\s;,<>]|$)`;
+/** A quotation mark has opened a text on this line: a word follows on it directly, and no other mark. */
+const IN_TEXT = `(?<=["'\`]\\w[^"'\`\\n]{0,400})`;
 
 const QUOTED: ReadonlyArray<readonly [RegExp, Test]> = [
   // password = "…", "password": "…", [password: "…"]
@@ -269,13 +283,11 @@ const IN_PLACE: ReadonlyArray<readonly [RegExp, Test]> = [
     isLiteral,
   ],
   // …&client_secret=… inside a text
-  [
-    new RegExp(
-      `(?<before>[?&"'\`\\s;](?<name>[\\w.-]{0,40}?${ANY_WORD})=)(?<value>[^&"'\`\\s;,<>$+{}()[\\]]{1,4000})`,
-      "gi",
-    ),
-    isLiteral,
-  ],
+  [new RegExp(`(?<before>[?&"'\`]${ASSIGNED})${BARE_VALUE}`, "gi"), isLiteral],
+  // "jdbc:…;user=…;password=…"
+  [new RegExp(`(?<before>[\\s;]${ASSIGNED})${IN_TEXT}${BARE_VALUE}${VALUE_ENDS}`, "gi"), isNoPath(isLiteral)],
+  // password=… anywhere else, for example in a comment. In code the name of a variable can follow.
+  [new RegExp(`(?<before>[\\s;]${ASSIGNED})${BARE_VALUE}${VALUE_ENDS}`, "gi"), isNoPath(looksRandom)],
   // …&sig=…, the signature of an address that opens a storage for whoever has it
   [/(?<before>[?&]sig=)(?<value>[\w%+/=-]{20,500})/gi, isLiteral],
   [/(?<before>\b(?:basic|bearer)\s{1,5})(?<value>[A-Za-z0-9+/=._~-]{12,})/gi, isCredential],

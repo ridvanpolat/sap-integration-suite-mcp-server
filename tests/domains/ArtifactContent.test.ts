@@ -366,6 +366,22 @@ describe("an archive that names another version", () => {
     expect(names).toMatchObject({ manifest_version: "1.0.5", other_manifest_version: "1.0.5" });
   });
 
+  it("goes by the files where the versions have no hash", async () => {
+    const files = (content: string) => ({ ...saved("1.0.5"), "a\nb.js": content });
+    const compare = { action: "compare", version: "1.0.5", otherVersion: "1.0.4" };
+    versions = { "1.0.4": { ...files("1"), "META-INF/MANIFEST.MF": "" }, "1.0.5": files("2") };
+    const other = await notesOf(compare);
+    expect(other.notes).toEqual([expect.stringContaining("control character")]);
+    expect(other.shown).toMatchObject({ equal: false, total: 2 });
+    versions = { "1.0.4": { "a\nb.js": "1" }, "1.0.5": { "a\nb.js": "1" } };
+    const same = await notesOf(compare);
+    expect(same.notes).toEqual([
+      expect.stringContaining("control character"),
+      expect.stringContaining("the same archive for both versions"),
+    ]);
+    expect(same.shown).not.toHaveProperty("equal");
+  });
+
   it("is no proof that the current state is equal to an older version, or differs from it", async () => {
     versions = { active: saved("1.0.5"), "1.0.4": saved("1.0.5"), "1.0.3": saved("1.0.5", { "b.js": "y" }) };
     for (const otherVersion of ["1.0.4", "1.0.3"]) {

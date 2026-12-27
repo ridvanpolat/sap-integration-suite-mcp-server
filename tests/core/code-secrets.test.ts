@@ -61,6 +61,13 @@ const MASKED: ReadonlyArray<readonly [string, string]> = [
   [`<password>\n  ${S}\n</password>`, `<password>\n  ${M}\n</password>`],
   [`def body = "user=acme&password=${S}&go=1"`, `def body = "user=acme&password=${M}&go=1"`],
   [`curl -d 'client_secret=${S}'`, `curl -d 'client_secret=${M}'`],
+  [`// password=${S}`, `// password=${M}`],
+  [`# user=acme;password=${S};`, `# user=acme;password=${M};`],
+  [
+    `"jdbc:acme://sap.example.test;user=acme;password=geheim;a=b"`,
+    `"jdbc:acme://sap.example.test;user=acme;password=${M};a=b"`,
+  ],
+  [`'Server=acme; Password=geheim'`, `'Server=acme; Password=${M}'`],
   [`setHeader("Authorization", "Basic YWNtZTphY21l")`, `setHeader("Authorization", "Basic ${M}")`],
   [`def auth = "Basic " + "YWNtZTo0NzEx"`, `def auth = "Basic " + "${M}"`],
   [`// Bearer acmeAcmeAcme`, `// Bearer ${M}`],
@@ -77,6 +84,14 @@ const VISIBLE = [
   `def password = props.get("password")`,
   `def credential = service.getUserCredential("ACME_PASSWORD")`,
   `password = java.net.URLEncoder.encode(password, "UTF-8")`,
+  // Without a space around the sign.
+  `String password=credential.getPassword()`,
+  `def token=json.access_token`,
+  `def token=json?.oauth2.access_token2;`,
+  `let secret=process.env.SECRET2`,
+  `def a = "x"; def password=readPassword; def b = "y"`,
+  `a="x";password=readPassword;b="y"`,
+  `def secret=map['a1b2c3d4']+more`,
   `def body = "client_id=" + id + "&client_secret=" + secret + "&grant_type=client_credentials"`,
   `def xml = "<auth password='" + password + "' user='" + user + "'/>"`,
   `url << "?user=acme&password=" << password << "&go=1"`,
@@ -264,12 +279,18 @@ describe("any text", () => {
     "'acme:",
     "acme ",
     "acmeAcme".repeat(8) + " ",
+    " password=acme4711",
+    '"a password=acme4711 ',
   ])("takes time in proportion to its length: %s", (repeated) => {
+    // The shortest of three, because other programs can take the processor in between.
     const time = (length: number) => {
       const text = repeated.repeat(Math.ceil(length / repeated.length));
-      const started = performance.now();
-      maskCode(text);
-      return performance.now() - started;
+      const once = () => {
+        const started = performance.now();
+        maskCode(text);
+        return performance.now() - started;
+      };
+      return Math.min(once(), once(), once());
     };
     time(50_000);
     // Eight times the length. With the square of it, the time would be 64 times as long.
