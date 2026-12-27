@@ -99,11 +99,13 @@ in a comment could make the code after it look like a secret. So a mark stands o
 one:
 
 - It never covers a line break. Of a private key each line is masked by itself, and of what stands between them nothing.
-- It is one word, or the words of a pass phrase. Neither has a call, the start or end of a comment or a second statement
-  in it. With signs other than those of a key or a token, it has 100 characters at most.
+- It is one word, or the words of a pass phrase. Neither has what looks like a call, the start or end of a `/* */`
+  comment or a further assignment in it. With signs other than those of a key or a token, it has 100 characters at most.
 - What is filled in when the code runs, such as `${…}`, stays visible.
-- Without quotation marks, as in `password=…`, it can be the name of a variable. So there it has to look random, stand
-  in a text, or follow on `?` or `&`, and what has dots between names, such as `json.access_token`, stays visible.
+- Without quotation marks, as in `password=…`, it can be the name of a variable. If a space or a semicolon stands before
+  that name, the value has to look random, or stand in a text of one line that begins with a letter or a digit. What has
+  dots between names, such as `json.access_token`, stays visible then. So does a plain word in a comment, such as
+  `// password=summer`.
 
 One word is masked whatever it means: a name between two quotation marks that belong to other texts can disappear. The
 result says how many places are masked, and the file itself is in SAP.
