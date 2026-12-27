@@ -3,9 +3,9 @@
  *
  * Questions that the outcome of a tool doesn't answer: how SAP's log files look, which way to search
  * by a custom header works, which form of a request is faster, what the number in a list counts, whether a
- * flow keeps its content hash, how SAP names and hands out versions, where a script collection keeps its files, which
- * words the result of a guideline check has, and which sign-in an edge runtime accepts. Only reads, and like the rest of
- * the report no value of the tenant.
+ * flow keeps its content hash, whether that covers its parameters, how SAP names and hands out versions, where a script
+ * collection keeps its files, which words the result of a guideline check has, and which sign-in an edge runtime
+ * accepts. Only reads, and like the rest of the report no value of the tenant.
  */
 
 import path from "node:path";
@@ -277,6 +277,44 @@ async function contentHashes(client: SapClient): Promise<string[]> {
   return facts;
 }
 
+const PARAMETERS = /(?:^|\/)parameters\.prop$/;
+
+/** The entries of a file as Java writes it. */
+function propertiesOf(content: string): Map<string, string> {
+  const escaped = (text: string) =>
+    text.replace(/\\(?:u([0-9A-Fa-f]{4})|(.))/g, (_whole, code: string | undefined, sign: string) =>
+      code ? String.fromCharCode(parseInt(code, 16)) : ({ n: "\n", r: "\r", t: "\t" }[sign] ?? sign),
+    );
+  const lines = content.replace(/\\\r?\n[ \t]*/g, "").split(/\r?\n/);
+  return new Map(
+    lines.flatMap((line) => {
+      const [, name, value = ""] = /^\s*([^#!\s](?:\\.|[^\\=:\s])*)\s*[=:]?\s*(.*)$/.exec(line) ?? [];
+      return name === undefined ? [] : [[escaped(name), escaped(value)] as const];
+    }),
+  );
+}
+
+/** After a change of a parameter the content hash should be another one (docs/adr/0023, section 4). */
+async function parameters(client: SapClient): Promise<string[]> {
+  const { found: flows, none } = await deployed(client, "integration_flow");
+  if (flows.length === 0) return [none];
+  const seen: string[] = [];
+  for (const { Id: id } of flows.slice(0, HASHED_FLOWS)) {
+    const [{ data: archive }, { data: configured }] = [
+      await download(client, id, "active"),
+      await list(client, `${pathOf(id, "active")}/Configurations`),
+    ];
+    if (!archive || !configured) continue;
+    const file = archive.files.find((entry) => PARAMETERS.test(entry.path));
+    const kept = propertiesOf(file?.content.toString("utf8") ?? "");
+    for (const { ParameterKey: name, ParameterValue: value } of configured) {
+      const own = kept.get(String(name));
+      seen.push(own === undefined ? "not in the archive" : own === (value ?? "") ? "the same" : "another value there");
+    }
+  }
+  return [`Parameters of up to ${HASHED_FLOWS} flows, in SAP's list and in the archive: ${countBy(seen)}.`];
+}
+
 /** Each takes a request of its own. */
 const COMPARED_FLOWS = 20;
 /** SAP documents no name for the version of a draft. A number and this word say nothing about a tenant. */
@@ -394,6 +432,7 @@ const QUESTIONS: ReadonlyArray<readonly [string, (client: SapClient, host: strin
   ["Does the number in a list of messages cover all matches?", numberInList],
   ["Does SAP ignore the key of the External Logging status?", externalLogging],
   ["Has a flow the same content hash when it is downloaded twice?", contentHashes],
+  ["Does the archive of a flow have the values of its parameters?", parameters],
   ["How does SAP name versions, and does it hand out an earlier one?", versions],
   ["Where does a script collection keep its files?", scriptFolders],
   ["Which words does the result of a guideline check have?", guidelineResults],

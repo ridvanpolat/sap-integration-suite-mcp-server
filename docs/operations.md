@@ -236,8 +236,12 @@ inside the saved integration flows, script collections, message mappings and val
   that belong to a name such as `password`, `apiKey` or `token`, and keys, tokens and passwords in their usual forms. A
   password in a constant called `K1` is shown. So look for such texts before you switch the tool on; SAP has
   [the security material](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-secure-parameters-in-scripts-fdf4ce3.md)
-  for them. `MCP_REDACT_SECRETS=false` changes nothing here. `masked_places` says how many places are masked.
+  for them. `MCP_REDACT_SECRETS=false` changes nothing here. `masked_places` says how many places are masked, and
+  `masked_characters` how long they are together. The hashes are those of the original, so a short password can be found
+  by trying.
 - **To compare two tenants**, ask each server for the list. Files with equal hashes are equal.
+- **An archive names its version itself**, in its manifest, and a result has it as `manifest_version`. If you ask for a
+  number and the archive names another one, SAP has probably sent the current version instead, and a note says so.
 - Every call downloads the whole archive, `compare` two of them, and nothing is kept. SAP doesn't hand out the content
   of packages that can only be configured.
 - The service key needs `WorkspacePackagesRead`, as for looking at packages.
@@ -281,9 +285,10 @@ MCP_ALLOWED_TOOLS=sap_cpi_read_artifact_content,sap_cpi_change_artifact_content,
 - Leave the role `WorkspaceArtifactsDeploy` out of its service key. Then SAP refuses a deployment as well, whatever this
   server does. SAP asks for the same role for a [validation](#checks-before-a-deployment-and-what-to-register-after-it),
   so the list has only the checks of the design guidelines.
-- The list leaves out two tools that change what runs without a deployment: `sap_eic_manage_partner_directory` (a value
-  can be the style sheet of a mapping) and `sap_oc_manage_formula` (a step can hold JavaScript).
-  [`--check`](#checking-a-deployment) names them if they are offered next to this one without approvals.
+- The list leaves out three tools that change what runs without a deployment: `sap_eic_manage_partner_directory` (a
+  value can be the style sheet of a mapping), `sap_oc_manage_formula` (a step can hold JavaScript) and
+  `sap_oc_manage_vdr` (`create_transformation`, for the same reason). [`--check`](#checking-a-deployment) names them if
+  they are offered next to this one without approvals.
 - `MCP_WRITE_PACKAGES` says what can be changed, not where it has an effect. Flows of any package can use a script
   collection.
 
@@ -301,19 +306,27 @@ MCP_ALLOWED_TOOLS=sap_cpi_read_artifact_content,sap_cpi_change_artifact_content,
 - **Nobody overwrites what they haven't seen.** Every action except `create` needs `expectedContentHash`, the
   `content_hash` that the caller got when it read the artifact. If the content is another one now, nothing is changed:
   `[CONTENT_CHANGED]`. The result has the hash for the next change and names every file that differs, also those that
-  somebody else has changed at the same time.
+  somebody else has changed at the same time. If SAP doesn't show the change yet, there is no hash, and for two minutes
+  the server refuses a change of the content from before. It knows only of its own changes, so run one process that
+  writes for each tenant.
 - **What can be written:** text up to 1 MB with one of the endings `groovy`, `gsh`, `js`, `xsl`, `xslt`, `xsd`, `wsdl`,
   `edmx`, `mmap` and `opmap`; scripts only in a script collection. Not the model of a flow, no Java archives, and no
   characters that nobody sees. A new flow is empty, so a person draws its steps in SAP.
 - **A text with a masked secret in it is refused**, because the secret would be lost. A person moves it to SAP's
-  security material first. A parameter whose name or value speaks of a secret is refused as well.
-- **With approvals**, the plan shows what a change does to the file, line by line. The question of `confirm` has the
-  first 40 lines of that and says how many more there are. Nobody can approve more than 200 KB of it, or a change
-  of a file with more than 50,000 lines. The plan of a deployment names the files that differ from the version that
-  runs, and the latest check of the design guidelines.
+  security material first. A parameter whose name or value speaks of a secret is refused as well, and so is one whose
+  value is masked now, in whole or in part.
+- **With approvals**, the plan shows what a change does to the file, line by line. The new text is there as it was sent,
+  also with a secret in it, so that nothing is hidden from the person. In the lines that go, secrets are masked. The
+  question of `confirm` has the first 40 lines, 300 characters of each, and says how much more there is. Nobody can
+  approve more than 200 KB of it, a plan that is longer than `MCP_MAX_RESULT_BYTES`, or a change of a file with more
+  than 50,000 lines. The plan of a deployment names the files that differ from the saved version with the number of the
+  one that runs. It never says that nothing differs, because a flow can be deployed without a new number. It also has
+  the latest check of the design guidelines.
+- **If SAP's answer leaves open whether it has made a change**, the error says so. Read the artifact before you go on.
 - [Audit records](#audit-records-of-agent-calls) name the package, the artifact and the file, the content hash before
-  and after, and the size and SHA-256 of what was sent, never the text. In SAP, the author of every change is the
-  service key.
+  the change and, in the second one, after it, and the size and SHA-256 of what was sent, never the text. The name of a
+  file or a parameter with a space in it is `null` there, and the log event `audit` has it. In SAP, the author of every
+  change is the service key.
 
 It has not run against a tenant. To be found out there: whether two exports of an unchanged artifact have the same hash
 (otherwise every change is refused), whether the last saved version keeps the old text, and how long SAP takes to show a
@@ -778,7 +791,8 @@ changes work again; no restart is needed.
 - `sap.ci` names what the call was about: `package.id`, `iflow.id` (the ID of the artifact) or `iflow.name`,
   `mpl.id` (the GUID of the message) and `correlation.id`. Other objects, such as a queue, are in `targets`.
   Only what the action uses is named. `targets.webhook_host` and `targets.target_host` show where a new webhook,
-  API proxy or API provider sends data to; an alert on hosts you don't know is worthwhile.
+  API proxy or API provider sends data to; an alert on hosts you don't know is worthwhile. A value that isn't one word
+  of at most 200 characters is `null`, also the name of a file with a space in it, in `targets.path`.
 - `acted_for` is there only if the token proves that a person delegated the access: a token of Microsoft Entra ID
   for a user, or one of any issuer with an `act` claim. An agent that signs in as itself is `client_id`, with
   nobody behind it. On STDIO nobody signs in, so no record there names anybody.

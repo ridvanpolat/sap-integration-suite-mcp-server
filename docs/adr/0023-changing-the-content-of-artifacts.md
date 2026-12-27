@@ -63,23 +63,28 @@ first has left. That holds within one process.
 
 ### 3. What can be written
 
-- Text of the types `groovy`, `js`, `xslt`, `xsd`, `wsdl`, `edmx`, `mmap` and `opmap`, up to 1 MB, in UTF-8, and not
-  empty. A script collection takes `groovy` and `js`. The type follows from the ending of the name, also for `gsh` and
-  `xsl`.
+- Text of the types `groovy`, `js`, `xslt`, `xsd`, `wsdl`, `edmx`, `mmap` and `opmap`, up to 1 MB as SAP gets it, in
+  UTF-8, and not empty. A script collection takes `groovy` and `js`. The type follows from the ending of the name, also
+  for `gsh` and `xsl`.
 - A file that exists is named by its path, as ADR 0022 lists it. The name of a new one has letters, digits, `.`, `_` and
   `-` only. SAP's operations don't take a folder, so a file whose name is there twice can't be changed.
 - If the lines of a file end with CR LF, or it begins with a mark for its byte order, the new text gets the same. A
   model loses both when it reads a file, and then every line would differ.
 - **No Java archives.** Nobody can read what they do.
 - No characters that nobody sees, and none that turn the direction of a line. They make code look like something else
-  ([Trojan Source](https://trojansource.codes/)).
+  ([Trojan Source](https://trojansource.codes/)). A file that has some already can keep as many of them, also in another
+  place.
 - **No text with the mark of this server's masking in it** (ADR 0022). An agent that reads a script with a password in
   it gets it masked. If it wrote that text back, the password would be gone and the flow broken. The error says what to
-  do: a person moves the password to SAP's security material first.
-- If the new text itself holds what looks like a secret, the plan and the result say so. The call isn't refused for
-  that, because the rule also finds harmless places.
+  do: a person moves the password to SAP's security material first. The same goes for the mark of a line that was cut. A
+  line that is in the file as it is can stay, because somebody else has written the mark there.
+- If the new text holds what looks like a secret, and the file didn't have that one, the plan and the result say so. The
+  call isn't refused for that, because the rule also finds harmless places.
+- If a file is longer than what one call of the reading tool returns, and the new text has fewer lines, they say that as
+  well. Somebody could have read one part of it and written that back.
 - No parameter whose name or value speaks of a secret. SAP shows it to everybody who can look at the flow, and the value
-  would have been in the context of a model.
+  would have been in the context of a model. A value isn't replaced either if it holds something that is masked when it
+  is read, because nobody would know what is lost. A new value can't have the marks of this server.
 
 ### 4. Nobody overwrites what they haven't seen
 
@@ -90,8 +95,18 @@ the error is `CONTENT_CHANGED`: read again, and decide again.
 Between the comparison and SAP's change lies one request, and what somebody else saves in this moment isn't noticed
 before. Because SAP's operations change a single file, only that file could be lost. After the change the server reads
 the content once more. The result has the new hash, for the next change, and **the list of all files that are different
-now**. If there are more than the caller named, somebody else was at work, or SAP itself. If SAP doesn't show the change
-yet, the result says so and has no new hash.
+now**. If there are more than the caller named, somebody else was at work, or SAP itself.
+
+**If SAP doesn't show the change yet**, the result says so and has no new hash. Whoever reads the artifact in the
+meantime gets the old content with its old hash, and could overwrite the change without knowing of it. So for two
+minutes this server changes nothing on top of that content and answers `CONTENT_CHANGED`. It knows only of its own
+changes, and only until it is restarted.
+
+After `set_parameter` the server also looks at SAP's list of parameters if the content is the same as before. If the new
+value is there, the change is made, and the result says that the hash doesn't cover it.
+
+If SAP's answer leaves open whether the change was made, such as a time-out or the status 500, the error says so and
+tells the caller to read the artifact before it goes on.
 
 ### 5. Approvals
 
@@ -99,10 +114,16 @@ A change of content is a change like any other. With `MCP_APPROVAL=confirm` or `
 the state in the digest is the content hash.
 
 A size and a hash tell a person nothing about a script. So for these actions the plan shows the **difference, line by
-line**, between the file as it is and as it would be. Literal secrets in it are masked, and characters that nobody sees
-are written as their number. A difference of more than 200 KB can't be planned, so not be approved either. The same
-goes for a file with so many lines that comparing them would hold up the server. The question of `confirm` shows the
-first 40 lines and says how many follow.
+line**, between the file as it is and as it would be. Characters that nobody sees are written as their number.
+
+**The new text is shown as it was sent, also if something in it looks like a secret.** It comes from the caller, so
+nothing is given away, and a mark could hide code from the person who decides. Only in the lines that go, secrets are
+masked by the rules of ADR 0022, because the plan returns to the caller, who gets to see no more than when it reads the
+file. A note says so if something is masked.
+
+What nobody could see as a whole can't be planned, so not be approved either: a difference of more than 200 KB, one that
+is longer than `MCP_MAX_RESULT_BYTES` allows, and a file with so many lines that comparing them would hold up the
+server. The question of `confirm` shows the first 40 lines, 300 characters of each, and says how much follows.
 
 A deployment that only plans (`MCP_TOOL_PROFILE=read-only`) needs the three settings of section 1 as well, with the same
 packages.
@@ -120,8 +141,9 @@ The server doesn't start if the same deployment offers content changes and the a
 
 For the third way the plan of a deployment has to tell the person what they approve. It already has the content hash. It
 gets the list of the files that differ from the version that runs, as far as SAP still hands that version out. SAP names
-that version by its number only. A flow can be changed and deployed without a new one, so the list can miss something,
-and where both have the same number and the same content the plan says that nobody can tell.
+that version by its number only. A flow can be changed and deployed without a new one, so the list can miss something.
+**So the plan never says that nothing differs.** If the content is the same, or the archive that SAP sends for the
+version names another one, it says that nobody can tell.
 
 **SAP can keep this rule as well.** In the first and the third way the service key of the deployment that writes doesn't
 need the role `WorkspaceArtifactsDeploy`. Without it SAP refuses a deployment, whatever this server does. `validate`
@@ -129,16 +151,18 @@ need the role `WorkspaceArtifactsDeploy`. Without it SAP refuses a deployment, w
 
 This server deploys integration flows only. A script collection that was changed here is deployed by a person in SAP.
 
-**Two tools can already change what runs, without a deployment:**
+**Three tools can already change what runs, without a deployment:**
 
 - `sap_eic_manage_partner_directory` writes values that flows on an edge runtime read while they run. One of them can be
   the style sheet of a mapping ([SAP's
   description](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/dynamically-reading-xslt-mappings-from-the-partner-directory-66a551a.md)).
 - `sap_oc_manage_formula` writes formulas of Open Connectors, whose steps can hold JavaScript, and starts them.
+- `sap_oc_manage_vdr` writes transformations of objects (`create_transformation`). They can have a script of the type
+  `application/javascript` (`vdrTransformationScript` in `specs/OpenConnectors/SAPOpenConnectorsPlatformAPI.yaml`).
 
-With an approval mode, both need an approval. Without one, a deployment that changes content should offer neither. The
-runbook gets a list for `MCP_ALLOWED_TOOLS` that fits such a deployment, and `--check` names both tools if they are
-offered.
+With an approval mode, all three need an approval. Without one, a deployment that changes content should offer none of
+them. The runbook gets a list for `MCP_ALLOWED_TOOLS` that fits such a deployment, and `--check` names each of these
+tools that is offered.
 
 ### 7. Records
 
@@ -147,15 +171,19 @@ before the change. The second one also has what the server learns on the way: th
 and the size and SHA-256 of the text that was sent. The text itself isn't recorded. In SAP the author of a change is the
 technical user of the service key (ADR 0011), so the record of this server is the only place that names the person.
 
+The name of a file or a parameter that has a space in it is `null` in a record, like every value that isn't one word
+(ADR 0017, section 5). The log event `audit` of the same call has it.
+
 ## What can go wrong
 
 | Threat | Answer |
 |---|---|
 | A text in SAP talks an agent into planting code | It can't deploy alone (6), and only in the named packages (1) |
-| The code is hidden in what a person approves | The difference is shown, invisible characters and archives are refused (3, 5) |
+| The code is hidden in what a person approves | The new text is shown as it was sent, without a mark in it. Invisible characters, archives and what is too long to be shown are refused (3, 5) |
 | The agent changes a flow that somebody is working on | The content hash (4) and SAP's lock |
 | The agent names a package that is allowed, and an artifact in another one | The package is read from SAP (1) |
 | The agent breaks a script by writing a masked text back | Refused (3) |
+| Two changes come so close together that SAP doesn't show the first one yet | The second one is refused for two minutes (4) |
 | Content that was written here reaches production with a transport | Not in the hands of this server. The review before the transport stays necessary, and the record says which files an agent wrote |
 | Another tool of the same deployment changes what runs | Leave it out, or use an approval mode (6) |
 | Somebody runs this deployment with a service key for production | The server can't notice it (1) |
@@ -186,6 +214,8 @@ technical user of the service key (ADR 0011), so the record of this server is th
   parameters.
 - A change sends about four requests to SAP: the artifact, its content, the change, and the content again. With an
   approval, the plan and the check right before the change read the first two as well.
+- Two processes with the same packages don't know of each other's changes (section 4), and SAP's operations have no
+  condition. One deployment for changes is enough for a tenant.
 - Artifacts of packages that can only be configured can't be changed here, their parameters included. SAP doesn't let
   anybody download their content, so there is nothing to compare.
 - **Not confirmed on a tenant**, and to be tried there before the code is released:
@@ -193,7 +223,9 @@ technical user of the service key (ADR 0011), so the record of this server is th
     which is safe and useless;
   - whether a change through the API becomes a draft, so that the last saved version keeps the old text;
   - how long after the 202 the new content can be read;
+  - whether the archive has a changed parameter, and whether a new version changes the manifest;
   - what SAP answers for a locked artifact;
   - in which folder of its archive a script collection keeps the scripts.
 
-  `scripts/verify-tenant.ts` only reads, and answers the first and the last. The others take a change.
+  `scripts/verify-tenant.ts` only reads. It answers the first and the last, and compares the parameters in SAP's list
+  with those in the archive. The others take a change.

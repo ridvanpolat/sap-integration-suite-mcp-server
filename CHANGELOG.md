@@ -11,7 +11,8 @@ All notable changes to this project are documented in this file. The format foll
 - **The files of integration artifacts**: with `MCP_ALLOW_CONTENT_READS=true`, `sap_cpi_read_artifact_content` lists the
   files of a saved integration flow, script collection, message mapping or value mapping with their hashes, shows the
   text of a script, mapping or schema, and names the files that differ between two versions. Secrets that somebody
-  wrote into a script are masked in the usual forms, not in all. The model of a flow and its parameters aren't shown
+  wrote into a script are masked in the usual forms, not in all, and no mark hides code. If SAP sends another version
+  than the one asked for, a note says so. The model of a flow and its parameters aren't shown
   ([ADR 0022](docs/adr/0022-reading-the-content-of-artifacts.md),
   [runbook](docs/operations.md#reading-the-content-of-artifacts)). It has not run against a tenant.
   *Migrate*: nothing. It is off by default, and `tools/list` is then as before. The first audit record of a process has
@@ -27,10 +28,12 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: nothing. Without the setting, `tools/list` doesn't have the tool. The first audit record of a process has
   the new setting `content_writes`.
 - **What a deployment changes**: the plan of a deployment (`sap_plan_change`) names the files that differ from the
-  version that runs (`not_deployed_yet`), and so does the question of `MCP_APPROVAL=confirm`. For a change of a file,
-  both show the lines that differ (`difference`).
-  *Migrate*: the output schema of `sap_plan_change` has two new fields, so a snapshot of `tools/list` differs. The plan
-  of a deployment, and the question about one, send one request more to SAP. Digests are the same as before.
+  version that runs (`not_deployed_yet`), and so does the question of `MCP_APPROVAL=confirm`. If it can't be known, a
+  note says why. For a change of a file, both show the lines that differ (`difference`).
+  *Migrate*: the output schema of `sap_plan_change` has two new fields and another description of `content_hash`, so a
+  snapshot of `tools/list` differs. The plan of a deployment, and the question about one, send one request more to SAP
+  and can have a note more. If SAP sends an archive that can't be read, the text of the error is another one, with the
+  same code. Digests are the same as before.
 - **SAP's checks of an artifact**: `sap_cpi_check_artifact` says whether SAP can build a saved integration flow
   (`validate`), starts a check of an integration flow or a script collection against SAP's design guidelines
   (`check_guidelines`), and shows what it has found, by severity (`guideline_results`). None of that changes the

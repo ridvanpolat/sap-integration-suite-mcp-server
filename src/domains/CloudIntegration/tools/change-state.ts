@@ -12,7 +12,7 @@ import { odataAnd, odataDateCompare, odataEq, odataKey } from "../../../core/oda
 import { readCollection } from "../../../core/odata-pages.js";
 import { sapCode } from "../../../core/results.js";
 import { compact, countMessages, epochMs, iso } from "./diagnostics-support.js";
-import { artifactPath, readArtifact, type SavedArtifact } from "./artifact-files.js";
+import { areOtherVersions, artifactPath, readArtifact, versionIn, type SavedArtifact } from "./artifact-files.js";
 import { shownCheck } from "./deployment.js";
 import { changesOf, factsOf, type FileFacts } from "./file-changes.js";
 import { endpointsOf, type Row } from "./flow-endpoints.js";
@@ -65,22 +65,27 @@ async function impactOf(client: SapClient, id: string, running: Row): Promise<Im
   return { status: sapCode(running["Status"]), inbound_endpoints: endpoints.length, messages_24h: messages };
 }
 
-const SAME_NUMBER =
-  "The version that runs has the same number as the saved one, and SAP hands out the same files for both. So it isn't known whether somebody has changed the flow since it was deployed.";
+const SAME_FILES =
+  "SAP has the same files for the version that runs as for what gets deployed. A flow can be changed and deployed without a new number, so it isn't known whether somebody has changed it since it was deployed.";
+const OTHER_ARCHIVE =
+  "It isn't known which files differ from the version that runs: asked for that version, SAP sent an archive that names another one.";
 
-/** The files in which the saved version `number` differs from the one that runs, as far as SAP still has that one. */
+/**
+ * The files in which what gets deployed differs from the saved version with the number of the one that runs. That none
+ * differs is no news to rely on, so there is no empty list.
+ */
 async function filesToDeploy(
   client: SapClient,
   flow: SavedArtifact,
   { files }: SavedContent,
-  number: unknown,
   running: Row,
 ): Promise<Details> {
   const version = running["Version"];
   if (typeof version !== "string" || version === "") return {};
   const { files: others } = await readArtifact(client, { ...flow, version });
+  if (areOtherVersions(version, versionIn(others))) return { note: OTHER_ARCHIVE };
   const differing = changesOf(files, factsOf(others)).map(({ change, path }) => ({ change, path }));
-  return differing.length === 0 && version === number ? { note: SAME_NUMBER } : { not_deployed_yet: differing };
+  return differing.length === 0 ? { note: SAME_FILES } : { not_deployed_yet: differing };
 }
 
 /** Of a flow that is deployed: what is saved, and what runs. */
@@ -107,7 +112,7 @@ export const deployState: StateReader = async ({ args, client }) => {
     impact: () => (deployment ? impactOf(client, id, running) : {}),
     details: content && {
       "Which files differ from the version that runs": () =>
-        deployment ? filesToDeploy(client, flow, content, number, running) : {},
+        deployment ? filesToDeploy(client, flow, content, running) : {},
       "Whether somebody has checked the design guidelines": async () => ({
         guidelines: shownCheck(latestOf(await guidelineChecks(client, saved), number)),
       }),

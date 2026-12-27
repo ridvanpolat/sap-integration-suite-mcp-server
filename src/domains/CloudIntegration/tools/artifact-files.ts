@@ -16,6 +16,8 @@ import { readZip, ZipError, type ZipFile } from "../../../core/zip.js";
 /** Of the archive as SAP sends it. */
 const MAX_ARCHIVE_BYTES = 16 * 1024 * 1024;
 export const ARCHIVE_LIMITS = { maxFiles: 2_000, maxBytes: 100 * 1024 * 1024 };
+/** Lines of a file that a call returns, unless the caller asks for more. */
+export const LINES_OF_A_PART = 500;
 /** Of a file whose text is shown. */
 export const MAX_TEXT_BYTES = 1024 * 1024;
 
@@ -71,6 +73,25 @@ export async function readArtifact(client: SapClient, artifact: SavedArtifact): 
     throw new ToolInputError(text, "UPSTREAM_INVALID_RESPONSE");
   }
 }
+
+/** The version that the manifest of an archive names. In a saved version it is the number of that version. */
+export function versionIn(files: readonly ZipFile[]): string | undefined {
+  const manifest = files.find(({ path }) => path === "META-INF/MANIFEST.MF");
+  return /^Bundle-Version:[ \t]*(\S{1,50})(?!\S)/im.exec(manifest ? (textOf(manifest.content) ?? "") : "")?.[1];
+}
+
+const NUMBER = /^\d{1,9}(?:\.\d{1,9}){0,3}$/;
+/** `1.0` and `1.0.0` are the same version. */
+const partsOf = (version: string) =>
+  version
+    .replace(/(?:\.0+)+$/, "")
+    .split(".")
+    .map(Number)
+    .join(".");
+
+/** Whether these are two numbers, and not of the same version. Nobody can tell for a name such as `active`. */
+export const areOtherVersions = (one: string, other: string | undefined): boolean =>
+  other !== undefined && NUMBER.test(one) && NUMBER.test(other) && partsOf(one) !== partsOf(other);
 
 /**
  * The types that SAP calls resources, by their usual endings, and JSON and XML files next to them. The parameters of a

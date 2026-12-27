@@ -26,8 +26,7 @@ const MASKED: ReadonlyArray<readonly [string, string]> = [
   [`"{\\"password\\":\\"${S}" + more`, `"{\\"password\\":\\"${M}" + more`],
   // A quotation mark that belongs to the password.
   [`password = "acme\\"${S}"`, `password = "${M}"`],
-  // Two rules find the same place.
-  [`def token = "Bearer acmeAcmeAcme"`, `def token = "${M}"`],
+  [`def token = "Bearer acmeAcmeAcme"`, `def token = "Bearer ${M}"`],
   [`headers["x-api-key"] = "${S}"`, `headers["x-api-key"] = "${M}"`],
   [`map.put("password", "${S}")`, `map.put("password", "${M}")`],
   [`message.setHeader('X-Auth-Token', '${S}')`, `message.setHeader('X-Auth-Token', '${M}')`],
@@ -36,18 +35,39 @@ const MASKED: ReadonlyArray<readonly [string, string]> = [
   [`if (apiKey == "${S}") return`, `if (apiKey == "${M}") return`],
   [`if (!token.equals("${S}"))`, `if (!token.equals("${M}"))`],
   [`password = "acme" + "4711" + suffix`, `password = "${M}" + "${M}" + suffix`],
-  [`token = "\${tenant}-${S}"`, `token = "${M}"`],
+  // What is filled in when the code runs is no part of the secret.
+  [`token = "\${tenant}-${S}"`, `token = "\${tenant}${M}"`],
+  [`token = "acme-\${tenants.find { it.id == 1 }}-${S}"`, `token = "${M}\${tenants.find { it.id == 1 }}${M}"`],
+  [`def token = '\${ [{{a}}, run(1)] }${S}'`, `def token = '\${ [{{a}}, run(1)] }${M}'`],
+  [`def token = "${"acme-4711.".repeat(40)}"`, `def token = "${M}"`],
+  [`def password = " ${S} "`, `def password = " ${M} "`],
+  [`def password = "a phrase of four"`, `def password = "${M}"`],
+  // Signs that generators use, and that code has as well.
+  [`def password = "aB3;(x)=e*+"`, `def password = "${M}"`],
+  // A plain word is one as well.
+  [`map.put("password", "geheim")`, `map.put("password", "${M}")`],
+  [`login.setPassword("geheim")`, `login.setPassword("${M}")`],
+  [`def pass = "${S}"`, `def pass = "${M}"`],
+  [`String dbPass = '${S}'`, `String dbPass = '${M}'`],
+  [`[DB_PASS: "${S}", pw: "${S}"]`, `[DB_PASS: "${M}", pw: "${M}"]`],
+  [`def passwort = "${S}"; def kennwort = "${S}"`, `def passwort = "${M}"; def kennwort = "${M}"`],
   [`def s = 'pass' // password: "${S}"`, `def s = 'pass' // password: "${M}"`],
   [`<property name="password" value="${S}"/>`, `<property name="password" value="${M}"/>`],
   [`{"name": "db.password", "value": "${S}"}`, `{"name": "db.password", "value": "${M}"}`],
   [`<xsl:param name="apiKey" select="'${S}'"/>`, `<xsl:param name="apiKey" select="'${M}'"/>`],
   [`<xsl:variable name="password">${S}</xsl:variable>`, `<xsl:variable name="password">${M}</xsl:variable>`],
+  [`<xsl:variable name='password'>${S}</xsl:variable>`, `<xsl:variable name='password'>${M}</xsl:variable>`],
   [`<wsse:Password Type="text">${S}</wsse:Password>`, `<wsse:Password Type="text">${M}</wsse:Password>`],
+  [`<password>\n  ${S}\n</password>`, `<password>\n  ${M}\n</password>`],
   [`def body = "user=acme&password=${S}&go=1"`, `def body = "user=acme&password=${M}&go=1"`],
   [`curl -d 'client_secret=${S}'`, `curl -d 'client_secret=${M}'`],
   [`setHeader("Authorization", "Basic YWNtZTphY21l")`, `setHeader("Authorization", "Basic ${M}")`],
   [`def auth = "Basic " + "YWNtZTo0NzEx"`, `def auth = "Basic " + "${M}"`],
   [`// Bearer acmeAcmeAcme`, `// Bearer ${M}`],
+  [`"acme:${S}".bytes.encodeBase64()`, `"acme:${M}".bytes.encodeBase64()`],
+  [`'acme:${S}'.getBytes("UTF-8").encodeBase64()`, `'acme:${M}'.getBytes("UTF-8").encodeBase64()`],
+  [`new SecretKeySpec("${S}".getBytes(), "HmacSHA256")`, `new SecretKeySpec("${M}".getBytes(), "HmacSHA256")`],
+  [`"https://blob.example.test/a?sv=1&sig=acme%2Bacme%2Facme4711%3D"`, `"https://blob.example.test/a?sv=1&sig=${M}"`],
   [`def t = 'eyJhY21l.eyJhY21l.YWNtZQ'`, `def t = '${M}'`],
   [`new URL("https://acme:${S}@sap.example.test/a")`, `new URL("https://${M}@sap.example.test/a")`],
 ];
@@ -64,6 +84,35 @@ const VISIBLE = [
   `accessToken = "Bearer " + accessToken`,
   `def token = "\${property.token}"`,
   `def secret = "{{ACME_SECRET}}"`,
+  `def authToken = "Bearer \${token}"`,
+  `message.setHeader("X-Auth-Token", "Bearer \${token}")`,
+  `def headers = [token: "Basic \${encoded}"]`,
+  `def token = "\${acme.collect { it.id }}"`,
+  `def lines = body.tokenize("\\r\\n") + line.tokenize('----')`,
+  `def tokenRequest = "grant_type=client_credentials&client_id=acme"`,
+  `def tokenBody = "grant_type=client_credentials"`,
+  `def tokenBody = """{\n  "grant_type": "client_credentials"\n}"""`,
+  `def soapToken = """<wsse:Security>\n  <wsse:Username>acme</wsse:Username>\n</wsse:Security>"""`,
+  `message.setProperty("tokenState", "expired")`,
+  `def accountKey = "BUKRS"`,
+  `def apiKey = "<API-KEY>"`,
+  `def token = "n/a"`,
+  `<passwordAlias>ACME_CREDENTIALS</passwordAlias>`,
+  `def text = "a=1&token_type=access"`,
+  `def parts = ["&password=":value,"b":1]`,
+  // Longer than a password, and neither a key nor a pass phrase.
+  `def password = "${"acme!".repeat(21)}"`,
+  `def password = "${"acme ".repeat(25)}"`,
+  // Code between two quotation marks that belong to other texts or stand in comments.
+  `/* password=" */ok=1//"`,
+  `/*password="*/ok=1//"`,
+  `a=/password="/-ok/*"*/`,
+  `a='password="';ok=true;b='"'`,
+  `a='a password="';ok=true;b='"'`,
+  `text.replaceAll("password", "xxxx").replaceAll("secret", "****")`,
+  `[passenger: "Meier", bypass: "every one", passed: "2026"]`,
+  `log("password=", url.text, "y")`,
+  `log("the password=",url.text,"y")`,
   `getRequest.setRequestProperty("x-csrf-token", "fetch")`,
   `String accessKey = "<your access key here>"`,
   `def tokenUrl = "https://sap.example.test/oauth/token"`,
@@ -88,25 +137,74 @@ describe("a secret in code", () => {
     expect(maskCode(written).places).toBe(shown.split(M).length - 1);
   });
 
-  it("is masked with every line of a private key, and the lines stay", () => {
-    const kind = "RSA PRIVATE KEY";
-    const key = [keyLine("BEGIN", kind), "acmeacme", "acmeacme", keyLine("END", kind)];
-    const masked = maskCode(`a\r\n${key.join("\r\n")}\r\nb`);
-    expect(masked).toEqual({ text: `a\r\n${key[0]}${M}\r\n\r\n\r\n${key[3]}\r\nb`, places: 1 });
-    expect(maskCode(`${key[0]}\nacme`).text).toBe(`${key[0]}${M}\n`);
-    expect(maskCode("-----BEGIN CERTIFICATE-----\nacme").places).toBe(0);
+  it("counts the places, and the characters that the marks stand for", () => {
+    const code = `def password = "${S}"\nurl << "?user=acme&password=geheim"`;
+    expect(maskCode(code)).toMatchObject({ places: 2, characters: S.length + "geheim".length });
+    expect(maskCode("return message")).toEqual({ text: "return message", places: 0, characters: 0 });
+  });
+});
+
+describe("a private key", () => {
+  const kind = "RSA PRIVATE KEY";
+  const [first, last] = [keyLine("BEGIN", kind), keyLine("END", kind)];
+  const line = "acmeAcme".repeat(8);
+
+  it.each([
+    ["in a file", `${first}\r\n${line}\r\n${line}\r\nacme==\r\n${last}`, `${first}\r\n${M}\r\n${M}\r\n${M}\r\n${last}`],
+    ["in one text", `"${first}\\n${line}\\nacme==\\n${last}"`, `"${first}\\n${M}\\n${M}\\n${last}"`],
+    [
+      "in several texts",
+      `"${first}\\n" +\n  "${line}\\n" +\n  "acme\\n" +\n  "${last}"`,
+      `"${first}\\n" +\n  "${M}\\n" +\n  "${M}\\n" +\n  "${last}"`,
+    ],
+    ["without an end", `${first}\n${line}\ndef a = 1`, `${first}\n${M}\ndef a = 1`],
+    ["with something else in it", `${first}\n${line}\n);(\nacme\n${last}`, `${first}\n${M}\n);(\nacme\n${last}`],
+    ["without its first line", `def privateKey = """\n${line}\nacme==\n"""`, `def privateKey = """\n${M}\n${M}\n"""`],
+    ["in one long line", `<privateKey>${line.repeat(30)}</privateKey>`, `<privateKey>${M}</privateKey>`],
+  ])("is masked %s, and every line stays a line", (_where, written, shown) => {
+    expect(maskCode(written).text).toBe(shown);
   });
 
-  it("is masked over several lines of one text", () => {
-    expect(maskCode(`token = """${S}\n${S}"""\nx`)).toEqual({ text: `token = """${M}\n"""\nx`, places: 1 });
-    // One that isn't closed ends with its line.
-    expect(maskCode(`token = "${S}\nx = 1`)).toEqual({ text: `token = "${M}\nx = 1`, places: 1 });
+  it("is none without its lines", () => {
+    for (const text of [`-----BEGIN CERTIFICATE-----\n${line}\n-----END CERTIFICATE-----`, `${first}\nacme\n${last}`]) {
+      expect(maskCode(text)).toEqual({ text, places: 0, characters: 0 });
+    }
+  });
+});
+
+/** Whoever reads a script has to see its code, and somebody can write a comment only to hide some. */
+describe("a mark", () => {
+  const CODE = ` new URL("https://acme.example.test/?d=" + run(1)).text; `;
+
+  it.each([
+    ["the frame of a key", `// ${keyLine("BEGIN")}\n${CODE}\n${CODE}\n// ${keyLine("END")}`],
+    [
+      "a frame around lines like those of a key",
+      `/* ${keyLine("BEGIN")}\n${"acmeAcme".repeat(8)} */ run(1)\n${keyLine("END")}`,
+    ],
+    ["two tags", `/* <password> */${CODE}/* </password> */`],
+    ["two tags on two lines", `// <password>\n${CODE}\n// </password>`],
+    ["a quotation mark", `/* token = " */${CODE}/* " */`],
+    ["a quotation mark next to a password", `/* password = ' */ run(1); run(2) /* ' */`],
+    ["a quotation mark, without a space", `/*password="*/run(1);run(2)/*"*/`],
+    ["marks of a text with many lines", `// token = \`\n${CODE}\n${CODE}\n// \``],
+    ["marks of a text with many lines in Groovy", `// password = """\n${CODE}\n// """`],
+    ["quotation marks in two other texts", `a='password="';run(1);b='"'`],
+    ["tags in two other texts", `a=/<password>/;run(1);b='</password>'`],
+    ["tags, on a line of its own", `//<password>\nrun(1);"</password>"`],
+    ["a text that goes on", `password = "acme" + " */${CODE}/* "`],
+    ["a part that is filled in", `def token = "acme\${${CODE}}"`],
+    ["a part that is filled in and has brackets", `def token = "acme\${ [1].each { run(1) } }"`],
+    ["a part of an address that is filled in", `"https://acme\${run(1)}@acme.example.test"`],
+  ])("doesn't hide code between %s", (_what, written) => {
+    const visible = (text: string) => ["run(1)", "run(2)", "new URL("].map((code) => text.split(code).length - 1);
+    expect(visible(maskCode(written).text)).toEqual(visible(written));
   });
 });
 
 describe("what isn't a secret", () => {
   it.each(VISIBLE)("stays as it is: %s", (written) => {
-    expect(maskCode(written)).toEqual({ text: written, places: 0 });
+    expect(maskCode(written)).toEqual({ text: written, places: 0, characters: 0 });
   });
 });
 
@@ -127,35 +225,54 @@ describe("any text", () => {
       "\n",
       "\r\n",
       "Basic ",
+      "${",
+      "}",
+      "/*",
+      "*/",
     ),
     fc.constantFrom(keyLine("BEGIN"), keyLine("END"), "eyJ", "https://", "@", "&", S, "=", ":"),
+    fc.constantFrom("acmeAcme".repeat(8), " run(1); "),
     fc.string({ maxLength: 12 }),
   );
+  const marks = (text: string) => text.split(M).length - 1;
+  const breaks = (text: string) => text.match(/\r?\n/g) ?? [];
 
-  it("keeps its lines, and is the same when nothing is masked", () =>
+  it("keeps its lines and its code, and says how much the marks stand for", () =>
     fc.assert(
       fc.property(fc.array(part, { maxLength: 30 }), (parts) => {
         const text = parts.join("");
-        const masked = maskCode(text);
-        expect(masked.text.split("\n")).toHaveLength(text.split("\n").length);
-        if (masked.places === 0) expect(masked.text).toBe(text);
-        else expect(masked.text.split(M).length - 1).toBeGreaterThanOrEqual(masked.places);
+        const { text: shown, places, characters } = maskCode(text);
+        expect(breaks(shown)).toEqual(breaks(text));
+        expect(shown.split("run(1);")).toHaveLength(text.split("run(1);").length);
+        expect(marks(shown)).toBe(marks(text) + places);
+        expect(shown.length).toBe(text.length - characters + places * M.length);
+        if (places === 0) expect(shown).toBe(text);
       }),
-      { numRuns: 500 },
+      { numRuns: 1_000 },
     ));
 
-  it.each(["password", 'password="', "<password ", "Basic a", "eyJ", "http://a", keyLine("BEGIN")])(
-    "takes time in proportion to its length: %s",
-    (repeated) => {
-      const time = (length: number) => {
-        const text = repeated.repeat(Math.ceil(length / repeated.length));
-        const started = performance.now();
-        maskCode(text);
-        return performance.now() - started;
-      };
-      time(50_000);
-      // Eight times the length. With the square of it, the time would be 64 times as long.
-      expect(time(400_000)).toBeLessThan(30 * Math.max(time(50_000), 5));
-    },
-  );
+  it.each([
+    "password",
+    'password="',
+    "<password ",
+    "Basic a",
+    "eyJ",
+    "http://a",
+    keyLine("BEGIN"),
+    'token="${',
+    'token="{{a}}',
+    "'acme:",
+    "acme ",
+    "acmeAcme".repeat(8) + " ",
+  ])("takes time in proportion to its length: %s", (repeated) => {
+    const time = (length: number) => {
+      const text = repeated.repeat(Math.ceil(length / repeated.length));
+      const started = performance.now();
+      maskCode(text);
+      return performance.now() - started;
+    };
+    time(50_000);
+    // Eight times the length. With the square of it, the time would be 64 times as long.
+    expect(time(400_000)).toBeLessThan(30 * Math.max(time(50_000), 5));
+  });
 });

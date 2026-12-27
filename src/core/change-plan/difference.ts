@@ -2,12 +2,14 @@
  * src/core/change-plan/difference.ts
  *
  * What a change does to the text of a file, line by line, for the person who approves it (docs/adr/0023, section 5).
- * Secrets in the text are masked, and characters that nobody sees are spelled out.
+ * Characters that nobody sees are spelled out. The new text comes from the caller and is shown as it is, because a mark
+ * in it could hide something from the person. In the lines that go, secrets are masked: the plan returns to the caller,
+ * who gets no more to see than from the tool that reads.
  */
 
 import { maskCode } from "../code-secrets.js";
 import { ToolInputError } from "../errors.js";
-import { lineDiff } from "../line-diff.js";
+import { lineDiff, type LineKind } from "../line-diff.js";
 import { spelledOut } from "../unseen.js";
 
 /** Nobody reads more. */
@@ -35,20 +37,31 @@ function linesOf(text: string): string[] {
 /** A line as people should see it. A tab stays, because nearly every script has some. */
 const visible = (line: string) => line.split("\t").map(spelledOut).join("\t");
 
-/** The differences in the form of `diff -u`. Refuses one that is too long to read. */
-export function differenceOf(before: string, after: string): string {
+export interface Difference {
+  /** In the form of `diff -u`. */
+  readonly text: string;
+  /** Something is masked in the lines that go. */
+  readonly masked: boolean;
+}
+
+/** Refuses a difference that is too long to read. */
+export function differenceOf(before: string, after: string): Difference {
   const texts = [before, after];
   // Where all lines of both end with CR LF, it says nothing about the change.
   const isUsual = texts.every((text) => hasCrLf(text) || !text.includes("\n"));
   const [old = [], now = []] = texts.map(linesOf);
   if (old.length + now.length > MAX_LINES) throw new ToolInputError(TOO_LONG);
-  // Masking keeps the number of lines. The lines are compared as they are, so a change of a secret shows.
-  const [oldShown = [], newShown = []] = texts.map((text) => linesOf(maskCode(text).text));
-  const shown = lineDiff(old, now, (kind, at) => {
-    const [line = "", ...noEnd] = ((kind === "+" ? newShown : oldShown)[at] ?? "").split("\n");
+  // Masking keeps the number of lines. They are compared as they are, so a change of a secret shows.
+  const oldMasked = linesOf(maskCode(before).text);
+  let masked = false;
+  // A line that stays is the same in both texts, so `old` has it as the caller sent it.
+  const lines: Readonly<Record<LineKind, readonly string[]>> = { " ": old, "-": oldMasked, "+": now };
+  const text = lineDiff(old, now, (kind, at) => {
+    masked ||= kind === "-" && oldMasked[at] !== old[at];
+    const [line = "", ...noEnd] = (lines[kind][at] ?? "").split("\n");
     const isWhole = noEnd.length === 0;
     return [visible(isUsual && isWhole ? line.replace(/\r$/, "") : line), ...noEnd].join("\n");
   }).join("\n");
-  if (Buffer.byteLength(shown) > MAX_BYTES) throw new ToolInputError(TOO_MUCH);
-  return shown;
+  if (Buffer.byteLength(text) > MAX_BYTES) throw new ToolInputError(TOO_MUCH);
+  return { text, masked };
 }

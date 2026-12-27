@@ -40,7 +40,7 @@ describe("changing content", () => {
     expect(refusal({ MCP_WRITE_PACKAGES: " , " })).toContain("MCP_WRITE_PACKAGES");
   });
 
-  it.each(["*", "acme*", "acme?", "acme orders", "acme\u200b"])(
+  it.each(["*", "acme*", "acme?", "acme orders", "acme\u200b", "acme;globex"])(
     "takes no package like %j, and doesn't repeat it",
     (id) => {
       const text = refusal({ MCP_WRITE_PACKAGES: `acme,${id}` });
@@ -90,7 +90,7 @@ describe("a deployment that could write a script and deploy it", () => {
 
 describe("the check of a deployment", () => {
   const SERVICES = { SAP_EIC_URL: "https://eic.example.test", SAP_OC_URL: "https://oc.example.test" };
-  const NEIGHBOURS = "sap_eic_manage_partner_directory,sap_oc_manage_formula";
+  const NEIGHBOURS = "sap_eic_manage_partner_directory,sap_oc_manage_formula,sap_oc_manage_vdr";
   const said = (env: Record<string, string | undefined>) =>
     unsafeSettings(parseEnvConfig({ ...WRITES, ...SERVICES, ...env }), {}).filter((text) =>
       text.includes("MCP_ALLOW_CONTENT_WRITES"),
@@ -105,9 +105,10 @@ describe("the check of a deployment", () => {
 
   it("names tools next to it that change what runs without a deployment", () => {
     const both = said({ MCP_ALLOWED_TOOLS: `${CHANGE},${NEIGHBOURS}` });
-    expect(both).toHaveLength(3);
+    expect(both).toHaveLength(4);
     expect(both[1]).toMatch(/^sap_eic_manage_partner_directory is offered next to/);
     expect(both[2]).toMatch(/^sap_oc_manage_formula is offered next to/);
+    expect(both[3]).toMatch(/^sap_oc_manage_vdr is offered next to/);
   });
 
   it.each([
@@ -117,6 +118,7 @@ describe("the check of a deployment", () => {
     "sap_eic_manage_partner_directory:update_binary_parameter",
     "sap_oc_manage_formula:create",
     "sap_oc_manage_formula:update",
+    "sap_oc_manage_vdr:create_transformation",
   ])("names a tool also if %s is all that is offered of it", (action) => {
     expect(said({ MCP_ALLOWED_TOOLS: `${CHANGE},${action}` })).toHaveLength(2);
   });

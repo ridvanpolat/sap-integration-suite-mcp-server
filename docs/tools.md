@@ -949,7 +949,9 @@ Structured result:
     untrusted: {
       artifact_id?: string;
       version?: string;
+      manifest_version?: string;
       other_version?: string;
+      other_manifest_version?: string;
     };
   };
   items?: { // From an action that lists
@@ -968,6 +970,7 @@ Structured result:
     sha256: string; // As the action list shows it
     first_line: number; // Number of the first line in `text`
     masked_places: number; // Secrets that are masked in the whole file. With any, `text` isn't the original
+    masked_characters: number; // How many characters of the file these marks stand for
     untrusted: {
       path?: string;
       text?: string;
@@ -989,6 +992,7 @@ Changes the saved content of an integration flow or a script collection, one cha
 | `create` | 3 |
 | `add_resource`, `replace_resource`, `delete_resource` or `save_version` | 4 |
 | `set_parameter` | 5 |
+| In addition, for a parameter whose new value isn't in the content of the artifact | 1 |
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1745,8 +1749,8 @@ Structured result:
         headers?: object;
         body?: any;
       };
-      difference?: string; // What the change does to the text of a file, line by line as `diff -u` shows it. Secrets are masked, and characters that nobody sees are spelled out
-      not_deployed_yet?: { // The files that differ between what gets deployed and the saved version with the number of the one that runs, the first 100. A flow can be deployed without a new version, so this can miss something
+      difference?: string; // What the change does to the text of a file, line by line as `diff -u` shows it. In the lines that go, secrets are masked. The new text is as it was sent, with characters that nobody sees spelled out
+      not_deployed_yet?: { // The files that differ between what gets deployed and the saved version with the number of the one that runs, the first 100. A flow can be deployed without a new version, so this can miss something. Left out if none differs or nobody can tell, and then `notes` say so
         change: "added" | "removed" | "changed";
         path: string;
       }[];

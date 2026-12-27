@@ -13,8 +13,8 @@ import { envBoolean, envList } from "./shared.js";
 export const CONTENT_CHANGE_TOOL = "sap_cpi_change_artifact_content";
 const DEPLOY = { tool: "sap_cpi_manage_designtime_artifact", action: "deploy" } as const;
 
-/** Exact, so that nobody expects a placeholder to work. */
-const PACKAGE_ID = /^[^\s\p{Other}*?]{1,200}$/u;
+/** Exact, so that nobody expects a placeholder to work, or a semicolon to stand between two. */
+const PACKAGE_ID = /^[^\s\p{Other}*?;]{1,200}$/u;
 
 export const ContentEnvSchema = z.object({
   /** Show the files of artifacts (off by default). */
@@ -26,7 +26,7 @@ export const ContentEnvSchema = z.object({
     for (const [index, entry] of entries.entries()) {
       if (PACKAGE_ID.test(entry)) continue;
       // By its position, never its text.
-      const message = `MCP_WRITE_PACKAGES takes IDs of packages without placeholders. Entry ${index + 1} isn't one`;
+      const message = `MCP_WRITE_PACKAGES takes IDs of packages without placeholders, with commas between them. Entry ${index + 1} isn't one`;
       ctx.addIssue({ code: "custom", message });
     }
   }),
@@ -54,7 +54,7 @@ export const changesContent = ({ content, toolProfile, allowedTools }: Omit<Depl
 
 /**
  * Tools of other services that change what runs without a deployment: a value that a flow reads while it runs can be the
- * style sheet of a mapping, and a step of a formula can hold JavaScript.
+ * style sheet of a mapping, and a step of a formula or a transformation of an object can hold JavaScript.
  */
 const CHANGES_AT_RUNTIME = [
   {
@@ -68,6 +68,7 @@ const CHANGES_AT_RUNTIME = [
     ],
   },
   { service: "oc", tool: "sap_oc_manage_formula", actions: ["create", "update"] },
+  { service: "oc", tool: "sap_oc_manage_vdr", actions: ["create_transformation"] },
 ] as const;
 
 /** Those that a deployment offers together with changes of content, and without a person's approval. */

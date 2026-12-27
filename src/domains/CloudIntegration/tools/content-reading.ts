@@ -13,11 +13,14 @@ import { CONTENT_HASH } from "../../../core/content-hash.js";
 import { fitJson } from "../../../core/fit.js";
 import { defineTool, type ToolContext } from "../../../core/tools.js";
 import {
+  areOtherVersions,
   ARTIFACT_TYPES,
   artifactName,
   hiddenBecause,
+  LINES_OF_A_PART,
   readArtifact,
   textOf,
+  versionIn,
   type ArtifactFiles,
   type SavedArtifact,
 } from "./artifact-files.js";
@@ -25,7 +28,6 @@ import { compared, contentOutput, listed, shownText, type Listed, type VersionFa
 import { compact } from "./diagnostics-support.js";
 import { changesOf, factsOf } from "./file-changes.js";
 
-const DEFAULT_TOP = 500;
 const MAX_TOP = 2_000;
 /** Of the text of a file, as JSON writes it. */
 const MAX_SHOWN_BYTES = 200_000;
@@ -35,9 +37,18 @@ const RESERVED_BYTES = 2_000;
 const NO_HASH = "No content hash: a file name in the archive has a control character.";
 const MASKED =
   "Secrets in this file are masked, so the text isn't the original. This finds the usual forms, not all of them.";
+const SAME_ARCHIVE = "SAP sent the same archive for both versions, so this doesn't say whether they are equal.";
+
+/** SAP describes the version in a request as the name of the current one, so an older one could get the same archive. */
+const isInDoubt = ({ version, named }: VersionFacts) => areOtherVersions(version, named);
+const doubtsAbout = (found: VersionFacts, parameter: string) =>
+  isInDoubt(found)
+    ? [`The archive that SAP sent for ${parameter} names another version, so its files may be those of that one.`]
+    : [];
 
 const versionOf = ({ version }: SavedArtifact, { files, hash }: ArtifactFiles): VersionFacts => ({
   version,
+  named: versionIn(files),
   hash,
   files: files.length,
 });
@@ -65,25 +76,28 @@ function linesOf(text: string, skip: number, top: number, room: number) {
     kept.push(line);
   }
   const first = lines[skip];
-  const isCut = kept.length === 0 && first !== undefined;
-  if (isCut) kept.push(String(fitJson(first, Math.max(room, 0)).value));
+  let isCut = false;
+  if (kept.length === 0 && first !== undefined) {
+    // Without room a short line is still whole.
+    const shown = String(fitJson(first, Math.max(room, 0)).value);
+    kept.push(shown);
+    isCut = shown !== first;
+  }
   return { text: kept.join(""), returned: kept.length, lines: lines.length, isCut };
 }
 
-/** The room that MCP_MAX_RESULT_BYTES leaves for a text next to these names, which a result has twice at most. */
+/** The room that MCP_MAX_RESULT_BYTES leaves for a text next to these names. */
 const roomFor = ({ config }: ToolContext, names: unknown) =>
-  Math.min(
-    MAX_SHOWN_BYTES,
-    (config?.maxResultBytes ?? DEFAULT_MAX_RESULT_BYTES) - RESERVED_BYTES - 2 * jsonBytes(names),
-  );
+  Math.min(MAX_SHOWN_BYTES, (config?.maxResultBytes ?? DEFAULT_MAX_RESULT_BYTES) - RESERVED_BYTES - jsonBytes(names));
 
 const orNone = (notes: readonly string[]) => (notes.length > 0 ? notes : undefined);
 
-const textForm = ({ type, id }: SavedArtifact, { version, hash }: VersionFacts, more: object) =>
+const textForm = ({ type, id }: SavedArtifact, { version, named, hash }: VersionFacts, more: object) =>
   compact({
     artifactType: type,
     artifactId: id,
     version,
+    manifestVersion: named,
     contentHash: hash && { format: CONTENT_HASH, value: hash },
     ...more,
   });
@@ -118,7 +132,7 @@ export const contentReadingTools = [
         .min(1)
         .max(MAX_TOP)
         .optional()
-        .default(DEFAULT_TOP)
+        .default(LINES_OF_A_PART)
         .describe("Lines of the file, or files, to return at most"),
     },
     outputSchema: contentOutput,
@@ -147,11 +161,12 @@ export const contentReadingTools = [
         if (!facts) throw new Error("A file has a name and a size");
         const version = versionOf(artifact, found);
         // The whole file is masked before it is cut, because no rule finds a part of a secret.
-        const { text, places } = maskCode(textOf(file.content) ?? "");
+        const { text, places, characters } = maskCode(textOf(file.content) ?? "");
         const part = linesOf(text, args.skip, args.top, roomFor(ctx, [artifact, path]));
         const firstLine = args.skip + 1;
         const notes = [
           ...(found.hash ? [] : [NO_HASH]),
+          ...doubtsAbout(version, "version"),
           ...(places > 0 ? [MASKED] : []),
           ...(part.isCut ? [`Line ${firstLine} is too long for one result, so it is cut.`] : []),
         ];
@@ -162,10 +177,11 @@ export const contentReadingTools = [
           sha256: facts.sha256,
           lines,
           maskedPlaces: places,
+          maskedCharacters: characters,
           notes: orNone(notes),
           text: part.text,
         });
-        const data = { ...part, file: facts, firstLine, maskedPlaces: places };
+        const data = { ...part, file: facts, firstLine, masked: { places, characters } };
         return ctx.ok(shown, {
           hasMore: args.skip + part.returned < part.lines,
           structured: shownText(artifact, version, data, notes),
@@ -177,20 +193,27 @@ export const contentReadingTools = [
       }
       const { version, files } = await readFacts(client, artifact);
       if (otherVersion === undefined || action === "list") {
-        const notes = version.hash ? [] : [NO_HASH];
+        const notes = [...(version.hash ? [] : [NO_HASH]), ...doubtsAbout(version, "version")];
         const page = pageOf(files, args);
         const shown = textForm(artifact, version, { files: page.shown, total: page.total, notes: orNone(notes) });
         return ctx.ok(shown, { hasMore: page.more, structured: listed(artifact, version, page, notes) });
       }
       const other = await readFacts(client, { ...artifact, version: otherVersion });
       const otherHash = other.version.hash;
-      const notes = version.hash && otherHash ? [] : [NO_HASH];
+      const isSame = areOtherVersions(args.version, otherVersion) && version.hash === otherHash;
+      const notes = [
+        ...(version.hash && otherHash ? [] : [NO_HASH]),
+        ...(isSame ? [SAME_ARCHIVE] : []),
+        ...doubtsAbout(version, "version"),
+        ...doubtsAbout(other.version, "otherVersion"),
+      ];
       const changes = changesOf(files, other.files);
       const page = pageOf(changes, args);
       const shown = textForm(artifact, version, {
         otherVersion,
+        otherManifestVersion: other.version.named,
         otherContentHash: otherHash && { format: CONTENT_HASH, value: otherHash },
-        equal: changes.length === 0,
+        equal: isSame || isInDoubt(version) || isInDoubt(other.version) ? undefined : changes.length === 0,
         changes: page.shown.map(({ path, change, file, other }) =>
           compact({
             path,

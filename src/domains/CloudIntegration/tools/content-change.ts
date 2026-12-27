@@ -15,7 +15,15 @@ import { odataKey, odataString } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
 import type { ZipFile } from "../../../core/zip.js";
 import { artifactPath, readArtifact, type SavedArtifact } from "./artifact-files.js";
-import { CHANGEABLE, checkedText, checkParameter, newResource, resourceAt, type Resource } from "./content-rules.js";
+import {
+  CHANGEABLE,
+  checkedText,
+  checkNewValue,
+  checkParameter,
+  newResource,
+  resourceAt,
+  type Resource,
+} from "./content-rules.js";
 import { compact } from "./diagnostics-support.js";
 import { changesOf, factsOf, type FileChange, type FileFacts } from "./file-changes.js";
 import { describeParameter } from "./flow-content.js";
@@ -165,12 +173,19 @@ const linked = (saved: string, { name, type, referencedType }: Resource) => ({
 
 const asFile = (content: Buffer) => new FileText(content.toString("base64"), content);
 
+/** The parameter that a call names, as SAP has it now. */
+async function parameterOf(args: ChangeArgs, client: SapClient): Promise<Row | undefined> {
+  const { items } = await readCollection<Row>(client, `${artifactPath(artifactOf(args))}/Configurations`);
+  return items.find((entry) => entry["ParameterKey"] === args.parameter);
+}
+
 async function parameterChange(args: ChangeArgs, client: SapClient, saved: string): Promise<Change> {
   const [name, value] = [need(args, "parameter"), need(args, "value")];
-  const { items } = await readCollection<Row>(client, `${saved}/Configurations`);
-  const row = items.find((entry) => entry["ParameterKey"] === name);
-  if (!row) throw new ToolInputError("The integration flow has no externalized parameter with this name.");
-  if (row["ParameterValue"] === value) throw new ToolInputError("The parameter has this value already.");
+  const row = await parameterOf(args, client);
+  const parameter = row && describeParameter(row);
+  if (!parameter) throw new ToolInputError("The integration flow has no externalized parameter with this name.");
+  const { ParameterValue: before } = row;
+  if (before === value) throw new ToolInputError("The parameter has this value already.");
   return {
     request: {
       method: "PUT",
@@ -178,7 +193,8 @@ async function parameterChange(args: ChangeArgs, client: SapClient, saved: strin
       body: { ParameterValue: value },
     },
     isAbout: (path) => /(?:^|\/)parameters\.prop$/.test(path),
-    parameter: describeParameter(row),
+    parameter,
+    notes: checkNewValue(value, parameter, typeof before === "string" ? before : ""),
   };
 }
 
@@ -293,6 +309,10 @@ export async function prepare(args: ChangeArgs, client: SapClient, isAllowed: Pa
 
 const NOT_YET =
   "SAP has accepted the change and doesn't show it yet. Read the artifact later to see it, and to get the hash for the next change.";
+const NOT_IN_ARCHIVE =
+  "SAP has the new value of the parameter. The archive with the content of the artifact doesn't show it, so the content hash is the same as before.";
+const SAME_VERSION =
+  "The content hash is the same as before. In a new version it should be another one, because its manifest names the version. So SAP may not show the version yet.";
 const NOT_NAMED = "The file that this call is about isn't among those that differ now.";
 const MORE = "More files differ than the one that this call is about. SAP or somebody else has changed them.";
 const OTHER_BYTES = "SAP has stored the file, but not byte for byte as it was sent.";
@@ -309,8 +329,12 @@ export interface After {
 export async function readAfter(client: SapClient, args: ChangeArgs, { change, before }: Prepared): Promise<After> {
   const { notes = [], isAbout, content } = change;
   let found;
+  let hasValue = false;
   try {
     found = await readArtifact(client, artifactOf(args));
+    if (args.action === "set_parameter" && found.hash === before?.hash) {
+      hasValue = (await parameterOf(args, client))?.["ParameterValue"] === args.value;
+    }
   } catch (error) {
     const code = errorCodeOf(toErrorResult(error));
     return { notes: [...notes, `SAP has accepted the change. The artifact couldn't be read again: ${code}.`] };
@@ -318,8 +342,11 @@ export async function readAfter(client: SapClient, args: ChangeArgs, { change, b
   const { files, hash } = found;
   if (hash === undefined) return { notes: [...notes, NO_HASH] };
   if (!before) return { hash, notes };
-  // To save a version needn't change the content.
-  if (hash === before.hash && args.action !== "save_version") return { notes: [...notes, NOT_YET] };
+  if (hash === before.hash) {
+    if (args.action === "save_version") return { hash, files: [], notes: [...notes, SAME_VERSION] };
+    if (hasValue) return { hash, files: [], notes: [...notes, NOT_IN_ARCHIVE] };
+    return { notes: [...notes, NOT_YET] };
+  }
   const differing = changesOf(factsOf(files), before.files);
   const about = differing.filter(({ path }) => isAbout(path));
   // Not the first of that name: another folder can have one as well.
@@ -347,6 +374,7 @@ export const contentState: StateReader = async ({ args, client }) => {
   const { texts, parameter, notes = [] } = change;
   // Compared now, so that nobody can approve a change that is too long to be shown.
   const difference = texts && differenceOf(...texts);
+  const masked = "In the lines that go, secrets are masked. The new text is shown as it was sent.";
   return {
     state: {
       checked: true,
@@ -355,6 +383,8 @@ export const contentState: StateReader = async ({ args, client }) => {
       untrusted: compact({ package_id: packageId, saved_version: before?.savedVersion, parameter }),
     },
     note: notes.length > 0 ? notes.join(" ") : undefined,
-    details: { "What it does to the file": () => ({ difference }) },
+    details: {
+      "What it does to the file": () => ({ difference: difference?.text, ...(difference?.masked && { note: masked }) }),
+    },
   };
 };

@@ -55,6 +55,7 @@ interface Result {
     readonly bytes: number;
     readonly first_line: number;
     readonly masked_places: number;
+    readonly masked_characters: number;
     readonly untrusted: { readonly path: string; readonly text: string };
   };
   readonly page?: { truncated: boolean; returned: number; total: number; next?: { skip: number } };
@@ -116,7 +117,7 @@ describe("list", () => {
       content_hash: contentHash(files),
       content_hash_format: "content-hash/v1",
       files: 9,
-      untrusted: { artifact_id: "acme_orders", version: "active" },
+      untrusted: { artifact_id: "acme_orders", version: "active", manifest_version: "1.0.5" },
     });
     const expected = files.map((file) => ({ bytes: file.content.length, sha256: fileHash(file), path: file.path }));
     const shown = result.items?.map(({ bytes, sha256, untrusted: { path } }) => ({ bytes, sha256, path }));
@@ -173,12 +174,14 @@ describe("read", () => {
   it("shows the text of a script with its secrets masked", async () => {
     const { result, text } = await call({ action: "read", path: SCRIPT });
     const shown = 'import java.util.HashMap\n\ndef password = "[REDACTED]"\nreturn message\n';
-    expect(result.item).toMatchObject({ first_line: 1, masked_places: 1, untrusted: { path: SCRIPT, text: shown } });
+    expect(result.item).toMatchObject({ first_line: 1, untrusted: { path: SCRIPT, text: shown } });
+    expect(result.item).toMatchObject({ masked_places: 1, masked_characters: SECRET.length });
     expect(result.page).toEqual({ truncated: false, returned: 4, total: 4 });
     expect(result.summary.notes?.join()).toContain("masked");
     expect(JSON.parse(text)).toMatchObject({
       text: shown,
       maskedPlaces: 1,
+      maskedCharacters: SECRET.length,
       lines: { first: 1, returned: 4, total: 4 },
     });
     expect(text + JSON.stringify(result)).not.toContain(SECRET);
@@ -215,10 +218,11 @@ describe("read", () => {
   });
 
   it("finds a secret that begins on an earlier page", async () => {
-    const key = [keyLine("BEGIN"), "acmeacme", "acmeacme", keyLine("END")];
-    versions = { active: { "a.js": key.join("\n") } };
+    const line = "acmeAcme".repeat(8);
+    versions = { active: { "a.js": [keyLine("BEGIN"), line, line, keyLine("END")].join("\n") } };
     const { result } = await call({ action: "read", path: "a.js", skip: 2, top: 1 });
-    expect(result.item?.untrusted.text).toBe("\n");
+    expect(result.item?.untrusted.text).toBe("[REDACTED]\n");
+    expect(result.item).toMatchObject({ masked_places: 2, masked_characters: 128 });
   });
 
   it.each([
@@ -264,6 +268,7 @@ describe("compare", () => {
 
   const OLD: Files = {
     ...CONTENT,
+    "META-INF/MANIFEST.MF": "Bundle-Version: 1.0.4\r\n",
     [SCRIPT]: "return message\n",
     // Only the time at which it was saved differs.
     "src/main/resources/parameters.prop": `#Mon Dec 23 08:00:00 UTC 2019\nhost=acme\npassword=${SECRET}\n`,
@@ -275,20 +280,22 @@ describe("compare", () => {
   it("shows what was added, removed and changed", async () => {
     versions = { active: CONTENT, "1.0.4": BEFORE };
     const { result, text } = await call({ action: "compare", otherVersion: "1.0.4" });
-    expect(result.summary).toMatchObject({ files: 9, other_files: 10, added: 1, removed: 2, changed: 1 });
+    expect(result.summary).toMatchObject({ files: 9, other_files: 10, added: 1, removed: 2, changed: 2 });
+    expect(result.summary).not.toHaveProperty("notes");
     expect(result.summary["content_hash"]).not.toBe(result.summary["other_content_hash"]);
     expect(result.items?.map(({ change, untrusted }) => [change, untrusted.path])).toEqual([
       ["removed", "META-INF/GONE.MF"],
+      ["changed", "META-INF/MANIFEST.MF"],
       ["added", "src/main/resources/json/order schema.json"],
       ["changed", SCRIPT],
       ["removed", "src/main/resources/script/gone.js"],
     ]);
-    const [removed, added, changed] = result.items ?? [];
+    const [removed, , added, changed] = result.items ?? [];
     expect(added).not.toHaveProperty("other_bytes");
     expect(changed).toMatchObject({ bytes: Buffer.byteLength(CONTENT[SCRIPT] ?? ""), other_bytes: 15, readable: true });
     expect(removed).toMatchObject({ other_bytes: 1 });
     expect(removed).not.toHaveProperty("bytes");
-    expect(JSON.parse(text)).toMatchObject({ equal: false, total: 4, otherVersion: "1.0.4" });
+    expect(JSON.parse(text)).toMatchObject({ equal: false, total: 5, otherVersion: "1.0.4" });
     expect(requests()).toEqual(
       ["active", "1.0.4"].map(
         (v) => `GET /api/v1/IntegrationDesigntimeArtifacts(Id='acme_orders',Version='${v}')/$value`,
@@ -309,6 +316,7 @@ describe("compare", () => {
     const { result, text } = await call({ action: "compare", otherVersion: "1.0.5" });
     expect(result.items).toEqual([]);
     expect(result.summary["content_hash"]).toBe(result.summary["other_content_hash"]);
+    expect(result.summary).not.toHaveProperty("notes");
     expect(JSON.parse(text)).toMatchObject({ equal: true, changes: [] });
   });
 
@@ -318,6 +326,85 @@ describe("compare", () => {
     const { result, text } = await call({ action: "compare", otherVersion: "0.0.1" });
     expect(result).toMatchObject({ error_code: "UPSTREAM_NOT_FOUND" });
     expect(text).toContain("No such version");
+  });
+});
+
+/** SAP's description of its API leaves open whether an older version can be read by its number. */
+describe("an archive that names another version", () => {
+  connected({});
+
+  const saved = (version: string, more: Files = {}): Files => ({
+    "META-INF/MANIFEST.MF": `Manifest-Version: 1.0\r\nBundle-Version: ${version}\r\n`,
+    "a.js": "x",
+    ...more,
+  });
+  const notesOf = async (args: Record<string, unknown>) => {
+    const { result, text } = await call(args);
+    const shown = JSON.parse(text) as Record<string, unknown>;
+    expect(shown["notes"]).toEqual(result.summary.notes);
+    return { notes: result.summary.notes ?? [], shown, names: result.summary["untrusted"] };
+  };
+
+  it.each([{ action: "list" }, { action: "read", path: "a.js" }])("is pointed out by $action", async (args) => {
+    versions = { "1.0.4": saved("1.0.5"), "1.0.5": saved("1.0.5"), active: saved("1.0.5") };
+    const older = await notesOf({ ...args, version: "1.0.4" });
+    expect(older.notes).toEqual([expect.stringContaining("for version names another version")]);
+    expect(older.shown).toMatchObject({ version: "1.0.4", manifestVersion: "1.0.5" });
+    expect(older.names).toMatchObject({ version: "1.0.4", manifest_version: "1.0.5" });
+    for (const version of ["1.0.5", "active"]) expect((await notesOf({ ...args, version })).notes).toEqual([]);
+  });
+
+  it("is no proof that two versions are equal", async () => {
+    versions = { "1.0.4": saved("1.0.5"), "1.0.5": saved("1.0.5") };
+    const { notes, shown, names } = await notesOf({ action: "compare", version: "1.0.5", otherVersion: "1.0.4" });
+    expect(notes).toEqual([
+      expect.stringContaining("the same archive for both versions"),
+      expect.stringContaining("for otherVersion names another version"),
+    ]);
+    expect(shown).toMatchObject({ manifestVersion: "1.0.5", otherManifestVersion: "1.0.5", changes: [] });
+    expect(shown).not.toHaveProperty("equal");
+    expect(names).toMatchObject({ manifest_version: "1.0.5", other_manifest_version: "1.0.5" });
+  });
+
+  it("is no proof that the current state is equal to an older version, or differs from it", async () => {
+    versions = { active: saved("1.0.5"), "1.0.4": saved("1.0.5"), "1.0.3": saved("1.0.5", { "b.js": "y" }) };
+    for (const otherVersion of ["1.0.4", "1.0.3"]) {
+      const { notes, shown } = await notesOf({ action: "compare", otherVersion });
+      expect(notes).toEqual([expect.stringContaining("for otherVersion names another version")]);
+      expect(shown).not.toHaveProperty("equal");
+    }
+  });
+
+  it("says nothing without two numbers to compare", async () => {
+    versions = {
+      "1.0": saved("1.0.0"),
+      "1.0.4": { "a.js": "x" },
+      "1.0.5": saved("1.0.5.draft"),
+      "1.0.6": saved(`1.0.5${".0".repeat(30)}`),
+      acme: saved("1.0.5"),
+    };
+    for (const version of Object.keys(versions)) {
+      const { notes, shown } = await notesOf({ action: "list", version });
+      expect(notes).toEqual([]);
+      // Nobody names a version like that of 1.0.6.
+      expect("manifestVersion" in shown).toBe(!["1.0.4", "1.0.6"].includes(version));
+    }
+    // Without a manifest only the equal hash can tell.
+    versions = { "1.0.4": { "a.js": "x" }, "1.0.5": { "a.js": "x" } };
+    const { notes, shown } = await notesOf({ action: "compare", version: "1.0.5", otherVersion: "1.0.4" });
+    expect(notes).toEqual([expect.stringContaining("the same archive for both versions")]);
+    expect(shown).not.toHaveProperty("equal");
+    versions = { "1.0.4": saved("1.0.4"), "1.0.5": saved("1.0.5") };
+    expect(await notesOf({ action: "compare", version: "1.0.5", otherVersion: "1.0.4" })).toMatchObject({
+      notes: [],
+      shown: { equal: false },
+    });
+    // The same number twice is equal, and so is it in a shorter form.
+    versions = { "1.0": saved("1.0"), "1.0.0": saved("1.0") };
+    expect(await notesOf({ action: "compare", version: "1.0", otherVersion: "1.0.0" })).toMatchObject({
+      notes: [],
+      shown: { equal: true },
+    });
   });
 });
 
@@ -364,7 +451,7 @@ describe("where the operator shows secrets in other results", () => {
 describe("with a small limit for results", () => {
   connected({ MCP_MAX_RESULT_BYTES: "6000" });
 
-  it("leaves room for a long file name, which a result has twice", async () => {
+  it("leaves room for a long file name", async () => {
     const path = `${"é".repeat(900)}.js`;
     versions = { active: { [path]: `${"x".repeat(50)}\n`.repeat(200) } };
     const { result, text } = await call({ action: "read", path });
@@ -388,6 +475,20 @@ describe("with a small limit for results", () => {
       skip = result.page?.next?.skip;
     }
     expect(texts.join("")).toBe(lines.join(""));
+  });
+});
+
+describe("with the smallest limit for results", () => {
+  connected({ MCP_MAX_RESULT_BYTES: "1024" });
+
+  it("a page has one line, and says that it is cut only when it is", async () => {
+    versions = { active: { "a.js": `return message\n${"x".repeat(100)}\n` } };
+    const { result } = await call({ action: "read", path: "a.js" });
+    expect(result.item?.untrusted.text).toBe("return message\n");
+    expect(result.page).toEqual({ truncated: true, returned: 1, total: 2, next: { skip: 1 } });
+    expect(result.summary).not.toHaveProperty("notes");
+    const next = await call({ action: "read", path: "a.js", skip: 1 });
+    expect(next.result.summary.notes?.join()).toContain("Line 2 is too long");
   });
 });
 

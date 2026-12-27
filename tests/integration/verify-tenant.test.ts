@@ -268,6 +268,39 @@ describe("the content hash of a flow", () => {
   });
 });
 
+describe("the parameters of a flow", () => {
+  it("are compared with those in its archive, and none is named", async () => {
+    const file = [
+      "#Sun Dec 22 13:40:35 UTC 2019",
+      "host\\ name=https\\://acme.example.test",
+      "old=acme-1",
+      "empty=",
+      "long = a\\",
+      "  b\\u00e9",
+    ].join("\n");
+    const configured = { "host name": "https://acme.example.test", old: "acme-2", empty: "", long: "abé", new: "acme" };
+    const { fetch } = tenant((at) => {
+      if (at.endsWith("/IntegrationRuntimeArtifacts")) {
+        return Response.json({ d: { results: [{ Id: "acme", Type: "INTEGRATION_FLOW", Version: "1.0.0" }] } });
+      }
+      if (at.endsWith("/Configurations")) {
+        const results = Object.entries(configured).map(([ParameterKey, ParameterValue]) => ({
+          ParameterKey,
+          ParameterValue,
+        }));
+        return Response.json({ d: { results } });
+      }
+      if (!at.endsWith("/$value") || !at.includes("DesigntimeArtifacts(")) return undefined;
+      return new Response(new Uint8Array(zipOf([{ path: "src/main/resources/parameters.prop", content: file }])));
+    });
+    const report = await verifyTenant(CPI, { fetch });
+    expect(report).toContain(
+      "- Parameters of up to 3 flows, in SAP's list and in the archive: `the same` (3), `another value there` (1), `not in the archive` (1).",
+    );
+    expect(report).not.toMatch(VALUES);
+  });
+});
+
 describe("the versions of a flow", () => {
   /** Two flows: one runs its current version, the other an earlier one. */
   const versions = (earlier: (number: string) => Response, running = "1.0.4") =>
