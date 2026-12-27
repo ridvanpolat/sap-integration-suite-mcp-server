@@ -59,7 +59,7 @@ import {
   type HeldApproval,
   type ToolAnswer,
 } from "./approval/gate.js";
-import type { ChangeStates } from "./change-plan/state.js";
+import type { ChangeState, ChangeStates } from "./change-plan/state.js";
 import type { AgentAudit, AuditedCall } from "./agent-audit/agent-audit.js";
 import type { Identifiers, RecordedNames } from "./agent-audit/identifiers.js";
 import type { ResultSource, StructuredData, StructuredMode } from "./results.js";
@@ -165,6 +165,10 @@ export interface ToolContext {
   readonly request: RequestContext;
   /** Application configuration (read-only), when the registrar provides it. */
   readonly config?: EnvConfig;
+  /** What SAP had when this change was approved, for a tool that reads it again right before the change. */
+  readonly approvedState?: ChangeState | undefined;
+  /** The call only makes a plan, so it ends at its first change (ADR 0021). */
+  readonly isPlan?: boolean;
   /** Wraps data into a success result, applying the redaction policy. */
   ok(data: unknown, more?: boolean | ResultOptions): McpToolResult;
   /** Says what SAP returned, for a result that is not built with `ok`. The audit record counts a list. */
@@ -324,6 +328,7 @@ async function execute<S extends ToolShape>(
       signal,
       request: context,
       config: deps.config,
+      approvedState: approved?.state,
       ok: (data, more) => {
         const options = typeof more === "object" ? more : { hasMore: more };
         audited?.found(data, options.structured?.items);

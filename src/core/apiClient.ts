@@ -25,6 +25,7 @@ export type { McpToolResult } from "./errors.js";
 export { sanitizeHeaders } from "./redaction.js";
 export { unwrapODataResponse, type UnwrappedResult } from "./http/codec.js";
 export { SapApiClient } from "./http/client.js";
+export { OptionalReads } from "./http/verbs.js";
 export type {
   ApiClientOptions,
   ApiResponse,

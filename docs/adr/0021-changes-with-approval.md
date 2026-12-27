@@ -216,9 +216,11 @@ it doesn't start.
 | 6. `change_requested` is on record | `AUDIT_UNAVAILABLE` | reads |
 | 7. The approval is used up and the tool runs | as today | the change |
 
-Between steps 5 and 7 somebody else can still change the object. SAP documents a condition on the request (`If-Match`) for
-some objects of API Management only. The gap lasts as long as the record and, if they are due, new tokens take. A tool
-that sends back what it has read reads it once more in this gap, so it then sends that change along.
+Between steps 5 and 7 somebody else can still change the object. SAP documents a condition on the request (`If-Match`)
+for some objects of API Management only. The gap lasts as long as the record and, if they are due, new tokens take. A
+tool that sends back what it has read reads it once more in this gap, so it then sends that change along. The deployment
+of an integration flow reads the version and the content once more too, for its result, and ends with `PLAN_STALE` if
+they aren't the approved ones any more ([ADR 0024](0024-checking-and-handing-over.md)).
 
 None of the four new codes is `retryable`: the same call never works later. The message says what is needed instead.
 

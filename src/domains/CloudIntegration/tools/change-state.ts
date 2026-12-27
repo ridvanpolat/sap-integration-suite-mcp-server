@@ -74,6 +74,8 @@ const SAME_FILES =
 const OTHER_ARCHIVE =
   "It isn't known which files differ from the version that runs: asked for that version, SAP sent an archive that names another one.";
 
+const NO_CHECK = "Whether this version follows SAP's design guidelines isn't known: no check of it was found.";
+
 /**
  * The files in which what gets deployed differs from the saved version with the number of the one that runs. That none
  * differs is no news to rely on, so there is no empty list.
@@ -118,9 +120,10 @@ export const deployState: StateReader = async ({ args, client }) => {
     details: content && {
       "Which files differ from the version that runs": () =>
         deployment ? filesToDeploy(client, flow, content, running) : {},
-      "Whether somebody has checked the design guidelines": async () => ({
-        guidelines: shownCheck(latestOf(await guidelineChecks(client, saved), number)),
-      }),
+      "Whether somebody has checked the design guidelines": async () => {
+        const guidelines = shownCheck(latestOf(await guidelineChecks(client, saved), number));
+        return guidelines ? { guidelines } : { note: NO_CHECK };
+      },
     },
   };
 };

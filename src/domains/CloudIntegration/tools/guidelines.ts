@@ -7,6 +7,7 @@
  */
 
 import { unwrapODataResponse, type SapClient } from "../../../core/apiClient.js";
+import { maskCode } from "../../../core/code-secrets.js";
 import { odataKey } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
 import { maskCredentials, truncateText } from "../../../core/redaction.js";
@@ -21,11 +22,13 @@ export const CHECKED = ["integration_flow", "script_collection"] as const;
 /** No rule finds a part of a secret, so more is masked than is shown. */
 const MARGIN = 10_000;
 
-/** A text of SAP. It can have names and values that people have chosen. */
+/** A text of SAP. It can have names and values that people have chosen, and quote a line of a script. */
 export const sapText = (value: unknown, max = 2_000): string | undefined =>
   typeof value === "string" && value !== ""
-    ? truncateText(maskCredentials(value.slice(0, max + MARGIN)), max)
+    ? truncateText(maskCredentials(maskCode(value.slice(0, max + MARGIN)).text), max)
     : undefined;
+
+const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
 
 // ---------------------------------------------------------------------------
 // Checks
@@ -45,8 +48,9 @@ const asText = (value: unknown) => (typeof value === "string" && value !== "" ? 
 
 /** The checks whose result SAP has kept, the latest first. */
 export async function guidelineChecks(client: SapClient, saved: string): Promise<GuidelineCheck[]> {
-  const { items } = await readCollection<Row>(client, `${saved}/${RESULTS}`);
+  const { items } = await readCollection<unknown>(client, `${saved}/${RESULTS}`);
   return items
+    .filter(isRow)
     .map((row) => ({
       id: asText(row["ExecutionId"]),
       status: asText(row["ExecutionStatus"]),
@@ -124,13 +128,11 @@ const guidelineOf = (row: Row): Guideline => ({
   skipReason: sapText(row["SkipReason"]),
 });
 
-const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** SAP's schema has the guidelines inside the check, and its example has nothing but them. */
 function guidelineRows(data: unknown): Row[] {
   if (Array.isArray(data)) return data.flatMap(guidelineRows);
   if (!isRow(data)) return [];
-  if ("GuidelineId" in data) return [data];
+  if (["GuidelineId", "GuidelineName", "Compliance"].some((field) => field in data)) return [data];
   const inside = data["DesignGuidelines"];
   return guidelineRows(isRow(inside) ? inside["results"] : inside);
 }

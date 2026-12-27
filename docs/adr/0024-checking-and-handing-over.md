@@ -1,8 +1,10 @@
 # ADR 0024 — Checking an artifact, and what a deployment leaves behind
 
-- Status: Accepted. Critical for security
-- Related: ADR 0003 (access levels), ADR 0015 (published requests), ADR 0016 (structured results), ADR 0019 (content
-  hash), ADR 0021 (approvals), ADR 0023 (changing content)
+- Status: Accepted. Critical for security. Changed on 2026-12-27, while the code was written and after its review: there
+  are three paths instead of two (section 2). A deployment reads what it deploys also when a plan has read it, stops if
+  that isn't what was approved or named, and names no version of the check (section 3)
+- Related: ADR 0003 (access levels), ADR 0005 (resilience), ADR 0015 (published requests), ADR 0016 (structured
+  results), ADR 0019 (content hash), ADR 0021 (approvals), ADR 0023 (changing content)
 
 ## Context
 
@@ -34,8 +36,9 @@ What SAP offers, from `specs/CloudIntegration/IntegrationContent.yaml` and its d
 | `check_guidelines` | Starts the check, and says how to get the result. For integration flows and script collections |
 | `guideline_results` | The latest result, or the one named by `executionId`: status, time and version, how many guidelines are met, not met or skipped, by severity, and the entries that aren't met |
 
-`validate` answers `passed` only if SAP's text says exactly that. Everything else is `failed` or `unknown`, never a
-guess. SAP's texts stand in `untrusted` (ADR 0016).
+`validate` answers `passed` only if SAP's text says exactly that and nothing in it speaks against it, such as an error
+in another line. Everything else is `failed` or `unknown`, never a guess. SAP's texts stand in `untrusted` (ADR 0016),
+with secrets masked, also in a line of a script that SAP quotes.
 
 **The server offers no way to skip a guideline.** SAP asks for a reason and a consent there, which is for a person to
 give.
@@ -70,10 +73,25 @@ it today, and gets a note after it with the same facts, because some clients pas
 `deploy_status` returns the same task ID with its status, so the two results together show what was deployed and whether
 it worked.
 
-The version, the hash and the check are read right before the request to SAP, also when a plan has read them before (ADR
-0021), because the artifact can have changed since. So a deployment sends three requests more. If SAP refuses one of
-them, `basis` says what isn't known and why. The hash is `null` then, for example for configure-only packages. The
-deployment goes on: it did so before, too.
+The version and the hash are read right before the request to SAP, also when a plan has read them before (ADR 0021),
+because the artifact can have changed since. The check is read afterwards. So a deployment sends three requests more.
+
+**What SAP shows right before the deployment is compared**, and if it is something else, nothing is deployed:
+
+| Compared with | Answer |
+|---|---|
+| the version and the content that a person or an issuer has approved (ADR 0021) | `PLAN_STALE` |
+| `expectedContentHash`, a new optional argument: the `content_hash` that the caller has read | `CONTENT_CHANGED`, or `NOT_AVAILABLE` if SAP doesn't show the content |
+
+Between that and the deployment somebody can still save the artifact. SAP takes no condition with the request.
+
+**None of the three reads may stop a deployment that worked without it before.** Each is sent once and waits ten seconds
+at most, and when it fails, the circuit breaker doesn't count that (ADR 0005). `basis` says what isn't known and why,
+and the hash is `null` then, for example for configure-only packages. One thing remains: if SAP answers one of them with
+429, the pause that it asks for holds the deployment back as well.
+
+If SAP's answer to the deployment is an error that leaves open whether it has started, the error says so, with the
+version and the hash.
 
 ## Decisions for the owner
 
@@ -95,8 +113,10 @@ deployment goes on: it did so before, too.
 - One tool more in `tools/list`, and an output schema for `sap_cpi_manage_designtime_artifact`. Its other actions then
   have a structured form as well, with SAP's rows in `untrusted`. A client that gives its model only this form shows it
   in place of the text.
-- The service key needs `WorkspaceArtifactsDeploy` for `validate`. A deployment that only reads gets SAP's refusal, and
-  `--check` says so before.
+- The service key needs `WorkspaceArtifactsDeploy` for `validate`, and without it SAP refuses. `--check` can't find that
+  out without a deployment, so it names the role under `notChecked`.
+- With an approval, the plan and the deployment together send five requests more than before these fields (14 instead of
+  9) and download four archives instead of two.
 - **Not confirmed on a tenant**: the exact text of a validation, what `check_guidelines` answers and when its result can
   be read, and which role the guideline operations need. SAP's list of permissions doesn't name one.
   `scripts/verify-tenant.ts` shows which words the results have that are there already, and starts no check.

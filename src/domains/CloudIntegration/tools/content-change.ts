@@ -10,6 +10,7 @@ import type { RequestOptions, SapClient } from "../../../core/apiClient.js";
 import { FileText } from "../../../core/base64.js";
 import { differenceOf } from "../../../core/change-plan/difference.js";
 import { ifThere, type StateReader } from "../../../core/change-plan/state.js";
+import { HASH_FORM } from "../../../core/content-hash.js";
 import { errorCodeOf, SapApiError, ToolInputError, toErrorResult } from "../../../core/errors.js";
 import { odataKey, odataString } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
@@ -44,7 +45,7 @@ export const changeInput = {
   artifactId: z.string().min(1).max(200).describe("Technical ID of the artifact"),
   expectedContentHash: z
     .string()
-    .regex(/^[0-9a-f]{64}$/, "64 hexadecimal digits")
+    .regex(HASH_FORM, "64 hexadecimal digits")
     .optional()
     .describe("content_hash of the artifact as you have read it (required, except for create)"),
   packageId: z.string().min(1).optional().describe("Package for the new artifact (required for create)"),

@@ -11,7 +11,7 @@ import type { SapClient } from "../../../core/apiClient.js";
 import { SapApiError, ToolInputError } from "../../../core/errors.js";
 import { odataString } from "../../../core/odata.js";
 import { defineTool } from "../../../core/tools.js";
-import { artifactName, artifactPath, type SavedArtifact } from "./artifact-files.js";
+import { areOtherVersions, artifactName, artifactPath, type SavedArtifact } from "./artifact-files.js";
 import { ACTIONS, checkOutput, checkResult, type CheckResult } from "./check-output.js";
 import { CHECKED, guidelineChecks, guidelinesOf, sapText } from "./guidelines.js";
 
@@ -27,19 +27,43 @@ type CheckedArtifact = SavedArtifact & { readonly type: (typeof CHECKED)[number]
 const versionQuery = ({ id, version }: SavedArtifact) => ({ Id: odataString(id), Version: odataString(version) });
 
 /** An answer that SAP documents as a text, whatever form it comes in. */
-const wordsOf = (data: unknown) => (typeof data === "string" ? data : JSON.stringify(data ?? ""));
+function wordsOf(data: unknown): string {
+  if (data === null || data === undefined) return "";
+  return typeof data === "string" ? data : JSON.stringify(data);
+}
+
+/** Its lines that have a text. Of an object, each field is one, with its name. A tag of XML ends one. */
+function linesOf(data: unknown, name = ""): string[] {
+  if (typeof data === "object" && data !== null) {
+    return Object.entries(data).flatMap(([field, value]) => linesOf(value, Array.isArray(data) ? name : field));
+  }
+  const lines = wordsOf(data)
+    .split(/\r?\n|<[^<>]{1,200}>/)
+    .filter((line) => line.trim() !== "");
+  return name === "" ? lines : lines.map((line) => `${name}: ${line}`);
+}
 
 // ---------------------------------------------------------------------------
 // Validation
 // ---------------------------------------------------------------------------
 
 const MAX_ANSWER = 10_000;
-const UNCLEAR = "SAP's answer says neither that the check has passed nor that it has failed. Read it.";
+const UNCLEAR = "SAP's answer doesn't say clearly whether the check has passed. Read it.";
 
-/** SAP documents "Check execution result: Passed or Failed" and gives no example. */
-const FAILED = /check execution result\s*:\s*failed\b/i;
+/** SAP documents "Check execution result: Passed or Failed" and error details after it, and gives no example. */
+const RESULT = /check execution result\s*:\s*/i;
+const FAILED = new RegExp(`${RESULT.source}["']?fail`, "i");
 /** Nothing may follow on the line, such as "with errors". */
-const PASSED = /check execution result\s*:\s*passed\b(?![^\S\n]*\w)/i;
+const PASSED = new RegExp(`${RESULT.source}["']?passed["'.!]{0,3}\\s*$`, "i");
+/** What a check that has passed has no reason to speak of. */
+const DOUBT = /error|fail|exception|invalid/i;
+
+/** `passed` only if SAP says exactly that and nothing against it. */
+function outcomeOf(lines: readonly string[]): "passed" | "failed" | "unknown" {
+  if (lines.some((line) => FAILED.test(line))) return "failed";
+  const others = lines.filter((line) => !PASSED.test(line));
+  return others.length < lines.length && !others.some((line) => DOUBT.test(line)) ? "passed" : "unknown";
+}
 
 async function validate(client: SapClient, artifact: CheckedArtifact): Promise<CheckResult> {
   if (artifact.type !== "integration_flow") {
@@ -49,10 +73,8 @@ async function validate(client: SapClient, artifact: CheckedArtifact): Promise<C
   }
   const query = versionQuery(artifact);
   const { data } = await client.request<unknown>({ method: "POST", path: VALIDATE, query, responseType: "text" });
-  const words = wordsOf(data);
-  const answer = sapText(words, MAX_ANSWER);
-  if (FAILED.test(words)) return { outcome: "failed", answer };
-  return PASSED.test(words) ? { outcome: "passed", answer } : { outcome: "unknown", answer, notes: [UNCLEAR] };
+  const outcome = outcomeOf(linesOf(data));
+  return { outcome, answer: sapText(wordsOf(data), MAX_ANSWER), ...(outcome === "unknown" && { notes: [UNCLEAR] }) };
 }
 
 // ---------------------------------------------------------------------------
@@ -65,6 +87,8 @@ const NOT_ACTIVATED =
   "No design guideline is active on this tenant, so there is nothing to check against. An administrator activates them in the settings of Integration Suite.";
 const NO_CHECK = "SAP has no result of a guideline check for this artifact. check_guidelines starts one.";
 const NO_SUCH_CHECK = "SAP has no check with this executionId for this artifact. Without it you get the latest one.";
+const OTHER_VERSION =
+  "This check was of another version than the one that the call names; checkedVersion has its number.";
 
 /** SAP answers with status 500 then, which is no failure of the service. */
 const isNotActivated = (error: unknown) =>
@@ -79,7 +103,7 @@ async function checkGuidelines(client: SapClient, artifact: CheckedArtifact): Pr
       responseType: "text",
       isAnswer: isNotActivated,
     });
-    return { outcome: "started", notes: [STARTED], answer: sapText(data === null ? "" : wordsOf(data)) };
+    return { outcome: "started", notes: [STARTED], answer: sapText(wordsOf(data)) };
   } catch (error) {
     if (!isNotActivated(error)) throw error;
     return { outcome: "not_activated", notes: [NOT_ACTIVATED] };
@@ -93,7 +117,8 @@ async function guidelineResults(client: SapClient, artifact: CheckedArtifact, wa
   if (check?.id === undefined) {
     return { outcome: "not_found", notes: [wanted === undefined ? NO_CHECK : NO_SUCH_CHECK] };
   }
-  return { outcome: "found", check, guidelines: await guidelinesOf(client, saved, check.id) };
+  const notes = areOtherVersions(artifact.version, check.version) ? [OTHER_VERSION] : undefined;
+  return { outcome: "found", check, guidelines: await guidelinesOf(client, saved, check.id), notes };
 }
 
 // ---------------------------------------------------------------------------

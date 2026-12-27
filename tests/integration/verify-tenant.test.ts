@@ -213,7 +213,8 @@ describe("the calls that take a setting", () => {
         const files = ["acme.iflw", "acme.groovy"].map((name) => ({ path: name, content: "acme4711" }));
         return new Response(new Uint8Array(zipOf(files)));
       }
-      const types = ["MESSAGE_QUEUE", "INTEGRATION_FLOW"];
+      // The first two are of kinds that not every tool takes: SAP has guidelines for flows and script collections only.
+      const types = ["MESSAGE_QUEUE", "VALUE_MAPPING", "INTEGRATION_FLOW"];
       return at.endsWith("/IntegrationRuntimeArtifacts")
         ? Response.json({ d: { results: types.map((Type) => ({ ...ENTRY, Type })) } })
         : undefined;
@@ -221,6 +222,7 @@ describe("the calls that take a setting", () => {
     const allowed = { ...CPI, MCP_ALLOW_CONTENT_READS: "true", MCP_ALLOW_PAYLOAD_ACCESS: "true" };
     const report = await verifyTenant(allowed, { fetch });
     expect(outcomes(report, "sap_cpi_read_artifact_content")).toEqual(["list: ok", "read: ok", "compare: ok"]);
+    expect(outcomes(report, "sap_cpi_check_artifact")).toContain("guideline_results: ok");
     // SAP takes these two as a POST, which no setting allows here.
     const left = rowsOf(report).filter(({ outcome }) => outcome.startsWith("not run"));
     expect(left.map(({ call, outcome }) => `${call}: ${outcome}`)).toEqual([

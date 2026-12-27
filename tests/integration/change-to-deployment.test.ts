@@ -132,7 +132,12 @@ describe("a change of an integration flow", () => {
 
     const compared = listed(await done(READ, { ...FLOW, action: "compare", otherVersion: "1.0.7" }));
     expect(compared).toEqual([`changed ${MANIFEST}`, `added ${PARAMETERS}`, `changed ${SCRIPT}`, `added ${SCHEMA}`]);
-    const { item: deployment } = await done(DESIGN, { action: "deploy", artifactId: "acme_orders" });
+    // So does the deployment. With the hash from before the last change, nobody is asked and nothing is deployed.
+    const deploy = { action: "deploy", artifactId: "acme_orders" };
+    const early = await call(DESIGN, { ...deploy, expectedContentHash: hashes.at(-2) });
+    expect(early).toMatchObject({ isError: true, text: expect.stringContaining("[CONTENT_CHANGED]") as string });
+    expect(questions).toHaveLength(4);
+    const { item: deployment } = await done(DESIGN, { ...deploy, expectedContentHash: hashes.at(-1) });
     expect(deployment).toMatchObject({
       task_id: TASK,
       content_hash: hashes.at(-1),

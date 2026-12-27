@@ -45,13 +45,22 @@ All notable changes to this project are documented in this file. The format foll
   `--check` says so.
 - **What a deployment has deployed**: the result of `sap_cpi_manage_designtime_artifact` with `deploy` names the version
   that `active` stood for, the hash of its content, the ID of the task and the latest check of the design guidelines.
-  Audit records have the first three. The plan of a deployment and the question about one name the latest check.
+  Audit records have the first three. The plan of a deployment and the question about one name the latest check, or say
+  that there is none. If SAP's answer to a deployment leaves open whether it has started, the error says so.
   *Migrate*: the tool has an output schema now, and the one of `sap_plan_change` has the new field `guidelines`, so a
   snapshot of `tools/list` differs. Every action of the tool returns SAP's answer in `structuredContent` too, under
   `untrusted`. A client that gives its model only this form then shows it in place of the text. The text of a deployment
-  is SAP's answer as before, and a second block has the new facts. A deployment sends three requests more to SAP, and
-  the plan of one sends one more. Without the role `WorkspacePackagesRead` a deployment works as before and says what it
+  is SAP's answer as before, and a second block has the new facts; `deploy_status` has one if SAP's answer has no
+  status. An answer that SAP calls JSON and that isn't, such as the bare ID of a task, was an error and is a success
+  now. A deployment sends three requests more to SAP: two before it, and one after it. With an approval, the plan and
+  the deployment together send 14 requests instead of 9 and download four archives instead of two, which includes the
+  files that differ (above). Without the role `WorkspacePackagesRead` a deployment works as before and says what it
   doesn't know.
+- **Deploying what was read or approved, and nothing else**: with the new argument `expectedContentHash`,
+  `sap_cpi_manage_designtime_artifact` deploys an integration flow only if its content is still the one that the caller
+  has read. A deployment with an approval compares the version and the content once more right before it starts.
+  *Migrate*: the argument is optional. A client that uses it can get `CONTENT_CHANGED` or `NOT_AVAILABLE` from this
+  tool. With an approval, `PLAN_STALE` also comes when SAP has changed after the server has checked the approval.
 
 ## [3.5.0] - 2026-12-27
 

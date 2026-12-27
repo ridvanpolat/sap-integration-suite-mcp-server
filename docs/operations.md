@@ -142,9 +142,10 @@ SAP now, what the change would touch, and a `digest` that stands for exactly thi
 the request that would go to SAP, with what the tool adds by itself, and names the arguments that the action doesn't
 use. For a deployment it names the files that differ from the saved version with the number of the one that runs, if SAP
 still has it, and the latest check of [the design
-guidelines](#checks-before-a-deployment-and-what-to-register-after-it). If the change or the state is another one when
-the change runs, nothing is changed: `[APPROVAL_INVALID]` for another change, `[PLAN_STALE]` for another state. So the
-service key also needs the roles for reading what it changes; the [role tables](#roles-at-sap) and
+guidelines](#checks-before-a-deployment-and-what-to-register-after-it), or says that there is none. If the change or the
+state is another one when the change runs, nothing is changed: `[APPROVAL_INVALID]` for another change, `[PLAN_STALE]`
+for another state. A deployment compares the version and the content once more right before it starts. So the service
+key also needs the roles for reading what it changes; the [role tables](#roles-at-sap) and
 [`--check`](#checking-a-deployment) name them. A read-only deployment can plan for one that changes, if both have the
 same `MCP_TENANT` and the same SAP address. Run the same version of the server in both. Keep a plan confidential if it
 says that arguments are masked: a short secret can be guessed from the digest. Secrets are found by the name of their
@@ -340,15 +341,16 @@ change. If the result has no `content_hash`, read the artifact again a little la
 
 | Action | Returns |
 |---|---|
-| `validate` | whether SAP can build an integration flow: `passed`, `failed`, or `unknown` if SAP's text says neither. That text is always in the result |
+| `validate` | whether SAP can build an integration flow: `passed`, `failed`, or `unknown` if SAP's text says neither clearly. That text is always in the result |
 | `check_guidelines` | `started`: SAP checks an integration flow or a script collection against its design guidelines. `not_activated` if none is active on the tenant |
 | `guideline_results` | what the latest check has found, or an earlier one named by `executionId`: how many guidelines are met and not met, by severity, and those that need a look |
 
 - An administrator decides [which guidelines
   count](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/IntegrationSettings/design-guidelines-4d1c84f.md).
 - **None of these checks stops a deployment.** SAP also deploys a flow that doesn't meet a guideline. The plan of a
-  deployment and the question of `confirm` name the latest check of the version that gets deployed, so whoever
-  [approves it](#changes-with-approval) can decide.
+  deployment and the question of `confirm` name the latest check of the version that gets deployed, or say that there is
+  none, so whoever [approves it](#changes-with-approval) can decide. SAP keeps the number of the version with a check,
+  and a flow can change without a new one.
 - `check_guidelines` leaves its result with the artifact, as if somebody had started the check in SAP's editor. If a
   caller who only reads shouldn't do that, leave the action out with [`MCP_ALLOWED_TOOLS`](#offering-only-some-tools).
 - A guideline that isn't met can be skipped in SAP, with a reason. That is for a person to do, so this server can't. The
@@ -367,16 +369,25 @@ the registration of a change needs:
 | `item.task_id` | what `deploy_status` takes, which then says whether the deployment has worked |
 | `item.guidelines` | status and time of the latest guideline check of this version, if there is one |
 
-- These facts are read right before the deployment. SAP offers no way to rule out that somebody saves the artifact in
-  between.
+- **To deploy what you have read and nothing else**, name its `content_hash` as `expectedContentHash`. If the content is
+  another one now, nothing is deployed: `[CONTENT_CHANGED]`. If SAP doesn't show the content, the answer is
+  `[NOT_AVAILABLE]`. After a [change of the content](#changing-the-content-of-artifacts), take the hash from its result.
+  If the result has none, SAP doesn't show the change yet and could deploy the content from before, so read the artifact
+  again first.
+- The version and the content are read right before the deployment, and the check after it. SAP offers no way to rule
+  out that somebody saves the artifact in between.
 - The version is what SAP says. SAP doesn't document what that is for a
   [draft](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/versioning-of-artifacts-cb536a3.md),
   an artifact with changes since its last version. Save a version before you deploy, and the record has a number.
 - What SAP doesn't show is `null` or missing, `basis.notes` says why, and the deployment goes on. It works without the
-  role `WorkspacePackagesRead` too, and then the result names only the artifact and the task.
+  role `WorkspacePackagesRead` too, and then the result names only the artifact and the task. None of these reads is
+  sent again after a failure or waits longer than ten seconds. If SAP answers one with 429, the deployment waits as long
+  as SAP asks for, or ends with `[UPSTREAM_RATE_LIMITED]` if that is longer than `SAP_TIMEOUT_MS`.
+- If SAP's answer leaves open whether the deployment has started, the error says so, with the version and the hash. Look
+  at what runs before you deploy again.
 - In the text, SAP's answer comes first, as it always has, and a second block has these facts.
-- [Audit records](#audit-records-of-agent-calls) have them as `targets.saved_version`, `targets.content_hash` and
-  `targets.task`.
+- Of the two [audit records](#audit-records-of-agent-calls), `change_completed` has them as `targets.saved_version`,
+  `targets.content_hash` and `targets.task`.
 
 It has not run against a tenant. To be found out there: the exact text of a validation, how long a check of the
 guidelines takes and which role it needs, the form in which SAP returns the ID of a deployment, and what it calls the
@@ -535,7 +546,7 @@ How a service key gets its rights differs by service:
 The tables follow SAP's documentation and haven't been compared with a tenant. SAP names no role for
 reading application keys, for the status of a deployment, for moving JMS messages or for the log files as an
 API; the tables name the closest one. Don't give a key that only reads `WorkspaceArtifactsDeploy` for the sake of
-`deploy_status`: the role also deploys.
+`deploy_status` or `validate`: the role also deploys.
 
 *To plan* stands for the roles that read the state of a change, for `sap_plan_change`.
 
@@ -988,7 +999,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Tool result `[APPROVAL_REQUIRED]`, or the protocol error -32021 | with `grant`, the call carries no approval; with `confirm`, the client can't show questions | intended. Plan the change and have it approved, or use a client that supports elicitation. If the client did send an approval, look whether a gateway removes `_meta` |
 | Tool result `[APPROVAL_INVALID]` | the message says which rule the approval breaks. Shortly after a restart, approvals are still refused as issued before the start | get a new approval. If the keys can't be fetched, see `approval.keys` in the log |
 | Tool result `[PLAN_STALE]` | SAP has changed since the plan | make a new plan and have it approved. If it happens every time for one integration flow, SAP exports the flow differently each time; please open an issue |
-| Tool result `[NOT_AVAILABLE]` | SAP publishes no such request, or none at the configured address, in the tenant's environment (Cloud Foundry or Neo) or on this tenant | use the alternative the message names. If the address is wrong, compare the `SAP_*_URL` with `.env.example` ([ADR 0015](adr/0015-published-requests-only.md)) |
+| Tool result `[NOT_AVAILABLE]` | SAP publishes no such request, or none at the configured address, in the tenant's environment (Cloud Foundry or Neo) or on this tenant. For a deployment, SAP doesn't show the content that it needs | use the alternative the message names. If the address is wrong, compare the `SAP_*_URL` with `.env.example` ([ADR 0015](adr/0015-published-requests-only.md)) |
 | Inbound calls to an integration flow are refused, and `sap_cpi_get_inbound_access_log` finds no log | SAP documents its API for these logs for Neo only; on Cloud Foundry it hasn't been tested with this server | open *System Log Files* under *Access Logs* in the monitor, where [SAP has enabled it](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-logs-c1649cd.md). Check the authentication and authorization settings of the sender adapter, and the caller's role: `ESBMessaging.send` unless the adapter names another |
 | Tool result `[INVALID_REQUEST] Say which messages are meant` | a move or a retry of JMS messages without an ID, a filter or `allMessages` | intended: SAP would take such a call for the whole queue. Name the messages, or set `allMessages: true` |
 | `sap_cpi_manage_messaging_queues` answers `[UPSTREAM_NOT_FOUND]` or `[UPSTREAM_FORBIDDEN]` for `broker_status` | the tenant has no messaging instance, or the service key lacks `DataStoresAndQueuesRead` | look at *Message Queues* in the monitor ([SAP's page](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/managing-message-queues-cdcce24.md)); if it shows queues, add the role |
@@ -998,10 +1009,10 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Tool result `[CONTENT_CHANGED]` | the artifact has another content than the one with `expectedContentHash`: somebody has changed it, or an earlier call of the same agent has | intended. Read the artifact again and decide again. If it happens every time, SAP exports the artifact differently each time; please open an issue |
 | `sap_cpi_change_artifact_content` answers `[FORBIDDEN_BY_PROFILE]` | the artifact belongs to a package that isn't in `MCP_WRITE_PACKAGES`. The server asks SAP for the package | intended; add the ID of the package if it may be changed |
 | `sap_cpi_read_artifact_content` answers with an error of SAP | SAP hands out no content of packages that can only be configured, the key lacks `WorkspacePackagesRead`, or there is no such version | look at the package in SAP's web interface, and check the [roles](#roles-at-sap) |
-| `sap_cpi_check_artifact` answers `unknown` for `validate` | SAP's text says neither that the check has passed nor that it has failed | read `untrusted.answer`, and please open an issue with its wording, without the names in it |
+| `sap_cpi_check_artifact` answers `unknown` for `validate` | SAP's text doesn't say clearly that the check has passed, or it also speaks of errors | read `untrusted.answer`, and please open an issue with its wording, without the names in it |
 | `sap_cpi_check_artifact` answers `[UPSTREAM_FORBIDDEN]` for `validate` | SAP asks for the role `WorkspaceArtifactsDeploy`, although a validation deploys nothing | add the role if the key may deploy. Otherwise leave out the action |
 | `guideline_results` answers `not_found`, or with an old `checked_at` | nobody has checked the artifact, or SAP isn't done yet | start `check_guidelines` and ask again a little later |
-| `content_hash` is `null` after a deployment | `basis.notes` says why: SAP hands out no content of packages that can only be configured, or the key lacks `WorkspacePackagesRead` | the deployment has started all the same; `deploy_status` says how it went |
+| `content_hash` is `null` after a deployment | `basis.notes` says why: SAP hands out no content of packages that can only be configured, the key lacks `WorkspacePackagesRead`, or the archive that SAP sent names another version | the deployment has started all the same; `deploy_status` says how it went |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
 | Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier. The pause it asked for (`Retry-After`), alone or with the requests that waited before this one, takes longer than the deadline | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |
 | 401 `The token's client application is not allowed` | the token's `azp`/`appid`/`client_id` is not in `MCP_AUTH_ALLOWED_CLIENTS` | add the application, or use the intended client |

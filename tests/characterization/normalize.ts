@@ -333,7 +333,7 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
     id: "deployment-record",
     phase: 13,
     justification:
-      "ADR 0024: a deployment reads the version, its content hash and its latest guideline check right before it starts, and names them in a second text. SAP's answer stays the first one. For its fields the tool declares an output schema.",
+      "ADR 0024: a deployment reads the version and its content hash right before it starts and its latest guideline check afterwards, and names them in a second text. SAP's answer stays the first one. For its fields the tool declares an output schema. Whoever names the hash of the content that was read deploys that or nothing.",
     assertedBy: "tests/domains/Deployment.test.ts",
   },
 ];
@@ -369,7 +369,7 @@ export const ADDED_PARAMETERS: Readonly<Record<string, Readonly<Record<string, s
   },
   sap_apim_get_analytics: { timeZone: "published-apim-analytics" },
   sap_cpi_get_message_processing_logs: { from: "message-log-filters", to: "message-log-filters" },
-  sap_cpi_manage_designtime_artifact: { taskId: "deployment-status" },
+  sap_cpi_manage_designtime_artifact: { taskId: "deployment-status", expectedContentHash: "deployment-record" },
 };
 
 /** Values appended to the enum of a parameter since Phase 0. Every other part of the parameter still counts. */

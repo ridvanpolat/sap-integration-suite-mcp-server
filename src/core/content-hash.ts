@@ -10,6 +10,8 @@ import { createHash } from "node:crypto";
 import type { ZipFile } from "./zip.js";
 
 export const CONTENT_HASH = "content-hash/v1";
+/** The value of such a hash. */
+export const HASH_FORM = /^[0-9a-f]{64}$/;
 
 const PROPERTIES = /\.prop(?:erties)?$/;
 

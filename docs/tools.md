@@ -21,7 +21,7 @@ in `untrusted`. See [Results for programs](operations.md#results-for-programs), 
 
 For some tools a table says how many requests one call sends to SAP, for setting a
 [request rate](sap-api-policy.md#2-saps-rate-limits). A test counts them against a simulated SAP. An access
-token, a CSRF token for a change, and a request that is sent again after an error, come on top. So do up to
+token, a CSRF token for what isn't a `GET`, and a request that is sent again after an error, come on top. So do up to
 thirteen requests on a tenant whose lists don't say how many messages match, which `scripts/verify-tenant.ts`
 finds out.
 
@@ -85,7 +85,7 @@ Inspect, deploy, or view configurations of designtime integration artifacts (iFl
 
 | One call | Requests to SAP |
 |---|---|
-| `deploy` | 4: three of them read what gets deployed |
+| `deploy` | 4: the version and its content before the deployment, and the latest guideline check after it |
 | Every other action | 1 |
 
 | Parameter | Type | Required | Description |
@@ -95,6 +95,7 @@ Inspect, deploy, or view configurations of designtime integration artifacts (iFl
 | `artifactId` | string | no | Technical ID of the artifact (required for get, deploy, configurations) |
 | `version` | string | no | Artifact version (defaults to 'active') (default `"active"`) |
 | `taskId` | string | no | Task ID that deploy returned (required for deploy_status). Status: DEPLOYING, SUCCESS, FAIL or FAIL_ON_LICENSE_ERROR |
+| `expectedContentHash` | string | no | For deploy: content_hash of the integration flow as you have read it. If its content is another one now, nothing is deployed |
 
 Structured result:
 
@@ -842,7 +843,7 @@ Structured result:
   item: {
     action: "validate" | "check_guidelines" | "guideline_results";
     artifact_type: "integration_flow" | "script_collection";
-    outcome: "passed" | "failed" | "unknown" | "started" | "not_activated" | "found" | "not_found"; // validate: passed or failed, or unknown when SAP's text says neither. check_guidelines: started, or not_activated when no guideline is active on the tenant. guideline_results: found or not_found
+    outcome: "passed" | "failed" | "unknown" | "started" | "not_activated" | "found" | "not_found"; // validate: passed or failed, or unknown when SAP's text says neither clearly. check_guidelines: started, or not_activated when no guideline is active on the tenant. guideline_results: found or not_found
     status?: string; // Of the guideline check, in SAP's word, e.g. FAIL
     checked_at?: string; // date-time. When the guidelines were checked
     execution_id?: string; // Of the guideline check

@@ -155,7 +155,7 @@ export async function toolReference(): Promise<string> {
     "",
     "For some tools a table says how many requests one call sends to SAP, for setting a",
     "[request rate](sap-api-policy.md#2-saps-rate-limits). A test counts them against a simulated SAP. An access",
-    "token, a CSRF token for a change, and a request that is sent again after an error, come on top. So do up to",
+    "token, a CSRF token for what isn't a `GET`, and a request that is sent again after an error, come on top. So do up to",
     "thirteen requests on a tenant whose lists don't say how many messages match, which `scripts/verify-tenant.ts`",
     "finds out.",
     "",

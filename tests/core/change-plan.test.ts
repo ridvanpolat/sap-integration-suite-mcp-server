@@ -120,6 +120,13 @@ const half = ({ digest }: Plan, which: number) => digest.split(".")[which];
 const DEPLOY = { action: "deploy", artifactId: "acme_orders" };
 const archive = (content = "Bundle-Version: 1.0.7") => zipOf([{ path: "META-INF/MANIFEST.MF", content }]);
 
+const check = (version: string, status: string, hoursAgo: number) => ({
+  ExecutionId: `${status}-${hoursAgo}`,
+  ArtifactVersion: version,
+  ExecutionStatus: status,
+  ExecutionTime: String(NOW.getTime() - hoursAgo * 3_600_000),
+});
+
 interface Flow {
   readonly saved?: () => Response;
   readonly content?: Buffer;
@@ -151,6 +158,7 @@ const flow = ({ saved, content = archive(), archive: download, runtime, messages
     }),
   "/MessageProcessingLogs/$count":
     messages ?? (() => new Response("1840", { headers: { "content-type": "text/plain" } })),
+  "/DesignGuidelineExecutionResults": () => list(check("1.0.7", "PASS", 5)),
 });
 
 describe("the plan of a deployment", () => {
@@ -315,7 +323,7 @@ describe("the files that a deployment changes", () => {
     // A draft has a name in place of a number.
     const draft = () => entity({ Id: "acme_orders", Version: "Active" });
     const drafted = await deploy(versions(saved("1.0.5"), () => zipped(BEFORE), { saved: draft }));
-    expect(drafted).not.toHaveProperty("notes");
+    expect(drafted.notes).not.toContainEqual(doubt);
   });
 
   it("are unknown when SAP sends another version than the one that runs", async () => {
@@ -362,19 +370,16 @@ describe("the files that a deployment changes", () => {
 });
 
 describe("the check of the design guidelines before a deployment", () => {
-  const check = (version: string, status: string, hoursAgo: number) => ({
-    ExecutionId: `${status}-${hoursAgo}`,
-    ArtifactVersion: version,
-    ExecutionStatus: status,
-    ExecutionTime: String(NOW.getTime() - hoursAgo * 3_600_000),
-  });
   const deploy = (checks: () => Response, more: Flow = {}) =>
-    plan("sap_cpi_manage_designtime_artifact", DEPLOY, { "/DesignGuidelineExecutionResults": checks, ...flow(more) });
+    plan("sap_cpi_manage_designtime_artifact", DEPLOY, { ...flow(more), "/DesignGuidelineExecutionResults": checks });
 
   it("is the latest one of the version that gets deployed, and the digest doesn't cover it", async () => {
-    const none = await deploy(() => list());
+    const none = await deploy(() => list(check("1.0.6", "PASS", 9)));
     expect(none).not.toHaveProperty("guidelines");
-    expect(none).not.toHaveProperty("notes");
+    // Whoever decides has to know that nobody has looked.
+    expect(none.notes).toEqual([
+      "Whether this version follows SAP's design guidelines isn't known: no check of it was found.",
+    ]);
     const checks = [check("1.0.7", "PASS", 5), check("1.0.7", "FAIL", 2), check("1.0.8", "PASS", 0)];
     const failed = await deploy(() => list(...checks));
     expect(failed.guidelines).toEqual({ status: "FAIL", checked_at: "2026-12-26T10:00:00.000Z" });

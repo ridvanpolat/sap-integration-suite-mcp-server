@@ -97,6 +97,11 @@ export interface RequestOptions {
   isAnswer?: (error: SapApiError) => boolean;
   /** Not a GET, and changes nothing all the same. Set for what a tool declares as a check (ADR 0024). */
   changesNothing?: boolean;
+  /**
+   * A read that the call can do without. It is sent once and waits for 10 seconds at most, and when it fails, that isn't
+   * counted as a failure of the service. So it can't keep SAP from getting the request that matters (ADR 0024).
+   */
+  canFail?: boolean;
 }
 
 /** The requests of one tool call or resource read. Those for tokens are not among them. */

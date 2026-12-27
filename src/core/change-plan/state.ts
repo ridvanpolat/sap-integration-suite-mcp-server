@@ -12,6 +12,10 @@ import type { RequestOptions, SapClient } from "../http/types.js";
 
 export const PLAN_TOOL_NAME = "sap_plan_change";
 
+/** For a change that was approved in another state, with the code `PLAN_STALE`. */
+export const STATE_CHANGED =
+  "SAP has changed since this change was approved, so nothing was changed. It needs a new plan and a new approval.";
+
 /** The first request with which a tool would change something. */
 export interface ChangeRequest extends Readonly<Pick<RequestOptions, "query" | "headers" | "body">> {
   readonly method: string;

@@ -9,10 +9,11 @@ import { z } from "zod";
 import { CONTENT_CHANGE_TOOL } from "../../../config/content.js";
 import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { CONTENT_HASH, fileHash } from "../../../core/content-hash.js";
-import { ToolInputError, toErrorResult, withAdvice } from "../../../core/errors.js";
+import { ToolInputError } from "../../../core/errors.js";
 import { InOrder } from "../../../core/in-order.js";
 import { itemSchema, toolOutputSchema, untrustedSchema, untrustedTexts, type DataFor } from "../../../core/results.js";
 import { defineTool } from "../../../core/tools.js";
+import { maybeDone } from "../../../core/unknown-outcome.js";
 import { artifactName, artifactPath } from "./artifact-files.js";
 import {
   artifactOf,
@@ -199,9 +200,9 @@ export const contentChangingTools = [
         try {
           await client.request(change.request);
         } catch (error) {
-          const { changes = 0, refused = 0 } = ctx.request.requests ?? {};
-          if (changes <= refused) throw error;
-          return withAdvice(toErrorResult(error), MAYBE_CHANGED);
+          const answer = maybeDone(error, ctx.request, MAYBE_CHANGED);
+          if (answer) return answer;
+          throw error;
         }
         const after = await readAfter(client, args, prepared);
         if (before && after.hash === undefined) notYetShown.add(artifact, before.hash);

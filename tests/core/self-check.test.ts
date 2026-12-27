@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { check, formatReport, type CheckItem, type CheckOptions, type CheckReport } from "../../src/check.js";
 import { DOMAIN_MANIFEST } from "../../src/core/domains.js";
 import type { LogFields, Logger } from "../../src/core/logger.js";
+import type { SapPermission } from "../../src/core/permissions.js";
 import { loadDomainModule } from "../../src/core/registry.js";
 import { CHARACTERIZATION_ENV } from "../characterization/harness.js";
 import { startTestIssuer, type TestIssuer } from "../support/oidc-issuer.js";
@@ -70,7 +71,13 @@ async function run(env: Env, answer: Answer = () => undefined, options: CheckOpt
 }
 
 const names = (items: readonly CheckItem[]) => items.map(({ permission }) => permission);
-const cpiReads = async () => (await loadDomainModule(DOMAIN_MANIFEST[0])).permissions.filter(({ probe }) => probe);
+/** Those that a read shows. A role that other tools need anyway isn't asked for again where it is optional. */
+const readable = (permissions: readonly SapPermission[]) =>
+  permissions.filter(
+    ({ name, probe, optional }) =>
+      probe && !(optional && permissions.some((other) => other.name === name && other.probe && !other.optional)),
+  );
+const cpiReads = async () => readable((await loadDomainModule(DOMAIN_MANIFEST[0])).permissions);
 
 describe("a deployment that works", () => {
   it("is ok, with every permission that a read shows, and names the others", async () => {
@@ -78,7 +85,7 @@ describe("a deployment that works", () => {
     const modules = await Promise.all(DOMAIN_MANIFEST.map((entry) => loadDomainModule(entry)));
     const permissions = modules.flatMap((module) => module.permissions);
     expect(report).toMatchObject({ ok: true, failed: [], missingRoles: [], notOnTenant: [] });
-    expect(names(report.works)).toEqual(permissions.filter(({ probe }) => probe).map(({ name }) => name));
+    expect(names(report.works)).toEqual(readable(permissions).map(({ name }) => name));
     const unseen = permissions.filter(({ probe }) => !probe).map(({ name }) => name);
     // Only the tool that changes content needs this one, and it isn't offered here.
     const needed = unseen.filter((name) => name !== "WorkspacePackagesConfigure");
@@ -180,8 +187,50 @@ describe("a deployment that works", () => {
     };
     // Without sap_plan_change nobody reads what runs, so no other role is asked for.
     expect((await run(env)).report).toMatchObject({ ok: true, works: [role], missingRoles: [] });
-    const refuse = only(/IntegrationPackages$/, () => Response.json({}, { status: 403 }));
-    expect((await run(env, refuse)).report).toMatchObject({ ok: true, works: [], missingRoles: [role] });
+    const answers = (status: number) => only(/IntegrationPackages$/, () => Response.json({}, { status }));
+    expect((await run(env, answers(403))).report).toMatchObject({ ok: true, works: [], missingRoles: [role] });
+    // An error of SAP doesn't say that anything is missing, and nothing would work better without the check.
+    const { report, logged } = await run(env, answers(500));
+    const reason = "SAP answered with an error; its text is in the log on stderr. The tools work without it.";
+    expect(report).toMatchObject({ ok: true, works: [], failed: [] });
+    expect(report.notChecked).toContainEqual(expect.objectContaining({ ...role, reason }));
+    expect(logged).toContainEqual(expect.objectContaining({ code: "UPSTREAM_ERROR", permission: role.permission }));
+    // This one says that the service key or the address is wrong.
+    for (const status of [401, 404]) {
+      expect((await run(env, answers(status))).report).toMatchObject({ ok: false, failed: [role] });
+    }
+  });
+
+  it("is asked once for a role that is optional for one tool and needed by another", async () => {
+    const MCP_ALLOWED_TOOLS = "sap_cpi_manage_package:get,sap_cpi_manage_designtime_artifact:deploy";
+    const reads = (requests: readonly string[]) => requests.filter((request) => /IntegrationPackages\b/.test(request));
+    const { report, requests } = await run({ ...CPI, MCP_ALLOWED_TOOLS });
+    expect(report.works).toMatchObject([
+      { permission: "WorkspacePackagesRead", tools: { sap_cpi_manage_package: ["get"] } },
+    ]);
+    expect(reads(requests)).toHaveLength(1);
+    // Nothing of that kind is said twice when nobody has asked, either.
+    const refuse = only(/\/oauth\/token$/, () => Response.json({}, { status: 401 }));
+    const failed = (await run({ ...CPI, MCP_ALLOWED_TOOLS }, refuse)).report;
+    expect(names(failed.notChecked)).toEqual(["WorkspacePackagesRead", "WorkspaceArtifactsDeploy"]);
+  });
+
+  it("isn't ok when SAP refuses the credentials, also for something optional", async () => {
+    const refused = only(/ExternalLogging/, () => Response.json({}, { status: 401 }));
+    const { report } = await run(CPI, refused);
+    expect(report).toMatchObject({ ok: false, failed: [{ permission: "ExternalLoggingActivationRead" }] });
+  });
+
+  it("stays ok when only something optional fails", async () => {
+    const unavailable = only(/ExternalLogging/, () => Response.json({}, { status: 503 }));
+    const { report } = await run(CPI, unavailable);
+    expect(report).toMatchObject({ ok: true, failed: [] });
+    expect(report.notChecked).toContainEqual(
+      expect.objectContaining({
+        permission: "ExternalLoggingActivationRead",
+        reason: "SAP is overloaded or down. Check again later. The tools work without it.",
+      }),
+    );
   });
 
   it("may answer with a list that is too long for this server", async () => {
@@ -344,14 +393,8 @@ describe("an address", () => {
         only(/IntegrationPackages$/, () => refuse(500)),
       )
     ).report;
-    const reason = "SAP answered with an error; its text is in the log on stderr.";
     expect(broken.failed).toMatchObject([
-      { permission: "WorkspacePackagesRead", opens: "packages and design-time artifacts", reason },
-      {
-        permission: "WorkspacePackagesRead",
-        opens: "what a deployment says about the version that it deploys",
-        reason,
-      },
+      { permission: "WorkspacePackagesRead", reason: "SAP answered with an error; its text is in the log on stderr." },
     ]);
   });
 });

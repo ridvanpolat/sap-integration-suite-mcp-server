@@ -81,7 +81,7 @@ export function toApiResponse<T>(
 
   // OData's $value is the stored value itself. A messaging request says so in its options.
   const isContent = response.ok && (options.responseType === "content" || new URL(url).pathname.endsWith("/$value"));
-  const kind: BodyKind = isContent ? "content" : response.ok && options.responseType === "text" ? "text" : "data";
+  const kind: BodyKind = isContent ? "content" : options.responseType === "text" ? "text" : "data";
   const decoded = decodeBody(bytes, response.headers.get("content-type") || "", kind);
   if (!response.ok) {
     throw new SapApiError({

@@ -67,7 +67,7 @@ const BASE64 = ["create_binary_parameter", "update_binary_parameter"].map((actio
   args: { action, ...PARTNER, contentType: "crt", value: "AAAA" },
 }));
 
-/** What an artifact holds: a change of its content goes by what is there (ADR 0023). */
+/** What an artifact holds: a change of its content goes by what is there (ADR 0023), and so does its deployment. */
 const SCRIPT = "src/main/resources/script/check.groovy";
 const FILES = [
   { path: "META-INF/MANIFEST.MF", content: "Bundle-Version: 1.0.7" },
@@ -87,11 +87,18 @@ const CONTENT_ARGUMENTS = {
 const CONTENT = ["add_resource", "replace_resource", "delete_resource", "set_parameter", "save_version"].map(
   (action) => ({ action, artifactId: "acme_orders", expectedContentHash: HASH }),
 );
-const CONTENT_CASES: ToolCase[] = [...CONTENT, { action: "create", artifactId: "acme_new" }].map((args) => ({
-  id: `content ${args.action}`,
-  tool: "sap_cpi_change_artifact_content",
-  args: { ...CONTENT_ARGUMENTS, ...args, artifactType: "integration_flow" },
-}));
+const CONTENT_CASES: ToolCase[] = [
+  ...[...CONTENT, { action: "create", artifactId: "acme_new" }].map((args) => ({
+    id: `content ${args.action}`,
+    tool: "sap_cpi_change_artifact_content",
+    args: { ...CONTENT_ARGUMENTS, ...args, artifactType: "integration_flow" },
+  })),
+  {
+    id: "deployment",
+    tool: "sap_cpi_manage_designtime_artifact",
+    args: { action: "deploy", packageId: "acme", artifactId: "acme_orders", taskId: "1", expectedContentHash: HASH },
+  },
+];
 
 /** An SAP that has the artifact, and nothing else of its own. */
 const sapWithArtifact = () =>
@@ -137,7 +144,7 @@ const sentTo = ({ requests }: AcceptingClient) =>
 function otherValues(value: unknown, schema: z.ZodType | undefined): unknown[] {
   const { enum: choices = [] } = schema ? z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) : {};
   const others: unknown[] = [undefined, ...choices];
-  if (typeof value === "string") others.push(`${value}x`, "https://other.example.test/x", "AA==");
+  if (typeof value === "string") others.push(`${value}x`, "https://other.example.test/x", "AA==", "0".repeat(64));
   if (typeof value === "number") others.push(value + 1, value - 1);
   if (typeof value === "boolean") others.push(!value);
   if (Array.isArray(value)) others.push([], [...(value as unknown[]), ...(value as unknown[])]);

@@ -87,7 +87,11 @@ function detailLines({ difference, not_deployed_yet: files, guidelines }: Detail
           ...andMore(files.length - MAX_LINES, "files"),
         ]
       : []),
-    ...(guidelines ? [`Last check against SAP's design guidelines: ${quoted(status)}, ${checkedAt}`] : []),
+    ...(guidelines
+      ? [
+          `Last check of this version against SAP's design guidelines: ${quoted(status)}, ${checkedAt}. The artifact can have changed since then without a new number.`,
+        ]
+      : []),
   ];
 }
 

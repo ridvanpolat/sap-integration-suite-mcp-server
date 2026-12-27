@@ -42,7 +42,7 @@ const checkSchema = itemSchema(
     outcome: z
       .enum(OUTCOMES)
       .describe(
-        "validate: passed or failed, or unknown when SAP's text says neither. check_guidelines: started, or not_activated when no guideline is active on the tenant. guideline_results: found or not_found",
+        "validate: passed or failed, or unknown when SAP's text says neither clearly. check_guidelines: started, or not_activated when no guideline is active on the tenant. guideline_results: found or not_found",
       ),
     status: z.string().optional().describe("Of the guideline check, in SAP's word, e.g. FAIL"),
     checked_at: timeSchema().optional().describe("When the guidelines were checked"),

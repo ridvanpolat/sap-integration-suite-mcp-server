@@ -161,7 +161,8 @@ const CREDENTIAL_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
   [/(^|[\s"'])[^\s/:@"']{1,200}:[^\s/@"']{1,200}@/g, "$1…@"],
   [
     new RegExp(
-      `((?:^|[^\\w.-])[\\w.-]{0,64}${SECRET_WORD}["']?\\s{0,5}[=:]\\s{0,5})(${quotation('"')}|${quotation("'")}|[^\\s;,&"']+)`,
+      // After "unexpected token:" a compiler names a sign or a word of the code.
+      `((?:^|[^\\w.-])(?!(?<=\\bunexpected )token\\s?:)[\\w.-]{0,64}${SECRET_WORD}["']?\\s{0,5}[=:]\\s{0,5})(${quotation('"')}|${quotation("'")}|[^\\s;,&"']+)`,
       "gi",
     ),
     `$1${REDACTED}`,
