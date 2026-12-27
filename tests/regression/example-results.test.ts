@@ -7,6 +7,8 @@
  */
 
 import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { format } from "prettier";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -20,7 +22,7 @@ import { HOUR, NOW, runs, sapError, sapMessageLog, type Run } from "../support/s
 import { closed, problemsOf } from "../support/structured-results.js";
 import { zipOf } from "../support/zip.js";
 
-const EXAMPLES = new URL("../../schemas/tool-result/examples/", import.meta.url);
+const EXAMPLES = fileURLToPath(new URL("../../schemas/tool-result/examples", import.meta.url));
 const ENVELOPE = new URL("../../schemas/tool-result/v1.json", import.meta.url);
 
 // ---------------------------------------------------------------------------
@@ -268,13 +270,13 @@ describe("the example results", () => {
     expect(problemsOf(envelope, structuredContent)).toBeUndefined();
     const example = JSON.stringify({ tool, arguments: args, structuredContent }, null, 2);
     expect(example).not.toContain(PASSWORD);
-    const file = new URL(`${about}/${tool}.json`, EXAMPLES);
-    await expect(await format(example, { parser: "json", printWidth: 120 })).toMatchFileSnapshot(file.pathname);
+    const file = path.join(EXAMPLES, about, `${tool}.json`);
+    await expect(await format(example, { parser: "json", printWidth: 120 })).toMatchFileSnapshot(file);
   });
 
   it("are the only files of their kind", () => {
     const files = readdirSync(EXAMPLES, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".json"));
-    const known = CALLS.map(([about, tool]) => `${about}/${tool}.json`);
+    const known = CALLS.map(([about, tool]) => path.join(about, `${tool}.json`));
     expect(files.filter((name) => !known.includes(name))).toEqual([]);
   });
 });
