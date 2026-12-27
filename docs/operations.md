@@ -816,7 +816,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Inbound calls to an integration flow are refused, and `sap_cpi_get_inbound_access_log` finds no log | SAP documents its API for these logs for Neo only; on Cloud Foundry it hasn't been tested with this server | open *System Log Files* under *Access Logs* in the monitor, where [SAP has enabled it](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-logs-c1649cd.md). Check the authentication and authorization settings of the sender adapter, and the caller's role: `ESBMessaging.send` unless the adapter names another |
 | Tool result `[INVALID_REQUEST] Say which messages are meant` | a move or a retry of JMS messages without an ID, a filter or `allMessages` | intended: SAP would take such a call for the whole queue. Name the messages, or set `allMessages: true` |
 | `sap_cpi_manage_messaging_queues` answers `[UPSTREAM_NOT_FOUND]` or `[UPSTREAM_FORBIDDEN]` for `broker_status` | the tenant has no messaging instance, or the service key lacks `DataStoresAndQueuesRead` | look at *Message Queues* in the monitor ([SAP's page](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/managing-message-queues-cdcce24.md)); if it shows queues, add the role |
-| `sap_cpi_describe_integration_flow` shows no channels, no `content_hash` or no parameters | `basis.notes` says why: SAP offers no download for flows of configure-only packages, the service key lacks a role, or the archive breaks a limit of [ADR 0019](adr/0019-describing-an-integration-flow.md) | add the [role](#roles-at-sap), or look at the flow in SAP's editor |
+| `sap_cpi_describe_integration_flow` shows no channels, no `started_by`, no `exception_subprocesses`, no `content_hash` or no parameters | `basis.notes` says why: SAP offers no download for flows of configure-only packages, the service key lacks a role, or the archive breaks a limit of [ADR 0019](adr/0019-describing-an-integration-flow.md) | add the [role](#roles-at-sap), or look at the flow in SAP's editor |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
 | Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier. The pause it asked for (`Retry-After`), alone or with the requests that waited before this one, takes longer than the deadline | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |
 | 401 `The token's client application is not allowed` | the token's `azp`/`appid`/`client_id` is not in `MCP_AUTH_ALLOWED_CLIENTS` | add the application, or use the intended client |
@@ -915,6 +915,32 @@ rules, `error-fingerprint/v1`. They have been the same since 3.1.0, and only a m
 another name. Whoever keeps fingerprints can keep the name with them, and sees then that the old ones don't match any
 more. Error texts are shortened to their first 300 and last 500 characters; `sap_cpi_get_message_processing_logs` with
 `detail: "error_info"` returns up to 6,000.
+
+### What a status says about a delivery
+
+A status says how processing ended, and whoever builds the flow decides that. `sap_cpi_describe_integration_flow` reads
+two facts about it from the flow's content:
+
+| Field | How to read a status |
+|---|---|
+| `startedBy` | `message`: a message is something that arrived. `timer`: a message is a run of the flow, which can fetch many documents or none. With both, some messages are runs. `other`: an event that this server doesn't know. An empty list: the flow has no start event |
+| `exceptionSubprocesses` | An exception subprocess catches the errors of its process, and its end event sets the status of the message (`endsWith`). `error`: `FAILED`. `escalation`: `ESCALATED`. `normal`: `COMPLETED`, as if there had been no error. `other`: an event that this server doesn't know. An empty list: the flow has none |
+
+So if one ends with `normal`, `COMPLETED` is no proof of a delivery, and the verdict `healthy` isn't one either.
+`basis.notes` says it then.
+
+This is what SAP's [design guidelines](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/handle-exceptions-ca95c61.md)
+say, which come with example flows. SAP's pages about the
+[End Message event](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/define-end-message-event-4774b5f.md)
+and the [exception subprocess](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/define-exception-subprocess-690e078.md)
+say something else: that the log shows an error even then. It hasn't been checked on a tenant.
+
+A flow can also go on after an error without an exception subprocess, for example when an HTTP receiver is set
+[not to throw an exception](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/don-t-throw-exception-on-failure-0e6ec4f.md).
+The two fields don't show that.
+
+Both belong to the version that the call describes, by default the saved one in its current state. `basis.notes` says
+if another one is deployed.
 
 ## 11. Responsibilities
 

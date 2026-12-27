@@ -32,11 +32,16 @@ const property = ([key, value]: [string, string]) =>
 const channel = (name: string, settings: Settings, from = "P1", to = "P3") =>
   `<bpmn2:messageFlow id="M_${name}" name="${name}" sourceRef="${from}" targetRef="${to}">` +
   `<bpmn2:extensionElements>${Object.entries(settings).map(property).join("")}</bpmn2:extensionElements></bpmn2:messageFlow>`;
+/** Started by a message, with an exception subprocess that ends as `caught` says. */
+const processes = (caught: string) =>
+  `<bpmn2:process id="P3" name="Process"><bpmn2:startEvent><bpmn2:messageEventDefinition/></bpmn2:startEvent>` +
+  `<bpmn2:subProcess id="S1" name="Exceptions"><bpmn2:startEvent><bpmn2:errorEventDefinition/></bpmn2:startEvent>` +
+  `<bpmn2:endEvent><bpmn2:${caught}EventDefinition/></bpmn2:endEvent></bpmn2:subProcess></bpmn2:process>`;
 const model = (...channels: string[]) =>
   `<?xml version="1.0" encoding="UTF-8"?><bpmn2:definitions xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:ifl="http:///com.sap.ifl.model/Ifl.xsd">` +
   `<bpmn2:collaboration id="C1"><bpmn2:participant id="P1" ifl:type="EndpointSender" name="SHOP"/>` +
   `<bpmn2:participant id="P2" ifl:type="EndpointRecevier" name="ERP"/><bpmn2:participant id="P3" ifl:type="IntegrationProcess" name="Process"/>` +
-  `${channels.join("")}</bpmn2:collaboration><bpmn2:process id="P3"><bpmn2:startEvent/></bpmn2:process></bpmn2:definitions>`;
+  `${channels.join("")}</bpmn2:collaboration>${processes("error")}</bpmn2:definitions>`;
 
 const SENDER = channel("HTTPS_IN", {
   ComponentType: "HTTPS",
@@ -149,7 +154,9 @@ interface Structured {
     deployed?: boolean;
     content_hash?: string;
     endpoints?: unknown[];
+    started_by?: string[];
     channels?: Array<{ direction?: string; untrusted: Record<string, string> }>;
+    exception_subprocesses?: Array<{ process: string; ends_with: string[]; untrusted: Record<string, string> }>;
     parameters?: Array<{ masked: boolean; untrusted: Record<string, string> }>;
     custom_headers?: unknown[];
     latest_messages?: unknown;
@@ -191,6 +198,7 @@ describe("the description", () => {
         deployment_status: "STARTED",
         deployed_at: "2025-12-31T23:00:00.000Z",
         content_hash_format: "content-hash/v1",
+        started_by: ["message"],
         endpoints: [
           {
             protocol: "REST",
@@ -219,6 +227,9 @@ describe("the description", () => {
               credential_alias: "ERP_LOGON",
             },
           },
+        ],
+        exception_subprocesses: [
+          { process: "main", ends_with: ["error"], untrusted: { name: "Exceptions", process_name: "Process" } },
         ],
         parameters: [
           { masked: false, untrusted: { name: "ERP_Host", value: "erp.acme.example", type: "xsd:string" } },
@@ -254,9 +265,21 @@ describe("the description", () => {
       savedVersion: "1.0.5",
       deployment: { status: "STARTED", version: "1.0.5" },
       contentHash: { format: "content-hash/v1", value: structured.item.content_hash },
+      startedBy: ["message"],
+      exceptionSubprocesses: [{ name: "Exceptions", process: "main", processName: "Process", endsWith: ["error"] }],
       customHeaders: ["Country", "OrderNumber"],
     });
     expect(text + JSON.stringify(structured)).not.toMatch(/@acme\.example/);
+  });
+
+  it("says in both forms when COMPLETED doesn't mean that there was no error", async () => {
+    const caught = model(SENDER).replace(processes("error"), processes("message"));
+    await connect({ archive: () => zip(archive(caught)) });
+    const { item, structured, text } = await describeFlow();
+    const notes = [expect.stringMatching(/^An exception subprocess .* can be COMPLETED although there was an error/)];
+    expect(item.exception_subprocesses).toMatchObject([{ ends_with: ["normal"] }]);
+    expect(structured.basis.notes).toEqual(notes);
+    expect(JSON.parse(text)).toMatchObject({ exceptionSubprocesses: [{ endsWith: ["normal"] }], basis: { notes } });
   });
 
   it("asks SAP for the names of custom headers and not for their values", async () => {
@@ -330,7 +353,7 @@ describe("a part that SAP doesn't give", () => {
     [
       "the package can't be downloaded",
       { archive: () => refused(400) },
-      /Channels and content hash: .*status 400/,
+      /^Content hash, channels, start events and exception subprocesses: .*status 400/,
       "content_hash",
     ],
     [

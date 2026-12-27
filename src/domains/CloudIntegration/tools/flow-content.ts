@@ -1,30 +1,28 @@
 /**
  * src/domains/CloudIntegration/tools/flow-content.ts
  *
- * Reads an integration flow as SAP exports it (docs/adr/0019): the hash of its content, and its sender and
- * receiver channels. SAP publishes no schema of a channel's properties. The names here were found in the
- * flows that SAP publishes itself: https://github.com/SAP/apibusinesshub-integration-recipes
+ * Reads an integration flow as SAP exports it (docs/adr/0019): the hash of its content, its sender and receiver
+ * channels, what starts it and how its exception subprocesses end. SAP publishes no schema of a channel's
+ * properties. The names here were found in the flows that SAP publishes itself:
+ * https://github.com/SAP/apibusinesshub-integration-recipes
  *
  * A property that isn't in these lists is never shown, because an adapter by somebody else can keep a
  * password under any name.
  */
 
 import { contentHash } from "../../../core/content-hash.js";
-import { maskCredentials, REDACTED } from "../../../core/redaction.js";
+import { REDACTED } from "../../../core/redaction.js";
 import { readXml, XmlError, type XmlElement } from "../../../core/xml.js";
 import { readZip, ZipError, type ZipFile } from "../../../core/zip.js";
 import { compact } from "./diagnostics-support.js";
+import { eventsOf } from "./flow-events.js";
+import { masked, MAX_READ, settingsOf, shown } from "./flow-model.js";
 
 /** Of the archive as SAP sends it. */
 export const MAX_ARCHIVE_BYTES = 16 * 1024 * 1024;
 const ARCHIVE_LIMITS = { maxFiles: 2_000, maxBytes: 100 * 1024 * 1024 };
 const MODEL_LIMITS = { maxDepth: 64, maxElements: 200_000 };
 const MAX_MODEL_BYTES = 10 * 1024 * 1024;
-const MAX_VALUE = 500;
-/** More of a value isn't looked at. Whoever builds a flow decides how long and how many the values are. */
-const MAX_READ = 2_000;
-/** What a cut leaves of a credential can be too little for the patterns, so this much in front of one isn't shown. */
-const NEAR_CUT = 1_000;
 const MAX_CHANNELS = 500;
 
 const MODEL = /^src\/main\/resources\/scenarioflows\/integrationflow\/[^/]+\.iflw$/;
@@ -53,15 +51,6 @@ export function namesSecret(name: string): boolean {
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/_+$/, "");
   return SECRET_NAME.test(plain) && !NAMES_NO_SECRET.test(plain);
-}
-
-const masked = (text: string) => maskCredentials(text.slice(0, MAX_READ));
-
-function shown(text: string): string {
-  const safe = masked(text);
-  const safeEnd = text.length > MAX_READ ? Math.max(0, safe.length - NEAR_CUT) : safe.length;
-  const end = Math.min(MAX_VALUE, safeEnd);
-  return end < safe.length ? `${safe.slice(0, end)}… [truncated]` : safe;
 }
 
 export function describeParameter(row: Readonly<Record<string, unknown>>): Parameter | undefined {
@@ -123,19 +112,6 @@ export interface Channel {
   readonly queue?: string;
 }
 
-const childOf = (element: XmlElement, name: string) => element.children.find((child) => child.name === name);
-
-/** The settings of an element, by their name in lower case: adapters spell the same one differently. */
-function settingsOf(element: XmlElement): Map<string, string> {
-  const settings = new Map<string, string>();
-  for (const property of childOf(element, "extensionElements")?.children ?? []) {
-    const key = childOf(property, "key")?.text.trim().toLowerCase();
-    const value = childOf(property, "value")?.text.trim();
-    if (key && value && !settings.has(key)) settings.set(key, value);
-  }
-  return settings;
-}
-
 function channelOf(flow: XmlElement, systems: ReadonlyMap<string, string>, parameters: ReadonlyMap<string, string>) {
   const settings = settingsOf(flow);
   const read = (...names: readonly string[]) => {
@@ -186,12 +162,16 @@ function channelsOf(models: readonly XmlElement[], parameters: ReadonlyMap<strin
 // The archive
 // ---------------------------------------------------------------------------
 
-export interface FlowContent {
+/** What the model of a flow says. All of it is missing when the model can't be read. */
+type FlowModel = Omit<ReturnType<typeof channelsOf> & ReturnType<typeof eventsOf>, "notes">;
+
+export interface FlowContent extends Partial<FlowModel> {
   readonly hash?: string;
-  readonly channels?: readonly Channel[];
   /** What couldn't be read, and why. */
   readonly notes: readonly string[];
 }
+
+const OF_MODEL = "channels, start events or exception subprocesses";
 
 function readModel({ content }: ZipFile): XmlElement {
   if (content.length > MAX_MODEL_BYTES) throw new XmlError(`more than ${MAX_MODEL_BYTES} bytes`);
@@ -211,17 +191,19 @@ export async function readFlowContent(archive: Buffer, parameters: ReadonlyMap<s
     files = await readZip(archive, ARCHIVE_LIMITS);
   } catch (err) {
     if (!(err instanceof ZipError)) throw err;
-    return { notes: [`No content hash and no channels: the archive that SAP sent can't be read (${err.message}).`] };
+    return { notes: [`No content hash, ${OF_MODEL}: the archive that SAP sent can't be read (${err.message}).`] };
   }
   const hash = contentHash(files);
   const notes = hash ? [] : ["No content hash: a file name in the archive has a control character."];
   const models = files.filter(({ path }) => MODEL.test(path));
-  if (models.length === 0) return { hash, notes: [...notes, "No channels: the archive has no model of a flow."] };
+  if (models.length === 0) return { hash, notes: [...notes, `No ${OF_MODEL}: the archive has no model of a flow.`] };
   try {
-    const { channels, notes: more } = channelsOf(models.map(readModel), parameters);
-    return { hash, channels, notes: [...notes, ...more] };
+    const read = models.map(readModel);
+    const channels = channelsOf(read, parameters);
+    const events = eventsOf(read);
+    return { hash, ...channels, ...events, notes: [...notes, ...channels.notes, ...events.notes] };
   } catch (err) {
     if (!(err instanceof XmlError)) throw err;
-    return { hash, notes: [...notes, `No channels: the model of the flow can't be read (${err.message}).`] };
+    return { hash, notes: [...notes, `No ${OF_MODEL}: the model of the flow can't be read (${err.message}).`] };
   }
 }

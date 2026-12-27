@@ -43,7 +43,11 @@ function resultType(schema: JsonSchemaProperty, indent = ""): string {
   if (schema.const !== undefined) return JSON.stringify(schema.const);
   if (schema.enum) return schema.enum.map((value) => JSON.stringify(value)).join(" | ");
   if (schema.anyOf) return schema.anyOf.map((option) => resultType(option, indent)).join(" | ");
-  if (schema.type === "array") return `${resultType(schema.items ?? {}, indent)}[]`;
+  if (schema.type === "array") {
+    const { items = {} } = schema;
+    const item = resultType(items, indent);
+    return items.enum || items.anyOf ? `(${item})[]` : `${item}[]`;
+  }
   if (!schema.properties) return typeOf(schema).replace("integer", "number");
   const required = new Set(schema.required ?? []);
   const fields = Object.entries(schema.properties).map(([name, field]) => {

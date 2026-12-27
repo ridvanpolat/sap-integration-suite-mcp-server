@@ -16,6 +16,12 @@ All notable changes to this project are documented in this file. The format foll
   snapshot of `tools/list` differs. For an integration flow with more than 200 messages in the window, a report can send
   up to 4 requests more: one if more than 20 messages are in process, and three in a long outage. The
   [tool reference](docs/tools.md#sap_cpi_get_process_health) names every case.
+- **How to read a status**: `sap_cpi_describe_integration_flow` says whether a message or a timer starts the flow
+  (`started_by`), and how each exception subprocess ends (`exception_subprocesses`). With a normal end, SAP can show a
+  message as `COMPLETED` although there was an error, and `basis.notes` says so then
+  ([runbook](docs/operations.md#what-a-status-says-about-a-delivery)). It has not run against a tenant.
+  *Migrate*: as above, a snapshot of `tools/list` differs. One call sends as many requests as before. When the content
+  of the flow can't be read, the notes name the new fields as well.
 - **A name for the rules of error fingerprints**: `fingerprint_format` (in the text `fingerprintFormat`), now
   `error-fingerprint/v1`, stands next to every fingerprint of `sap_cpi_summarize_failures` and
   `sap_cpi_get_process_health`. The values are those of every release since 3.1.0, and only a major version can bring

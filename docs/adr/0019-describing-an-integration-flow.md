@@ -1,6 +1,7 @@
 # ADR 0019 — Describing an integration flow, and a hash of its content
 
-- Status: Accepted (application message IDs added to section 1 on 2026-12-26)
+- Status: Accepted (added to section 1: application message IDs on 2026-12-26, start events and exception subprocesses
+  on 2026-12-27)
 - Related: ADR 0008 (redaction), ADR 0013 (diagnostic tools), ADR 0015 (published requests), ADR 0016 (structured results)
 
 ## Context
@@ -21,6 +22,8 @@ What is known about the archive:
 |---|---|
 | A flow can be downloaded in its current state (`active`) or by its version. Flows of configure-only packages can't. | `specs/CloudIntegration/IntegrationContent.yaml` |
 | The model is BPMN 2.0 in XML, in `src/main/resources/scenarioflows/integrationflow/<name>.iflw`. A channel is a `messageFlow` whose properties name the adapter, the direction and the settings. SAP publishes no schema of these properties. | 199 flows in SAP's [integration recipes](https://github.com/SAP/apibusinesshub-integration-recipes) |
+| A main process starts with a message or with a timer, a local one when it is called. An exception subprocess is a `subProcess` that starts with an error event, and has one end event: End Message, Error End or Escalation End. | the same: 212 main processes, 229 local ones, 204 exception subprocesses |
+| The end event of an exception subprocess sets the status of the message whose error it caught: `COMPLETED` for End Message, `FAILED` for Error End, `ESCALATED` for Escalation End. | SAP's [design guidelines](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/handle-exceptions-ca95c61.md); its pages on the [End Message event](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/define-end-message-event-4774b5f.md) and the [exception subprocess](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/define-exception-subprocess-690e078.md) say otherwise for the first |
 | None of these models has a document type declaration. The largest has 492 KB, 7,209 elements and 8 levels. The largest archive has 32 files and 2.5 MB unpacked. | the same |
 | `parameters.prop` and `metainfo.prop` have a line such as `#Sun Dec 22 13:40:35 UTC 2019`. Java writes it whenever it [saves properties](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Properties.html). | all 195 `parameters.prop` and 16 `metainfo.prop` in them |
 
@@ -35,6 +38,11 @@ the number of messages per day for seven days. A part that SAP refuses or doesn'
 
 Of a custom header property only the name is asked for and shown. It tells where a business key is logged, so
 that `sap_cpi_find_messages_by_business_key` can look for one. The value would be business data.
+
+Two facts from the model say how the status of a message has to be read. If a timer starts the flow (`started_by`), a
+message is a run and not a document. If an exception subprocess ends normally (`exception_subprocesses`), a message can
+be `COMPLETED` although there was an error, and a note says so. An event of a kind that the server doesn't know is
+`other`: it never counts as a normal end.
 
 The other place for a business key is the application message ID. Of the latest 100 messages the tool counts
 those that have one, and shows the two numbers. That says whether the flow can be searched by a document number.
@@ -109,6 +117,8 @@ A format that others compute can't be corrected quietly. A change of the rules g
 - One call sends about 20 requests to SAP, seven of them to count the messages of a day.
 - The names of the settings come from published examples. When SAP renames one, the setting is missing in the
   result until this server knows the new name.
+- Not confirmed on a tenant: the status after an exception subprocess with a normal end, about which SAP's pages
+  disagree.
 - Not confirmed on a tenant: that two downloads of one saved version have the same hash. The tenant check
   ([CONTRIBUTING.md](../../CONTRIBUTING.md)) downloads flows twice and compares. If they differ, the rules have to change,
   as `content-hash/v2` when a release with `v1` is out.

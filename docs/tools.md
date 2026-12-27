@@ -201,7 +201,7 @@ Structured result:
   basis?: {
     notes: string[];
   };
-  items?: { // From an action that lists
+  items?: ({ // From an action that lists
     kind: "queue";
     number_of_messages?: number; // Waiting and failed messages together
     active?: boolean; // False for a queue that is stopped
@@ -228,7 +228,7 @@ Structured result:
       message_type?: string;
       application_id?: string;
     };
-  }[];
+  })[];
   item?: { // From every other action
     kind: "broker";
     capacity?: number; // Storage in use, in SAP's unit
@@ -697,7 +697,7 @@ Structured result:
 
 ### `sap_cpi_describe_integration_flow`
 
-What one integration flow is made of: package, saved and deployed version, inbound endpoints, sender and receiver channels with adapter, address, authentication method, credential alias and queue, externalized parameters with secrets masked, names of the custom header properties in recent messages, how many of them had an application message ID, and messages per day for the last seven days. Also a hash of its content, which is equal for equal content on any tenant.
+What one integration flow is made of: package, saved and deployed version, whether a message or a timer starts it, inbound endpoints, sender and receiver channels with adapter, address, authentication method, credential alias and queue, how its exception subprocesses end, externalized parameters with secrets masked, names of the custom header properties in recent messages, how many of them had an application message ID, and messages per day for the last seven days. Also a hash of its content, which is equal for equal content on any tenant.
 
 - **Annotations**: read-only
 - **Access**: read
@@ -722,6 +722,7 @@ Structured result:
     deployed_at?: string; // date-time
     content_hash?: string; // SHA-256 of the saved version, by the rules of content_hash_format
     content_hash_format?: "content-hash/v1";
+    started_by?: ("message" | "timer" | "other")[]; // Start events of the described version. timer: its messages are runs of the flow, not documents
     endpoints?: { // Inbound addresses of the deployed version
       protocol?: string;
       untrusted: {
@@ -741,6 +742,14 @@ Structured result:
         credential_alias?: string;
         key_alias?: string;
         queue?: string;
+      };
+    }[];
+    exception_subprocesses?: { // Empty when the described version has none
+      process: "main" | "local"; // The kind of process whose errors it catches
+      ends_with: ("error" | "escalation" | "normal" | "other")[]; // Sets the status of a message that had an error. error: FAILED, escalation: ESCALATED, normal: COMPLETED
+      untrusted: {
+        name?: string;
+        process_name?: string;
       };
     }[];
     parameters?: { // Externalized parameters. masked: the value holds or could hold a secret
