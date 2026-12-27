@@ -331,6 +331,10 @@ export interface MaskedCode {
   readonly characters: number;
 }
 
+/** The secrets that would be masked, for telling whether a text has one that another doesn't have. */
+export const secretsOf = (text: string): ReadonlySet<string> =>
+  new Set(merged(secretsIn(text)).map(({ start, end }) => text.slice(start, end)));
+
 export function maskCode(text: string): MaskedCode {
   const ranges = merged(secretsIn(text));
   let out = "";

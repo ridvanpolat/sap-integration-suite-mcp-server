@@ -6,7 +6,7 @@
  */
 
 import * as fc from "fast-check";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { contentHash, fileHash } from "../../src/core/content-hash.js";
 import { connectAudited, type Audited } from "../support/audit-records.js";
 import { flowWith, SapArtifacts, type Files, type StoredArtifact } from "../support/sap-artifacts.js";
@@ -52,16 +52,16 @@ let sap: SapArtifacts;
 /** What the tool declares, without room for a field that it doesn't. */
 let schema: Record<string, unknown>;
 
+const CHANGES = {
+  MCP_ALLOW_CONTENT_WRITES: "true",
+  MCP_WRITE_PACKAGES: "acme,acme_test",
+  MCP_LANDSCAPE: "dev",
+  MCP_APPROVAL: "off",
+  MCP_ALLOWED_TOOLS: `${TOOL},sap_plan_change`,
+};
+
 beforeAll(async () => {
-  s = await connectAudited({
-    env: {
-      MCP_ALLOW_CONTENT_WRITES: "true",
-      MCP_WRITE_PACKAGES: "acme,acme_test",
-      MCP_LANDSCAPE: "dev",
-      MCP_APPROVAL: "off",
-      MCP_ALLOWED_TOOLS: `${TOOL},sap_plan_change`,
-    },
-  });
+  s = await connectAudited({ env: CHANGES });
   const { tools } = await s.client.listTools();
   schema = closed(tools.find(({ name }) => name === TOOL)?.outputSchema ?? {});
 });
@@ -71,7 +71,16 @@ function has(artifacts: Record<string, StoredArtifact>) {
   sap = new SapArtifacts(artifacts);
   s.recorder.respondWith(sap.respond);
 }
+/** Later than any change of the test before, which SAP perhaps doesn't show yet. */
+const realNow = performance.now.bind(performance);
+let hours = 0;
+const waited = (ms: number) => {
+  const later = performance.now() + ms - realNow();
+  vi.spyOn(performance, "now").mockImplementation(() => realNow() + later);
+};
+
 beforeEach(() => {
+  waited(++hours * 3_600_000);
   has({ [FLOW]: flowWith({ ...FILES }) });
   s.recorder.calls.length = 0;
   s.output.text = "";
@@ -292,7 +301,10 @@ describe("what SAP gets", () => {
       await change(args);
       counted[args.action] = requests().length;
     }
-    const said = Object.entries(documented).flatMap(([actions, count]) =>
+    const { "In addition, for a parameter whose new value isn't in the content of the artifact": more, ...usual } =
+      documented;
+    expect(more).toBe("1");
+    const said = Object.entries(usual).flatMap(([actions, count]) =>
       [...actions.matchAll(/`(\w+)`/g)].map(([, action = ""]) => [action, Number(count)] as const),
     );
     expect(Object.fromEntries(said)).toEqual(counted);
@@ -390,6 +402,17 @@ describe("without a change", () => {
     { action: "set_parameter", parameter: "host", value: "globex" },
     { action: "save_version", newVersion: "1.0.8" },
   ];
+
+  it.each(["acme_tes", "acme_test2", "ACME", "Acme_test", "acm", "acme,acme_test", "acme.", "xacme"])(
+    "an artifact in the package %j, which is only like one that may be changed",
+    async (packageId) => {
+      has({ [FLOW]: flowWith({ ...FILES }, { packageId }) });
+      expect(await refusal({ action: "delete_resource", path: SCRIPT })).toContain("[FORBIDDEN_BY_PROFILE]");
+      const created = await refusal({ action: "create", artifactId: "acme_new", packageId });
+      expect(created).toContain("[FORBIDDEN_BY_PROFILE]");
+      expect(sap.changes).toEqual([]);
+    },
+  );
 
   it.each(EACH)("$action in a package that may not be changed, whose content nobody reads", async (args) => {
     has({ [FLOW]: flowWith({ ...FILES }, { packageId: "globex", parameters: { host: "acme" } }) });
@@ -528,15 +551,77 @@ describe("without a change", () => {
   it("a text that is longer than one that can be read", async () => {
     const content = `// ${"ä".repeat(524_288)}`;
     expect(await refusal({ action: "add_resource", fileName: "a.js", content })).toContain("content takes up to");
+    // With the line ends of the file it would be.
+    has({ [FLOW]: flowWith({ [SCRIPT]: "a\r\n" }) });
+    const lines = "a\n".repeat(400_000);
+    const args = { action: "replace_resource", path: SCRIPT };
+    expect(await refusal({ ...args, content: lines })).toContain("content takes up to");
     nothingChanged();
+    expect((await change({ ...args, content: lines.slice(0, 600_000) })).files).toEqual([`changed ${SCRIPT}`]);
   });
 
   it("leaves in a file what it had before, such as a space without a break", async () => {
-    has({ [FLOW]: flowWith({ [SCRIPT]: "def a = '\u00a0[REDACTED]'\n" }) });
-    await change({ action: "replace_resource", path: SCRIPT, content: "def b = '\u00a0[REDACTED]'\n" });
-    const twice = "def b = '\u00a0\u00a0[REDACTED]'\n";
+    has({ [FLOW]: flowWith({ [SCRIPT]: "def a = '\u00a0'\n" }) });
+    await change({ action: "replace_resource", path: SCRIPT, content: "def b = '\u00a0'\n" });
+    const twice = "def b = '\u00a0\u00a0'\n";
     expect(await refusal({ action: "replace_resource", path: SCRIPT, content: twice })).toContain("U+00A0");
     expect(sap.changes).toHaveLength(1);
+  });
+
+  it("a mark that the file had, in any other line than before", async () => {
+    // The first line is by whoever wrote the script, the second is what a reader sees of the third.
+    const [own, seen, real] = [`log("[REDACTED]")`, `def password = "[REDACTED]"`, `def password = "${SECRET}"`];
+    has({ [FLOW]: flowWith({ [SCRIPT]: `${own}\r\n${real}\r\nreturn 1\r\n` }) });
+    const replace = (...lines: string[]) => ({
+      action: "replace_resource",
+      path: SCRIPT,
+      content: lines.map((line) => `${line}\n`).join(""),
+    });
+    for (const lines of [
+      // One mark as before, in the place of the secret.
+      ["log(1)", seen, "return 2"],
+      [own, seen, "return 2"],
+      [own, own, "return 2"],
+      [`${own} // same`, "return 2"],
+    ]) {
+      expect(await refusal(replace(...lines))).toContain("mark for a secret");
+    }
+    nothingChanged();
+    expect((await change(replace(own, "return 2"))).files).toEqual([`changed ${SCRIPT}`]);
+  });
+
+  it.each(["groovy", "js", "enrich."])("%j as the name of a new file, which has no ending", async (fileName) => {
+    expect(await refusal({ action: "add_resource", fileName, content: "var a" })).toContain("with these endings");
+    nothingChanged();
+  });
+
+  // What the tool that describes a flow shows of a value isn't the value.
+  it.each<[string, string, string]>([
+    ["the mark of a masked secret", "[REDACTED]", "mark for a secret"],
+    ["the mark of a masked secret in it", "user=acme;[REDACTED];host=acme.example.test", "mark for a secret"],
+    ["an address without its query", "https://acme.example.test/cb?…", "left out a part of an address"],
+    ["an address without its user", "https://…@acme.example.test/cb", "left out a part of an address"],
+    ["the start of a long text", `${"a".repeat(500)}… [truncated]`, "isn't the whole one"],
+  ])("a value with %s", async (_what, value, said) => {
+    has({ [FLOW]: flowWith({ ...FILES }, { parameters: { host: "acme" } }) });
+    expect(await refusal({ action: "set_parameter", parameter: "host", value })).toContain(said);
+    nothingChanged();
+    // Somebody else can have written the same there.
+    has({ [FLOW]: flowWith({ ...FILES }, { parameters: { host: `${value}\na` } }) });
+    await change({ action: "set_parameter", parameter: "host", value: `${value}\nb` });
+    expect(sap.changes).toHaveLength(1);
+  });
+
+  it.each([
+    "user=acme;password=geheim;host=acme.example.test",
+    "https://acme.example.test/cb?code=acme",
+    "https://acme:geheim@acme.example.test/cb",
+  ])("the new value of a parameter that holds something masked: %s", async (value) => {
+    has({ [FLOW]: flowWith({ ...FILES }, { parameters: { target: value } }) });
+    const text = await refusal({ action: "set_parameter", parameter: "target", value: "globex" });
+    expect(text).toContain("[NOT_AVAILABLE] The value that this parameter has now holds something");
+    expect(text).not.toMatch(/geheim|code=/);
+    nothingChanged();
   });
 });
 
@@ -583,8 +668,20 @@ describe("the text of a file", () => {
     const { item, text } = await replace(`def password = "${SECRET}"\n`);
     expect(item.notes).toEqual([expect.stringContaining("looks like a password")]);
     expect(text + JSON.stringify(s.log) + s.output.text).not.toContain(SECRET);
-    // The one that was there before isn't new.
+    // The one that was there before isn't new, and another one in its place is.
     expect((await replace(`def password = "${SECRET}" // same\n`)).item.notes).toBeUndefined();
+    expect((await replace(`def password = "globex12"\n`)).item.notes).toEqual([
+      expect.stringContaining("looks like a password"),
+    ]);
+  });
+
+  it("can be a part of a long file, and the result says so", async () => {
+    const lines = Array.from({ length: 501 }, (_, n) => `line ${n}\n`);
+    has({ [FLOW]: flowWith({ [SCRIPT]: lines.join("") }) });
+    const { item } = await replace(lines.slice(0, 500).join(""));
+    expect(item.notes).toEqual(["The file had 501 lines, and the new text has 500."]);
+    // This one a reader gets as a whole.
+    expect((await replace(lines.slice(0, 20).join(""))).item.notes).toBeUndefined();
   });
 });
 
@@ -674,12 +771,42 @@ describe("the artifact after the change", () => {
     expect(item.notes).toBeUndefined();
   });
 
-  it("can be the same as before for a version", async () => {
+  it("can be the same as before for a version, and the result says what that means", async () => {
     const files = { ...sap.artifacts[FLOW]!.files };
     sap.options = { afterChange: (artifact) => (artifact.files = files) };
     const { item } = await change({ action: "save_version", newVersion: "1.0.8" });
     expect(item).toMatchObject({ content_hash: current(), previous_content_hash: current(), changed_files: [] });
-    expect(item.notes).toBeUndefined();
+    expect(item.notes).toEqual([expect.stringContaining("SAP may not show the version yet")]);
+    // It is no reason to hold up the next change.
+    sap.options = {};
+    expect((await change(REPLACE)).item.content_hash).toBe(current());
+  });
+
+  it("can be the same as before for a parameter that SAP keeps apart from the archive", async () => {
+    has({ [FLOW]: flowWith({ ...FILES }, { parameters: { host: "acme" } }) });
+    const files = { ...sap.artifacts[FLOW]!.files };
+    sap.options = { afterChange: (artifact) => (artifact.files = files) };
+    const { item } = await change({ action: "set_parameter", parameter: "host", value: "globex" });
+    expect(item).toMatchObject({ content_hash: current(), previous_content_hash: current(), changed_files: [] });
+    expect(item.notes).toEqual([expect.stringContaining("SAP has the new value of the parameter")]);
+    expect(requests()).toHaveLength(6);
+    expect((await change({ action: "set_parameter", parameter: "host", value: "acme" })).item.content_hash).toBe(
+      current(),
+    );
+  });
+
+  it("has no hash as long as SAP shows the old value of a parameter", async () => {
+    has({ [FLOW]: flowWith({ ...FILES }, { parameters: { host: "acme" } }) });
+    const files = { ...sap.artifacts[FLOW]!.files };
+    sap.options = {
+      afterChange: (artifact) => {
+        artifact.files = files;
+        artifact.parameters = { host: "acme" };
+      },
+    };
+    const { item } = await change({ action: "set_parameter", parameter: "host", value: "globex" });
+    expect(item.content_hash).toBeNull();
+    expect(item.notes).toEqual([expect.stringContaining("doesn't show it yet")]);
   });
 
   it("names a hundred files at most", async () => {
@@ -701,6 +828,94 @@ describe("the artifact after the change", () => {
     // The next call isn't held up.
     sap.options = {};
     expect((await change(REPLACE)).item.content_hash).toBe(current());
+  });
+});
+
+/** SAP answers a change of a file with 202, "Update triggered". */
+describe("a change that SAP doesn't show yet", () => {
+  const replace = (content: string) => ({ action: "replace_resource", path: SCRIPT, content });
+  let old: string | undefined;
+  /** The first change is made, and whoever reads the artifact gets the content from before. */
+  beforeEach(async () => {
+    const { files } = sap.artifacts[FLOW]!;
+    old = hashOf(files);
+    sap.artifacts[FLOW]!.shown = { ...files };
+    expect((await change(replace("return 1\n"))).item.content_hash).toBeNull();
+    expect(sap.changes).toHaveLength(1);
+  });
+  const next = () => ({ ...replace("return 2\n"), expectedContentHash: old });
+
+  it("isn't overwritten by one that names the content from before", async () => {
+    for (const args of [next(), { action: "save_version", newVersion: "1.0.8", expectedContentHash: old }]) {
+      const text = await refusal(args);
+      expect(text).toContain("[CONTENT_CHANGED] This server has changed the artifact a moment ago");
+    }
+    const planned = await send(next(), "sap_plan_change");
+    expect(planned.content[0]?.text).toContain("[CONTENT_CHANGED]");
+    expect(sap.changes).toHaveLength(1);
+  });
+
+  it("is the start for the next one once SAP shows it", async () => {
+    delete sap.artifacts[FLOW]!.shown;
+    expect((await change({ ...next(), expectedContentHash: current() })).item.content_hash).toBe(current());
+    expect(sap.changes).toHaveLength(2);
+  });
+
+  it("holds up nobody for longer than two minutes", async () => {
+    waited(119_000);
+    expect(await refusal(next())).toContain("[CONTENT_CHANGED]");
+    waited(2_000);
+    await change(next());
+    expect(sap.changes).toHaveLength(2);
+  });
+
+  it("holds up no other artifact, and no other deployment", async () => {
+    sap.artifacts["Integration acme_other"] = flowWith({ ...FILES });
+    const { item } = await change({ ...next(), artifactId: "acme_other" });
+    expect(item.previous_content_hash).toBe(old);
+    const other = await connectAudited({ env: CHANGES });
+    try {
+      other.recorder.respondWith(sap.respond);
+      const args = { artifactType: "integration_flow", artifactId: "acme_orders", ...next() };
+      expect((await other.call(TOOL, args)).isError ?? false).toBe(false);
+    } finally {
+      await other.close();
+    }
+  });
+});
+
+describe("a change of which nobody knows whether SAP has made it", () => {
+  const REPLACE = { action: "replace_resource", path: SCRIPT, content: "return 2\n" };
+  const answered = (answer: () => Response) => {
+    sap.options = { before: ({ method }) => (method === "PUT" ? answer() : undefined) };
+  };
+
+  it.each<[string, () => Response, string]>([
+    ["fails", () => sapError(500, "Failed somehow"), "UPSTREAM_ERROR"],
+    ["isn't there", () => sapError(503), "UPSTREAM_UNAVAILABLE"],
+    ["takes too long", () => sapError(408), "UPSTREAM_ERROR"],
+    ["shows a page to sign in", () => new Response("<html>"), "UPSTREAM_INVALID_RESPONSE"],
+  ])("because SAP %s, is one to look at", async (_what, answer, code) => {
+    answered(answer);
+    const { isError, content, structuredContent } = await send(REPLACE);
+    expect(isError).toBe(true);
+    expect(content[0]?.text).toMatch(
+      new RegExp(`^\\[${code}\\] [^]*\\nSAP may have made this change all the same\\. Read`),
+    );
+    // This server's words stand apart from SAP's.
+    expect(structuredContent).toMatchObject({ error_code: code, retryable: false });
+    const { message, untrusted } = structuredContent as { message?: string; untrusted?: { message: string } };
+    expect(message).toMatch(/^SAP may have made this change all the same\. /);
+    expect(untrusted?.message).not.toContain("may have made");
+    expect(s.output.records()[1]).toMatchObject({ outcome: "unknown", error_code: code });
+  });
+
+  it.each([400, 403, 404, 409, 423, 429])("isn't one that SAP refuses with %i", async (status) => {
+    answered(() => sapError(status, "Refused"));
+    const { content, structuredContent } = await send(REPLACE);
+    expect(content[0]?.text).toContain("Refused");
+    expect(content[0]?.text).not.toContain("may have made");
+    expect(structuredContent).not.toHaveProperty("message");
   });
 });
 
@@ -735,9 +950,9 @@ describe("the plan of a change", () => {
     return (JSON.parse(JSON.stringify(structuredContent)) as { item: Plan }).item;
   }
 
-  it("shows what the text becomes, line by line, and no secret", async () => {
+  it("shows what the text becomes, line by line, and no secret that was there", async () => {
     has({ [FLOW]: flowWith({ [SCRIPT]: `def password = "${SECRET}"\ndef a = 1\nreturn a\n` }) });
-    const content = `def password = "${SECRET}2"\ndef a = 1\nreturn a + 1\n`;
+    const content = `def password = "globex12"\ndef a = 1\nreturn a + 1\n`;
     const found = await plan({ action: "replace_resource", path: SCRIPT, content });
     expect(found.access).toBe("destructive");
     expect(found.state).toEqual({
@@ -749,10 +964,14 @@ describe("the plan of a change", () => {
     expect(found.untrusted.difference?.split("\n")).toEqual([
       "@@ -1,3 +1,3 @@",
       '-def password = "[REDACTED]"',
-      '+def password = "[REDACTED]"',
+      '+def password = "globex12"',
       " def a = 1",
       "-return a",
       "+return a + 1",
+    ]);
+    expect(found.notes).toEqual([
+      expect.stringContaining("looks like a password"),
+      "In the lines that go, secrets are masked. The new text is shown as it was sent.",
     ]);
     const sha256 = fileHash({ path: "", content: Buffer.from(content) });
     const facts = `[${Buffer.byteLength(content)} bytes, SHA-256 ${sha256}]`;
@@ -779,11 +998,44 @@ describe("the plan of a change", () => {
   });
 
   it("shows the value that a parameter has now", async () => {
-    has({ [FLOW]: flowWith({ ...FILES }, { parameters: { host: "acme" } }) });
-    const { state, untrusted } = await plan({ action: "set_parameter", parameter: "host", value: "globex" });
+    has({ [FLOW]: flowWith({ ...FILES }, { parameters: { host: "acme", list: "a,".repeat(400) } }) });
+    const { state, untrusted, notes } = await plan({ action: "set_parameter", parameter: "host", value: "globex" });
     expect(state["untrusted"]).toMatchObject({ parameter: { value: "acme" } });
     expect(untrusted.arguments).toMatchObject({ parameter: "host", value: "globex" });
     expect(untrusted).not.toHaveProperty("difference");
+    expect(notes).toBeUndefined();
+    // Of a long one only the start, and the plan says so.
+    const long = await plan({ action: "set_parameter", parameter: "list", value: "b" });
+    expect(long.notes).toEqual(["The value had 800 characters, more than this server shows. The new one has 1."]);
+  });
+
+  it("doesn't exist where a result has no room for all of it", async () => {
+    const other = await connectAudited({ env: { ...CHANGES, MCP_MAX_RESULT_BYTES: "20000" } });
+    try {
+      other.recorder.respondWith(sap.respond);
+      const planned = (lines: number) =>
+        other.call("sap_plan_change", {
+          tool: TOOL,
+          arguments: {
+            action: "add_resource",
+            artifactType: "integration_flow",
+            artifactId: "acme_orders",
+            expectedContentHash: current(),
+            fileName: "a.js",
+            content: `var a = ""\n`.repeat(lines),
+          },
+        });
+      const refused = (await planned(1_200)).content[0]?.text;
+      expect(refused).toContain("[INVALID_REQUEST] This change can't be planned here");
+      expect(refused).toContain("MCP_MAX_RESULT_BYTES");
+      const { isError, structuredContent } = await planned(1_000);
+      expect(isError ?? false).toBe(false);
+      const { item, page } = structuredContent as { item: Plan; page?: object };
+      expect(item.untrusted.difference?.split("\n")).toHaveLength(1_001);
+      expect(page).toBeUndefined();
+    } finally {
+      await other.close();
+    }
   });
 
   it("says that a new artifact isn't there yet", async () => {
@@ -871,6 +1123,8 @@ describe("the record of a change", () => {
       const names = (targets: Record<string, string> = {}) =>
         Object.fromEntries(Object.entries(targets).filter(([name]) => !/hash|file_bytes|file_sha256/.test(name)));
       expect(names(requested?.targets)).toEqual(names(completed?.targets));
+      // The package that the caller names isn't the one of the artifact.
+      expect(requested?.sap).toEqual({ client_id: "cpi-client", ci: { iflow: { id: "acme_orders" } } });
       expect(completed?.sap).toEqual({
         client_id: "cpi-client",
         ci: { package: { id: "acme" }, iflow: { id: "acme_orders" } },
@@ -911,6 +1165,36 @@ describe("the record of a change", () => {
     expect(completed?.["targets"]).toEqual({
       artifact_type: "integration_flow",
       new_content_hash: current("Integration acme_new"),
+    });
+  });
+
+  it("has no name with a space in it, and the event in the log has it", async () => {
+    const [path, parameter] = ["src/main/resources/xsd/order item.xsd", "host name"];
+    has({ [FLOW]: flowWith({ ...FILES }, { parameters: { [parameter]: "acme" } }) });
+    await change({ action: "replace_resource", path, content: "<schema a='1'/>" });
+    await change({ action: "set_parameter", parameter, value: "globex" });
+    const records = s.output.records().map(({ targets }) => targets as Record<string, unknown>);
+    expect(records.map(({ path: file, parameter: name }) => [file, name])).toEqual([
+      [null, undefined],
+      [null, undefined],
+      [undefined, null],
+      [undefined, null],
+    ]);
+    const events = s.log.filter(({ event }) => event === "audit");
+    expect(events.map(({ targets }) => targets)).toMatchObject([{ path }, { parameter }]);
+  });
+
+  it("of a call for a package that may not be changed names it, and the log says that the call was denied", async () => {
+    has({ [FLOW]: flowWith({ ...FILES }, { packageId: "globex" }) });
+    await refusal({ action: "delete_resource", path: SCRIPT });
+    expect(s.output.records()[1]).toMatchObject({
+      type: "change_completed",
+      error_code: "FORBIDDEN_BY_PROFILE",
+      sap: { ci: { package: { id: "globex" }, iflow: { id: "acme_orders" } } },
+    });
+    expect(s.log.find(({ event }) => event === "tool.call")).toMatchObject({
+      outcome: "denied",
+      errorCode: "FORBIDDEN_BY_PROFILE",
     });
   });
 

@@ -17,6 +17,7 @@ import {
   ARTIFACT_TYPES,
   artifactName,
   hiddenBecause,
+  LINES_OF_A_PART,
   readArtifact,
   textOf,
   versionIn,
@@ -27,7 +28,6 @@ import { compared, contentOutput, listed, shownText, type Listed, type VersionFa
 import { compact } from "./diagnostics-support.js";
 import { changesOf, factsOf } from "./file-changes.js";
 
-const DEFAULT_TOP = 500;
 const MAX_TOP = 2_000;
 /** Of the text of a file, as JSON writes it. */
 const MAX_SHOWN_BYTES = 200_000;
@@ -132,7 +132,7 @@ export const contentReadingTools = [
         .min(1)
         .max(MAX_TOP)
         .optional()
-        .default(DEFAULT_TOP)
+        .default(LINES_OF_A_PART)
         .describe("Lines of the file, or files, to return at most"),
     },
     outputSchema: contentOutput,

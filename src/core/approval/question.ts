@@ -80,9 +80,8 @@ function detailLines({ difference, not_deployed_yet: files }: Details): string[]
     ...andMore(lines.length - MAX_LINES, "lines"),
     ...(files
       ? [
-          files.length === 0
-            ? "No file differs from the version that runs."
-            : "These files differ from the version that runs:",
+          // A flow can be changed and deployed without a new number, and SAP names what runs by its number only.
+          "These files differ from the saved version with the number of the one that runs, and others could too:",
           ...files.slice(0, MAX_LINES).map(({ change, path }) => `- ${change}: ${quoted(path)}`),
           ...andMore(files.length - MAX_LINES, "files"),
         ]

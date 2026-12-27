@@ -161,6 +161,17 @@ export function errorResult(code: ErrorCode, message: string, details: ErrorDeta
   return { content: [{ type: "text", text: `[${code}] ${message}` }], structuredContent, isError: true };
 }
 
+/** The error with a sentence of this server about what to do, which stands apart from the words of others. */
+export function withAdvice(error: McpToolResult, advice: string): McpToolResult {
+  const [{ text = "" } = {}, ...more] = error.content;
+  const { message, ...rest } = (error.structuredContent ?? {}) as Partial<StructuredError>;
+  return {
+    ...error,
+    content: [{ type: "text", text: `${text}\n${advice}` }, ...more],
+    structuredContent: { ...rest, message: message ? `${message} ${advice}` : advice },
+  };
+}
+
 /** The code of an error result, from its text. */
 export function errorCodeOf({ content: [first] }: CallToolResult): string | undefined {
   return first?.type === "text" ? /^\[([A-Z_]+)\]/.exec(first.text)?.[1] : undefined;

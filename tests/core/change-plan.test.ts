@@ -138,6 +138,8 @@ const DEPLOYED = {
 const flow = ({ saved, content = archive(), archive: download, runtime, messages }: Flow = {}) => ({
   "/IntegrationDesigntimeArtifacts(Id='acme_orders',Version='active')":
     saved ?? (() => entity({ Id: "acme_orders", Name: "Orders", Version: "1.0.7" })),
+  // The version that runs, by its number.
+  "Version='1.0.6')/$value": download ?? (() => new Response(Uint8Array.from(archive("Bundle-Version: 1.0.6")))),
   "/$value": download ?? (() => new Response(Uint8Array.from(content))),
   "/IntegrationRuntimeArtifacts('acme_orders')": runtime ?? (() => entity(DEPLOYED)),
   "/ServiceEndpoints": () =>
@@ -262,8 +264,9 @@ describe("the plan of a deployment", () => {
 describe("the files that a deployment changes", () => {
   type Content = Readonly<Record<string, string>>;
   const SCRIPTS = "src/main/resources/script";
-  const BEFORE: Content = { [`${SCRIPTS}/a.js`]: "var a", [`${SCRIPTS}/b.js`]: "var b", "META-INF/MANIFEST.MF": "1" };
-  const AFTER: Content = { [`${SCRIPTS}/a.js`]: "var a2", [`${SCRIPTS}/c.js`]: "var c", "META-INF/MANIFEST.MF": "1" };
+  const MANIFEST = "META-INF/MANIFEST.MF";
+  const BEFORE: Content = { [`${SCRIPTS}/a.js`]: "var a", [`${SCRIPTS}/b.js`]: "var b", [MANIFEST]: "1" };
+  const AFTER: Content = { [`${SCRIPTS}/a.js`]: "var a2", [`${SCRIPTS}/c.js`]: "var c", [MANIFEST]: "1" };
   const zipped = (files: Content) =>
     new Response(Uint8Array.from(zipOf(Object.entries(files).map(([path, content]) => ({ path, content })))));
 
@@ -271,7 +274,7 @@ describe("the files that a deployment changes", () => {
   const versions = (saved: Content, running: () => Response, more: Flow = {}): Answers => ({
     "Version='active')/$value": () => zipped(saved),
     "/$value": running,
-    ...Object.fromEntries(Object.entries(flow(more)).filter(([end]) => end !== "/$value")),
+    ...Object.fromEntries(Object.entries(flow(more)).filter(([end]) => !end.endsWith("/$value"))),
   });
   const deploy = (answers: Answers) => plan("sap_cpi_manage_designtime_artifact", DEPLOY, answers);
   const filesOf = ({ untrusted }: Plan) =>
@@ -290,17 +293,27 @@ describe("the files that a deployment changes", () => {
     expect((await deploy(versions(AFTER, () => zipped(AFTER)))).digest).toBe(found.digest);
   });
 
-  it("can be none, unless nobody can tell because both have the same number", async () => {
-    const same = await deploy(versions(BEFORE, () => zipped(BEFORE)));
-    expect(filesOf(same)).toEqual([]);
-    const runtime = () => entity({ ...DEPLOYED, Version: "1.0.7" });
-    const unknown = await deploy(versions(BEFORE, () => zipped(BEFORE), { runtime }));
-    expect(filesOf(unknown)).toBeUndefined();
-    expect(unknown.notes).toEqual([expect.stringContaining("the same number as the saved one")]);
+  it.each(["1.0.7", "1.0.6"])("are never said to be none, whatever number runs (%s)", async (Version) => {
+    const runtime = () => entity({ ...DEPLOYED, Version });
+    const same = await deploy(versions(BEFORE, () => zipped(BEFORE), { runtime }));
+    expect(filesOf(same)).toBeUndefined();
+    expect(same.notes).toEqual([expect.stringMatching(/^SAP has the same files .* it isn't known whether/)]);
     // If the content differs, SAP has kept both.
     const draft = await deploy(versions(AFTER, () => zipped(BEFORE), { runtime }));
     expect(filesOf(draft)).toHaveLength(3);
     expect(draft).not.toHaveProperty("notes");
+  });
+
+  it("are unknown when SAP sends another version than the one that runs", async () => {
+    const [saved, running] = [AFTER, BEFORE].map((files) => ({ ...files, [MANIFEST]: "Bundle-Version: 1.0.7\n" }));
+    const found = await deploy(versions(saved!, () => zipped(running!)));
+    expect(filesOf(found)).toBeUndefined();
+    expect(found.notes).toEqual([expect.stringContaining("SAP sent an archive that names another one")]);
+    const right = { ...running!, [MANIFEST]: "Bundle-Version: 1.0.6\n" };
+    const named = await deploy(versions(saved!, () => zipped(right)));
+    expect(filesOf(named)).toHaveLength(4);
+    expect(named).not.toHaveProperty("notes");
+    expect(named.digest).toBe(found.digest);
   });
 
   it.each<[string, () => Response, string]>([

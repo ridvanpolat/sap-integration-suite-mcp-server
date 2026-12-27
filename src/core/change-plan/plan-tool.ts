@@ -10,6 +10,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { EnvConfig } from "../../config/env.js";
 import { classifyAccess, describeAction, type AccessLimits } from "../access.js";
+import { DEFAULT_MAX_RESULT_BYTES } from "../apiClient.js";
 import { authorizePayload, authorizeTool } from "../authorize.js";
 import type { SapApiClient } from "../http/client.js";
 import { describeProblems } from "../schema.js";
@@ -25,6 +26,11 @@ export interface ServiceTool {
   readonly service: string;
   readonly client: () => SapApiClient;
 }
+
+/** For the deployment and the page around a plan. */
+const RESERVED_BYTES = 1_000;
+const CUT =
+  "This change can't be planned here: what it does to the file doesn't fit in a result (MCP_MAX_RESULT_BYTES), and whoever approves it would see only a part.";
 
 /** Whether a deployment with this list of tools and payload access could make a change with the tool. */
 export function canChange(
@@ -92,6 +98,9 @@ function planTool(tools: ReadonlyMap<string, ServiceTool>, policy: ToolPolicy, c
         observation,
         forPeople,
       });
+      const { maxResultBytes = DEFAULT_MAX_RESULT_BYTES } = policy;
+      const isCut = Buffer.byteLength(JSON.stringify(data.item, null, 2)) + RESERVED_BYTES > maxResultBytes;
+      if (isCut && data.item.untrusted.difference !== undefined) return ctx.fail("INVALID_REQUEST", CUT);
       return ctx.ok(data.item, { structured: data });
     },
   });

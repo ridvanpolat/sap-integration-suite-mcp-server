@@ -16,6 +16,8 @@ import { readZip, ZipError, type ZipFile } from "../../../core/zip.js";
 /** Of the archive as SAP sends it. */
 const MAX_ARCHIVE_BYTES = 16 * 1024 * 1024;
 export const ARCHIVE_LIMITS = { maxFiles: 2_000, maxBytes: 100 * 1024 * 1024 };
+/** Lines of a file that a call returns, unless the caller asks for more. */
+export const LINES_OF_A_PART = 500;
 /** Of a file whose text is shown. */
 export const MAX_TEXT_BYTES = 1024 * 1024;
 

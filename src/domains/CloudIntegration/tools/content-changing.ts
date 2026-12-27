@@ -9,6 +9,7 @@ import { z } from "zod";
 import { CONTENT_CHANGE_TOOL } from "../../../config/content.js";
 import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { CONTENT_HASH, fileHash } from "../../../core/content-hash.js";
+import { ToolInputError, toErrorResult, withAdvice } from "../../../core/errors.js";
 import { InOrder } from "../../../core/in-order.js";
 import { itemSchema, toolOutputSchema, untrustedSchema, untrustedTexts, type DataFor } from "../../../core/results.js";
 import { defineTool } from "../../../core/tools.js";
@@ -27,6 +28,7 @@ import {
 import { CHANGEABLE } from "./content-rules.js";
 import { compact } from "./diagnostics-support.js";
 import { FILE_CHANGES } from "./file-changes.js";
+import { NotYetShown } from "./not-yet-shown.js";
 
 /** Files that a result names. A call changes one, and SAP perhaps a few others with it. */
 const MAX_FILES = 100;
@@ -121,6 +123,20 @@ function resultOf(args: ChangeArgs, { packageId, before }: Prepared, { hash, fil
 /** Calls for the same artifact, one after the other: two at once would each find the content that they expect. */
 const calls = new InOrder();
 
+/** For each deployment, by its configuration. */
+const accepted = new WeakMap<object, NotYetShown>();
+const DEFAULTS = {};
+function acceptedBy(config: object = DEFAULTS): NotYetShown {
+  const known = accepted.get(config) ?? new NotYetShown();
+  accepted.set(config, known);
+  return known;
+}
+
+const NOT_SHOWN_YET =
+  "This server has changed the artifact a moment ago, and SAP still shows it as it was before. To change that content could undo the first change, so nothing was changed. Read the artifact again in a minute or two.";
+const MAYBE_CHANGED =
+  "SAP may have made this change all the same. Read the artifact before you go on: if its content isn't as before, it has.";
+
 const EXISTING = ["add_resource", "replace_resource", "delete_resource", "set_parameter", "save_version"];
 
 export const contentChangingTools = [
@@ -159,21 +175,36 @@ export const contentChangingTools = [
       "`create`": "3",
       "`add_resource`, `replace_resource`, `delete_resource` or `save_version`": "4",
       "`set_parameter`": "5",
+      "In addition, for a parameter whose new value isn't in the content of the artifact": "1",
     },
     handler: (args, ctx) => {
       const { client, config } = ctx;
-      return calls.run(artifactPath(artifactOf(args)), async () => {
-        const prepared = await prepare(args, client, (id) => config?.content.packages.includes(id) === true);
-        const { change, packageId } = prepared;
-        ctx.record({
-          [sapObject.package]: packageId,
-          ...(change.content && {
+      const artifact = artifactPath(artifactOf(args));
+      const notYetShown = acceptedBy(config);
+      return calls.run(artifact, async () => {
+        const prepared = await prepare(args, client, (id) => {
+          // Also of a package that may not be changed.
+          ctx.record({ [sapObject.package]: id });
+          return config?.content.packages.includes(id) === true;
+        });
+        const { change, before } = prepared;
+        if (before && notYetShown.has(artifact, before.hash))
+          throw new ToolInputError(NOT_SHOWN_YET, "CONTENT_CHANGED");
+        if (change.content) {
+          ctx.record({
             "targets.file_bytes": String(change.content.length),
             "targets.file_sha256": fileHash({ path: "", content: change.content }),
-          }),
-        });
-        await client.request(change.request);
+          });
+        }
+        try {
+          await client.request(change.request);
+        } catch (error) {
+          const { changes = 0, refused = 0 } = ctx.request.requests ?? {};
+          if (changes <= refused) throw error;
+          return withAdvice(toErrorResult(error), MAYBE_CHANGED);
+        }
         const after = await readAfter(client, args, prepared);
+        if (before && after.hash === undefined) notYetShown.add(artifact, before.hash);
         ctx.record({ "targets.new_content_hash": after.hash });
         const { text, structured } = resultOf(args, prepared, after);
         return ctx.ok(text, { structured });

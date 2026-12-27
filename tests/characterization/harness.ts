@@ -87,7 +87,6 @@ export type StubResponder = (request: { method: string; url: URL; body?: string 
  * Creates a deterministic fetch stub that answers every SAP call and records
  * method, URL and header names.
  */
-
 export function createFetchRecorder() {
   const calls: RecordedRequest[] = [];
   let responder: StubResponder | undefined;

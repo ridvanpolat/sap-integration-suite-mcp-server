@@ -13,9 +13,12 @@ const CONTEXT = 3;
 /** Of the search. It takes time for each step, and memory for each of its up to about 2,200 rounds. */
 const MAX_STEPS = 2_500_000;
 
+/** A line that stays, goes or comes. */
+export type LineKind = " " | "-" | "+";
+
 /** A line of one text or of both. `at` is its index: in the new text for `+`, else in the old one. */
 interface Step {
-  readonly kind: " " | "-" | "+";
+  readonly kind: LineKind;
   readonly at: number;
 }
 
@@ -106,7 +109,7 @@ const place = (from: number, to: number) => `${to === from ? from - 1 : from},${
 export function lineDiff(
   before: readonly string[],
   after: readonly string[],
-  show: (kind: Step["kind"], at: number) => string = (kind, at) => (kind === "+" ? after : before)[at] ?? "",
+  show: (kind: LineKind, at: number) => string = (kind, at) => (kind === "+" ? after : before)[at] ?? "",
 ): string[] {
   const steps = allSteps(before, after);
   const isNear = new Uint8Array(steps.length);

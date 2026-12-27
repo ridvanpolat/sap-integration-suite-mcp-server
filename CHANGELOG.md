@@ -28,10 +28,12 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: nothing. Without the setting, `tools/list` doesn't have the tool. The first audit record of a process has
   the new setting `content_writes`.
 - **What a deployment changes**: the plan of a deployment (`sap_plan_change`) names the files that differ from the
-  version that runs (`not_deployed_yet`), and so does the question of `MCP_APPROVAL=confirm`. For a change of a file,
-  both show the lines that differ (`difference`).
-  *Migrate*: the output schema of `sap_plan_change` has two new fields, so a snapshot of `tools/list` differs. The plan
-  of a deployment, and the question about one, send one request more to SAP. Digests are the same as before.
+  version that runs (`not_deployed_yet`), and so does the question of `MCP_APPROVAL=confirm`. If it can't be known, a
+  note says why. For a change of a file, both show the lines that differ (`difference`).
+  *Migrate*: the output schema of `sap_plan_change` has two new fields and another description of `content_hash`, so a
+  snapshot of `tools/list` differs. The plan of a deployment, and the question about one, send one request more to SAP
+  and can have a note more. If SAP sends an archive that can't be read, the text of the error is another one, with the
+  same code. Digests are the same as before.
 
 ## [3.5.0] - 2026-12-27
 

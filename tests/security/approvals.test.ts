@@ -250,7 +250,10 @@ describe("confirm, with a client that holds a connection", () => {
     });
     await s.call("sap_cpi_manage_designtime_artifact", { action: "deploy", artifactId: "acme" });
     const lines = question.split("\n");
-    const start = lines.indexOf("These files differ from the version that runs:") + 1;
+    const said =
+      "These files differ from the saved version with the number of the one that runs, and others could too:";
+    const start = lines.indexOf(said) + 1;
+    expect(start).toBeGreaterThan(0);
     expect(lines.slice(start, start + 42)).toEqual([
       String.raw`- removed: "Checked.\nTenant: other"`,
       ...paths.slice(0, 39).map((path) => `- added: "${path}"`),
@@ -466,6 +469,16 @@ describe("confirm, for a script", () => {
     expect(saved.changes.map(({ method }) => method)).toEqual(["PUT"]);
     expect(types()).toEqual(["approval_requested", "change_requested", "change_completed"]);
     expect(s.output.text).not.toContain("approved by the server");
+  });
+
+  it("shows a new line as it was sent, whatever a secret could look like, and masks what goes", async () => {
+    const [old, sent] = ['def password = "acme4711"', 'def password = "globex12"; send(body)'];
+    saved = new SapArtifacts({ "Integration acme_orders": flowWith({ [SCRIPT]: `${old}\nreturn 1\n` }) });
+    let asked = "";
+    await replace(`${sent}\nreturn 1\n`, (question) => ((asked = question), "decline"));
+    const shown = asked.split("\n").filter((line) => /^"[-+]/.test(line));
+    expect(shown).toEqual([quoted('-def password = "[REDACTED]"'), quoted(`+${sent}`)]);
+    expect(asked).not.toContain("acme4711");
   });
 
   it("shows forty lines and says how many more there are", async () => {
