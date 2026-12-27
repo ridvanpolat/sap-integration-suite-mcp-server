@@ -140,14 +140,15 @@ MCP_ALLOWED_TOOLS=sap_cpi_summarize_failures,sap_cpi_get_process_health,sap_cpi_
 **Planning.** In every mode, `sap_plan_change` takes the tool and the arguments of a change and only reads: what is in
 SAP now, what the change would touch, and a `digest` that stands for exactly this change in this state. It also shows
 the request that would go to SAP, with what the tool adds by itself, and names the arguments that the action doesn't
-use. For a deployment it names the files that differ from the version that runs, if SAP still has that version, and the
-latest check of [the design guidelines](#checks-before-a-deployment-and-what-to-register-after-it). If the
-change or the state is another one when the change runs, nothing is changed: `[APPROVAL_INVALID]` for another change,
-`[PLAN_STALE]` for another state. So the service key also needs the roles for reading what it changes; the [role
-tables](#roles-at-sap) and [`--check`](#checking-a-deployment) name them. A read-only deployment can plan for one that
-changes, if both have the same `MCP_TENANT` and the same SAP address. Run the same version of the server in both. Keep a
-plan confidential if it says that arguments are masked: a short secret can be guessed from the digest. Secrets are found
-by the name of their field, so one in an address or inside a text is shown.
+use. For a deployment it names the files that differ from the saved version with the number of the one that runs, if SAP
+still has it, and the latest check of [the design
+guidelines](#checks-before-a-deployment-and-what-to-register-after-it). If the change or the state is another one when
+the change runs, nothing is changed: `[APPROVAL_INVALID]` for another change, `[PLAN_STALE]` for another state. So the
+service key also needs the roles for reading what it changes; the [role tables](#roles-at-sap) and
+[`--check`](#checking-a-deployment) name them. A read-only deployment can plan for one that changes, if both have the
+same `MCP_TENANT` and the same SAP address. Run the same version of the server in both. Keep a plan confidential if it
+says that arguments are masked: a short secret can be guessed from the digest. Secrets are found by the name of their
+field, so one in an address or inside a text is shown.
 
 **What can't be approved.** SAP doesn't hand out the content of integration flows in packages that can only be
 configured, and the server reads none of more than 16 MB, 2,000 files or 100 MB unpacked. Nobody could tell what gets

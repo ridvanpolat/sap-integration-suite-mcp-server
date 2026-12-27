@@ -305,6 +305,19 @@ describe("the files that a deployment changes", () => {
     expect(draft).not.toHaveProperty("notes");
   });
 
+  it("come with a doubt when SAP's archive of what gets deployed names another version", async () => {
+    const saved = (number: string) => ({ ...AFTER, [MANIFEST]: `Bundle-Version: ${number}\n` });
+    const doubt = expect.stringContaining("the content hash is perhaps not that of what gets deployed") as string;
+    const found = await deploy(versions(saved("1.0.5"), () => zipped(BEFORE)));
+    expect(found.notes).toEqual([doubt]);
+    expect(filesOf(found)).toHaveLength(4);
+    expect(await deploy(versions(saved("1.0.7"), () => zipped(BEFORE)))).not.toHaveProperty("notes");
+    // A draft has a name in place of a number.
+    const draft = () => entity({ Id: "acme_orders", Version: "Active" });
+    const drafted = await deploy(versions(saved("1.0.5"), () => zipped(BEFORE), { saved: draft }));
+    expect(drafted).not.toHaveProperty("notes");
+  });
+
   it("are unknown when SAP sends another version than the one that runs", async () => {
     const [saved, running] = [AFTER, BEFORE].map((files) => ({ ...files, [MANIFEST]: "Bundle-Version: 1.0.7\n" }));
     const found = await deploy(versions(saved!, () => zipped(running!)));

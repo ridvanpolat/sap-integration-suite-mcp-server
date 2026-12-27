@@ -461,6 +461,13 @@ describe("without a change", () => {
     nothingChanged();
   });
 
+  it("a file whose name is nothing but an ending", async () => {
+    const path = "src/main/resources/script/.groovy";
+    has({ [FLOW]: flowWith({ ...FILES, [path]: "return 1" }) });
+    expect(await refusal({ action: "delete_resource", path })).toContain("Only files with these endings");
+    nothingChanged();
+  });
+
   it("an artifact that is there already", async () => {
     const text = await refusal({ action: "create", packageId: "acme" });
     expect(text).toContain("There is an artifact with this ID already");
@@ -678,6 +685,7 @@ describe("the text of a file", () => {
   it("can be a part of a long file, and the result says so", async () => {
     const lines = Array.from({ length: 501 }, (_, n) => `line ${n}\n`);
     has({ [FLOW]: flowWith({ [SCRIPT]: lines.join("") }) });
+    expect((await replace([...lines.slice(0, 500), "other\n"].join(""))).item.notes).toBeUndefined();
     const { item } = await replace(lines.slice(0, 500).join(""));
     expect(item.notes).toEqual(["The file had 501 lines, and the new text has 500."]);
     // This one a reader gets as a whole.
@@ -869,6 +877,15 @@ describe("a change that SAP doesn't show yet", () => {
     expect(sap.changes).toHaveLength(2);
   });
 
+  it("is remembered for each artifact", async () => {
+    const other = flowWith({ ...FILES });
+    sap.artifacts["Integration acme_other"] = { ...other, shown: { ...other.files } };
+    expect((await change({ ...next(), artifactId: "acme_other" })).item.content_hash).toBeNull();
+    for (const artifactId of ["acme_orders", "acme_other"]) {
+      expect(await refusal({ ...next(), artifactId })).toContain("[CONTENT_CHANGED]");
+    }
+  });
+
   it("holds up no other artifact, and no other deployment", async () => {
     sap.artifacts["Integration acme_other"] = flowWith({ ...FILES });
     const { item } = await change({ ...next(), artifactId: "acme_other" });
@@ -1035,6 +1052,16 @@ describe("the plan of a change", () => {
       expect(page).toBeUndefined();
     } finally {
       await other.close();
+    }
+    // One that shows no text is cut like every result.
+    const small = await connectAudited({ env: { ...CHANGES, MCP_MAX_RESULT_BYTES: "1024" } });
+    try {
+      small.recorder.respondWith(sap.respond);
+      const create = { action: "create", artifactType: "integration_flow", artifactId: "acme_new", packageId: "acme" };
+      const { isError, content } = await small.call("sap_plan_change", { tool: TOOL, arguments: create });
+      expect(isError ?? false, content[0]?.text).toBe(false);
+    } finally {
+      await small.close();
     }
   });
 

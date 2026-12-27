@@ -122,7 +122,9 @@ async function run({ definition }: Change, args: Fields, client: SapClient) {
   const watched = watchArguments(args);
   const ok = (): McpToolResult => ({ content: [] });
   const [found, record] = [() => undefined, () => undefined];
-  const ctx = { client, config, ok, found, record, fail: errorResult, request: {}, signal: undefined };
+  // A deployment of its own for each call. Else a change would wait until SAP shows the one before it (ADR 0023).
+  const own = { ...config };
+  const ctx = { client, config: own, ok, found, record, fail: errorResult, request: {}, signal: undefined };
   const answer = await Promise.resolve(definition.handler(watched.args, ctx as never)).catch(() => undefined);
   return { refused: answer === undefined || answer.isError === true, unused: watched.unused() };
 }
