@@ -6,7 +6,9 @@
  */
 
 import { describe, expect, it } from "vitest";
+import type { SapClient } from "../../src/core/apiClient.js";
 import { ERROR_FINGERPRINT, errorFingerprint } from "../../src/domains/CloudIntegration/tools/error-fingerprint.js";
+import { messageError } from "../../src/domains/CloudIntegration/tools/message-errors.js";
 
 /**
  * What, its fingerprint, the text, and the IDs of the message. The values come from 3.4.0, and every version since
@@ -94,6 +96,19 @@ describe("error-fingerprint/v1", () => {
 
   it.each(PINNED)("keeps its value for %s", (_what, fingerprint, text, ids) => {
     expect(errorFingerprint(text, ids)).toBe(fingerprint);
+  });
+
+  it("comes from the whole text of a message's error, without the three IDs of the message", async () => {
+    // Longer than what a result shows of it. Only the message itself tells that these three are IDs.
+    const [MessageGuid, CorrelationId, ApplicationMessageId] = ["acme-message", "acme-correlation", "acme-order"];
+    const causes = Array.from({ length: 30 }, (_, n) => `Caused by: com.acme.Step${"ABCDE"[n % 5]} refused ${n}`);
+    const ids = `message ${MessageGuid}, correlation ${CorrelationId}, order ${ApplicationMessageId}`;
+    const whole = [`Mapping failed for ${ids}`, ...causes, `No receiver for ${ids}`].join("\n");
+    const client = { get: () => Promise.resolve({ data: whole }) } as unknown as SapClient;
+    const error = await messageError(client, { MessageGuid, CorrelationId, ApplicationMessageId });
+    expect(error?.text).toMatch(/ … \[\d+ characters left out\] … /);
+    // As above, the value of 3.4.0.
+    expect(error?.fingerprint).toBe("3d783950a4cd");
   });
 
   it("is the same for texts that differ in IDs, numbers and times", () => {

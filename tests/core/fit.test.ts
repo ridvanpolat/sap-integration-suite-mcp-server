@@ -166,6 +166,18 @@ describe("fitJson", () => {
     for (const text of none.left) expect(text).toMatch(/^x+… \[truncated \d+ characters\]$/);
   });
 
+  it("fits a declared result to the last byte where the marks alone do", () => {
+    const withTexts = (text: string) => ({ failed: 7, texts: { first: text, second: text, third: text } });
+    const marks = bytes(JSON.stringify(withTexts("…")));
+    for (let limit = marks; limit < marks + 200; limit++) {
+      const { value, text } = fitJson(withTexts("x".repeat(500)), limit, { keepProperties: true });
+      expect(bytes(text)).toBeLessThanOrEqual(limit);
+      if (limit === marks) expect(value).toEqual(withTexts("…"));
+    }
+    const { value } = fitJson(withTexts("x".repeat(500)), marks - 1, { keepProperties: true });
+    expect(Object.values((value as ReturnType<typeof withTexts>).texts)).not.toContain("…");
+  });
+
   it("leaves out properties when there are more than fit", () => {
     const wide = Object.fromEntries(Array.from({ length: 5_000 }, (_, i) => [`property${i}`, i]));
     const { text } = fitJson(wide, 1_024);

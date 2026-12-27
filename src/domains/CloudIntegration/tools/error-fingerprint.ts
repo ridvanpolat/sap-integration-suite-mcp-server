@@ -2,9 +2,10 @@
  * src/domains/CloudIntegration/tools/error-fingerprint.ts
  *
  * `error-fingerprint/v1`: the same value for the same error, whichever message, integration flow or tenant it
- * occurs in. People and programs keep these values to recognise an error, so the rules of v1 don't change: all of
- * them are in this file, and tests/domains/ErrorFingerprint.test.ts pins what they give. Rules that give any text
- * another value are a new format, which comes with a major version of the server (docs/adr/0016).
+ * occurs in. People and programs keep these values to recognise an error, so the rules of v1 don't change. They are
+ * in this file, except for what they are applied to: the whole text of an error, not the shortened one that is shown,
+ * and three IDs of the message (message-errors.ts). tests/domains/ErrorFingerprint.test.ts pins what they give. Rules
+ * that give any text another value are a new format, which comes with a major version of the server (docs/adr/0016).
  */
 
 import { createHash } from "node:crypto";

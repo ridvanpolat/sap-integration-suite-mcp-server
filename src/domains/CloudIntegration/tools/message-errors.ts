@@ -44,6 +44,7 @@ export async function messageError(client: SapClient, message: MplRecord): Promi
   if (typeof guid !== "string" || !guid) return undefined;
   const text = await errorInformation(client, guid);
   if (text === undefined) return undefined;
+  // The whole text and these IDs are part of error-fingerprint/v1.
   const ids = [guid, message.CorrelationId, message.ApplicationMessageId];
   return { text: errorExcerpt(text), fingerprint: errorFingerprint(text, ids) };
 }
