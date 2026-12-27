@@ -4,7 +4,11 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.4.0] - 2026-12-27
+
+For changes that a person has seen and approved, for signing in at SAP with a certificate or a secret from a file, and
+for seeing whether a failure is over. No tool, parameter or action is removed or renamed, and approvals are off by
+default. Nothing here has run against an SAP tenant.
 
 ### Added
 
@@ -81,6 +85,7 @@ All notable changes to this project are documented in this file. The format foll
 - When SAP stopped accepting an access token before it expired, a write that needed a CSRF token first failed, such as
   the first one after the start, and so did the next ones until a call that reads got a new token. The request for the
   CSRF token now gets one as well.
+  *Migrate*: nothing.
 - **Updates changed more than the caller named.** They now send what is named and nothing else. None of this has run
   against a tenant:
   - `sap_oc_manage_formula` replaced the whole formula, so another name or description would have removed its steps and
@@ -127,16 +132,11 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: nothing. A shortened line has the new field `shortened`. The `targets` of a refused call no longer show
   arguments that the tool doesn't have.
 - A request over HTTP whose body can't be read (too large, no JSON, an unknown encoding) gets a JSON-RPC error and
-  one line in the log, `http.rejected`. It used to get a web page, and the log got many lines that weren't JSON.
+  one line in the log, `http.rejected`. It used to get a web page, which outside of the container image showed the
+  stack with the paths of files, and the log got many lines that weren't JSON.
   *Migrate*: the status codes are the same (400, 413 and 415). `mcp_http_rejections_total` has the new reason `body`.
-- An argument that its tool declares as a list has at most 10,000 entries, and so has `query` of `sap_export_get`. An
-  error about arguments names the first 20 problems and counts the others.
-  *Migrate*: a longer list goes in several calls. The input schemas name the limit (`maxItems`, `maxProperties`), so a
-  snapshot of `tools/list` differs.
-- Besides the arguments of its calls, a request over HTTP has at most 10,000 values, for example in the capabilities of
-  the client. One with more gets the status 413 ([what counts](docs/operations.md#7-capacity-and-scaling)).
-  *Migrate*: nothing. No client that we know comes near that.
-- The Kubernetes example limits a request to 2 MiB, which fits its memory limit of 512 MiB
+- The Kubernetes example limits a request to 2 MiB, which fits its memory limit of 512 MiB: a request with very many
+  small values needs 50 to 80 times its size while the server reads it
   ([capacity model](docs/performance.md#capacity-model-per-instance)).
   *Migrate*: with less than 1 GiB of memory set `MCP_MAX_BODY_BYTES` lower than its default of 10 MiB.
 - A STDIO server ends whenever its client is gone or the connection is closed. With `MCP_METRICS_PORT` it stayed for
@@ -147,8 +147,6 @@ All notable changes to this project are documented in this file. The format foll
   completes its audit records before it ends, and an HTTP server its calls as well. It used to stop in the middle of
   them. The exit code is 1 as before.
   *Migrate*: nothing.
-- The operations listener (`MCP_METRICS_PORT`) answers an address that can't be parsed with 404.
-  *Migrate*: nothing.
 - An error that nobody caught is one line in the log like everything else, as `server.fatal` with the stack. Node used
   to print it over several lines, with whatever the error held.
   *Migrate*: a rule that looks for such an error in the log now looks for `server.fatal`. The exit code is 1 as before.
@@ -157,16 +155,43 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: `NODE_NO_WARNINGS=1` still switches warnings off. Node's options `--disable-warning`,
   `--redirect-warnings`, `--trace-deprecation` and `--trace-warnings` have no effect on them any more, nor has
   `NODE_REDIRECT_WARNINGS`.
-- `sap_cpi_describe_integration_flow` masks more in long values of parameters and channels.
-  *Migrate*: nothing.
 
 ### Security
 
+- A request of 1 MB could end a server with 512 MiB of memory: a list with very many wrong entries, such as numbers
+  where a tool takes texts, needed several hundred times its size. The caller needed access to the server, and
+  `sap.read` was enough. An argument that its tool declares as a list now has at most 10,000 entries, and so has
+  `query` of `sap_export_get`. That is checked before the entries are. An error about arguments names the first 20
+  problems and counts the others.
+  *Migrate*: a longer list goes in several calls. The input schemas name the limit (`maxItems`, `maxProperties`), so a
+  snapshot of `tools/list` differs.
+- A message of 2 MB with very many small values in the capabilities of the client could end a server with 512 MiB of
+  memory, or keep it busy for a long time. The caller needed access to the server, and `sap.read` was enough. Besides
+  the arguments of its calls, a request over HTTP now has at most 10,000 values. One with more gets the status 413
+  ([what counts](docs/operations.md#7-capacity-and-scaling)).
+  *Migrate*: nothing. No client that we know comes near that.
+- One request with an address that can't be parsed, such as `//`, to the operations listener (`MCP_METRICS_PORT`)
+  ended the server, since 2.0.0. The listener asks for no authentication, but it is off by default and bound to
+  127.0.0.1. Such an address now gets a 404.
+  *Migrate*: nothing. With an earlier version, let only your monitoring reach that port.
+- A call could stay out of the log. The log masks credentials, and that failed on a text of more than about five
+  million characters that begins like one. Its line was missing then: `audit` of a refused call with such a request
+  ID, and of a change with such an entry in a list. The change was made, and its caller got an error. The caller
+  needed access to the server. The separate audit records (`MCP_AUDIT_OUTPUT`) only lacked refused calls of tools
+  that the server doesn't offer. The log now takes a text of any length.
+  *Migrate*: nothing.
+- `sap_cpi_describe_integration_flow` (new in 3.3.0) masks credentials in the values of parameters and channels, but
+  it could show a password, or a part of one. That happened where it cut a value of more than 500 characters, such as
+  a list of addresses like `https://user:password@host`, and with a secret in quotes that holds a quote itself. The
+  caller needed `sap.read`. Values are now masked before they are cut.
+  *Migrate*: if a flow that 3.3.0 has described holds a password in such a value, replace the password.
 - A secret with a line break or another character that HTTP doesn't allow in a header was repeated in the error text
   of the failed request, and so reached the client and the log. This concerned `SAP_OC_USER_SECRET` and
   `SAP_OC_ORG_SECRET`, whose requests never worked with such a value. The error now names the header only.
+  *Migrate*: whoever finds such an error in a log replaces the secret.
 - A user name and a password in `SAP_<SERVICE>_TOKEN_URL` were repeated in the same way. Requests with such an address
   never worked either. The error now says only that they are there.
+  *Migrate*: whoever finds such an error in a log replaces the password.
 
 ## [3.3.0] - 2026-12-26
 
