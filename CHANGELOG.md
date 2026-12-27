@@ -4,7 +4,10 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.5.0] - 2026-12-27
+
+For telling whether an integration flow is failing at this moment, and what the status of its messages means. No tool,
+parameter, action or field is removed or renamed, and no setting is new. Nothing here has run against an SAP tenant.
 
 ### Added
 
