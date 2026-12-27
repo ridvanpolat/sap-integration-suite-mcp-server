@@ -20,7 +20,7 @@ import {
   untrustedTexts,
   type DataFor,
 } from "../../../core/results.js";
-import { UNKNOWN_FLOW } from "./diagnostics-support.js";
+import { MPL_ERROR_STATUSES, UNKNOWN_FLOW } from "./diagnostics-support.js";
 import type { AccessLogEntry } from "./diagnostics-tenant.js";
 import type { describeBasis } from "./message-basis.js";
 import type { FoundMessage } from "./related-messages.js";
@@ -266,7 +266,11 @@ const healthSchema = itemSchema(
       retry: z.int(),
       escalated: z.int(),
       processing: z.int(),
-      other: z.int().optional(),
+      // https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/message-status-733a57b.md
+      other: z.int().optional().describe("Messages in any other status. The next three are part of it"),
+      cancelled: z.int().optional().describe("Removed from a JMS queue by hand"),
+      discarded: z.int().optional().describe("Started by a timer that ran on another worker node: normal, SAP says"),
+      abandoned: z.int().optional().describe("Interrupted, or silent for long. SAP may still resume them"),
       total: z.int(),
     }),
     failure_rate: rateSchema,
@@ -280,6 +284,26 @@ const healthSchema = itemSchema(
       })
       .optional()
       .describe("The latest message in the most serious status"),
+    newest_error: z
+      .object({
+        message_guid: z.string().optional(),
+        status: z.enum(MPL_ERROR_STATUSES),
+        at: timeSchema().optional().describe("When it ended, or started if SAP's log has no end for it"),
+        completed_since: z
+          .int()
+          .nullable()
+          .optional()
+          .describe(
+            "Messages of the window that completed after that, as far as SAP's log holds them. Null when it keeps failures only; basis.notes says why",
+          ),
+      })
+      .optional()
+      .describe("The newest message with an error, whichever of FAILED, ESCALATED and RETRY it has"),
+    last_completed_at: timeSchema()
+      .optional()
+      .describe(
+        "When the newest completed message of the window ended. Left out when an error came later and SAP's log keeps failures only",
+      ),
     untrusted: untrustedSchema("integration_flow_id"),
   }),
   { basis: basisSchema },
@@ -300,9 +324,16 @@ export function health(report: {
     Record<"messageGuid" | "status" | "applicationMessageId", string | null> &
       Record<"at" | "error" | "fingerprint", string>
   >;
+  newestError?: {
+    messageGuid?: string;
+    status: (typeof MPL_ERROR_STATUSES)[number];
+    at?: string;
+    completedSince?: number | null;
+  };
+  lastCompleted?: string;
   basis: ReturnType<typeof describeBasis>;
 }): DataFor<typeof healthSchema> {
-  const { deployment, lastFailure } = report;
+  const { deployment, lastFailure, newestError } = report;
   return {
     item: {
       verdict: report.verdict,
@@ -329,6 +360,13 @@ export function health(report: {
           error: lastFailure.error,
         }),
       },
+      newest_error: newestError && {
+        message_guid: sapGuid(newestError.messageGuid),
+        status: newestError.status,
+        at: newestError.at,
+        completed_since: newestError.completedSince,
+      },
+      last_completed_at: report.lastCompleted,
       untrusted: untrustedTexts({ integration_flow_id: report.integrationFlow }),
     },
     basis: basisOf(report.basis),

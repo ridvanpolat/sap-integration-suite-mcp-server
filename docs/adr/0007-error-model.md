@@ -25,7 +25,7 @@ redacted, the URL is reduced to method and path with query values masked.
 | `UPSTREAM_FORBIDDEN` | SAP returned 403 (after CSRF retry for mutations) |
 | `UPSTREAM_NOT_FOUND` | SAP returned 404 |
 | `UPSTREAM_CONFLICT` | SAP returned 409 or 412 |
-| `UPSTREAM_RATE_LIMITED` | SAP returned 429 and retries were exhausted or not allowed |
+| `UPSTREAM_RATE_LIMITED` | SAP returned 429 and retries were exhausted or not allowed, or a pause after an earlier 429 would take the call past its deadline ([ADR 0005](0005-upstream-resilience.md)) |
 | `UPSTREAM_UNAVAILABLE` | 502, 503, 504 or the domain circuit is open |
 | `UPSTREAM_ERROR` | any other non-success status |
 | `UPSTREAM_TIMEOUT` | deadline exceeded (headers or body) |

@@ -57,6 +57,13 @@ const flowSchema = itemSchema(
       .array(z.object({ untrusted: untrustedSchema("name") }))
       .optional()
       .describe("Custom header properties of the latest messages"),
+    latest_messages: z
+      .object({
+        read: z.int(),
+        with_application_message_id: z.int().describe("Can be found by it, as by a custom header property"),
+      })
+      .optional()
+      .describe("Up to 100 messages of the last seven days"),
     messages_per_day: z.array(z.object({ day: z.string(), messages: z.int() })).optional(),
     untrusted: untrustedSchema("id", "name", "package_id", "saved_version", "deployed_version"),
   }),
@@ -77,6 +84,7 @@ export interface FlowDescription {
   readonly channels?: readonly Channel[];
   readonly parameters?: readonly Parameter[];
   readonly customHeaders?: readonly string[];
+  readonly latestMessages?: { readonly read: number; readonly withApplicationMessageId: number };
   readonly messagesPerDay?: ReadonlyArray<{ readonly day: string; readonly messages: number }>;
   readonly basis: ReturnType<typeof describeBasis>;
 }
@@ -108,6 +116,10 @@ export function flow(found: FlowDescription): DataFor<typeof flowSchema> {
         untrusted: untrustedTexts({ name, value, type }),
       })),
       custom_headers: found.customHeaders?.map((name) => ({ untrusted: untrustedTexts({ name }) })),
+      latest_messages: found.latestMessages && {
+        read: found.latestMessages.read,
+        with_application_message_id: found.latestMessages.withApplicationMessageId,
+      },
       messages_per_day: found.messagesPerDay?.map(({ day, messages }) => ({ day, messages })),
       untrusted: untrustedTexts({
         id: found.integrationFlow,

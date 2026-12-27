@@ -564,7 +564,7 @@ session id, or `local` for STDIO.
 | `http.rejected` | info | a request refused as malformed (4xx) before any tool code ran, with the reason in `message`. Either its body can't be read: it is larger than `MCP_MAX_BODY_BYTES`, has too many values, isn't a JSON object, has an unknown encoding, or the client went away. Or the MCP 2026-07-28 handler refused it (`protocol`): headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject` |
 | `stdio.error` | warn | STDIO transport error reported by the SDK, such as a message that is too large |
 | `sdk.diagnostic` | debug/warn | diagnostics of the MCP SDK, which would otherwise go to the console |
-| `node.warning` | warn | a warning of Node itself: `name`, and its `code` or `message`. `NODE_NO_WARNINGS=1` switches them off. Node's options `--disable-warning`, `--redirect-warnings` and `--trace-warnings` have no effect on them |
+| `node.warning` | warn | a warning of Node itself: `name`, and its `code` or `message`. `NODE_NO_WARNINGS=1` switches them off. Node's options `--disable-warning`, `--redirect-warnings`, `--trace-deprecation` and `--trace-warnings` have no effect on them, nor has `NODE_REDIRECT_WARNINGS` |
 | `server.shutdown`, `server.draining` | info | shutdown reason; in-flight calls left after the drain wait |
 | `server.shutdown_timeout`, `server.shutdown_error` | error | shutdown overran the grace period, or failed |
 | `server.killed` | warn | the process ends itself with a signal, because a [file with credentials](#credentials-from-files) doesn't answer |
@@ -817,7 +817,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | `sap_cpi_manage_messaging_queues` answers `[UPSTREAM_NOT_FOUND]` or `[UPSTREAM_FORBIDDEN]` for `broker_status` | the tenant has no messaging instance, or the service key lacks `DataStoresAndQueuesRead` | look at *Message Queues* in the monitor ([SAP's page](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/managing-message-queues-cdcce24.md)); if it shows queues, add the role |
 | `sap_cpi_describe_integration_flow` shows no channels, no `content_hash` or no parameters | `basis.notes` says why: SAP offers no download for flows of configure-only packages, the service key lacks a role, or the archive breaks a limit of [ADR 0019](adr/0019-describing-an-integration-flow.md) | add the [role](#roles-at-sap), or look at the flow in SAP's editor |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
-| Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier and its `Retry-After` has not passed | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |
+| Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier. The pause it asked for (`Retry-After`), alone or with the requests that waited before this one, takes longer than the deadline | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |
 | 401 `The token's client application is not allowed` | the token's `azp`/`appid`/`client_id` is not in `MCP_AUTH_ALLOWED_CLIENTS` | add the application, or use the intended client |
 | 403 `insufficient_scope` although the token has scopes | scopes are in another claim (`roles`) or carry a prefix | set `MCP_AUTH_SCOPE_CLAIMS` and `MCP_AUTH_SCOPE_PREFIX` ([gateways.md](gateways.md)) |
 | 500 `server_error` on every request | the issuer's JWKS cannot be fetched | check egress to the issuer and `MCP_AUTH_JWKS_URI` |
@@ -850,7 +850,7 @@ what it rests on:
 | Field | Meaning |
 |---|---|
 | `logLevels` | log levels of the messages with an error that were read. At `ERROR` SAP keeps failed messages only, at `NONE` none ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/setting-log-levels-4e6d3fc.md)) |
-| `externalLogging` | `active`: messages can be stored outside SAP instead. `inactive`. `not_available`: the tenant has no External Logging, as on Neo. `unknown`: SAP didn't say; grant the technical user `ExternalLoggingActivationRead` ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/external-logging-ad719c1.md)). Asked for at most every ten minutes |
+| `externalLogging` | `active`: messages can be stored outside SAP instead. `inactive`. `not_available`: the tenant has no External Logging, as on Neo. `unknown`: SAP didn't say; grant the technical user `ExternalLoggingActivationRead` ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/external-logging-ad719c1.md)). Asked for again after ten minutes |
 | `notes` | what follows from that, in words: why there is no failure rate, that the log may be incomplete, that the window reaches back further than the 30 days SAP keeps by default |
 
 `failureRate` is `null` when the log doesn't hold the messages that succeeded. Verdicts of
@@ -863,6 +863,36 @@ what it rests on:
 | `no_messages` | started, and the log holds no message for the window. This is no proof of health |
 | `degraded` | messages failed, were escalated or are being retried |
 | `healthy` | the log holds messages, and none with an error |
+
+Whether a problem is over is another question, and two fields answer it. `newestError` is the newest message with
+an error, whichever of `FAILED`, `ESCALATED` and `RETRY` it has, with the time it ended (`at`) and the number of
+messages that completed after that (`completedSince`). `lastCompleted` is when a message last completed. If SAP's
+log has no end for a message with an error, its start counts instead.
+
+Both rest on what the log holds. If the newest error was logged at `ERROR`, SAP keeps none of the messages that
+succeeded after it: `completedSince` is `null` then, and `lastCompleted` is left out if it is older than the error.
+Nothing shows whether somebody set the level to `ERROR` or `NONE` later. So `"completedSince": 0` and an old
+`lastCompleted` say that the log shows no later success, and are no proof of an outage. It can also be that no message
+has arrived.
+
+`lastFailure` explains the verdict: it is the latest message in the most serious status, so it can be older than
+`newestError`.
+
+`other` counts the messages that neither completed nor have an error and aren't in process. Three of these
+[statuses](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/message-status-733a57b.md)
+are counted by themselves as well:
+
+| Status | What SAP says |
+|---|---|
+| `cancelled` | somebody removed the message from a JMS queue |
+| `discarded` | a timer started the flow on several worker nodes, and this start was not the first. This is normal. After a node ran out of memory it can also be a start that was repeated under a new message ID |
+| `abandoned` | processing was interrupted, or the log had no news for unusually long. SAP may still resume it |
+
+For a flow with many messages, each number comes from a request of its own. A message that changes its status in
+between can be missed or counted twice. Then `other` is a little higher than these three together, or `total` is a
+little too high. SAP is asked for the three only if some messages are in none of the other statuses, or if one may
+have arrived since the first request. One that is in process for longer can look like that, too, and then every report
+takes these three requests.
 
 A summary reads the error texts of the three latest messages of a flow and lists each distinct error once;
 `messages` says how many of the three it hit. Its `fingerprint` is the same wherever the same error occurs,

@@ -269,6 +269,13 @@ describe("what the structured form says", () => {
           fingerprint: expect.stringMatching(/^[0-9a-f]{12}$/) as string,
           untrusted: { error: "Connection refused" },
         },
+        newest_error: {
+          message_guid: "AGretry",
+          status: "RETRY",
+          at: "2025-12-31T23:00:01.000Z",
+          completed_since: 0,
+        },
+        last_completed_at: "2025-12-31T21:00:01.000Z",
         untrusted: { integration_flow_id: "acme_orders" },
       },
       basis,

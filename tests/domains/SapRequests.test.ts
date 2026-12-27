@@ -1,0 +1,214 @@
+/**
+ * tests/domains/SapRequests.test.ts
+ *
+ * How many requests one call of the monitoring tools sends to SAP. Whoever sets the request rate of a
+ * deployment goes by the numbers in docs/tools.md, so they are counted here and compared with it.
+ */
+
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  CHARACTERIZATION_ENV,
+  connectHarness,
+  freezeNondeterminism,
+  type ConnectedHarness,
+} from "../characterization/harness.js";
+import { NOW, runs, sapMessageLog, type MessageLogOptions, type Run } from "../support/sap-message-log.js";
+
+const REFERENCE = readFileSync(new URL("../../docs/tools.md", import.meta.url), "utf8");
+const LOGGING = "In addition, if no call has read the state of External Logging in the last ten minutes";
+
+/** What docs/tools.md says about a tool: a kind of call, and its number of requests. */
+function documented(tool: string): Record<string, string> {
+  const section = REFERENCE.split("\n### ").find((part) => part.startsWith(`\`${tool}\`\n`));
+  const table = section?.split("| One call | Requests to SAP |\n|---|---|\n")[1]?.split("\n\n")[0] ?? "";
+  return Object.fromEntries(table.split("\n").map((row) => row.slice(2, -2).split(" | ") as [string, string]));
+}
+
+let h: ConnectedHarness;
+
+/** Requests of one call, on a server that knows the state of External Logging already. */
+async function requestsOf(name: string, args: Record<string, unknown>, log: MessageLogOptions): Promise<number> {
+  h.recorder.respondWith(sapMessageLog(log));
+  const { calls } = h.recorder;
+  const before = calls.length;
+  const { isError } = await h.client.callTool({ name, arguments: args });
+  expect(isError ?? false).toBe(false);
+  return calls.slice(before).filter(({ kind }) => kind === "api").length;
+}
+
+beforeEach(async () => {
+  h = await connectHarness(CHARACTERIZATION_ENV);
+  freezeNondeterminism();
+  await requestsOf("sap_cpi_find_messages_by_business_key", { key: "4711" }, {});
+});
+/** The APIs in docs/sap-api-policy.md for a deployment that only watches messages. */
+const TWO_APIS =
+  /^\/api\/v1\/(MessageProcessingLogs|MessageProcessingLogCustomHeaderProperties|ExternalLoggingActivationStatus|IntegrationRuntimeArtifacts)\b/;
+
+afterEach(async () => {
+  for (const { kind, url } of h.recorder.calls) {
+    if (kind === "api") expect(new URL(url).pathname).toMatch(TWO_APIS);
+  }
+  await h.close();
+});
+
+const withError = (hoursAgo: number): Run[] =>
+  ["FAILED", "ESCALATED", "RETRY"].flatMap((status) => runs(1, { status, hoursAgo, error: `${status}: Refused` }));
+const FEW = runs(197);
+/** Those in process fill their list, whose number needs no proof: the first list has given one. */
+const MANY = [...runs(249, { hoursAgo: 2 }), ...runs(20, { status: "PROCESSING", hoursAgo: 2 })];
+
+describe("sap_cpi_get_process_health", () => {
+  const TOOL = "sap_cpi_get_process_health";
+  const ALL: ReadonlyArray<[string, number, MessageLogOptions]> = [
+    ["A flow with at most 200 messages in the window, none with an error", 2, { runs: runs(200) }],
+    ["A flow with at most 200 messages in the window, some with an error", 3, { runs: [...FEW, ...withError(1)] }],
+    ["A flow with more messages, none with an error", 7, { runs: MANY }],
+    [
+      "A flow with more messages, the newest error among the latest 200",
+      8,
+      { runs: [...MANY, ...withError(1), ...runs(5, { hoursAgo: 0.5 }, "later")] },
+    ],
+    ["A flow with more messages, the newest error before the latest 200", 9, { runs: [...MANY, ...withError(20)] }],
+  ];
+  const OTHERS =
+    "In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones, or new ones may have arrived during the call";
+  const MORE: ReadonlyArray<[string, number, MessageLogOptions]> = [
+    ["In addition, if the flow is deployed and not started", 1, { runs: MANY, deployment: "ERROR" }],
+    [OTHERS, 3, { runs: [...MANY, ...runs(2, { status: "DISCARDED" })] }],
+    [OTHERS, 3, { runs: MANY, arriving: runs(1, { hoursAgo: 0 }, "new") }],
+  ];
+  const count = (log: MessageLogOptions) => requestsOf(TOOL, { integrationFlowId: "acme_orders" }, log);
+
+  it.each(ALL)("%s: %i", async (call, requests, log) => {
+    expect(await count(log)).toBe(requests);
+    expect(documented(TOOL)[call]).toBe(String(requests));
+  });
+
+  it.each(MORE)("%s: %i", async (call, requests, log) => {
+    expect((await count(log)) - (await count({ runs: MANY }))).toBe(requests);
+    expect(documented(TOOL)[call]).toBe(String(requests));
+  });
+
+  it("docs/tools.md names no other number", () => {
+    const calls = new Set([...ALL, ...MORE].map(([call]) => call));
+    expect(Object.keys(documented(TOOL))).toEqual([...calls, LOGGING]);
+  });
+
+  it.each([
+    ["have no number", null],
+    ["count their own entries only", String],
+  ])("up to ten more come on top if SAP's lists %s", async (_, inlineCount) => {
+    expect(REFERENCE.replace(/\s+/g, " ")).toContain(
+      "up to ten requests on a tenant whose lists don't say how many messages match",
+    );
+    const everything = { runs: [...MANY, ...withError(20), ...runs(2, { status: "DISCARDED" })], deployment: "ERROR" };
+    const [usual, more] = [await count(everything), await count({ ...everything, inlineCount })];
+    expect(usual).toBe(9 + 1 + 3);
+    expect(more).toBeGreaterThan(usual);
+    expect(more).toBeLessThanOrEqual(usual + 10);
+  });
+});
+
+describe("sap_cpi_summarize_failures", () => {
+  const TOOL = "sap_cpi_summarize_failures";
+  const ONE = { integrationFlowId: "acme_orders" };
+
+  it("sends the requests that docs/tools.md gives", async () => {
+    expect(documented(TOOL)).toEqual({
+      "One integration flow with at most 200 messages in the window": "1",
+      "One with more messages, or all integration flows": "4",
+      "In addition, for all integration flows, for each status with exactly `maxMessages` messages": "1",
+      "In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default)":
+        "1 to 3",
+      [LOGGING]: "1",
+    });
+    expect(await requestsOf(TOOL, ONE, { runs: runs(200) })).toBe(1);
+    expect(await requestsOf(TOOL, ONE, { runs: MANY })).toBe(4);
+    expect(await requestsOf(TOOL, {}, { runs: FEW })).toBe(4);
+    // However many of them are read.
+    const failed = runs(900, { status: "FAILED" });
+    expect(await requestsOf(TOOL, { maxMessages: 1000, errorSamples: 0 }, { runs: failed })).toBe(4);
+    // A full list whose number is no larger doesn't show that this number covers all.
+    for (const statuses of [["FAILED"], ["FAILED", "ESCALATED", "RETRY"]]) {
+      const log = { runs: [...FEW, ...statuses.flatMap((status) => runs(5, { status }))] };
+      expect(await requestsOf(TOOL, { maxMessages: 5, errorSamples: 0 }, log)).toBe(4 + statuses.length);
+    }
+  });
+
+  it("reads one to three error texts for each integration flow", async () => {
+    const failed = (count: number, flow = "acme_orders") =>
+      runs(count, { status: "FAILED", error: "Refused", flow }, flow);
+    for (const [messages, texts] of [
+      [1, 1],
+      [2, 2],
+      [3, 3],
+      [60, 3],
+    ] as const) {
+      expect(await requestsOf(TOOL, ONE, { runs: [...FEW.slice(60), ...failed(messages)] })).toBe(1 + texts);
+    }
+    const flows = Array.from({ length: 7 }, (_, n) => failed(4, `acme_${n}`));
+    // The five most affected flows, unless the caller asks for others.
+    expect(await requestsOf(TOOL, {}, { runs: flows.flat() })).toBe(4 + 5 * 3);
+  });
+});
+
+describe("sap_cpi_find_messages_by_business_key", () => {
+  const TOOL = "sap_cpi_find_messages_by_business_key";
+
+  it("sends the requests that docs/tools.md gives", async () => {
+    expect(documented(TOOL)).toEqual({
+      "By an ID": "1",
+      "By a custom header property, depending on the number of hits": "1 to 5",
+      "In addition, for a search by an ID that finds exactly `top` messages": "1",
+      "In addition, with `includeRelated`, for each correlation ID of the messages found (up to 10)": "1",
+      "In addition, with `includeRelated`, for each message with an error (up to 20)": "1",
+      [LOGGING]: "1",
+    });
+    const orders = (count: number): Run[] => runs(count, { orderNumber: "4711", headers: { order: "4711" } });
+    for (const [matches, requests] of [
+      [3, 1],
+      [30, 1],
+      [10, 2],
+    ] as const) {
+      expect(await requestsOf(TOOL, { key: "4711", top: 10 }, { runs: orders(matches) })).toBe(requests);
+    }
+    const byHeader = { key: "4711", searchIn: "custom_header", headerName: "order" };
+    expect(await requestsOf(TOOL, byHeader, { runs: orders(30) })).toBe(1);
+    expect(await requestsOf(TOOL, byHeader, { runs: orders(700) })).toBe(5);
+  });
+
+  it("asks once for each correlation ID and each error", async () => {
+    const search = { key: "4711", includeRelated: true, top: 50 };
+    const documents = (count: number, failed: number): Run[] =>
+      Array.from({ length: count }, (_, n) => [
+        { guid: `first${n}`, orderNumber: "4711", correlationId: `AGcorr${n}` },
+        ...runs(failed, { correlationId: `AGcorr${n}`, status: "FAILED", error: "Refused" }, `next${n}-`),
+      ]).flat();
+    expect(await requestsOf(TOOL, search, { runs: documents(1, 0) })).toBe(1 + 1);
+    expect(await requestsOf(TOOL, search, { runs: documents(3, 2) })).toBe(1 + 3 + 6);
+    expect(await requestsOf(TOOL, search, { runs: documents(12, 4) })).toBe(1 + 10 + 20);
+  });
+});
+
+it("a deployment with these tools alone offers nothing else that asks SAP", async () => {
+  await h.close();
+  const tools = ["sap_cpi_find_messages_by_business_key", "sap_cpi_summarize_failures", "sap_cpi_get_process_health"];
+  h = await connectHarness({ ...CHARACTERIZATION_ENV, MCP_ALLOWED_TOOLS: tools.join(",") });
+  expect((await h.client.listTools()).tools.map(({ name }) => name)).toEqual(tools);
+  expect((await h.client.listResources()).resources).toEqual([]);
+  expect(h.recorder.calls).toEqual([]);
+});
+
+it.each([
+  ["sap_cpi_get_process_health", { integrationFlowId: "acme_orders" }],
+  ["sap_cpi_summarize_failures", { integrationFlowId: "acme_orders" }],
+  ["sap_cpi_find_messages_by_business_key", { key: "4711" }],
+])("%s asks for the state of External Logging again after ten minutes", async (tool, args) => {
+  const usual = await requestsOf(tool, args, { runs: FEW });
+  vi.setSystemTime(NOW + 10 * 60_000);
+  expect(await requestsOf(tool, args, { runs: FEW })).toBe(usual + 1);
+  expect(await requestsOf(tool, args, { runs: FEW })).toBe(usual);
+  expect(documented(tool)[LOGGING]).toBe("1");
+});

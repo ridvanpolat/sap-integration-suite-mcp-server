@@ -17,7 +17,10 @@ export const HOUR = 3_600_000;
 export interface Run {
   readonly guid: string;
   readonly status?: string;
+  /** When it started. */
   readonly hoursAgo?: number;
+  /** How long it ran; a second when omitted. Null: SAP's log has no end for it. */
+  readonly ranMs?: number | null;
   readonly flow?: string;
   readonly error?: string;
   readonly correlationId?: string;
@@ -30,24 +33,43 @@ export interface Run {
 export interface MessageLogOptions {
   /** Everything that ran, whether SAP's log holds it or not. */
   readonly runs?: readonly Run[];
+  /** Runs that arrive while a report is made: SAP's log has them from the first request for a status on. */
+  readonly arriving?: readonly Run[];
   readonly logLevel?: string | null;
   /** State of External Logging, or the answer of a tenant that doesn't tell. */
   readonly externalLogging?: boolean | Response | (() => Response);
   /** Status of the deployed integration flows; null: none is deployed. */
   readonly deployment?: string | null;
+  /** What a list gives as the number of all matches, for a tenant that leaves it out or says something else. */
+  readonly inlineCount?: string | null | ((entries: number) => string);
+  // SAP doesn't document the next two.
+  /** Where a list of the latest has the runs without an end; first when omitted. Among them the oldest leads. */
+  readonly withoutEnd?: "first" | "last";
+  /** Compares the times in a filter by the second, not by the millisecond. */
+  readonly wholeSeconds?: boolean;
 }
 
 /** Statuses SAP gives a message after an error. */
 const WITH_ERROR = new Set(["FAILED", "RETRY", "ESCALATED"]);
 
 const json = (d: unknown) => Response.json({ d });
-const list = (results: readonly unknown[], count?: number) =>
-  json({ results, ...(count === undefined ? {} : { __count: String(count) }) });
+const list = (results: readonly unknown[], count?: string | null) =>
+  json({ results, ...(typeof count === "string" && { __count: count }) });
 const text = (body: string) => new Response(body, { headers: { "content-type": "text/plain" } });
 export const sapError = (status: number, message = "Refused") =>
   Response.json({ error: { code: String(status), message: { lang: "en", value: message } } }, { status });
 
-const startOf = (run: Run) => NOW - (run.hoursAgo ?? 1) * HOUR;
+/** So many messages of one kind, each a few seconds older than the one before. */
+export const runs = (count: number, run: Omit<Run, "guid"> = {}, prefix = run.status ?? "ok"): Run[] =>
+  Array.from({ length: count }, (_, i) => ({
+    guid: `${prefix}${i}`,
+    ...run,
+    hoursAgo: (run.hoursAgo ?? 1) + i / 1000,
+  }));
+
+export const startOf = (run: Run) => NOW - Math.round((run.hoursAgo ?? 1) * HOUR);
+/** For a run without an end, its start. */
+export const endOf = (run: Run) => startOf(run) + (run.ranMs === undefined ? 1000 : (run.ranMs ?? 0));
 
 function record(run: Run, logLevel: string | null) {
   const flow = run.flow ?? "acme_orders";
@@ -60,26 +82,27 @@ function record(run: Run, logLevel: string | null) {
     Status: run.status ?? "COMPLETED",
     LogLevel: run.level === undefined ? logLevel : run.level,
     LogStart: `/Date(${startOf(run)})/`,
-    LogEnd: `/Date(${startOf(run) + 1000})/`,
+    LogEnd: run.ranMs === null ? null : `/Date(${endOf(run)})/`,
   };
 }
 
 /** What SAP keeps of the runs. */
 function kept(options: MessageLogOptions): Run[] {
-  return (options.runs ?? []).filter((run) => {
+  return [...(options.runs ?? []), ...(options.arriving ?? [])].filter((run) => {
     const level = (run.level ?? options.logLevel ?? "INFO").toUpperCase();
     return level !== "NONE" && (level !== "ERROR" || WITH_ERROR.has(run.status ?? "COMPLETED"));
   });
 }
 
-function matches(run: Run, filter: string): boolean {
+function matches(run: Run, filter: string, wholeSeconds = false): boolean {
+  const compared = (ms: number) => (wholeSeconds ? Math.floor(ms / 1000) * 1000 : ms);
   return filter.split(" and ").every((clause) => {
-    const [property, operator, literal = ""] = clause.split(" ");
+    const [property, , literal = ""] = clause.split(" ");
     const value = literal.replace(/^(?:datetime)?'|'$/g, "");
-    if (property === "LogStart") {
-      const limit = Date.parse(`${value}Z`);
-      return operator === "ge" ? startOf(run) >= limit : startOf(run) < limit;
-    }
+    const limit = Date.parse(`${value}Z`);
+    if (clause.startsWith("LogStart ge ")) return compared(startOf(run)) >= limit;
+    if (clause.startsWith("LogStart lt ")) return compared(startOf(run)) < limit;
+    if (clause.startsWith("LogEnd ge ")) return run.ranMs !== null && compared(endOf(run)) >= limit;
     if (property === "Status") return (run.status ?? "COMPLETED") === value;
     if (property === "IntegrationFlowName") return (run.flow ?? "acme_orders") === value;
     if (property === "MessageGuid") return run.guid === value;
@@ -87,6 +110,18 @@ function matches(run: Run, filter: string): boolean {
     if (property === "ApplicationMessageId") return run.orderNumber === value;
     throw new Error(`The stub does not know the clause: ${clause}`);
   });
+}
+
+/** The orders of SAP's definition that the tools use. */
+function orders({ withoutEnd = "first" }: MessageLogOptions): Readonly<Record<string, (a: Run, b: Run) => number>> {
+  const noEnd = withoutEnd === "first" ? Number.MAX_SAFE_INTEGER : 0;
+  const end = (run: Run) => (run.ranMs === null ? noEnd : endOf(run));
+  return {
+    LogStart: (a, b) => startOf(a) - startOf(b),
+    "LogStart desc": (a, b) => startOf(b) - startOf(a),
+    LogEnd: (a, b) => end(a) - end(b) || startOf(a) - startOf(b),
+    "LogEnd desc": (a, b) => end(b) - end(a) || startOf(a) - startOf(b),
+  };
 }
 
 export function sapMessageLog(options: MessageLogOptions): StubResponder {
@@ -97,7 +132,7 @@ export function sapMessageLog(options: MessageLogOptions): StubResponder {
     const option = (name: string) => url.searchParams.get(name);
     const page = <T>(entries: readonly T[]) => {
       const skip = Number(option("$skip") ?? 0);
-      return entries.slice(skip, skip + Number(option("$top") ?? 1000));
+      return entries.slice(skip, skip + Math.min(Number(option("$top") ?? 1000), 1000));
     };
 
     if (path.includes("/ExternalLoggingActivationStatus(")) {
@@ -106,12 +141,16 @@ export function sapMessageLog(options: MessageLogOptions): StubResponder {
       return state instanceof Response ? state.clone() : json({ Id: "TENANT", Active: state });
     }
     if (path.endsWith("/MessageProcessingLogs") || path.endsWith("/MessageProcessingLogs/$count")) {
-      const filter = option("$filter");
-      const found = filter ? log.filter((run) => matches(run, filter)) : log;
+      const filter = option("$filter") ?? "";
+      const known = filter.includes("Status eq ") ? log : log.filter((run) => !options.arriving?.includes(run));
+      const found = filter ? known.filter((run) => matches(run, filter, options.wholeSeconds)) : known;
       if (path.endsWith("/$count")) return text(String(found.length));
-      const ordered = option("$orderby") === "LogStart" ? [...found].reverse() : found;
-      const entries = page(ordered).map((run) => record(run, logLevel));
-      return list(entries, option("$inlinecount") ? found.length : undefined);
+      const order = orders(options)[option("$orderby") ?? "LogStart desc"];
+      if (!order) throw new Error(`The stub does not know the order: ${option("$orderby")}`);
+      const entries = page([...found].sort(order)).map((run) => record(run, logLevel));
+      const { inlineCount = String(found.length) } = options;
+      const count = typeof inlineCount === "function" ? inlineCount(entries.length) : inlineCount;
+      return list(entries, option("$inlinecount") && count);
     }
     if (path.endsWith("/MessageProcessingLogCustomHeaderProperties")) {
       const wanted = /^Name eq '(.*)' and Value eq '(.*)'$/.exec(option("$filter") ?? "");

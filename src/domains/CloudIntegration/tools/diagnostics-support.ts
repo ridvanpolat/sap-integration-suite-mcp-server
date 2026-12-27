@@ -12,10 +12,17 @@ import { truncateText } from "../../../core/redaction.js";
 import { isPlainTime } from "./time-window.js";
 
 export const MPL = "/api/v1/MessageProcessingLogs";
-/** Statuses counted one by one in a health report; any other status is reported as `other`. */
-export const MPL_STATUSES = ["COMPLETED", "FAILED", "RETRY", "ESCALATED", "PROCESSING"] as const;
 /** Statuses a search can be narrowed to. */
-export const MPL_FILTER_STATUSES = [...MPL_STATUSES, "CANCELLED", "DISCARDED", "ABANDONED"] as const;
+export const MPL_FILTER_STATUSES = [
+  "COMPLETED",
+  "FAILED",
+  "RETRY",
+  "ESCALATED",
+  "PROCESSING",
+  "CANCELLED",
+  "DISCARDED",
+  "ABANDONED",
+] as const;
 /** Statuses SAP gives a message after an error, the final one first. */
 export const MPL_ERROR_STATUSES = ["FAILED", "ESCALATED", "RETRY"] as const;
 export const MPL_SELECT = [
@@ -127,33 +134,29 @@ export function summarizeMessage(m: MplRecord) {
   });
 }
 
-const MESSAGES_PER_REQUEST = 100;
+/** When a message ended; for one without an end, when it started. */
+export const endOf = (m: MplRecord | undefined) => epochMs(m?.LogEnd) ?? epochMs(m?.LogStart);
+export const newestFirst = (a: MplRecord, b: MplRecord) => (endOf(b) ?? 0) - (endOf(a) ?? 0);
 
-/** The latest messages that match, newest first. `complete` is false when SAP has more than were read. */
-export async function latestMessages(
+export type MessageOrder = "LogEnd desc" | "LogEnd" | "LogStart desc";
+
+/**
+ * The latest messages that match, up to `max` (at most 1,000, which is all that SAP returns at once), and the
+ * number that SAP gives with them. See `findMessages` for what that is worth.
+ */
+export function latestMessages(
   client: SapClient,
   filter: string | undefined,
   max: number,
+  order: MessageOrder = "LogEnd desc",
 ): Promise<Collection<MplRecord>> {
-  const items: MplRecord[] = [];
-  let total: number | undefined;
-  let complete: boolean;
-  do {
-    const asked = Math.min(MESSAGES_PER_REQUEST, max - items.length);
-    const page = await readCollection<MplRecord>(client, MPL, {
-      $filter: filter,
-      $orderby: "LogEnd desc",
-      $top: asked,
-      $skip: items.length > 0 ? items.length : undefined,
-      $inlinecount: items.length === 0 ? "allpages" : undefined,
-      $select: MPL_SELECT,
-    });
-    total ??= page.total;
-    items.push(...page.items);
-    complete = page.complete && (total === undefined ? page.items.length < asked : items.length >= total);
-    if (page.items.length < asked) break;
-  } while (!complete && items.length < max);
-  return { items, total, complete };
+  return readCollection<MplRecord>(client, MPL, {
+    $filter: filter,
+    $orderby: order,
+    $top: max,
+    $inlinecount: "allpages",
+    $select: MPL_SELECT,
+  });
 }
 
 /** Number of messages that match. Anything but a number is an error: taken as 0 it would read as "nothing failed". */

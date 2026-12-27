@@ -1,0 +1,110 @@
+/**
+ * src/domains/CloudIntegration/tools/message-selection.ts
+ *
+ * The messages of a selection by their status, with few requests. A list says how many messages match
+ * (`$inlinecount`), so it takes the place of a count. The first one holds the newest messages in any
+ * status: when SAP has no more than these, it answers every question about them. Otherwise SAP is asked for
+ * each status, because it documents no "or" for this list.
+ */
+
+import type { SapClient } from "../../../core/apiClient.js";
+import { odataAnd, odataDateCompare, odataEq } from "../../../core/odata.js";
+import type { Collection } from "../../../core/odata-pages.js";
+import {
+  countMessages,
+  endOf,
+  epochMs,
+  latestMessages,
+  type MessageOrder,
+  type MplRecord,
+} from "./diagnostics-support.js";
+
+/** Up to this many messages are read as one list, at about 1 KB each. */
+const ONE_LIST = 200;
+/** Messages that are looked at to tell those of the same second apart. */
+const SAME_SECOND = 100;
+
+export interface Found extends Collection<MplRecord> {
+  readonly total: number;
+}
+
+interface Listed extends Found {
+  /** The number of this list, or of an earlier one, was larger than its entries: so it covers every match. */
+  readonly countsAll: boolean;
+}
+
+export interface MessageSelection extends Found {
+  /** The latest messages in a status, up to `max`, and how many there are. */
+  inStatus(status: string, max: number, order?: MessageOrder): Promise<Found>;
+  /**
+   * How many messages completed after this one had ended; undefined when SAP gives no time. `readSince` are completed
+   * ones that were read after the first list.
+   */
+  completedAfter(message: MplRecord, readSince: readonly MplRecord[]): Promise<number | undefined>;
+  /**
+   * True for a message that may have arrived, or changed its status, after the first list was read. The numbers of the
+   * statuses can add up to more than `total` then.
+   */
+  readonly mayBeNew: (message: MplRecord) => boolean;
+}
+
+/**
+ * The latest messages that match, up to `max`, and how many match in all. Asks for that number when the list can't
+ * tell. SAP's documentation says that `$inlinecount` counts every match; its API definition says "retrieved entries".
+ * If a tenant did the latter, a flow could pass for healthy because its failures aren't among the messages read. So
+ * the number of a full list is only taken when one was larger than its list.
+ *
+ *   https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/query-options-99f4b70.md
+ */
+export async function findMessages(
+  client: SapClient,
+  filter: string | undefined,
+  max: number,
+  { order, countsAll: known = false }: { order?: MessageOrder; countsAll?: boolean } = {},
+): Promise<Listed> {
+  const { items, total: said } = await latestMessages(client, filter, max, order);
+  const countsAll = known || (said !== undefined && said > items.length);
+  const isTotal = said !== undefined && said >= items.length && (countsAll || items.length < max);
+  const total = isTotal ? said : await countMessages(client, filter);
+  return { items, total, countsAll, complete: items.length >= total };
+}
+
+export async function selectMessages(client: SapClient, scope: string | undefined): Promise<MessageSelection> {
+  const having = (status: string) => odataAnd(odataEq("Status", status), scope);
+
+  // With room for one more, so that the list of a flow with exactly that many isn't full.
+  const { countsAll, ...newest } = await findMessages(client, scope, ONE_LIST + 1);
+  const known = new Map(newest.items.map(({ MessageGuid, Status }) => [MessageGuid, Status]));
+  // The list holds whatever ended after this. SAP doesn't say where messages without an end stand in it.
+  const oldestEnd = Math.min(...newest.items.flatMap(({ LogEnd }) => epochMs(LogEnd) ?? []));
+  const latestTime = Math.max(...newest.items.map((message) => endOf(message) ?? 0));
+  return {
+    ...newest,
+    async inStatus(status, max, order) {
+      if (!newest.complete) return findMessages(client, having(status), max, { order, countsAll });
+      const items = newest.items.filter((message) => message.Status === status);
+      return { items: items.slice(0, max), total: items.length, complete: items.length <= max };
+    },
+    async completedAfter(message, readSince) {
+      const end = endOf(message);
+      if (end === undefined) return undefined;
+      const isLater = (other: MplRecord) => (endOf(other) ?? 0) > end;
+      if (newest.complete || end >= oldestEnd) {
+        const each = new Map([...newest.items, ...readSince].map((other) => [other.MessageGuid, other]));
+        return [...each.values()].filter((other) => other.Status === "COMPLETED" && isLater(other)).length;
+      }
+      // The time in a filter has whole seconds. With the earliest first, those that ended just before can be left out.
+      const since = odataAnd(having("COMPLETED"), odataDateCompare("LogEnd", "ge", new Date(end)));
+      const { total, items } = await findMessages(client, since, SAME_SECOND, { order: "LogEnd", countsAll });
+      return total - items.filter((other) => !isLater(other)).length;
+    },
+    mayBeNew: (message) => {
+      if (newest.complete) return false;
+      if (known.has(message.MessageGuid)) return known.get(message.MessageGuid) !== message.Status;
+      const end = epochMs(message.LogEnd);
+      if (end === undefined) return (epochMs(message.LogStart) ?? 0) > latestTime;
+      // Without any end in the list, nothing tells.
+      return end > oldestEnd || oldestEnd === Number.POSITIVE_INFINITY;
+    },
+  };
+}

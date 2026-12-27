@@ -18,6 +18,11 @@ Tools with a **structured result** publish these fields as their output schema a
 `structuredContent`, together with `source` and, for a list, `page`. Text by other people or systems stands only
 in `untrusted`. See [Results for programs](operations.md#results-for-programs), also for errors.
 
+For some tools a table says how many requests one call sends to SAP, for setting a
+[request rate](sap-api-policy.md#2-saps-rate-limits). A test counts them against a simulated SAP. An access
+token, and a request that is sent again after an error, come on top. So do up to ten requests on a tenant whose
+lists don't say how many messages match, which `scripts/verify-tenant.ts` finds out.
+
 ## Cloud Integration
 
 ### `sap_cpi_query_entities`
@@ -303,6 +308,15 @@ Find message processing logs by a business key: the application message ID, a co
 - **Annotations**: read-only
 - **Access**: read
 
+| One call | Requests to SAP |
+|---|---|
+| By an ID | 1 |
+| By a custom header property, depending on the number of hits | 1 to 5 |
+| In addition, for a search by an ID that finds exactly `top` messages | 1 |
+| In addition, with `includeRelated`, for each correlation ID of the messages found (up to 10) | 1 |
+| In addition, with `includeRelated`, for each message with an error (up to 20) | 1 |
+| In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
+
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `key` | string | yes | The key value to look for, e.g. an order or document number |
@@ -373,6 +387,14 @@ Summarize the messages with errors in a time window: how many failed, were escal
 - **Annotations**: read-only
 - **Access**: read
 
+| One call | Requests to SAP |
+|---|---|
+| One integration flow with at most 200 messages in the window | 1 |
+| One with more messages, or all integration flows | 4 |
+| In addition, for all integration flows, for each status with exactly `maxMessages` messages | 1 |
+| In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default) | 1 to 3 |
+| In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
+
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `sinceHours` | integer | no | Look-back window in hours (1-720, defaults to 24) (default `24`) |
@@ -435,10 +457,21 @@ Structured result:
 
 ### `sap_cpi_get_process_health`
 
-Health of one integration flow: deployment status, message counts by status for a time window, failure rate, the latest message with an error and its text, and a verdict (healthy, degraded, failing, no_messages, not_deployed). `basis` says what the verdict rests on, and why there is no failure rate when SAP's log can't carry one.
+Health of one integration flow: deployment status, message counts by status for a time window, failure rate, the latest message with an error and its text, how many messages completed since the newest error, when one last completed, and a verdict (healthy, degraded, failing, no_messages, not_deployed). `basis` says what the verdict rests on, and why there is no failure rate when SAP's log can't carry one.
 
 - **Annotations**: read-only
 - **Access**: read
+
+| One call | Requests to SAP |
+|---|---|
+| A flow with at most 200 messages in the window, none with an error | 2 |
+| A flow with at most 200 messages in the window, some with an error | 3 |
+| A flow with more messages, none with an error | 7 |
+| A flow with more messages, the newest error among the latest 200 | 8 |
+| A flow with more messages, the newest error before the latest 200 | 9 |
+| In addition, if the flow is deployed and not started | 1 |
+| In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones, or new ones may have arrived during the call | 3 |
+| In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -479,7 +512,10 @@ Structured result:
       retry: number;
       escalated: number;
       processing: number;
-      other?: number;
+      other?: number; // Messages in any other status. The next three are part of it
+      cancelled?: number; // Removed from a JMS queue by hand
+      discarded?: number; // Started by a timer that ran on another worker node: normal, SAP says
+      abandoned?: number; // Interrupted, or silent for long. SAP may still resume them
       total: number;
     };
     failure_rate: number | null; // Null when SAP's log can't carry a rate; basis.notes says why
@@ -493,6 +529,13 @@ Structured result:
         error?: string;
       };
     };
+    newest_error?: { // The newest message with an error, whichever of FAILED, ESCALATED and RETRY it has
+      message_guid?: string;
+      status: "FAILED" | "ESCALATED" | "RETRY";
+      at?: string; // date-time. When it ended, or started if SAP's log has no end for it
+      completed_since?: number | null; // Messages of the window that completed after that, as far as SAP's log holds them. Null when it keeps failures only; basis.notes says why
+    };
+    last_completed_at?: string; // date-time. When the newest completed message of the window ended. Left out when an error came later and SAP's log keeps failures only
     untrusted: {
       integration_flow_id?: string;
     };
@@ -644,7 +687,7 @@ Structured result:
 
 ### `sap_cpi_describe_integration_flow`
 
-What one integration flow is made of: package, saved and deployed version, inbound endpoints, sender and receiver channels with adapter, address, authentication method, credential alias and queue, externalized parameters with secrets masked, names of the custom header properties in recent messages, and messages per day for the last seven days. Also a hash of its content, which is equal for equal content on any tenant.
+What one integration flow is made of: package, saved and deployed version, inbound endpoints, sender and receiver channels with adapter, address, authentication method, credential alias and queue, externalized parameters with secrets masked, names of the custom header properties in recent messages, how many of them had an application message ID, and messages per day for the last seven days. Also a hash of its content, which is equal for equal content on any tenant.
 
 - **Annotations**: read-only
 - **Access**: read
@@ -703,6 +746,10 @@ Structured result:
         name?: string;
       };
     }[];
+    latest_messages?: { // Up to 100 messages of the last seven days
+      read: number;
+      with_application_message_id: number; // Can be found by it, as by a custom header property
+    };
     messages_per_day?: {
       day: string;
       messages: number;

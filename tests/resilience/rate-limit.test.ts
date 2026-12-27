@@ -6,7 +6,9 @@
  * deadline is refused without calling SAP, and a throttled tenant is left alone until Retry-After.
  */
 
+import { readFileSync } from "node:fs";
 import { describe, it, expect, afterEach, vi } from "vitest";
+import * as fc from "fast-check";
 import { createApiClient, SapApiError, type ApiClientOptions } from "../../src/core/apiClient.js";
 import {
   MAX_RATE_LIMIT_PAUSE_MS,
@@ -63,6 +65,43 @@ describe("RateLimiter", () => {
     expect(done).toEqual([0, 0, 0, 3_000, 3_000, 3_000]);
   });
 
+  const POLICY = readFileSync(new URL("../../docs/sap-api-policy.md", import.meta.url), "utf8");
+  const ADVICE =
+    /PER_MINUTE=(\d+)\nSAP_RATE_LIMIT_BURST=(\d+)\n```\n\nThis sends at most (\d+) requests in any second/g;
+  const advised = [...POLICY.matchAll(ADVICE)].map(([, ...numbers]) => numbers.map(Number) as [number, number, number]);
+
+  const mostInAnySecond = (starts: readonly number[]) =>
+    Math.max(...starts.map((start) => starts.filter((at) => at >= start && at <= start + 1_000).length));
+
+  it("docs/sap-api-policy.md has advice for two deployments", () => expect(advised).toHaveLength(2));
+
+  it.each(advised)("%i a minute after a burst of %i are at most %i in any second", async (perMinute, burst, most) => {
+    const { acquire, done } = limiter({ perMinute, burst, maxWaitMs: 60_000 });
+    const all = Promise.all(Array.from({ length: 200 }, () => acquire()));
+    await vi.advanceTimersByTimeAsync(60_000);
+    await all;
+    expect(mostInAnySecond(done)).toBe(most);
+  });
+
+  it.each(advised)(
+    "%i a minute after a burst of %i stay at most %i after a 429, too",
+    async (perMinute, burst, most) => {
+      const { instance, acquire, done } = limiter({ perMinute, burst, maxWaitMs: 60_000 });
+      const waiting = Array.from({ length: 60 }, () => acquire());
+      await vi.advanceTimersByTimeAsync(300);
+      const before = done.length;
+      instance.pause(3_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      waiting.push(...Array.from({ length: 60 }, () => acquire()));
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(done).toHaveLength(before);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await Promise.all(waiting);
+      expect(done).toHaveLength(120);
+      expect(mostInAnySecond(done)).toBeLessThanOrEqual(most);
+    },
+  );
+
   it("refuses a wait longer than the limit without taking a slot", async () => {
     const { instance, acquire, events } = limiter({ burst: 1, maxWaitMs: 1_500 });
     await acquire();
@@ -100,6 +139,138 @@ describe("RateLimiter", () => {
     expect(events).toEqual(["paused", "delayed", "delayed"]);
   });
 
+  it("keeps to the rate when a pause ends", async () => {
+    const { instance, acquire, done } = limiter();
+    instance.pause(2_000);
+    const waiting = Promise.all(Array.from({ length: 5 }, () => acquire()));
+    await vi.advanceTimersByTimeAsync(4_000);
+    await waiting;
+    expect(done).toEqual([2_000, 2_000, 2_000, 3_000, 4_000]);
+  });
+
+  it("holds requests back that waited for their slot when the pause began", async () => {
+    const { instance, acquire, done, events } = limiter({ burst: 1 });
+    const waiting = Promise.all([acquire(), acquire(), acquire(), acquire()]); // due after 0, 1, 2 and 3 s
+    await vi.advanceTimersByTimeAsync(500);
+    instance.pause(2_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await waiting;
+    expect(done).toEqual([0, 3_000, 4_000, 5_000]);
+    expect(events).toEqual(["delayed", "delayed", "delayed", "paused"]);
+  });
+
+  it("refuses a waiting request when a pause takes it past its deadline", async () => {
+    const { instance, acquire, events } = limiter({ burst: 1, maxWaitMs: 1_500 });
+    await acquire();
+    const waiting = instance.acquire().catch((err: unknown) => err); // due after 1 s
+    await vi.advanceTimersByTimeAsync(500);
+    instance.pause(1_200);
+    await vi.advanceTimersByTimeAsync(500);
+    // A new request could wait that long. This one has waited for a second already.
+    expect(await waiting).toMatchObject({ name: "RateLimitExceededError", upstream: true, retryInMs: 1_200 });
+    expect(events).toEqual(["delayed", "paused", "rejected"]);
+  });
+
+  it("names SAP when a request would have had its slot in time without the pause", async () => {
+    const { instance } = limiter({ burst: 1, maxWaitMs: 5_000 });
+    const refused = () => instance.acquire().catch((err: unknown) => err);
+    const waiting = [refused(), refused(), refused(), refused()]; // due after 0, 1, 2 and 3 s
+    await vi.advanceTimersByTimeAsync(100);
+    instance.pause(3_000); // ends in time, but the turn of the last one comes after its deadline
+    expect(await refused()).toMatchObject({ upstream: true, retryInMs: 6_900 });
+    await vi.advanceTimersByTimeAsync(4_900);
+    expect(await waiting[3]).toMatchObject({ upstream: true, retryInMs: 3_000 });
+  });
+
+  it("knows that the burst comes first when it names the reason", async () => {
+    const { instance, acquire } = limiter({ burst: 3, maxWaitMs: 3_000 });
+    void Promise.all([acquire(), acquire(), acquire(), acquire(), acquire()]); // due after 0, 0, 0, 1 and 2 s
+    instance.pause(1_500);
+    // Without the pause, its turn would come after 3 s.
+    await expect(instance.acquire()).rejects.toMatchObject({ upstream: true, retryInMs: 4_500 });
+  });
+
+  it("names the limit when the line alone is too long, unless the pause alone is, too", async () => {
+    const { instance, acquire } = limiter({ burst: 1, maxWaitMs: 1_500 });
+    instance.pause(10_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await acquire();
+    void acquire(); // due after 1 s
+    // A pause that is over is no reason.
+    await expect(instance.acquire()).rejects.toMatchObject({ upstream: false, retryInMs: 2_000 });
+    instance.pause(400);
+    await expect(instance.acquire()).rejects.toMatchObject({ upstream: false, retryInMs: 2_400 });
+    instance.pause(1_600);
+    await expect(instance.acquire()).rejects.toMatchObject({ upstream: true, retryInMs: 3_600 });
+  });
+
+  it("keeps the order of the waiting requests, and loses no slot, when SAP asks for a pause again", async () => {
+    const { instance } = limiter({ burst: 1 });
+    const done: string[] = [];
+    const waiting = ["a", "b", "c", "d"].map((name) =>
+      instance.acquire().then(() => done.push(`${name} ${Date.now() - 1_000_000}`)),
+    );
+    await vi.advanceTimersByTimeAsync(500);
+    instance.pause(1_000);
+    await vi.advanceTimersByTimeAsync(700);
+    instance.pause(1_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await Promise.all(waiting);
+    // Nothing was sent from 500 to 2200, and everybody goes 1700 later than planned.
+    expect(done).toEqual(["a 0", "b 2700", "c 3700", "d 4700"]);
+  });
+
+  it("waits no longer when the system clock is set back", async () => {
+    const { instance, acquire } = limiter({ burst: 1 });
+    await acquire();
+    let sent = false;
+    void instance.acquire().then(() => (sent = true));
+    vi.setSystemTime(1_000_000 - 3_600_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sent).toBe(true);
+  });
+
+  it("sends nothing in a pause, keeps the order and holds the rate, whatever pauses come", async () => {
+    const step = fc.record({
+      after: fc.integer({ min: 0, max: 1_500 }),
+      requests: fc.integer({ min: 0, max: 12 }),
+      pause: fc.option(fc.integer({ min: 1, max: 3_000 })),
+    });
+    const rate = fc.constantFrom<[number, number]>([60, 1], [60, 3], [300, 5], [1_200, 20]);
+    await fc.assert(
+      fc.asyncProperty(rate, fc.array(step, { minLength: 1, maxLength: 12 }), async ([perMinute, burst], steps) => {
+        const { instance } = limiter({ perMinute, burst, maxWaitMs: Number.MAX_SAFE_INTEGER });
+        const sent: number[] = [];
+        let [requests, arrived, open, paused] = [0, Date.now(), 0, 0];
+        for (const { after, requests: more, pause } of steps) {
+          await vi.advanceTimersByTimeAsync(after);
+          for (let n = 0; n < more; n++) {
+            const request = requests++;
+            void instance.acquire().then(() => {
+              expect(Date.now()).toBeGreaterThanOrEqual(open);
+              sent[request] = Date.now();
+            });
+            arrived = Date.now();
+          }
+          await vi.advanceTimersByTimeAsync(0);
+          if (pause === null) continue;
+          instance.pause(pause);
+          const until = Math.max(open, Date.now() + pause);
+          paused += until - Math.max(open, Date.now());
+          open = until;
+        }
+        await vi.advanceTimersByTimeAsync(requests * 1_000 + paused);
+        if (requests === 0) return;
+        expect(sent.filter((at) => at > 0)).toHaveLength(requests);
+        expect(sent).toEqual([...sent].sort((a, b) => a - b));
+        expect(mostInAnySecond(sent)).toBeLessThanOrEqual(burst + perMinute / 60);
+        // A pause costs its length and no slot.
+        expect(sent.at(-1)).toBeLessThanOrEqual(arrived + requests * (60_000 / perMinute) + paused);
+      }),
+      { numRuns: 200, seed: 20_261_226 },
+    );
+  });
+
   it("refuses requests during a pause longer than the limit and bounds the pause", async () => {
     const { instance } = limiter({ maxWaitMs: 1_000 });
     instance.pause(24 * 3_600_000);
@@ -117,6 +288,20 @@ describe("RateLimiter", () => {
     const waiting = instance.acquire(controller.signal).catch((err: unknown) => (err as Error).name);
     controller.abort();
     await expect(waiting).resolves.toBe("AbortError");
+  });
+
+  it("stops waiting when the request is cancelled after a pause has moved its slot", async () => {
+    const { instance, acquire } = limiter({ burst: 1 });
+    await acquire();
+    const controller = new AbortController();
+    let ended = "";
+    void instance.acquire(controller.signal).catch((err: unknown) => (ended = (err as Error).name)); // due after 1 s
+    await vi.advanceTimersByTimeAsync(500);
+    instance.pause(2_000); // due after 3 s
+    await vi.advanceTimersByTimeAsync(1_000);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ended).toBe("AbortError");
   });
 });
 

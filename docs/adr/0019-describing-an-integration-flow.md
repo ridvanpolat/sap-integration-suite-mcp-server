@@ -1,6 +1,6 @@
 # ADR 0019 — Describing an integration flow, and a hash of its content
 
-- Status: Accepted
+- Status: Accepted (application message IDs added to section 1 on 2026-12-26)
 - Related: ADR 0008 (redaction), ADR 0013 (diagnostic tools), ADR 0015 (published requests), ADR 0016 (structured results)
 
 ## Context
@@ -35,6 +35,9 @@ the number of messages per day for seven days. A part that SAP refuses or doesn'
 
 Of a custom header property only the name is asked for and shown. It tells where a business key is logged, so
 that `sap_cpi_find_messages_by_business_key` can look for one. The value would be business data.
+
+The other place for a business key is the application message ID. Of the latest 100 messages the tool counts
+those that have one, and shows the two numbers. That says whether the flow can be searched by a document number.
 
 ### 2. Of a channel, only known settings are shown
 

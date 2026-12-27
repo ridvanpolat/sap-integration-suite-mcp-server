@@ -1,7 +1,7 @@
 # ADR 0013 — Tool visibility, payload access and diagnostic tools
 
 - Status: Accepted (owner decision of 2026-12-19, after an external review of the server; section 6
-  added on 2026-12-24)
+  added on 2026-12-24, the number of requests in section 5 on 2026-12-26)
 - Related: ADR 0002 (scopes), ADR 0003 (access classification), ADR 0008 (redaction)
 
 ## Context
@@ -106,6 +106,12 @@ is `http`; trace logs, which contain message payloads, are refused. None of them
 access. They page through SAP's collections themselves, so `SAP_MAX_RESULTS` does not cut their
 input.
 
+SAP limits the requests per second, and a program that watches several integration flows makes many calls, so
+the message tools send few requests. A list of SAP's message log also says how many messages match, and takes the
+place of a count. For one integration flow, the first list holds the newest messages in any status. If there are no
+more than 200, it answers every question about them. Otherwise SAP is asked for each status, because it documents no
+"or" for this list. The [tool reference](../tools.md) says how many requests a call sends, and a test counts them.
+
 ### 6. A deployment can be narrowed to the tools it is for
 
 Sections 1 to 3 limit what a caller may do. A deployment often needs far less than that: an agent that
@@ -166,4 +172,8 @@ its actions; an action is a value of the tool's `action` parameter.
   custom header search uses the entity set `MessageProcessingLogCustomHeaderProperties`, which SAP
   documents for the message processing log API but which is not in the bundled definition, and the
   availability of the log file API differs between tenant types. Both fail with SAP's own error
-  when the tenant does not offer them. `scripts/verify-tenant.ts` answers both once it has run.
+  when the tenant does not offer them. A third point is what the number in a list counts. SAP's documentation
+  says [the records of the collection](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/query-options-99f4b70.md),
+  its definition says "retrieved entries". So the number of a full list is only taken when it is larger than the
+  list, or when the first list of the same call has shown that. Otherwise the server asks for a count.
+  `scripts/verify-tenant.ts` answers all three once it has run.

@@ -150,8 +150,9 @@ const SECRET_WORD =
 const quotation = (quote: string) => `${quote}(?:[^${quote}\\\\]|\\\\[^]?)*(?:${quote}|$)`;
 
 /**
- * Forms that a credential takes inside a longer text. The text is untrusted, so every repetition is bounded except
- * that in a quotation. It takes memory for each character, so whoever has a text of any length cuts it first.
+ * Forms that a credential takes inside a longer text. The text is untrusted, so what stands before a credential is
+ * bounded. The credential itself mostly isn't, and some patterns take memory for each of its characters, so whoever
+ * has a text of any length cuts it first.
  */
 const CREDENTIAL_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
   [/-----BEGIN [A-Z ]{1,40}-----[^]*/, REDACTED],

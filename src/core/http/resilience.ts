@@ -78,6 +78,9 @@ export function raceSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promis
   });
 }
 
+/** Goes on evenly. The system clock can be set back, and a wait would last until it has caught up. */
+const steadyClock = () => performance.now();
+
 // ---------------------------------------------------------------------------
 // Circuit breaker
 // ---------------------------------------------------------------------------
@@ -101,7 +104,7 @@ export class CircuitBreaker {
   private readonly now: () => number;
 
   constructor(private readonly options: CircuitBreakerOptions) {
-    this.now = options.now ?? Date.now;
+    this.now = options.now ?? steadyClock;
   }
 
   get state(): CircuitState {
@@ -260,12 +263,15 @@ export const MAX_RATE_LIMIT_PAUSE_MS = 5 * 60_000;
 /**
  * Limits the request rate towards one SAP service (generic cell rate algorithm: a burst, then one
  * request per interval). Requests wait for their slot in order. `pause()` holds every request back
- * after SAP answered 429, so that a throttled tenant is not called again before it allows it.
+ * after SAP answered 429, so that a throttled tenant is not called again before it allows it. The clock
+ * of the slots stands still in a pause: everybody waits longer by its length, and no burst builds up.
  */
 export class RateLimiter {
-  /** Time at which the next request's slot begins. */
+  /** Time at which the next request's slot begins, on the clock of the slots. */
   private nextSlot = 0;
   private pausedUntil = 0;
+  /** Length of all pauses, by which the clock of the slots is behind. */
+  private pausedMs = 0;
   private readonly intervalMs: number;
   private readonly toleranceMs: number;
   private readonly now: () => number;
@@ -273,31 +279,44 @@ export class RateLimiter {
   constructor(private readonly options: RateLimiterOptions) {
     this.intervalMs = options.perMinute > 0 ? 60_000 / options.perMinute : 0;
     this.toleranceMs = this.intervalMs * Math.max(0, options.burst - 1);
-    this.now = options.now ?? Date.now;
+    this.now = options.now ?? steadyClock;
   }
 
   /** Waits for a request slot; throws RateLimitExceededError when the wait would be too long. */
   async acquire(signal?: AbortSignal): Promise<void> {
     const now = this.now();
-    const slot = Math.max(this.nextSlot, now);
-    const rateWait = this.intervalMs > 0 ? slot - this.toleranceMs - now : 0;
-    const pauseWait = this.pausedUntil - now;
-    const wait = Math.max(rateWait, pauseWait, 0);
-    if (wait > this.options.maxWaitMs) {
-      this.options.onEvent?.("rejected");
-      throw new RateLimitExceededError(wait, pauseWait >= rateWait);
-    }
+    const latest = now + this.options.maxWaitMs;
+    const pauseLeft = Math.max(0, this.pausedUntil - now);
+    const slot = Math.max(this.nextSlot, now + pauseLeft - this.pausedMs);
+    const dueWithoutPause = slot - this.toleranceMs + this.pausedMs - pauseLeft;
+    let wait = this.waitFor(slot, latest, dueWithoutPause);
     if (this.intervalMs > 0) this.nextSlot = slot + this.intervalMs;
-    if (wait > 0) {
-      this.options.onEvent?.("delayed");
+    if (wait > 0) this.options.onEvent?.("delayed");
+    while (wait > 0) {
+      const { pausedMs } = this;
       await sleep(wait, signal);
+      // Only a pause that began in the meantime makes this request wait longer.
+      wait = this.pausedMs === pausedMs ? 0 : this.waitFor(slot, latest, dueWithoutPause);
     }
+  }
+
+  private waitFor(slot: number, latest: number, dueWithoutPause: number): number {
+    const due = Math.max(slot - this.toleranceMs + this.pausedMs, this.pausedUntil);
+    const wait = due - this.now();
+    if (due > latest) {
+      this.options.onEvent?.("rejected");
+      // SAP is the reason also if only the pause and the line together are too long: "raise the limit" would be wrong.
+      throw new RateLimitExceededError(wait, this.pausedUntil > latest || dueWithoutPause <= latest);
+    }
+    return wait;
   }
 
   /** Holds every request back for `ms` (bounded), e.g. for the Retry-After of a 429. */
   pause(ms: number): void {
-    const until = this.now() + Math.min(Math.max(0, ms), MAX_RATE_LIMIT_PAUSE_MS);
+    const now = this.now();
+    const until = now + Math.min(Math.max(0, ms), MAX_RATE_LIMIT_PAUSE_MS);
     if (until > this.pausedUntil) {
+      this.pausedMs += until - Math.max(now, this.pausedUntil);
       this.pausedUntil = until;
       this.options.onEvent?.("paused");
     }

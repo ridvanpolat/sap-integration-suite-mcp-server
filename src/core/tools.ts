@@ -206,6 +206,8 @@ export interface ToolDefinition<S extends ToolShape = ToolShape> {
   readonly openWorld?: boolean;
   /** Additional output keys to mask (e.g. Key-Value Map `value`). */
   readonly redactKeys?: readonly string[];
+  /** How many requests a call sends to SAP, by kind of call. docs/tools.md shows it, and a test counts them. */
+  readonly sapRequests?: Readonly<Record<string, string>>;
   /** Arguments with a file in base64, of all actions or by action. A plan shows its size and hash (ADR 0021). */
   readonly fileArguments?: readonly string[] | Readonly<Record<string, readonly string[]>>;
   handler(args: ToolArgs<S>, ctx: ToolContext): Promise<CallToolResult>;

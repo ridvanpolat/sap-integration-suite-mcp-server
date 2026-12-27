@@ -281,10 +281,12 @@ describe("the longest answers that the diagnostic tools can give", () => {
         window,
         messages: {
           ...{ completed: count, failed: count, retry: count, escalated: count, processing: count },
-          ...{ other: count, total: count },
+          ...{ other: count, cancelled: count, discarded: count, abandoned: count, total: count },
         },
         failureRate: 0.12345,
         lastFailure: { messageGuid: guid, status, applicationMessageId: text, at: time, error: text, fingerprint },
+        newestError: { messageGuid: guid, status: "ESCALATED", at: time, completedSince: count },
+        lastCompleted: time,
         basis,
       }),
     ],

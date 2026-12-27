@@ -2,8 +2,9 @@
  * scripts/verify/questions.ts
  *
  * Questions that the outcome of a tool doesn't answer: how SAP's log files look, which way to search
- * by a custom header works, which form of a request is faster, whether a flow keeps its content hash,
- * and which sign-in an edge runtime accepts. Only reads, and like the rest of the report no value of the tenant.
+ * by a custom header works, which form of a request is faster, what the number in a list counts, whether a
+ * flow keeps its content hash, and which sign-in an edge runtime accepts. Only reads, and like the rest of the
+ * report no value of the tenant.
  */
 
 import { setTimeout as pause } from "node:timers/promises";
@@ -16,7 +17,7 @@ import { SapApiError } from "../../src/core/errors.js";
 import { odataAnd, odataEq, odataKey } from "../../src/core/odata.js";
 import { readCollection } from "../../src/core/odata-pages.js";
 import { readZip, type ZipFile } from "../../src/core/zip.js";
-import { epochMs } from "../../src/domains/CloudIntegration/tools/diagnostics-support.js";
+import { countMessages, epochMs } from "../../src/domains/CloudIntegration/tools/diagnostics-support.js";
 import { parseAccessLogLine } from "../../src/domains/CloudIntegration/tools/diagnostics-tenant.js";
 import type { Entry } from "./examples.js";
 import { patternsOf } from "./names.js";
@@ -30,7 +31,8 @@ export interface Answer {
 const MESSAGES = "/api/v1/MessageProcessingLogs";
 const HEADERS = "/api/v1/MessageProcessingLogCustomHeaderProperties";
 const MAX_LOG_BYTES = 64 * 1024 * 1024;
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const WEEK_MS = 7 * 24 * HOUR_MS;
 
 interface Timed<T> {
   readonly data?: T;
@@ -175,6 +177,32 @@ async function idFilters(client: SapClient): Promise<string[]> {
   return [`Correlation ID alone: ${alone.said}.`, `With status and time: ${combined.said}.`];
 }
 
+/** The message tools take the number in a list for all matches. SAP's API definition says "retrieved entries". */
+async function numberInList(client: SapClient): Promise<string[]> {
+  // Without the last hour, so that no message arrives between the two requests.
+  const [since, until] = [WEEK_MS, HOUR_MS].map((ago) => new Date(Date.now() - ago).toISOString().slice(0, 19));
+  const filter = `LogStart ge datetime'${since}' and LogStart lt datetime'${until}'`;
+  const listed = await timed(() =>
+    readCollection<Entry>(client, MESSAGES, {
+      $filter: filter,
+      $top: 1,
+      $inlinecount: "allpages",
+      $select: "MessageGuid",
+    }),
+  );
+  const counted = await timed(() => countMessages(client, filter));
+  const facts = [`List of one message with \`$inlinecount\`: ${listed.said}. \`$count\`: ${counted.said}.`];
+  if (!listed.data || counted.data === undefined) return facts;
+  const { items, total } = listed.data;
+  if (counted.data <= items.length) return [...facts, "Too few messages to tell."];
+  if (total === undefined) return [...facts, "The list has no number."];
+  if (total === counted.data) return [...facts, "Both give the same number."];
+  return [
+    ...facts,
+    total === items.length ? "The list counts its own entries only." : "The list gives another number.",
+  ];
+}
+
 /** The tool asks with the first part of the host name and assumes that SAP ignores the key. */
 async function externalLogging(client: SapClient, host: string): Promise<string[]> {
   const ask = (key: string) =>
@@ -258,6 +286,7 @@ const QUESTIONS: ReadonlyArray<readonly [string, (client: SapClient, host: strin
   ["Which search by a custom header property works?", customHeaderSearch],
   ["Does the Log Files API answer, and how do its files look?", logFiles],
   ["Is the search by an ID slower together with other filters?", idFilters],
+  ["Does the number in a list of messages cover all matches?", numberInList],
   ["Does SAP ignore the key of the External Logging status?", externalLogging],
   ["Has a flow the same content hash when it is downloaded twice?", contentHashes],
 ];
