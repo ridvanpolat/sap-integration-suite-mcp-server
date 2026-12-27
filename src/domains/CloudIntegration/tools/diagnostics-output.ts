@@ -312,6 +312,19 @@ const healthSchema = itemSchema(
       .describe(
         "When the newest completed message of the window ended. Left out when an error came later and SAP's log keeps failures only",
       ),
+    errors_since_last_completed: z
+      .int()
+      .nullable()
+      .optional()
+      .describe(
+        "Messages with an error that ended after that; every one of the window if none has completed. Left out without any. Null when SAP's log keeps failures only; basis.notes says why",
+      ),
+    oldest_processing: z
+      .object({ message_guid: z.string().optional(), started_at: timeSchema() })
+      .optional()
+      .describe(
+        "The message in process that started first. A flow that aggregates messages can keep one in process for days, SAP says",
+      ),
     untrusted: untrustedSchema("integration_flow_id"),
   }),
   { basis: basisSchema },
@@ -339,9 +352,11 @@ export function health(report: {
     completedSince?: number | null;
   };
   lastCompleted?: string;
+  errorsSinceLastCompleted?: number | null;
+  oldestProcessing?: { messageGuid?: string; startedAt: string };
   basis: ReturnType<typeof describeBasis>;
 }): DataFor<typeof healthSchema> {
-  const { deployment, lastFailure, newestError } = report;
+  const { deployment, lastFailure, newestError, oldestProcessing } = report;
   return {
     item: {
       verdict: report.verdict,
@@ -376,6 +391,11 @@ export function health(report: {
         completed_since: newestError.completedSince,
       },
       last_completed_at: report.lastCompleted,
+      errors_since_last_completed: report.errorsSinceLastCompleted,
+      oldest_processing: oldestProcessing && {
+        message_guid: sapGuid(oldestProcessing.messageGuid),
+        started_at: oldestProcessing.startedAt,
+      },
       untrusted: untrustedTexts({ integration_flow_id: report.integrationFlow }),
     },
     basis: basisOf(report.basis),

@@ -8,6 +8,14 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- **Whether an integration flow is failing now**: `sap_cpi_get_process_health` says how many messages with an error
+  ended after the last one that completed (`errors_since_last_completed`), and which message in process started first
+  and when (`oldest_processing`). The verdicts are the same as before
+  ([runbook](docs/operations.md#what-the-message-diagnostics-rest-on)).
+  *Migrate*: nothing is renamed or removed. The output schema has new fields and the description mentions them, so a
+  snapshot of `tools/list` differs. For an integration flow with more than 200 messages in the window, a report can send
+  up to 4 requests more: one if more than 20 messages are in process, and three in a long outage. The
+  [tool reference](docs/tools.md#sap_cpi_get_process_health) names every case.
 - **A name for the rules of error fingerprints**: `fingerprint_format` (in the text `fingerprintFormat`), now
   `error-fingerprint/v1`, stands next to every fingerprint of `sap_cpi_summarize_failures` and
   `sap_cpi_get_process_health`. The values are those of every release since 3.1.0, and only a major version can bring
@@ -24,7 +32,7 @@ All notable changes to this project are documented in this file. The format foll
   failure. With more than 100 of them in one status, `newest_error` could be too old as well, and `completed_since` too
   high. SAP doesn't say how it sorts such messages. Now the one that started last is found. Whether a tenant has such
   messages hasn't been checked.
-  *Migrate*: nothing. For each status with more than 100 of them, a report sends one request more.
+  *Migrate*: nothing. For each status with more than 100 of them, a report sends one or two requests more.
 
 ## [3.4.0] - 2026-12-27
 

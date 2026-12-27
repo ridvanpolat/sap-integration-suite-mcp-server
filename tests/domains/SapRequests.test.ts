@@ -78,9 +78,20 @@ describe("sap_cpi_get_process_health", () => {
     ["In addition, if the flow is deployed and not started", 1, { runs: MANY, deployment: "ERROR" }],
     [OTHERS, 3, { runs: [...MANY, ...runs(2, { status: "DISCARDED" })] }],
     [OTHERS, 3, { runs: MANY, arriving: runs(1, { hoursAgo: 0 }, "new") }],
+    [
+      "In addition, if one with more than 200 messages has more than 20 in process",
+      1,
+      { runs: [...MANY, ...runs(1, { status: "PROCESSING", hoursAgo: 5 }, "waiting")] },
+    ],
   ];
+  const OUTAGE =
+    "In addition, if more than 200 messages ended after the last success, for each of FAILED, ESCALATED and RETRY with more than 100 of them";
   const NO_END =
     "In addition, if SAP's log has no end for messages with an error, for each of FAILED, ESCALATED and RETRY with more than 100 of them";
+  /** So many messages of each of these statuses, all after the last success. */
+  const outage = (count: number, ...statuses: string[]): MessageLogOptions => ({
+    runs: [...MANY, ...statuses.flatMap((status) => runs(count, { status, error: "Refused" }))],
+  });
   const count = (log: MessageLogOptions) => requestsOf(TOOL, { integrationFlowId: "acme_orders" }, log);
 
   it.each(ALL)("%s: %i", async (call, requests, log) => {
@@ -93,38 +104,59 @@ describe("sap_cpi_get_process_health", () => {
     expect(documented(TOOL)[call]).toBe(String(requests));
   });
 
-  it(`${NO_END}: 1`, async () => {
+  it(`${OUTAGE}: 1`, async () => {
+    // The newest error is among the latest 200. With the last success among them as well, the lists say it all.
+    expect(await count(outage(190, "FAILED"))).toBe(8);
+    expect(await count(outage(250, "FAILED"))).toBe(8 + 1);
+    expect(await count(outage(100, "FAILED", "ESCALATED", "RETRY"))).toBe(8);
+    expect(await count(outage(101, "FAILED", "ESCALATED", "RETRY"))).toBe(8 + 3);
+    expect(documented(TOOL)[OUTAGE]).toBe("1");
+  });
+
+  it(`${NO_END}: 1 or 2`, async () => {
     for (const status of ["FAILED", "ESCALATED", "RETRY"]) {
       const open = (count: number, hoursAgo: number) => ({
         runs: [...MANY, ...runs(count, { status, ranMs: null, hoursAgo })],
       });
       expect(await count(open(100, 5))).toBe(9);
       expect(await count(open(101, 5))).toBe(9 + 1);
+      // After the last success: how many?
       expect(await count(open(100, 1))).toBe(8);
-      expect(await count(open(101, 1))).toBe(8 + 1);
+      expect(await count(open(101, 1))).toBe(8 + 2);
       // The one list of a flow with few messages has them all.
       expect(await count({ runs: [...runs(20, { hoursAgo: 2 }), ...runs(150, { status, ranMs: null })] })).toBe(3);
     }
-    expect(documented(TOOL)[NO_END]).toBe("1");
+    expect(documented(TOOL)[NO_END]).toBe("1 or 2");
   });
 
   it("docs/tools.md names no other number", () => {
     const calls = new Set([...ALL, ...MORE].map(([call]) => call));
-    expect(Object.keys(documented(TOOL))).toEqual([...calls, NO_END, LOGGING]);
+    expect(Object.keys(documented(TOOL))).toEqual([...calls, OUTAGE, NO_END, LOGGING]);
   });
 
   it.each([
     ["have no number", null],
     ["count their own entries only", String],
-  ])("up to ten more come on top if SAP's lists %s", async (_, inlineCount) => {
+  ])("up to twelve more come on top if SAP's lists %s", async (_, inlineCount) => {
     expect(REFERENCE.replace(/\s+/g, " ")).toContain(
-      "up to ten requests on a tenant whose lists don't say how many messages match",
+      "up to twelve requests on a tenant whose lists don't say how many messages match",
     );
-    const everything = { runs: [...MANY, ...withError(20), ...runs(2, { status: "DISCARDED" })], deployment: "ERROR" };
-    const [usual, more] = [await count(everything), await count({ ...everything, inlineCount })];
-    expect(usual).toBe(9 + 1 + 3);
-    expect(more).toBeGreaterThan(usual);
-    expect(more).toBeLessThanOrEqual(usual + 10);
+    const rest = [...runs(2, { status: "DISCARDED" }), ...runs(1, { status: "PROCESSING", hoursAgo: 5 }, "waiting")];
+    const quiet = { runs: [...MANY, ...withError(20), ...rest], deployment: "ERROR" };
+    const failures = (ranMs?: null) =>
+      ["FAILED", "ESCALATED", "RETRY"].flatMap((status) => runs(150, { status, error: "Refused", ranMs }));
+    const down = { runs: [...MANY, ...failures(), ...rest], deployment: "ERROR" };
+    const open = { runs: [...MANY, ...failures(null), ...rest], deployment: "ERROR" };
+    for (const [log, usual] of [
+      [quiet, 9 + 1 + 3 + 1],
+      [down, 8 + 1 + 3 + 1 + 3],
+      [open, 8 + 1 + 3 + 1 + 3 + 3],
+    ] as const) {
+      expect(await count(log)).toBe(usual);
+      const more = await count({ ...log, inlineCount });
+      expect(more).toBeGreaterThan(usual);
+      expect(more).toBeLessThanOrEqual(usual + 12);
+    }
   });
 });
 

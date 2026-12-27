@@ -20,8 +20,8 @@ in `untrusted`. See [Results for programs](operations.md#results-for-programs), 
 
 For some tools a table says how many requests one call sends to SAP, for setting a
 [request rate](sap-api-policy.md#2-saps-rate-limits). A test counts them against a simulated SAP. An access
-token, and a request that is sent again after an error, come on top. So do up to ten requests on a tenant whose
-lists don't say how many messages match, which `scripts/verify-tenant.ts` finds out.
+token, and a request that is sent again after an error, come on top. So do up to twelve requests on a tenant
+whose lists don't say how many messages match, which `scripts/verify-tenant.ts` finds out.
 
 ## Cloud Integration
 
@@ -458,7 +458,7 @@ Structured result:
 
 ### `sap_cpi_get_process_health`
 
-Health of one integration flow: deployment status, message counts by status for a time window, failure rate, the latest message with an error and its text, how many messages completed since the newest error, when one last completed, and a verdict (healthy, degraded, failing, no_messages, not_deployed). `basis` says what the verdict rests on, and why there is no failure rate when SAP's log can't carry one.
+Health of one integration flow: deployment status, message counts by status for a time window, failure rate, the latest message with an error and its text, how many messages completed since the newest error, when one last completed, how many had an error since then, when the oldest one in process started, and a verdict (healthy, degraded, failing, no_messages, not_deployed). `basis` says what the verdict rests on, and why there is no failure rate when SAP's log can't carry one.
 
 - **Annotations**: read-only
 - **Access**: read
@@ -472,7 +472,9 @@ Health of one integration flow: deployment status, message counts by status for 
 | A flow with more messages, the newest error before the latest 200 | 9 |
 | In addition, if the flow is deployed and not started | 1 |
 | In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones, or new ones may have arrived during the call | 3 |
-| In addition, if SAP's log has no end for messages with an error, for each of FAILED, ESCALATED and RETRY with more than 100 of them | 1 |
+| In addition, if one with more than 200 messages has more than 20 in process | 1 |
+| In addition, if more than 200 messages ended after the last success, for each of FAILED, ESCALATED and RETRY with more than 100 of them | 1 |
+| In addition, if SAP's log has no end for messages with an error, for each of FAILED, ESCALATED and RETRY with more than 100 of them | 1 or 2 |
 | In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
 
 | Parameter | Type | Required | Description |
@@ -539,6 +541,11 @@ Structured result:
       completed_since?: number | null; // Messages of the window that completed after that, as far as SAP's log holds them. Null when it keeps failures only; basis.notes says why
     };
     last_completed_at?: string; // date-time. When the newest completed message of the window ended. Left out when an error came later and SAP's log keeps failures only
+    errors_since_last_completed?: number | null; // Messages with an error that ended after that; every one of the window if none has completed. Left out without any. Null when SAP's log keeps failures only; basis.notes says why
+    oldest_processing?: { // The message in process that started first. A flow that aggregates messages can keep one in process for days, SAP says
+      message_guid?: string;
+      started_at: string; // date-time
+    };
     untrusted: {
       integration_flow_id?: string;
     };

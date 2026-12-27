@@ -39,11 +39,10 @@ export interface MessageSelection extends Found {
   inStatus(status: string, max: number, order?: MessageOrder): Promise<Found>;
   /** The newest message in a status, of which `latest` are the latest, as `inStatus` gave them. */
   newestIn(status: string, latest: Found): Promise<MplRecord | undefined>;
-  /**
-   * How many messages completed after this one had ended; undefined when SAP gives no time. `readSince` are completed
-   * ones that were read after the first list.
-   */
-  completedAfter(message: MplRecord, readSince: readonly MplRecord[]): Promise<number | undefined>;
+  /** How many messages in a status ended after `time`. `latest` as above. */
+  endedAfter(status: string, time: number, latest: Found): Promise<number>;
+  /** The message in a status that started first; undefined when there is none any more. `latest` as above. */
+  startedFirst(status: string, latest: Found): Promise<MplRecord | undefined>;
   /**
    * True for a message that may have arrived, or changed its status, after the first list was read. The numbers of the
    * statuses can add up to more than `total` then.
@@ -102,18 +101,37 @@ export async function selectMessages(client: SapClient, scope: string | undefine
           : [];
       return [...latest.items, ...started].sort(newestFirst)[0];
     },
-    async completedAfter(message, readSince) {
-      const end = endOf(message);
-      if (end === undefined) return undefined;
-      const isLater = (other: MplRecord) => (endOf(other) ?? 0) > end;
-      if (newest.complete || end >= oldestEnd) {
-        const each = new Map([...newest.items, ...readSince].map((other) => [other.MessageGuid, other]));
-        return [...each.values()].filter((other) => other.Status === "COMPLETED" && isLater(other)).length;
-      }
+    async endedAfter(status, time, latest) {
+      const isLater = (message: MplRecord) => (endOf(message) ?? 0) > time;
+      if (latest.complete) return latest.items.filter(isLater).length;
+      // For a message in both lists, the one that was read later counts.
+      const byGuid = new Map([...newest.items, ...latest.items].map((message) => [message.MessageGuid, message]));
+      const read = [...byGuid.values()];
+      const later = read.filter((message) => message.Status === status && isLater(message));
+      if (newest.complete) return later.length;
+
+      // Messages without an end count by their start.
+      const property = goesOnWithoutEnds(latest) ? "LogStart" : "LogEnd";
+      // A list of the latest that reaches back to this time holds all with an end that ended after it.
+      if (property === "LogEnd" && read.some((message) => epochMs(message.LogEnd) !== undefined && !isLater(message)))
+        return later.length;
       // The time in a filter has whole seconds. With the earliest first, those that ended just before can be left out.
-      const since = odataAnd(having("COMPLETED"), odataDateCompare("LogEnd", "ge", new Date(end)));
-      const { total, items } = await findMessages(client, since, SAME_SECOND, { order: "LogEnd", countsAll });
-      return total - items.filter((other) => !isLater(other)).length;
+      const second = Math.floor(time / 1000) * 1000;
+      const since = odataAnd(having(status), odataDateCompare(property, "ge", new Date(second)));
+      const found = await findMessages(client, since, SAME_SECOND, { order: property, countsAll });
+      const tooEarly = found.items.filter((message) => !isLater(message)).length;
+      const filteredOut = later.filter((message) => (epochMs(message[property]) ?? 0) < second).length;
+      // Others may have arrived since the messages in this status were counted.
+      return Math.min(latest.total, found.total - tooEarly + filteredOut);
+    },
+    async startedFirst(status, latest) {
+      const known = newest.complete ? newest.items.filter((message) => message.Status === status) : latest.items;
+      const { items } =
+        newest.complete || latest.complete
+          ? { items: known }
+          : await latestMessages(client, having(status), 1, "LogStart");
+      const startOf = (message: MplRecord) => epochMs(message.LogStart) ?? Number.MAX_SAFE_INTEGER;
+      return [...items].sort((a, b) => startOf(a) - startOf(b))[0];
     },
     mayBeNew: (message) => {
       if (newest.complete) return false;

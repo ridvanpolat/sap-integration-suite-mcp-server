@@ -287,6 +287,8 @@ describe("the longest answers that the diagnostic tools can give", () => {
         lastFailure: { messageGuid: guid, status, applicationMessageId: text, at: time, error: text, fingerprint },
         newestError: { messageGuid: guid, status: "ESCALATED", at: time, completedSince: count },
         lastCompleted: time,
+        errorsSinceLastCompleted: count,
+        oldestProcessing: { messageGuid: guid, startedAt: time },
         basis,
       }),
     ],

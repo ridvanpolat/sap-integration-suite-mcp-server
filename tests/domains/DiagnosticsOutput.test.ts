@@ -279,6 +279,7 @@ describe("what the structured form says", () => {
           completed_since: 0,
         },
         last_completed_at: "2025-12-31T21:00:01.000Z",
+        errors_since_last_completed: 2,
         untrusted: { integration_flow_id: "acme_orders" },
       },
       basis,

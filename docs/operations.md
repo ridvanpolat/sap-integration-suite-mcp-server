@@ -865,19 +865,32 @@ what it rests on:
 | `degraded` | messages failed, were escalated or are being retried |
 | `healthy` | the log holds messages, and none with an error |
 
-Whether a problem is over is another question, and two fields answer it. `newestError` is the newest message with
-an error, whichever of `FAILED`, `ESCALATED` and `RETRY` it has, with the time it ended (`at`) and the number of
-messages that completed after that (`completedSince`). `lastCompleted` is when a message last completed. If SAP's
-log has no end for a message with an error, its start counts instead.
+Whether a problem is over is another question, and these fields answer it:
 
-Both rest on what the log holds. If the newest error was logged at `ERROR`, SAP keeps none of the messages that
-succeeded after it: `completedSince` is `null` then, and `lastCompleted` is left out if it is older than the error.
-Nothing shows whether somebody set the level to `ERROR` or `NONE` later. So `"completedSince": 0` and an old
-`lastCompleted` say that the log shows no later success, and are no proof of an outage. It can also be that no message
-has arrived.
+| Field | Meaning |
+|---|---|
+| `newestError` | the newest message with an error, whichever of `FAILED`, `ESCALATED` and `RETRY` it has, with the time it ended (`at`) and the number of messages that completed after that (`completedSince`) |
+| `lastCompleted` | when a message last completed |
+| `errorsSinceLastCompleted` | messages with an error that ended after that. If none has completed in the window, every message with an error counts |
+
+After 100 deliveries in the morning and 20 failures in the last hour, the verdict is `degraded` with a failure rate of
+17 %. `"errorsSinceLastCompleted": 20` says that nothing has got through since. If SAP's log has no end for a message
+with an error, its start counts instead.
+
+All of this rests on what the log holds. If the newest error was logged at `ERROR`, SAP keeps none of the messages that
+succeeded after it: `completedSince` is `null` then. If the last success is older than that error, `lastCompleted` is
+left out and `errorsSinceLastCompleted` is `null`. Nothing shows whether somebody set the level to `ERROR` or `NONE`
+later. So `"completedSince": 0` and an old `lastCompleted` say that the log shows no later success, and are no proof of
+an outage. It can also be that no message has arrived.
 
 `lastFailure` explains the verdict: it is the latest message in the most serious status, so it can be older than
 `newestError`.
+
+A message in process has neither failed nor completed, so it doesn't change the verdict: a flow whose messages hang can
+be `healthy`. `oldestProcessing` names the one that started first, with the time. How long is too long depends on the
+flow. SAP says that one which aggregates messages can keep a message in process
+[for days](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/message-status-733a57b.md).
+Only messages that started in the window are seen, so one that has been hanging for longer needs a larger `sinceHours`.
 
 `other` counts the messages that neither completed nor have an error and aren't in process. Three of these
 [statuses](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/message-status-733a57b.md)

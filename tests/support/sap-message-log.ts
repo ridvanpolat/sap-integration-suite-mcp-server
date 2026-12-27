@@ -67,6 +67,12 @@ export const runs = (count: number, run: Omit<Run, "guid"> = {}, prefix = run.st
     hoursAgo: (run.hoursAgo ?? 1) + i / 1000,
   }));
 
+/** A run that ended so long ago. Without an end it started then. */
+export const ended = (msAgo: number, run: Partial<Run> = {}): Run => {
+  const ranMs = run.ranMs === undefined ? 1000 : run.ranMs;
+  return { guid: `at${msAgo}`, ...run, ranMs, hoursAgo: (msAgo + (ranMs ?? 0)) / HOUR };
+};
+
 export const startOf = (run: Run) => NOW - Math.round((run.hoursAgo ?? 1) * HOUR);
 /** For a run without an end, its start. */
 export const endOf = (run: Run) => startOf(run) + (run.ranMs === undefined ? 1000 : (run.ranMs ?? 0));
