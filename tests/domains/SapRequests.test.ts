@@ -265,9 +265,54 @@ describe("sap_cpi_find_messages_by_business_key", () => {
   });
 });
 
+describe("sap_cpi_list_ended_messages", () => {
+  const TOOL = "sap_cpi_list_ended_messages";
+  const PAGE = "A page, whatever its length";
+  const ERROR = "In addition, for each message whose error text is read (up to `errorTexts`)";
+  const DENSE =
+    "In addition, for a page that starts with a second of more messages than it takes, for each 1,000 of them (up to 5,000)";
+  const FURTHER = "A further page of the same second, for each 1,000 messages of it";
+  /** So many messages that ended at the same time, before the last five minutes. */
+  const atOnce = (count: number): MessageLogOptions => ({
+    runs: Array.from({ length: count }, (_, n) => ({ guid: `m${n}`, hoursAgo: 2 })),
+  });
+  const count = (args: Record<string, unknown>, log: MessageLogOptions) => requestsOf(TOOL, args, log);
+
+  it("sends the requests that docs/tools.md gives", async () => {
+    expect(documented(TOOL)).toEqual({ [PAGE]: "1", [ERROR]: "1", [DENSE]: "1", [FURTHER]: "1", [LOGGING]: "1" });
+    expect(await count({}, { runs: [] })).toBe(1);
+    expect(await count({ top: 1000 }, { runs: runs(900) })).toBe(1);
+    expect(await count({ top: 1000 }, { runs: runs(3000) })).toBe(1);
+    expect(await count({ headerNames: ["order"] }, { runs: runs(900, { headers: { order: "4711" } }) })).toBe(1);
+
+    const failed = { runs: runs(60, { status: "FAILED", error: "Refused" }) };
+    expect(await count({ top: 60 }, failed)).toBe(1);
+    expect(await count({ top: 60, errorTexts: 7 }, failed)).toBe(1 + 7);
+    expect(await count({ top: 60, errorTexts: 50 }, failed)).toBe(1 + 50);
+
+    for (const [messages, requests] of [
+      [999, 1],
+      [1000, 1],
+      [1001, 2],
+      [2500, 3],
+      [5000, 5],
+    ] as const) {
+      expect(await count({ top: 50 }, atOnce(messages))).toBe(1 + requests);
+      const { structuredContent } = await h.client.callTool({ name: TOOL, arguments: { top: 50 } });
+      const { next } = (structuredContent as { page: { next: Record<string, unknown> } }).page;
+      expect(await count({ top: 50, ...next }, atOnce(messages))).toBe(requests);
+    }
+  });
+});
+
 it("a deployment with these tools alone offers nothing else that asks SAP", async () => {
   await h.close();
-  const tools = ["sap_cpi_find_messages_by_business_key", "sap_cpi_summarize_failures", "sap_cpi_get_process_health"];
+  const tools = [
+    "sap_cpi_find_messages_by_business_key",
+    "sap_cpi_summarize_failures",
+    "sap_cpi_get_process_health",
+    "sap_cpi_list_ended_messages",
+  ];
   h = await connectHarness({ ...CHARACTERIZATION_ENV, MCP_ALLOWED_TOOLS: tools.join(",") });
   expect((await h.client.listTools()).tools.map(({ name }) => name)).toEqual(tools);
   expect((await h.client.listResources()).resources).toEqual([]);
@@ -278,6 +323,7 @@ it.each([
   ["sap_cpi_get_process_health", { integrationFlowId: "acme_orders" }],
   ["sap_cpi_summarize_failures", { integrationFlowId: "acme_orders" }],
   ["sap_cpi_find_messages_by_business_key", { key: "4711" }],
+  ["sap_cpi_list_ended_messages", {}],
 ])("%s asks for the state of External Logging again after ten minutes", async (tool, args) => {
   const usual = await requestsOf(tool, args, { runs: FEW });
   vi.setSystemTime(NOW + 10 * 60_000);

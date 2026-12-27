@@ -37,7 +37,7 @@ export const basisSchema = z
   })
   .describe("What the result rests on, and what SAP's log can't show");
 
-const fingerprintFormatSchema = z
+export const fingerprintFormatSchema = z
   .literal(ERROR_FINGERPRINT)
   .describe("Fingerprints of one format can be compared. It stays the same within a major version of the server");
 
@@ -50,7 +50,7 @@ export const basisOf = (basis: Partial<ReturnType<typeof describeBasis>>) => ({
 });
 
 /** SAP names no flow for some messages; the text then says "(unknown)". */
-const flowName = (flow: unknown) => (flow === UNKNOWN_FLOW ? undefined : flow);
+export const flowName = (flow: unknown) => (flow === UNKNOWN_FLOW ? undefined : flow);
 const numeric = (value: unknown) => (Number.isFinite(value) ? (value as number) : undefined);
 
 // ---------------------------------------------------------------------------

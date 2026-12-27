@@ -4,6 +4,31 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+For a program that keeps the headers of messages for longer than SAP does. Nothing changes unless the new setting is
+on. Nothing here has run against an SAP tenant.
+
+### Added
+
+- **A list of all messages that ended**: `sap_cpi_list_ended_messages` lists the headers of the messages that ended in a
+  time window, up to 1,000 with one request to SAP: status, times, IDs, custom status and the custom header properties
+  you name, and error texts with their fingerprints on request. The order is the same on every call, a page can't skip a
+  message, and every page says which time span it covers, so the next run knows where to start. It reads no payload, no
+  attachment and no trace. The tool is there only with `MCP_ENABLE_MESSAGE_LIST=true`, because it reads in bulk
+  ([runbook](docs/operations.md#listing-every-message), [tool reference](docs/tools.md#sap_cpi_list_ended_messages),
+  [ADR 0026](docs/adr/0026-listing-ended-messages.md)).
+  *Migrate*: nothing, and `tools/list` is the same without the setting. With it, the technical user needs
+  `MonitoringDataRead`. In [the schema of all results](schemas/tool-result/v1.json), `page.next` can now hold a `cursor`
+  in place of `skip`; only this tool returns one. The settings in the audit records of a start and a stop have a new
+  field, `message_list`.
+- [SAP's API Policy and this server](docs/sap-api-policy.md#a-program-that-keeps-message-headers) quotes what the policy
+  says about systematic and large-scale extraction, names the rate for a first load of 30 days, and says what SAP
+  documents about [External Logging](docs/sap-api-policy.md#saps-own-ways), its own way to send logs elsewhere.
+  *Migrate*: nothing.
+- The start and `--check` say when `MCP_ALLOWED_TOOLS` names a tool that another setting has to turn on.
+  *Migrate*: nothing.
+
 ## [3.5.0] - 2026-12-27
 
 For telling whether an integration flow is failing at this moment, and what the status of its messages means. No tool,

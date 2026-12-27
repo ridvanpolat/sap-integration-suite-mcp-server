@@ -2,7 +2,7 @@
  * tests/characterization/catalogue.test.ts
  *
  * The MCP catalogue (tools/list, resources/list, prompts/list) with every
- * domain and the export tool enabled, compared with the immutable Phase 0
+ * domain and the opt-in tools enabled, compared with the immutable Phase 0
  * golden files. Annotations (added in Phase 1) are pinned by their own snapshot.
  */
 
@@ -45,7 +45,7 @@ describe("Characterization: MCP catalogue", () => {
 
   it("tools/list matches the Phase 0 golden (names, descriptions, input schemas)", async () => {
     const { tools } = await h.client.listTools();
-    expect(tools.length).toBe(56);
+    expect(tools.length).toBe(57);
     const golden = readGolden<Array<Record<string, unknown>>>("tools-list.json");
     const phase0 = tools.filter((t) => !(t.name in ADDED_TOOLS));
     expect(phase0.map((t) => normalizeTool(t))).toEqual(golden.map(normalizeTool));

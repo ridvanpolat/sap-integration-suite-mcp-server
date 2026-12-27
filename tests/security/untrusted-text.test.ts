@@ -92,6 +92,7 @@ function hostileTenant({ runtime }: { runtime: boolean }): StubResponder {
     IntegrationArtifact: { Id: HOSTILE, Name: `${HOSTILE}!`, PackageId: HOSTILE },
     Sender: HOSTILE,
     Receiver: HOSTILE,
+    CustomHeaderProperties: { results: [{ Id: HOSTILE, Name: HOSTILE, Value: HOSTILE }] },
   });
   return ({ url }) => {
     const path = decodeURIComponent(url.pathname);
@@ -244,6 +245,39 @@ describe("tools with a declared schema on a tenant full of instructions", () => 
       },
     );
   }
+
+  it("sap_cpi_list_ended_messages keeps them in `untrusted`, and makes no list of GUIDs that are none", async () => {
+    const call = { name: "sap_cpi_list_ended_messages", arguments: { headerNames: [HOSTILE], errorTexts: 1 } };
+    const client = await start(hostileTenant({ runtime: false }));
+    const schema = (await client.listTools()).tools.find(({ name }) => name === call.name)?.outputSchema;
+    const { structuredContent } = await client.callTool(call);
+    expect(problemsOf(closed(schema as Record<string, unknown>), structuredContent)).toBeUndefined();
+    expect(JSON.stringify(trustedPart(structuredContent))).not.toMatch(MARK);
+    const { items } = structuredContent as { items: Array<{ untrusted: Record<string, unknown> }> };
+    expect(items[0]?.untrusted).toEqual({
+      integration_flow_id: HOSTILE,
+      custom_status: HOSTILE,
+      application_message_id: HOSTILE,
+      correlation_id: HOSTILE,
+      error: `com.acme.Error: ${HOSTILE}`,
+      custom_headers: [{ name: HOSTILE, value: HOSTILE }],
+    });
+
+    const ends = { LogStart: HOSTILE, LogEnd: sapDate(NOW - DAY / 2), Status: HOSTILE, LogLevel: HOSTILE };
+    h!.recorder.respondWith(({ url }) =>
+      url.search.includes("LogEnd") ? list({ MessageGuid: HOSTILE, ...ends }) : undefined,
+    );
+    const refused = await client.callTool(call);
+    expect(refused.structuredContent).toMatchObject({ error_code: "UPSTREAM_INVALID_RESPONSE" });
+    expect(JSON.stringify(refused)).not.toMatch(MARK);
+    h!.recorder.respondWith(({ url }) =>
+      url.search.includes("LogEnd") ? list({ MessageGuid: "AG1", ...ends }) : undefined,
+    );
+    const { headerNames: _, ...rest } = call.arguments;
+    const kept = await client.callTool({ ...call, arguments: rest });
+    expect(JSON.stringify(trustedPart(kept.structuredContent))).not.toMatch(MARK);
+    expect(kept.structuredContent).toMatchObject({ items: [{ message_guid: "AG1" }] });
+  });
 
   it("keeps the codes, GUIDs and times of SAP's runtime outside, so that a program can use them", async () => {
     const client = await start(hostileTenant({ runtime: false }));

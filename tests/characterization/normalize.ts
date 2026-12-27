@@ -281,6 +281,13 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
     assertedBy: "tests/domains/FlowDescription.test.ts",
   },
   {
+    id: "message-list",
+    phase: 13,
+    justification:
+      "ADR 0026: sap_cpi_list_ended_messages lists the headers of all messages of a time span for a program that keeps them. Additive, read-only tool, off by default.",
+    assertedBy: "tests/domains/EndedMessages.test.ts",
+  },
+  {
     id: "deployment-status",
     phase: 12,
     justification:
@@ -328,6 +335,7 @@ export const ADDED_TOOLS: Readonly<Record<string, string>> = {
   sap_cpi_manage_messaging_queues: "cloud-integration-queues",
   sap_cpi_list_recent_changes: "recent-changes",
   sap_cpi_describe_integration_flow: "flow-description",
+  sap_cpi_list_ended_messages: "message-list",
   sap_plan_change: "change-plan",
 };
 

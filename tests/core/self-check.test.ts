@@ -132,6 +132,20 @@ describe("a deployment that works", () => {
     expect(report.works[2]?.tools).toEqual({ sap_cpi_manage_package: ["get"] });
   });
 
+  it("asks for nothing on behalf of a tool that isn't turned on, and says so if the list names it", async () => {
+    const list = "sap_cpi_list_ended_messages";
+    const off = (await run({ ...CPI, MCP_ALLOWED_TOOLS: list })).report;
+    const reason = "MCP_ALLOWED_TOOLS names it, but it isn't there without MCP_ENABLE_MESSAGE_LIST=true.";
+    const notThere = { service: "Cloud Integration", tools: { [list]: "all" }, reason };
+    expect(off).toMatchObject({ ok: true, works: [], notChecked: [notThere] });
+    const on = (await run({ ...CPI, MCP_ALLOWED_TOOLS: list, MCP_ENABLE_MESSAGE_LIST: "true" })).report;
+    expect(on).toMatchObject({ ok: true, notChecked: [] });
+    expect(names(on.works)).toEqual(["MonitoringDataRead", "ExternalLoggingActivationRead"]);
+    // Without a list nobody has asked for it.
+    const { works, notChecked } = (await run(CPI)).report;
+    expect(JSON.stringify([works, notChecked])).not.toContain(list);
+  });
+
   it("names the roles that a plan needs, also where only another deployment makes the change", async () => {
     const MCP_ALLOWED_TOOLS = "sap_plan_change,sap_cpi_manage_designtime_artifact:deploy";
     const refuse = only(/MessageProcessingLogs$/, () => Response.json({}, { status: 403 }));
@@ -378,6 +392,7 @@ describe("the settings", () => {
       MCP_REDACT_SECRETS: "false",
       MCP_ALLOW_PAYLOAD_ACCESS: "true",
       MCP_ENABLE_EXPORT_TOOL: "true",
+      MCP_ENABLE_MESSAGE_LIST: "true",
       SAP_RATE_LIMIT_PER_MINUTE: "0",
       MCP_METRICS_PORT: "9464",
       MCP_METRICS_HOST: "0.0.0.0",
@@ -388,6 +403,7 @@ describe("the settings", () => {
       "MCP_REDACT_SECRETS",
       "MCP_ALLOW_PAYLOAD_ACCESS",
       "MCP_ENABLE_EXPORT_TOOL",
+      "MCP_ENABLE_MESSAGE_LIST",
       "SAP_RATE_LIMIT_PER_MINUTE",
       "MCP_METRICS_HOST",
     ]);

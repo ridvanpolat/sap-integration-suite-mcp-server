@@ -784,6 +784,89 @@ Structured result:
 }
 ```
 
+### `sap_cpi_list_ended_messages`
+
+List the headers of all messages that ended in a time window, the earliest end first, page by page, so that none is missed: status, times, IDs and the custom header properties you name. It is for a program that keeps them. To find out what fails or where a document is, use sap_cpi_summarize_failures, sap_cpi_get_process_health or sap_cpi_find_messages_by_business_key. Call it again with the cursor of the result until there is none. `covered` says which time span the messages so far are complete for.
+
+- **Annotations**: read-only
+- **Access**: read
+- **Opt-in**: only with `MCP_ENABLE_MESSAGE_LIST=true`
+
+**Pages.** Messages come in the order of their end, those with the same end in the order of their GUID, and so on every call. A page ends with a whole second, so it can be shorter than `top`, or even empty, although there are more. The list is at its end when the result has no `page.next`: until then, call the tool again with `page.next.cursor`.
+
+**When one second holds more messages than a page**, the tool reads that second whole and gives its messages out over several pages. `summary.covered.to` stays at the start of the second until the page that has the last of them. So a run that stops in between and starts again there gets some of these messages twice, and misses none. Each of these pages reads the whole second from SAP again, which a larger `top` saves. A second with more than 5,000 messages is refused with `PAYLOAD_TOO_LARGE`. The error names the second, and the `from` with which the list goes on after it, without its messages.
+
+**The next run** starts at `summary.covered.to` of the last page that you have kept, as `from`, whether or not the list was at its end. Keep messages by their GUID: one that ends again, for example after a retry, comes again with its new end. Without `to` the list ends five minutes before now, because SAP doesn't say how soon it logs a message. SAP also marks a message as `ABANDONED` some time after its processing was interrupted, and doesn't say which end it gets, so read the last day again once a day.
+
+**Messages with an error** have `error_read`. It is `false` if the text wasn't asked for, or if SAP didn't give it; `basis.notes` has the reason then. With `top` and `errorTexts` both 50, a page has every text there is. For one message, use `sap_cpi_get_message_processing_logs` with `detail: error_info`.
+
+**Long pages.** The default `MCP_MAX_RESULT_BYTES` of 1 MiB holds about 1,000 messages with six short custom header properties each. A page that would be longer has fewer messages, and none is cut off. The setting has to be 8,192 at least.
+
+**Custom header properties** whose name is one of a credential, such as `ApiToken`, show `[REDACTED]` (`MCP_REDACT_SECRETS`).
+
+The tool hasn't run against an SAP tenant yet. [ADR 0026](adr/0026-listing-ended-messages.md) says what it takes from SAP's documentation, and what only a tenant can show. [Listing every message](operations.md#listing-every-message) has the settings and the calls for a program that keeps message headers.
+
+| One call | Requests to SAP |
+|---|---|
+| A page, whatever its length | 1 |
+| In addition, for each message whose error text is read (up to `errorTexts`) | 1 |
+| In addition, for a page that starts with a second of more messages than it takes, for each 1,000 of them (up to 5,000) | 1 |
+| A further page of the same second, for each 1,000 messages of it | 1 |
+| In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `sinceHours` | integer | no | Messages that ended within the last n hours (1-720, defaults to 24) (default `24`) |
+| `from` | string | no | Messages that ended at or after this time, ISO 8601 with a zone, e.g. 2026-12-24T08:00:00Z. For the next run, the end of `covered` on the last page |
+| `to` | string | no | Messages that ended before this time, ISO 8601 with a zone. Five minutes ago when omitted, because SAP may log a message later than it ended |
+| `cursor` | string | no | From the result before, to go on with its list. It holds the time window, so leave that out |
+| `top` | integer | no | Maximum messages to return (1-1000). A page can be shorter although there are more (default `50`) |
+| `headerNames` | string[] | no | Custom header properties to include, by their exact names (up to 20) (default `[]`) |
+| `errorTexts` | integer | no | For how many messages with an error, the first ones on the page, to include the error text and its fingerprint (0-50). Each takes one request to SAP (default `0`) |
+
+Structured result:
+
+```ts
+{
+  summary: {
+    window: { // The whole list, the same on each of its pages
+      from?: string; // date-time
+      to: string; // date-time
+      hours?: number;
+    };
+    covered: { // Every message that ended in this span is on this page or on one before it. The next run starts at `to` of the last page
+      from: string; // date-time
+      to: string; // date-time
+    };
+  };
+  basis: { // What the result rests on, and what SAP's log can't show
+    log_levels?: string[];
+    external_logging?: "active" | "inactive" | "not_available" | "unknown";
+    notes?: string[];
+  };
+  items: {
+    message_guid: string;
+    status?: string;
+    started_at?: string; // date-time
+    ended_at: string; // date-time
+    error_read?: boolean; // Only for a message with an error. False: its text wasn't asked for, or SAP couldn't give it. True without a text: SAP has none
+    fingerprint?: string; // The same for the same error, also in other messages
+    fingerprint_format?: "error-fingerprint/v1"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
+    untrusted: {
+      integration_flow_id?: string;
+      custom_status?: string;
+      application_message_id?: string;
+      correlation_id?: string;
+      error?: string;
+      custom_headers?: { // The properties named in headerNames that the message has. One can be there more than once
+        name: string;
+        value: string;
+      }[];
+    };
+  }[];
+}
+```
+
 ## API Management
 
 ### `sap_apim_query_entities`

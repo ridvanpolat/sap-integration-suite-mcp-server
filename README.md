@@ -228,6 +228,7 @@ npx -y sap-integration-suite-mcp-server --check
 | `LOG_LEVEL` | Logging verbosity: `debug`, `info`, `warn`, `error` (Default: `info`) | `info` |
 | `MCP_ENABLE_EXPORT_TOOL` | Registers the read-only `sap_export_get` tool for automated pipelines (Default: `false`) | `true` |
 | `SAP_EXPORT_MAX_BYTES` | Maximum response size returned by `sap_export_get`, in bytes (Default: `15728640` = 15 MB) | `15728640` |
+| `MCP_ENABLE_MESSAGE_LIST` | Registers the read-only `sap_cpi_list_ended_messages` tool for a program that keeps message headers (Default: `false`) | `true` |
 | `MCP_TOOL_PROFILE` | `full` (default) or `read-only` (rejects write and destructive calls) | `read-only` |
 | `MCP_REDACT_SECRETS` | Mask credential-like fields in tool output (Default: `true`) | `true` |
 | `MCP_ALLOW_PAYLOAD_ACCESS` | Allow calls that return message bodies, attachments and stored entries (Default: `false`) | `false` |
@@ -315,6 +316,10 @@ Diagnostic tools answer an operations question in one call with a short, structu
 - `sap_cpi_get_inbound_access_log`: The HTTP access log of the runtime node: inbound calls with client, user, path and status, for example every call that was refused. SAP documents this API for Neo; on Cloud Foundry it has not been tested, and a tenant without it gets an answer that says what to check instead.
 - `sap_cpi_list_recent_changes`: What was last changed in a time window, newest first: deployed artifacts, keystore entries, user credentials and OAuth2 client credentials. Names and times only; who made a change appears on request.
 - `sap_cpi_describe_integration_flow`: What one integration flow is made of: package, versions, whether a message or a timer starts it, endpoints, channels with adapter, address and credential alias, how its exception subprocesses end, externalized parameters with secrets masked, names of custom headers, how many recent messages have an application message ID, messages per day, and a [hash of its content](docs/content-hash.md).
+
+One tool isn't for a question, but for a program that keeps message headers for longer than SAP does. It is there only with `MCP_ENABLE_MESSAGE_LIST=true`, because SAP's API Policy [restricts reading in bulk](docs/sap-api-policy.md#a-program-that-keeps-message-headers):
+
+- `sap_cpi_list_ended_messages`: The headers of all messages that ended in a time window, up to 1,000 at a time, in a fixed order and without gaps: status, times, IDs, custom status, the custom header properties you name and, on request, error texts with their fingerprints. Every page says which time span it covers, so the next run knows where to start ([Listing every message](docs/operations.md#listing-every-message)).
 
 SAP's log doesn't hold every message on every tenant. The field `basis` says what a result rests on, and why there is no failure rate when the log can't carry one ([What the message diagnostics rest on](docs/operations.md#what-the-message-diagnostics-rest-on)).
 

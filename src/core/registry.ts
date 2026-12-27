@@ -11,7 +11,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import type { DomainEntry } from "./domains.js";
 import { canChange, type ServiceTool } from "./change-plan/plan-tool.js";
 import type { DomainContext, SAPDomainModule } from "./domain.js";
-import type { ToolPolicy } from "./tools.js";
+import { namedButOff, type ToolPolicy } from "./tools.js";
 import { toolTelemetry, type DomainRuntime, type Runtime } from "../runtime.js";
 
 export type { SAPDomainModule } from "./domain.js";
@@ -66,6 +66,7 @@ export async function registerActiveDomains(
       domain.registrationFailed = false;
       registered.push(mod.name);
       log("info", `Registered domain: ${mod.name}`);
+      for (const { name, reason } of namedButOff(mod.tools, runtime.config)) log("info", `${name}: ${reason}`);
     } catch (err: unknown) {
       domain.registrationFailed = true;
       const message = err instanceof Error ? err.message : String(err);

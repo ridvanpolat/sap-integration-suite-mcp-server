@@ -29,6 +29,10 @@ export function unsafeSettings(config: EnvConfig, env: Record<string, string | u
       "MCP_ENABLE_EXPORT_TOOL=true: callers can read in bulk, which SAP's API Policy restricts (docs/sap-api-policy.md, section 4).",
     ],
     [
+      config.messageList,
+      "MCP_ENABLE_MESSAGE_LIST=true: callers can read the headers of all messages, and SAP's API Policy restricts reading in bulk (docs/sap-api-policy.md, section 4).",
+    ],
+    [
       config.resilience.rateLimitPerMinute === 0,
       "SAP_RATE_LIMIT_PER_MINUTE=0: nothing keeps requests within SAP's limits (docs/sap-api-policy.md, section 2).",
     ],
