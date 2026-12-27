@@ -18,6 +18,8 @@ const LIMIT = 100_000;
 const TOO_LARGE = `Payload Too Large: Request body must not exceed ${LIMIT} bytes`;
 const TOO_MANY = "Payload Too Large: Request must not have more than 10000 values besides the arguments of its calls";
 const UNKNOWN_FORM = "Unsupported Media Type: Unknown charset or encoding of the request body";
+/** JSON for the MCP SDK, which trims it as JavaScript does, but not for the parser of Express. */
+const JSON_WITH_SPACE = { "content-type": "application/json\u00a0" };
 
 /** A message that opens a session. It has nine values, itself included, besides those in the two objects. */
 const opening = (experimental: object, clientInfo: object = {}) => ({
@@ -91,6 +93,22 @@ describe.each<[string, Record<string, string>, "serve" | "reject"]>([
       -32700,
       "Parse error: the request body is not a valid JSON object",
     ],
+    [
+      "is too large, with a no-break space after its type",
+      JSON.stringify({ x: "y".repeat(LIMIT) }),
+      JSON_WITH_SPACE,
+      413,
+      -32000,
+      TOO_LARGE,
+    ],
+    [
+      "has too many values, with a no-break space after its type",
+      JSON.stringify(opening({ x: lists(10_000) })),
+      JSON_WITH_SPACE,
+      413,
+      -32000,
+      TOO_MANY,
+    ],
     ["has an unknown charset", "{}", { "content-type": "application/json; charset=x" }, 415, -32000, UNKNOWN_FORM],
     ["has an unknown encoding", "{}", { "content-encoding": "x" }, 415, -32000, UNKNOWN_FORM],
     [
@@ -131,6 +149,9 @@ describe.each<[string, Record<string, string>, "serve" | "reject"]>([
     ["with a long text", opening({}, { icons: [{ src: `data:image/png;base64,${"A".repeat(90_000)}` }] }), false],
     ["with a call's many arguments", calling({ arguments: { x: lists(30_000) } }), false],
     ["with two calls' many arguments", [1, 2].map(() => calling({ arguments: { x: lists(15_000) } })), false],
+    ["with many arguments of another method", { ...opening({}), params: { arguments: { x: lists(10_000) } } }, true],
+    ["with null in a batch", [null, calling({ arguments: {} })], false],
+    ["with null as its params", { ...calling({}), params: null }, false],
   ])("looks at the values of a request %s", async (_, message, refused) => {
     const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
     const body = JSON.stringify(message);

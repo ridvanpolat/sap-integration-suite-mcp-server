@@ -7,12 +7,12 @@
     "url": "https://github.com/ridvanpolat/sap-integration-suite-mcp-server",
     "source": "github"
   },
-  "version": "3.5.0",
+  "version": "3.5.1",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "sap-integration-suite-mcp-server",
-      "version": "3.5.0",
+      "version": "3.5.1",
       "runtimeHint": "npx",
       "transport": {
         "type": "streamable-http",

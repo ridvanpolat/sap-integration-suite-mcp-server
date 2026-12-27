@@ -37,6 +37,27 @@ A deployment that is served over HTTP needs no change.
 - The entry in the MCP Registry describes a server at `http://127.0.0.1:{PORT}/mcp`, with the settings for signing in.
   *Migrate*: nothing.
 
+## [3.5.1] - 2026-12-27
+
+One fix for the security of a server that clients use over HTTP. No tool, parameter, action, field or setting changes.
+
+### Security
+
+- The limits on the body of a request over HTTP didn't apply to every request, so very many small values could still
+  end a server with 512 MiB of memory. One request of 2 MB was enough without sessions (`MCP_STATELESS=true`), and six
+  openings by one client with them. The caller needed access to the server, and `sap.read` was enough.
+  - With a no-break space next to `application/json` in its `Content-Type`, a body was read by the MCP SDK and not by
+    the server, without the limit of 10,000 values that came with 3.4.0. Unless `MCP_LEGACY_PROTOCOL=reject` was set,
+    `MCP_MAX_BODY_BYTES` didn't apply either, only the SDK's own limit of 4 MiB. The server now reads every body that
+    the SDK takes for JSON.
+  - Values in `params.arguments` weren't counted for any method, although only `tools/call` has a tool that checks
+    them. Now only the arguments of `tools/call` are left out.
+  - A session kept the whole request that had opened it until it ended, since 2.0.0. Now it keeps only who has opened
+    it.
+
+  *Migrate*: nothing. A `prompts/get` with more than 10,000 values in its arguments gets the status 413. The prompts of
+  this server take one or two texts.
+
 ## [3.5.0] - 2026-12-27
 
 For telling whether an integration flow is failing at this moment, and what the status of its messages means. No tool,

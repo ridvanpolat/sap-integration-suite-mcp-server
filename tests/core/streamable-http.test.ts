@@ -4,8 +4,11 @@
  * Unit tests for the Streamable HTTP transport application (src/transports/http/streamable-app.ts).
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import type { Server } from "node:http";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { createServer as createHttpServer, type IncomingMessage, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { createStreamableHttpApp } from "../../src/transports/http/streamable-app.js";
 import { parseHttpConfig } from "../../src/config/http.js";
 import { createServer } from "../../src/app.js";
@@ -109,5 +112,47 @@ describe("Streamable HTTP Transport (src/transports/http/streamable-app.ts)", ()
     expect(res.status).toBe(404);
     const json = (await res.json()) as { error: { message: string } };
     expect(json.error.message).toContain("Session not found");
+  });
+
+  it("keeps nothing of the request that opened a session for as long as the session lives", async () => {
+    setFlagsFromString("--expose-gc");
+    const gc = runInNewContext("gc") as () => void;
+    const { app, sessions, close } = createStreamableHttpApp({
+      http: parseHttpConfig({ MCP_ALLOW_UNAUTHENTICATED: "true" }, 0),
+      createSessionServer: () => createServer(),
+    });
+    let opening: WeakRef<IncomingMessage> | undefined;
+    const outer = createHttpServer((req, res) => {
+      opening ??= new WeakRef(req);
+      app(req, res);
+    });
+    await new Promise<void>((resolve) => outer.listen(0, "127.0.0.1", resolve));
+    try {
+      const res = await fetch(`http://127.0.0.1:${(outer.address() as AddressInfo).port}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "t", version: "1" } },
+        }),
+      });
+      expect(res.status).toBe(200);
+      await res.text();
+      expect(sessions.size()).toBe(1);
+      outer.closeAllConnections();
+      // The connection takes a moment to close, and a reference that was looked at lasts until the next task.
+      await vi.waitFor(
+        () => {
+          gc();
+          expect(opening?.deref()).toBeUndefined();
+        },
+        { timeout: 3_000, interval: 50 },
+      );
+    } finally {
+      await close();
+      await new Promise((resolve) => outer.close(resolve));
+    }
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "sap-integration-suite-mcp-server",
-  "version": "3.5.0",
+  "version": "3.5.1",
   "mcpName": "io.github.ridvanpolat/sap-integration-suite-mcp-server",
   "description": "Model Context Protocol (MCP) server for the SAP Integration Suite: Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell, over Streamable HTTP.",
   "author": "Ridvan Polat <rp@ridvanpolat.com>",
