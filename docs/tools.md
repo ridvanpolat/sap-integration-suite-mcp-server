@@ -473,7 +473,7 @@ Health of one integration flow: deployment status, message counts by status for 
 | In addition, if the flow is deployed and not started | 1 |
 | In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones, or new ones may have arrived during the call | 3 |
 | In addition, if one with more than 200 messages has more than 20 in process | 1 |
-| In addition, if these lists don't reach back to the last success, for each of FAILED, ESCALATED and RETRY with more than 100 messages | 1 |
+| In addition, if the messages read so far don't reach back to the last success, for each of FAILED, ESCALATED and RETRY with more than 100 messages | 1 |
 | In addition, if SAP's log has no end for some messages, for each of FAILED, ESCALATED and RETRY with more than 100 of them, and for COMPLETED with more than 20 | 1 or 2 |
 | In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
 
@@ -746,7 +746,7 @@ Structured result:
     }[];
     exception_subprocesses?: { // Empty when the described version has none
       process: "main" | "local"; // The kind of process whose errors it catches
-      ends_with: ("error" | "escalation" | "normal" | "other")[]; // Sets the status of a message that had an error. As SAP documents it, error: FAILED, or RETRY if it tries again; escalation: ESCALATED; normal: COMPLETED
+      ends_with: ("error" | "escalation" | "normal" | "other")[]; // Sets the status of a message that had an error. By SAP's design guidelines, error: FAILED, or RETRY if it tries again; escalation: ESCALATED; normal: COMPLETED, for which other pages of SAP say FAILED
       untrusted: {
         name?: string;
         process_name?: string;

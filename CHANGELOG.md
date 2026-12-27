@@ -41,7 +41,7 @@ All notable changes to this project are documented in this file. The format foll
 - If SAP's log has no end for some messages, `sap_cpi_get_process_health` could name an older one as the latest failure
   or the last success. With more than 100 such errors in one status, `newest_error` could be too old as well, and
   `completed_since` too high. SAP doesn't say how it sorts such messages. Now the one that started last is found, unless
-  a status has more than 100 messages of which only some have an end
+  a status has more than 100 messages (completed ones: more than 20) of which only some have an end
   ([runbook](docs/operations.md#what-the-message-diagnostics-rest-on)). Whether a tenant has such messages hasn't been
   checked.
   *Migrate*: nothing. For each status with many of them, a report sends one or two requests more.

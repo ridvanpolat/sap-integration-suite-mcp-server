@@ -85,7 +85,7 @@ describe("sap_cpi_get_process_health", () => {
     ],
   ];
   const OUTAGE =
-    "In addition, if these lists don't reach back to the last success, for each of FAILED, ESCALATED and RETRY with more than 100 messages";
+    "In addition, if the messages read so far don't reach back to the last success, for each of FAILED, ESCALATED and RETRY with more than 100 messages";
   const NO_END =
     "In addition, if SAP's log has no end for some messages, for each of FAILED, ESCALATED and RETRY with more than 100 of them, and for COMPLETED with more than 20";
   /** So many messages of each of these statuses, all after the last success. */

@@ -268,6 +268,13 @@ describe("errors since the last success", () => {
     expect((await health({ runs, withoutEnd: "last" })).item.errors_since_last_completed).toBe(125);
   });
 
+  it("are all counted if SAP sorts its lists by whole seconds", async () => {
+    const inOneSecond = Array.from({ length: 150 }, (_, n) => ended(4_001 + n * 6, { status: "FAILED" }));
+    const before = Array.from({ length: 100 }, (_, n) => ended(10_000 + n));
+    const { item } = await health({ runs: [...inOneSecond, ...before], sortsWholeSeconds: true });
+    expect(item.errors_since_last_completed).toBe(150);
+  });
+
   it("are null for a reason that the report names, also if the lists don't have it", async () => {
     // SAP lists the oldest of those without an end first.
     const waiting = (count: number, msAgo: number, level: string) =>

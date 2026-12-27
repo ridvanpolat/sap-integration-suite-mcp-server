@@ -110,11 +110,13 @@ export async function selectMessages(client: SapClient, scope: string | undefine
       const isLater = (message: MplRecord) => (endOf(message) ?? 0) > time;
       if (latest.complete) return latest.items.filter(isLater).length;
       // `latest` was read after the first list. A message that it should have, going by its end, has left the status.
+      // SAP doesn't say whether it sorts by the millisecond, so within the second of the last one nobody can tell.
       const listed = new Set(latest.items.map(({ MessageGuid }) => MessageGuid));
-      const lastEnd = epochMs(latest.items.at(-1)?.LogEnd) ?? Number.POSITIVE_INFINITY;
+      const secondOf = ({ LogEnd }: MplRecord) => Math.floor((epochMs(LogEnd) ?? 0) / 1000);
+      const last = latest.items.at(-1);
+      const lastSecond = last?.LogEnd ? secondOf(last) : Number.POSITIVE_INFINITY;
       const others = newest.items.filter(
-        ({ Status, MessageGuid, LogEnd }) =>
-          Status === status && !listed.has(MessageGuid) && (epochMs(LogEnd) ?? 0) <= lastEnd,
+        (message) => message.Status === status && !listed.has(message.MessageGuid) && secondOf(message) <= lastSecond,
       );
       const later = [...latest.items, ...others].filter(isLater);
       // Messages can arrive in the status, or leave it, between two answers of SAP.
