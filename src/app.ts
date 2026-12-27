@@ -104,8 +104,6 @@ function observe(write: () => void): void {
  * protocol layer refuses such a call before any tool code runs; the record keeps it auditable.
  */
 class SapMcpServer extends McpServer {
-  /** Called once the server is attached to a transport. */
-  onConnected?: () => void;
   agentAudit?: AgentAudit;
   /** Names the calls of a transport without a session. */
   fallbackSessionId?: string;
@@ -123,7 +121,6 @@ class SapMcpServer extends McpServer {
       observe(() => recordUnreachableCalls(this, agentAudit, message, { authInfo, sessionId, fallbackSessionId }));
     };
     await super.connect(transport);
-    this.onConnected?.();
   }
 }
 
@@ -142,8 +139,6 @@ export interface CreateServerOptions {
   sessionId?: string;
   /** Scopes of the caller the server is built for; they shape the tool list (MCP_TOOL_VISIBILITY). */
   grantedScopes?: readonly string[];
-  /** Called once the server is attached to a transport. */
-  onConnected?: (server: McpServer) => void;
 }
 
 /** Builds the per-server tool policy from configuration and transport options. */
@@ -192,8 +187,6 @@ export async function createServer(options: CreateServerOptions = {}): Promise<M
     { name: options.name ?? "sap-integration-suite", version: options.version ?? packageVersion() },
     { capabilities: { logging: {} }, logger: sdkDiagnostics(runtime.logger) },
   );
-  const onConnected = options.onConnected;
-  if (onConnected) server.onConnected = () => onConnected(server);
   server.agentAudit = runtime.agentAudit;
   server.fallbackSessionId = options.sessionId;
   const lifecycle = legacyLogFunction(createSessionLogger(server, runtime.logger), "server.lifecycle");

@@ -2,7 +2,7 @@
  * src/core/logger.ts
  *
  * Structured logging (docs/adr/0006-observability.md): one JSON object per
- * line on stderr — stdout is reserved for MCP frames on STDIO. Schema:
+ * line on stderr. Nothing is logged to stdout. Schema:
  *   timestamp, level, event, message?, toolName?, domain?, sessionId?,
  *   requestId?, durationMs?, outcome?, errorCode?, plus event fields.
  * Values of credential-like keys are masked and bearer/basic credentials are
@@ -165,8 +165,8 @@ export function legacyLogFunction(logger: Logger, event: string): (level: LogLev
 }
 
 /**
- * Sink for the MCP SDK's own diagnostics. The SDK writes them to `console` by default, and
- * `console.debug` goes to stdout, which carries only MCP frames on the STDIO transport.
+ * Sink for the MCP SDK's own diagnostics. The SDK writes them to `console` by default: as plain text, and partly
+ * to stdout.
  */
 export function sdkDiagnostics(logger: Logger): { debug(...args: unknown[]): void; warn(...args: unknown[]): void } {
   const text = (args: unknown[]): string =>

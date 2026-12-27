@@ -9,18 +9,18 @@ import { domainConfig, getActiveDomains, type EnvConfig } from "../../config/env
 import { manifestEntry } from "../domains.js";
 
 export interface Inbound {
-  readonly transport: "stdio" | "streamable-http";
   /** Who issues the callers' tokens. Without one nobody signs in. */
-  readonly issuer?: string;
+  readonly issuer?: string | undefined;
 }
 
 /** The client ID with which a service is called now. Open Connectors has none. */
 export type ClientIdOf = (service: string) => string | undefined;
 
-export function auditSettings(config: EnvConfig, clientIdOf: ClientIdOf, { transport, issuer }: Inbound) {
+export function auditSettings(config: EnvConfig, clientIdOf: ClientIdOf, { issuer }: Inbound) {
   const { allowedTools } = config;
   return {
-    transport,
+    /** The only one since 4.0.0. Records of earlier versions can say "stdio". */
+    transport: "streamable-http",
     authentication: issuer ? "bearer" : "none",
     issuer,
     tool_profile: config.toolProfile,

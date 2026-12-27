@@ -15,9 +15,36 @@
       "version": "3.5.0",
       "runtimeHint": "npx",
       "transport": {
-        "type": "stdio"
+        "type": "streamable-http",
+        "url": "http://127.0.0.1:{PORT}/mcp"
       },
       "environmentVariables": [
+        {
+          "name": "PORT",
+          "description": "Port that the server listens on",
+          "isRequired": false,
+          "format": "number",
+          "default": "3001"
+        },
+        {
+          "name": "MCP_AUTH_ISSUER",
+          "description": "Issuer of the access tokens (OAuth 2.0, JWT) that clients send; the server doesn't start without it, unless MCP_ALLOW_UNAUTHENTICATED is true",
+          "isRequired": false,
+          "placeholder": "https://idp.example.com"
+        },
+        {
+          "name": "MCP_AUTH_AUDIENCE",
+          "description": "Audience that these tokens are issued for: the public URL of this server",
+          "isRequired": false,
+          "placeholder": "https://mcp.example.com/mcp"
+        },
+        {
+          "name": "MCP_ALLOW_UNAUTHENTICATED",
+          "description": "true starts the server without authentication: whoever reaches its port can call every tool",
+          "isRequired": false,
+          "default": "false",
+          "choices": ["false", "true"]
+        },
         {
           "name": "SAP_CPI_URL",
           "description": "Cloud Integration API base URL; setting it activates the domain (https)",

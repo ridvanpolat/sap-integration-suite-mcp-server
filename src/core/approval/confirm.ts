@@ -5,7 +5,7 @@
  * surprises and proves nothing, because the client answers for the person.
  */
 
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   createRequestStateCodec,
   inputRequired,
@@ -44,10 +44,9 @@ interface AskedState {
 
 type Key = string | Uint8Array;
 
-/** The key that every replica shares. A process that serves one client over STDIO makes its own. */
+/** The key that every replica shares. */
 export function stateKeySource(
   { stateKey, stateKeyFile }: Pick<ApprovalConfig, "stateKey" | "stateKeyFile">,
-  transport: "stdio" | "streamable-http",
   report: CredentialReport,
 ): CredentialSource<Key> {
   if (stateKey !== undefined) return fixedSource(stateKey);
@@ -60,8 +59,7 @@ export function stateKeySource(
     };
     return new FileSource<Key>(new Map([[variable, stateKeyFile]]), parse, { report });
   }
-  if (transport === "stdio") return fixedSource(randomBytes(STATE_KEY_BYTES));
-  throw new Error("MCP_APPROVAL=confirm needs MCP_STATE_KEY or MCP_STATE_KEY_FILE with the HTTP transport");
+  throw new Error("MCP_APPROVAL=confirm needs MCP_STATE_KEY or MCP_STATE_KEY_FILE");
 }
 
 /** An answer counts only for the client and the user who were asked. */

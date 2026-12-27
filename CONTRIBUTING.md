@@ -32,7 +32,7 @@ contract in the same commit and explain why in the commit message.
 
 ## Rules for code
 
-- **stdout belongs to MCP.** No `console.*` in `src/` (ESLint enforces it). Log through the
+- **One log, on stderr.** No `console.*` in `src/` (ESLint enforces it). Log through the
   structured logger (`src/core/logger.ts`); never log tokens, cookies, authorization headers,
   secrets or payloads at info level or above.
 - **No raw interpolation into SAP URLs.** Build keys with `odataKey()`/`odataKeyFromInput()`,
@@ -66,9 +66,8 @@ asserts the new behaviour. Snapshots of later phases (`__golden__/phase1/`) may 
 ## The Python client
 
 The other tests call the server with the TypeScript SDK, which shares its protocol code with the
-server. `tests/python/` calls the built server with the official Python SDK, over HTTP with a bearer
-token and over STDIO. The CI job "Python client" runs it. By hand, with Python 3.11 or later on Linux
-or macOS:
+server. `tests/python/` calls the built server with the official Python SDK and a bearer token. The CI job
+"Python client" runs it. By hand, with Python 3.11 or later on Linux or macOS:
 
 ```bash
 npm run build

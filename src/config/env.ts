@@ -3,7 +3,7 @@
  *
  * Validated application configuration. Domain blocks and their environment
  * variable names are derived from the domain manifest (src/core/domains.ts).
- * Parsing has no side effects: `.env` files are loaded by the entry points,
+ * Parsing has no side effects: `.env` files are loaded by the entry point,
  * and nothing is cached at module scope.
  */
 

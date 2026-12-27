@@ -110,9 +110,6 @@ The server works on both routes:
 A script or workflow that runs fixed steps without a model is not covered by 2.2.2; the FAQ says so for
 rule-based RPA tools (question 40). Every other rule applies to it.
 
-On STDIO the server runs on one person's computer, with the service key in its configuration and
-without inbound authentication. For a shared or production deployment use HTTP with authentication.
-
 ## 4. Reading in bulk and the export tool
 
 The policy forbids "scraping, harvesting, or systematic and/or large-scale data extraction or

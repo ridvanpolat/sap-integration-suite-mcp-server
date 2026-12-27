@@ -311,7 +311,7 @@ describe("access limits", () => {
     const scoped = { ...DEFAULT_TOOL_POLICY, enforceScopes: true };
     expect(accessLimits({ ...scoped, grantedScopes: ["sap.write"] }).maxLevel).toBe("write");
     expect(accessLimits({ ...scoped, grantedScopes: ["other"] }).maxLevel).toBe("read");
-    // Without the caller's scopes (STDIO, or a server built before a caller is known) nothing is narrowed.
+    // Without the caller's scopes (a server that is built before a caller is known) nothing is narrowed.
     expect(accessLimits(scoped).maxLevel).toBe("destructive");
   });
 

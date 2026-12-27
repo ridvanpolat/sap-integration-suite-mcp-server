@@ -2,7 +2,7 @@
  * tests/core/self-check.test.ts
  *
  * The report of `--check` (src/check.ts) for deployments that work, lack a role, name a wrong address
- * or are set unsafely. SAP is a stubbed fetch; tests/integration/self-check.test.ts runs the commands.
+ * or are set unsafely. SAP is a stubbed fetch; tests/integration/self-check.test.ts runs the command.
  */
 
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -36,7 +36,8 @@ const only =
   (url) =>
     path.test(url.pathname) ? answer() : undefined;
 
-async function run(env: Env, answer: Answer = () => undefined, options: CheckOptions = {}) {
+/** The check of the services. How clients reach the server has its own tests, which ask for it. */
+async function run(env: Env, answer: Answer = () => undefined, options: CheckOptions = { servicesOnly: true }) {
   const requests: string[] = [];
   const authorized: boolean[] = [];
   const logged: LogFields[] = [];
@@ -394,7 +395,7 @@ describe("the settings", () => {
     expect((await run({ ...CPI, MCP_METRICS_PORT: "9464" })).report.unsafe).toEqual([]);
   });
 
-  describe("of the HTTP transport", () => {
+  describe("for the clients", () => {
     let issuer: TestIssuer;
     const audience = "https://mcp.example.test/mcp";
     beforeAll(async () => {
@@ -402,7 +403,7 @@ describe("the settings", () => {
     });
     afterAll(() => issuer.close());
     const auth = () => ({ MCP_AUTH_ISSUER: issuer.issuer, MCP_AUTH_AUDIENCE: audience });
-    const http = async (env: Env) => (await run({ ...CPI, ...env }, undefined, { http: true })).report;
+    const http = async (env: Env) => (await run({ ...CPI, ...env }, undefined, {})).report;
 
     it("need an issuer whose signing keys can be fetched", async () => {
       const fine = await http(auth());
@@ -438,15 +439,15 @@ describe("the settings", () => {
       const names = { MCP_TENANT: "acme-test" };
       const confirm = { ...names, MCP_APPROVAL: "confirm" };
       expect(reasons(await http({ ...auth(), ...confirm }))).toEqual([
-        "Configuration: MCP_APPROVAL=confirm needs MCP_STATE_KEY or MCP_STATE_KEY_FILE with the HTTP transport",
+        "Configuration: MCP_APPROVAL=confirm needs MCP_STATE_KEY or MCP_STATE_KEY_FILE",
       ]);
       const key = { MCP_STATE_KEY: "k".repeat(32) };
       expect((await http({ ...auth(), ...confirm, ...key })).ok).toBe(true);
       const grant = { ...names, MCP_APPROVAL: "grant", MCP_APPROVAL_ISSUER: issuer.issuer };
-      expect(reasons((await run({ ...CPI, ...grant })).report)).toEqual([
-        expect.stringMatching(/^Configuration: MCP_APPROVAL=grant needs the HTTP transport/),
+      expect(reasons(await http({ ...grant, MCP_ALLOW_UNAUTHENTICATED: "true" }))).toEqual([
+        expect.stringMatching(/^Configuration: MCP_APPROVAL=grant needs MCP_AUTH_ISSUER/),
       ]);
-      // Wrong HTTP settings are named once, and the services are still checked.
+      // Without the settings for clients that is said once, and the services are still checked.
       const open = await http(grant);
       expect(reasons(open)).toEqual([expect.stringMatching(/^Configuration: Refusing to start/)]);
       expect(open.works.length).toBeGreaterThan(0);
