@@ -1,6 +1,7 @@
 # ADR 0023 — Changing the content of artifacts
 
-- Status: Accepted. Critical for security
+- Status: Accepted. Critical for security. Changed on 2026-12-27 after a review of the code: a plan shows the new text
+  without masking anything in it (section 5), and sections 3, 4 and 6 are stricter
 - Related: ADR 0003 (access levels), ADR 0011 (technical identity), ADR 0015 (published requests), ADR 0017 (audit
   records), ADR 0019 (content hash), ADR 0021 (approvals), ADR 0022 (reading content)
 

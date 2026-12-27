@@ -84,12 +84,16 @@ const FLOW_FILES = [
   { path: "src/main/resources/wsdl/order.xsd", content: "<schema/>" },
 ];
 
-/** A change of an artifact in the one package that may be changed. */
+let artifacts = 0;
+/**
+ * A change of an artifact in the one package that may be changed. Each has an artifact of its own: this SAP shows none
+ * of the changes, and until it does, the server makes no other one in the same artifact.
+ */
 const changing = (args: Record<string, unknown>): ConformanceCase =>
   call(
     "sap_cpi_change_artifact_content",
     {
-      artifactId: "acme_orders",
+      artifactId: `acme_orders_${++artifacts}`,
       ...(args["action"] !== "create" && { expectedContentHash: contentHash(FLOW_FILES.map(asFile)) }),
       ...args,
     },

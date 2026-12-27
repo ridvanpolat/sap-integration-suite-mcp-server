@@ -271,7 +271,13 @@ describe("the parameters of a flow", () => {
       "long = a\\",
       "  b\\u00e9",
     ].join("\n");
-    const configured = { "host name": "https://acme.example.test", old: "acme-2", empty: "", long: "abé", new: "acme" };
+    const configured = {
+      "host name": "https://acme.example.test",
+      old: "acme-2",
+      empty: null,
+      long: "abé",
+      new: "acme",
+    };
     const { fetch } = tenant((at) => {
       if (at.endsWith("/IntegrationRuntimeArtifacts")) {
         return Response.json({ d: { results: [{ Id: "acme", Type: "INTEGRATION_FLOW", Version: "1.0.0" }] } });

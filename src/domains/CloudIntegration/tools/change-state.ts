@@ -34,6 +34,8 @@ const NO_HASH = "This change can't be planned: a file name in the archive that S
 interface SavedContent {
   readonly hash: string;
   readonly files: readonly FileFacts[];
+  /** That the archive names, if it names one. */
+  readonly version: string | undefined;
 }
 
 /** What is saved, with its parameters: a flow can be changed without a new version. */
@@ -45,7 +47,7 @@ async function readSaved(client: SapClient, flow: SavedArtifact): Promise<SavedC
   if (!found) return undefined;
   const { hash, files } = found.data;
   if (hash === undefined) throw new ToolInputError(NO_HASH, "UPSTREAM_INVALID_RESPONSE");
-  return { hash, files: factsOf(files) };
+  return { hash, files: factsOf(files), version: versionIn(files) };
 }
 
 const readRunning = (client: SapClient, id: string) =>
@@ -63,6 +65,8 @@ async function impactOf(client: SapClient, id: string, running: Row): Promise<Im
   return { status: sapCode(running["Status"]), inbound_endpoints: endpoints.length, messages_24h: messages };
 }
 
+const OTHER_CONTENT =
+  "The archive that SAP sent for the version that gets deployed names another one. So the content hash is perhaps not that of what gets deployed.";
 const SAME_FILES =
   "SAP has the same files for the version that runs as for what gets deployed. A flow can be changed and deployed without a new number, so it isn't known whether somebody has changed it since it was deployed.";
 const OTHER_ARCHIVE =
@@ -107,6 +111,7 @@ export const deployState: StateReader = async ({ args, client }) => {
       ...compact({ content_hash: content?.hash, deployed_at: deployedAt(running) }),
       untrusted: compact({ saved_version: number, deployed_version: running["Version"] }),
     },
+    note: typeof number === "string" && areOtherVersions(number, content?.version) ? OTHER_CONTENT : undefined,
     impact: () => (deployment ? impactOf(client, id, running) : {}),
     details: () => (content && deployment ? filesToDeploy(client, flow, content, running) : {}),
   };
