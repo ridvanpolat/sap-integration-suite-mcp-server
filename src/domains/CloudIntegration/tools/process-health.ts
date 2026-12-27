@@ -116,6 +116,8 @@ export const processHealthTools = [
       "In addition, if the flow is deployed and not started": "1",
       "In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones, or new ones may have arrived during the call":
         "3",
+      "In addition, if SAP's log has no end for messages with an error, for each of FAILED, ESCALATED and RETRY with more than 100 of them":
+        "1",
       ...STATE_REQUEST,
     },
     handler: async (args, ctx) => {
@@ -149,15 +151,18 @@ export const processHealthTools = [
       const total = Math.max(messages.total, counted + sum(others));
 
       const errors = { FAILED: failed, ESCALATED: escalated, RETRY: retry };
-      const present = MPL_ERROR_STATUSES.filter((status) => errors[status].total > 0);
-      const samples = present.flatMap((status) => errors[status].items.map((message) => ({ status, message })));
       const withError = failed.total + escalated.total + retry.total;
-      const logLevels = logLevelsOf(samples.map(({ message }) => message));
+      const logLevels = logLevelsOf(MPL_ERROR_STATUSES.flatMap((status) => errors[status].items));
       const { rate, note } = failureRate({ failed: failed.total, total, withError, logLevels });
 
+      const newestIn = async (status: (typeof MPL_ERROR_STATUSES)[number]) => {
+        const message = await messages.newestIn(status, errors[status]);
+        return message ? [{ status, message }] : [];
+      };
+      const newestOfEach = (await Promise.all(MPL_ERROR_STATUSES.map(newestIn))).flat();
       // The latest message in the most serious status explains the verdict; the newest error says how old it is.
-      const [latest] = samples;
-      const [newest] = [...samples].sort((a, b) => newestFirst(a.message, b.message));
+      const [latest] = newestOfEach;
+      const [newest] = [...newestOfEach].sort((a, b) => newestFirst(a.message, b.message));
       // Where the log keeps failures only, "0 completed since" and an old last success would read as an outage.
       const successesKept = !newest || keepsSuccesses(newest.message, rate);
       const [error, completedSince] = await Promise.all([

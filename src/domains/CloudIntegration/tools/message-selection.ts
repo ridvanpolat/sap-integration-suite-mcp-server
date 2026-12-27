@@ -15,6 +15,7 @@ import {
   endOf,
   epochMs,
   latestMessages,
+  newestFirst,
   type MessageOrder,
   type MplRecord,
 } from "./diagnostics-support.js";
@@ -36,6 +37,8 @@ interface Listed extends Found {
 export interface MessageSelection extends Found {
   /** The latest messages in a status, up to `max`, and how many there are. */
   inStatus(status: string, max: number, order?: MessageOrder): Promise<Found>;
+  /** The newest message in a status, of which `latest` are the latest, as `inStatus` gave them. */
+  newestIn(status: string, latest: Found): Promise<MplRecord | undefined>;
   /**
    * How many messages completed after this one had ended; undefined when SAP gives no time. `readSince` are completed
    * ones that were read after the first list.
@@ -69,6 +72,13 @@ export async function findMessages(
   return { items, total, countsAll, complete: items.length >= total };
 }
 
+/**
+ * Whether the messages that didn't fit into a list of the latest have no end. SAP doesn't say how it sorts those, nor
+ * whether they come before the others or after them. The last entry tells which kind goes on beyond the list. If the
+ * list has both kinds, it has all of the other; if it is full of one kind, nothing shows whether there are others.
+ */
+const goesOnWithoutEnds = ({ complete, items }: Found) => !complete && epochMs(items.at(-1)?.LogEnd) === undefined;
+
 export async function selectMessages(client: SapClient, scope: string | undefined): Promise<MessageSelection> {
   const having = (status: string) => odataAnd(odataEq("Status", status), scope);
 
@@ -82,8 +92,15 @@ export async function selectMessages(client: SapClient, scope: string | undefine
     ...newest,
     async inStatus(status, max, order) {
       if (!newest.complete) return findMessages(client, having(status), max, { order, countsAll });
-      const items = newest.items.filter((message) => message.Status === status);
+      const items = newest.items.filter((message) => message.Status === status).sort(newestFirst);
       return { items: items.slice(0, max), total: items.length, complete: items.length <= max };
+    },
+    async newestIn(status, latest) {
+      const started =
+        !newest.complete && goesOnWithoutEnds(latest)
+          ? (await latestMessages(client, having(status), 1, "LogStart desc")).items
+          : [];
+      return [...latest.items, ...started].sort(newestFirst)[0];
     },
     async completedAfter(message, readSince) {
       const end = endOf(message);

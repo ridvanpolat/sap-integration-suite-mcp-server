@@ -294,6 +294,17 @@ it("goes by the start of an error that SAP's log has no end for, wherever SAP li
   });
 });
 
+it.each([7, 150, 250])("names the newest of %i errors without an end, however SAP sorts them", async (count) => {
+  // SAP's list has the oldest of them first.
+  const retries = runs(count, { status: "RETRY", ranMs: null, error: "Timeout" });
+  const delivered = runs(5, { hoursAgo: 1 + (count - 3) / 1000 }, "between");
+  await tenant({ runs: [...runs(20, { hoursAgo: 20 }), ...delivered, ...retries] });
+  const { item } = await health();
+  const at = iso(NOW - HOUR);
+  expect(item.newest_error).toEqual({ message_guid: "RETRY0", status: "RETRY", at, completed_since: 0 });
+  expect(item.last_failure).toMatchObject({ message_guid: "RETRY0", at });
+});
+
 describe("messages that arrive while a report is made", () => {
   const LATEST = runs(ONE_LIST + 30, { hoursAgo: 2 });
   const NONE = { failed: 0, retry: 0, escalated: 0, processing: 0, discarded: 0, abandoned: 0 };

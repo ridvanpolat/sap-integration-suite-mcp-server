@@ -79,6 +79,8 @@ describe("sap_cpi_get_process_health", () => {
     [OTHERS, 3, { runs: [...MANY, ...runs(2, { status: "DISCARDED" })] }],
     [OTHERS, 3, { runs: MANY, arriving: runs(1, { hoursAgo: 0 }, "new") }],
   ];
+  const NO_END =
+    "In addition, if SAP's log has no end for messages with an error, for each of FAILED, ESCALATED and RETRY with more than 100 of them";
   const count = (log: MessageLogOptions) => requestsOf(TOOL, { integrationFlowId: "acme_orders" }, log);
 
   it.each(ALL)("%s: %i", async (call, requests, log) => {
@@ -91,9 +93,24 @@ describe("sap_cpi_get_process_health", () => {
     expect(documented(TOOL)[call]).toBe(String(requests));
   });
 
+  it(`${NO_END}: 1`, async () => {
+    for (const status of ["FAILED", "ESCALATED", "RETRY"]) {
+      const open = (count: number, hoursAgo: number) => ({
+        runs: [...MANY, ...runs(count, { status, ranMs: null, hoursAgo })],
+      });
+      expect(await count(open(100, 5))).toBe(9);
+      expect(await count(open(101, 5))).toBe(9 + 1);
+      expect(await count(open(100, 1))).toBe(8);
+      expect(await count(open(101, 1))).toBe(8 + 1);
+      // The one list of a flow with few messages has them all.
+      expect(await count({ runs: [...runs(20, { hoursAgo: 2 }), ...runs(150, { status, ranMs: null })] })).toBe(3);
+    }
+    expect(documented(TOOL)[NO_END]).toBe("1");
+  });
+
   it("docs/tools.md names no other number", () => {
     const calls = new Set([...ALL, ...MORE].map(([call]) => call));
-    expect(Object.keys(documented(TOOL))).toEqual([...calls, LOGGING]);
+    expect(Object.keys(documented(TOOL))).toEqual([...calls, NO_END, LOGGING]);
   });
 
   it.each([

@@ -11,6 +11,11 @@ All notable changes to this project are documented in this file. The format foll
 - A structured result of a tool with an output schema could be longer than `MCP_MAX_RESULT_BYTES` when it had many long
   texts, because a few words of each were always kept. Now `…` is left of some if that makes the result fit.
   *Migrate*: nothing.
+- If SAP's log has no end for messages with an error, `sap_cpi_get_process_health` could name an older one as the latest
+  failure. With more than 100 of them in one status, `newest_error` could be too old as well, and `completed_since` too
+  high. SAP doesn't say how it sorts such messages. Now the one that started last is found. Whether a tenant has such
+  messages hasn't been checked.
+  *Migrate*: nothing. For each status with more than 100 of them, a report sends one request more.
 
 ## [3.4.0] - 2026-12-27
 

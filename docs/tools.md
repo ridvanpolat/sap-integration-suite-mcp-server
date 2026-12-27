@@ -471,6 +471,7 @@ Health of one integration flow: deployment status, message counts by status for 
 | A flow with more messages, the newest error before the latest 200 | 9 |
 | In addition, if the flow is deployed and not started | 1 |
 | In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones, or new ones may have arrived during the call | 3 |
+| In addition, if SAP's log has no end for messages with an error, for each of FAILED, ESCALATED and RETRY with more than 100 of them | 1 |
 | In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
 
 | Parameter | Type | Required | Description |
