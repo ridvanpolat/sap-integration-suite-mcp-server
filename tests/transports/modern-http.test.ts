@@ -406,14 +406,17 @@ describe("MCP 2026-07-28 over HTTP", () => {
       expect(sessionId).toEqual(expect.any(String));
       await init.text();
       try {
-        const res = await fetch(endpoint.url, {
-          method: "POST",
-          headers: { ...headers, "content-type": "text/plain", "mcp-session-id": sessionId ?? "" },
-          body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
-          signal: AbortSignal.timeout(3_000),
-        });
-        expect(res.status).toBe(415);
-        expect(await res.text()).toContain("Content-Type must be application/json");
+        // The type decides, and nothing tries to read the second one as JSON.
+        for (const body of [JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }), "not JSON"]) {
+          const res = await fetch(endpoint.url, {
+            method: "POST",
+            headers: { ...headers, "content-type": "text/plain", "mcp-session-id": sessionId ?? "" },
+            body,
+            signal: AbortSignal.timeout(3_000),
+          });
+          expect(res.status).toBe(415);
+          expect(await res.text()).toContain("Content-Type must be application/json");
+        }
       } finally {
         await fetch(endpoint.url, { method: "DELETE", headers: { ...headers, "mcp-session-id": sessionId ?? "" } });
       }

@@ -856,6 +856,9 @@ instance: about 90 MiB RSS idle plus 0.3 MiB per open session; tool-pipeline ove
 - Besides the arguments of its calls, a request over HTTP has at most 10,000 values, for example in the capabilities
   of the client. Every member of an object and every entry of a list counts, at any depth, and the messages of a
   batch count together. A request with more gets the status 413.
+- A session keeps the name and the capabilities that its client has sent. That is little for the clients that we know,
+  and at most the size of the opening request. If clients that you don't trust can open sessions, set lower values for
+  `MCP_MAX_BODY_BYTES` and `MCP_MAX_SESSIONS_PER_CLIENT`, or `MCP_STATELESS=true`.
 
 ## 8. Shutdown
 
