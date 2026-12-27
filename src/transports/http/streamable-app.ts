@@ -166,6 +166,8 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
         }
 
         const server = await options.createSessionServer({ ...sessionOptions, grantedScopes: req.auth?.scopes });
+        // The transport keeps its functions as long as the session lives; they must not keep the request with them.
+        const subject = authSubject(req.auth);
         let created: SessionRecord<StreamableSession> | undefined;
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => randomUUID(),
@@ -173,7 +175,7 @@ export function createStreamableHttpApp(options: HttpAppOptions): StreamableHttp
             created = {
               id: sid,
               owner,
-              subject: authSubject(req.auth),
+              subject,
               value: { transport, server },
               lastActive: performance.now(),
               openRequests: 0,
