@@ -4,7 +4,11 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [4.1.0] - 2026-12-28
+
+For reviewing what is inside an integration flow without opening SAP's editor: one new tool that reads scripts, mappings
+and schemas, and compares two saved versions. It is off unless a setting turns it on, and it changes nothing in SAP. It
+has not run against an SAP tenant.
 
 ### Added
 
@@ -14,7 +18,7 @@ All notable changes to this project are documented in this file. The format foll
   wrote into a script are masked in the usual forms, not in all. If SAP sends another version than the one asked for,
   a note says so. The model of a flow and its parameters aren't shown
   ([ADR 0022](docs/adr/0022-reading-the-content-of-artifacts.md),
-  [runbook](docs/operations.md#reading-the-content-of-artifacts)). It has not run against a tenant.
+  [runbook](docs/operations.md#reading-the-content-of-artifacts)).
   *Migrate*: nothing. It is off by default, and `tools/list` is then as before. The first audit record of a process has
   the new setting `content_reads`.
 
