@@ -15,12 +15,12 @@ agreement with SAP decides. Read on 2026-12-24:
 
 | SAP's rule | What the server does | What stays with you |
 |---|---|---|
-| **Published APIs only** (1.1, 1.2): listed on the SAP Business Accelerator Hub or named in SAP's product documentation. Blogs and forum posts don't make an API published (FAQ 23) | A test compares every request of every tool with SAP's API definitions before each release. Three requests that SAP documents elsewhere are listed with a link. A request to any other service is refused with `NOT_AVAILABLE` before it is sent ([ADR 0015](adr/0015-published-requests-only.md)) | SAP asks you to verify each endpoint you use. [`specs/`](../specs) and the [exceptions](../tests/conformance/exceptions.ts) are the evidence. Check again when SAP changes its APIs |
+| **Published APIs only** (1.1, 1.2): listed on the SAP Business Accelerator Hub or named in SAP's product documentation. Blogs and forum posts don't make an API published (FAQ 23) | A test compares every request of every tool with SAP's API definitions before each release. Three requests and one query option that SAP documents elsewhere are listed with a link. A request to any other service is refused with `NOT_AVAILABLE` before it is sent ([ADR 0015](adr/0015-published-requests-only.md)) | SAP asks you to verify each endpoint you use. [`specs/`](../specs) and the [exceptions](../tests/conformance/exceptions.ts) are the evidence. Check again when SAP changes its APIs |
 | **Documented use only** (1.1, 2.2.1): nothing SAP's documentation doesn't describe, no competitive analysis | The tools read, monitor and manage integration content, which is what SAP documents these APIs for | The purpose of your deployment |
 | **SAP's limits for each API** (2.1): rates, quotas, conditions for bulk reads | Limits its request rate per SAP service, waits when SAP answers 429, and returns at most `SAP_MAX_RESULTS` entries per call | Set the rate from SAP's figures ([section 2](#2-saps-rate-limits)) |
 | **No risk to performance, stability or security** (2.2.1) | Caps parallel requests, response sizes and waiting times, stops calling a service that keeps failing, never repeats a change on its own, and masks secrets ([ADR 0005](adr/0005-upstream-resilience.md)) | Service keys with few roles, and the read-only profile for agents that only look |
 | **AI systems only through architectures SAP endorses** (2.2.2 a) | Authenticates, authorises and records every HTTP call, and can run behind SAP's MCP Gateway. It can't make your architecture an endorsed one | The route ([section 3](#3-agents-which-route)) |
-| **No scraping, no systematic or large-scale extraction** (2.2.2 b) | Returns small pages by default and keeps the export tool off | How much is read, and why ([section 4](#4-reading-in-bulk-and-the-export-tool)) |
+| **No scraping, no systematic or large-scale extraction** (2.2.2 b) | Returns small pages by default, and keeps the export tool and the list of all messages off | How much is read, and why ([section 4](#4-reading-in-bulk-and-the-export-tool)) |
 | **No way round SAP's controls** (3), for example through a proxy, a gateway or impersonation | Calls SAP with the service key you configured, so the roles of that key are the limit. It doesn't pose as another product | Don't add replicas, service keys or tenants to get past a limit |
 
 **One API needs a look on Cloud Foundry.** `sap_cpi_get_inbound_access_log` reads SAP's Log Files API.
@@ -65,8 +65,8 @@ by the number of replicas. For the other SAP services, look for limits in the pr
 
 ### A deployment that only watches messages
 
-`sap_cpi_get_process_health`, `sap_cpi_summarize_failures` and `sap_cpi_find_messages_by_business_key` call
-two of these APIs and nothing else:
+`sap_cpi_get_process_health`, `sap_cpi_summarize_failures`, `sap_cpi_find_messages_by_business_key` and
+`sap_cpi_list_ended_messages` call two of these APIs and nothing else:
 
 | API | What for |
 |---|---|
@@ -85,6 +85,18 @@ for runtime artifacts and 100 for message logs. `sap_cpi_manage_runtime_artifact
 can be among the tools as well. Divide both numbers by the number of replicas here too, and leave room for other
 programs that use the same service key. How many requests a call sends is in the
 [tool reference](tools.md#sap_cpi_get_process_health).
+
+**A first load of 30 days** with `sap_cpi_list_ended_messages`, for a program that
+[keeps message headers](#a-program-that-keeps-message-headers), calls the API for message processing logs alone. So a
+program may send up to 100 requests in a second as one user by SAP's table, and everything that calls the tenant 1,000
+together. It needs far fewer:
+
+- One request brings up to 1,000 messages, so a million messages take a little more than 1,000 requests. An error text
+  takes one more, and at most 50 on a page can be asked for.
+- The pages come one after the other, because each needs the cursor of the page before. The error texts of a page are
+  read five at a time.
+- The rate above is enough, and so is the default. SAP's page names no limit for a day, and none for the number of
+  messages.
 
 ## 3. Agents: which route
 
@@ -107,11 +119,9 @@ The server works on both routes:
 | **Behind SAP's MCP Gateway** | First choice if your plan of SAP Integration Suite includes it: agents then use an entry point that SAP endorses. Set-up in [gateways.md, section 4](gateways.md#4-mcp-gateway-of-sap-integration-suite) |
 | **Direct, or behind another gateway** | Possible under the conditions of question 56. Ask your SAP contact, and have the answer in writing before you go into production |
 
-A script or workflow that runs fixed steps without a model is not covered by 2.2.2; the FAQ says so for
-rule-based RPA tools (question 40). Every other rule applies to it.
-
-On STDIO the server runs on one person's computer, with the service key in its configuration and
-without inbound authentication. For a shared or production deployment use HTTP with authentication.
+A script or workflow that runs fixed steps without a model is not what 2.2.2 (a) is about; the FAQ says so for
+rule-based RPA tools (question 40). Every other rule applies to it, 2.2.2 (b) as well: the FAQ names it for data
+extraction tools (question 55).
 
 ## 4. Reading in bulk and the export tool
 
@@ -136,9 +146,72 @@ The other tools can be used that way too: an agent that pages through every mess
 50 entries at a time.
 
 The server can't tell a review from a copy. `SAP_EXPORT_MAX_BYTES` limits one answer and the rate limit
-its speed, but nothing adds up the total. For message logs in bulk SAP documents its own ways:
-[External Logging](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/external-logging-ad719c1.md)
-and [Archiving Data](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/archiving-data-bc71f88.md).
+its speed, but nothing adds up the total.
+
+### A program that keeps message headers
+
+SAP keeps monitoring data for
+[30 days by default](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/archiving-data-bc71f88.md).
+`sap_cpi_list_ended_messages` lists the headers of every message that ended in a time span, so a program that calls it
+regularly can keep them for longer. It is off unless `MCP_ENABLE_MESSAGE_LIST=true`
+([ADR 0026](adr/0026-listing-ended-messages.md)).
+
+Section 2.2.2 of the policy says about such reading, in full:
+
+> Except through and within the limits of SAP-endorsed architectures, data services, or service-specific pathways
+> expressly identified and intended for such purposes, SAP prohibits API use for: (a) interaction or integration with
+> (semi-) autonomous or generative AI systems that plan, select, or execute sequences of API calls, and (b) scraping,
+> harvesting, or systematic and/or large-scale data extraction or replication.
+
+What this text says, and what it doesn't:
+
+- (b) covers extraction or replication that is systematic **or** large-scale. One of the two is enough.
+- It doesn't define "systematic", "large-scale", "extraction" or "replication", and it names no number, no interval and
+  no kind of data. It doesn't mention message logs or monitoring data.
+- The exception is for ways that SAP has expressly identified for the purpose. For message logs, SAP documents
+  [two of its own](#saps-own-ways).
+- The FAQ adds what a customer should look at (question 55): the documented business purpose, whether the extraction
+  happens once or again and again, and "the volume, frequency, and scope of the data being accessed". It sends whoever
+  is uncertain to their SAP contact.
+
+Whether a program that reads the headers of all messages every hour, and those of 30 days once, falls under (b), is
+something that neither text says. The table above has our own, careful reading. Ask your SAP contact, and name the
+purpose, the number of messages and the interval.
+
+### SAP's own ways
+
+**[Archiving Data](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/archiving-data-bc71f88.md)**
+stores message processing logs in a content management system of yours that supports CMIS 1.1, with the payloads and
+attachments that you choose. Whether a tenant has it depends on the service plan.
+
+**[External Logging](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/external-logging-ad719c1.md)**
+sends message processing logs to a system of yours: to Splunk, as JSON to any HTTP address, or to a receiver for
+OpenTelemetry. SAP names "the consolidation of logs of multiple tenants" and "long-term archiving" as uses. The page
+describes it for Cloud Foundry, and doesn't mention logs from before it was turned on, so don't count on it for a first
+load. This server has no receiver for it ([why](adr/0026-listing-ended-messages.md#7-no-receiver-for-external-logging)).
+
+*Is it set per integration flow?* Yes, with a default for the whole tenant. SAP's page says:
+
+> The optional parameter `defaultLogLevel` specifies the external logging level applied to existing and newly deployed
+> integration flows. If this parameter is omitted or is *NONE*, then external logging doesn't take place, unless
+> explicitly activated for a specific integration flow.
+
+An integration flow that is undeployed loses its level: "You've to reconfigure the external logging level after
+redeployment of the integration flow."
+
+*Is a message that is logged externally also in the tenant's own log*, which this server reads? The page doesn't say so
+in as many words. It says:
+
+> The MPLs are sent to the the configured external system. The MPLs sent to the external destination aren't stored in an
+> SAP database, and SAP can't access them. Internal and external log levels can be set independently.
+
+Taken alone, the second sentence can mean no. SAP's page on
+[log levels](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/setting-log-levels-4e6d3fc.md)
+describes two settings of an integration flow that work side by side. The internal one "refers to the setting that is
+applicable to the monitoring data accessible through the SAP Integration Suite user interface and the public OData API",
+the external one "to the log level selected for sending logging information to an external logging system", and somebody
+can be "using both logging options". So we read it like this: the tenant's own log follows the internal level, whatever
+the external one is. That is our reading, and it hasn't been tested.
 
 ## 5. What you have to settle
 
@@ -150,8 +223,8 @@ Before production use:
    `MCP_TOOL_PROFILE=read-only` where agents only look.
 4. **Roles at SAP.** A service key with no more roles than the tools in use need.
 5. **Rate.** The values of section 2, divided by the number of replicas.
-6. **Bulk reads.** The export tool stays off, or its use is written down with purpose, scope and
-   frequency (section 4).
+6. **Bulk reads.** The export tool and the list of all messages stay off, or their use is written down with
+   purpose, scope and frequency (section 4).
 7. **Evidence.** The audit and request records are collected and kept as long as you need them.
 8. **Changes.** Someone reads SAP's release notes and new versions of the policy, and tests updates of
    this server before they go live.

@@ -1,7 +1,7 @@
 /**
  * tests/integration/self-check.test.ts
  *
- * `--check` as an operator runs it: both commands as child processes against a local stub of SAP.
+ * `--check` as an operator runs it: as a child process against a local stub of SAP and a token issuer.
  * What the report says in each case is tested in tests/core/self-check.test.ts.
  */
 
@@ -11,19 +11,22 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CheckReport } from "../../src/check.js";
+import { startTestIssuer, type TestIssuer } from "../support/oidc-issuer.js";
 import { spawnEntry } from "../support/spawn-entry.js";
 import { startStubSap, type StubSap } from "../support/stub-sap.js";
 
 describe("--check", () => {
+  const audience = "https://mcp.example.test/mcp";
   let stub: StubSap;
+  let issuer: TestIssuer;
   let folder: string;
   beforeAll(async () => {
-    stub = await startStubSap();
+    [stub, issuer] = await Promise.all([startStubSap(), startTestIssuer({ audience })]);
     folder = mkdtempSync(path.join(tmpdir(), "self-check-"));
   });
   afterAll(async () => {
     rmSync(folder, { recursive: true, force: true });
-    await stub.close();
+    await Promise.all([stub.close(), issuer.close()]);
   });
 
   const settings = () => ({
@@ -31,10 +34,12 @@ describe("--check", () => {
     SAP_CPI_TOKEN_URL: `${stub.url}/oauth/token`,
     SAP_CPI_CLIENT_ID: "acme-client",
     SAP_CPI_CLIENT_SECRET: "acme-secret-value",
+    MCP_AUTH_ISSUER: issuer.issuer,
+    MCP_AUTH_AUDIENCE: audience,
   });
 
-  async function runCheck(entry: "src/index.ts" | "src/streamable-http.ts", env: Record<string, string>) {
-    const spawned = await spawnEntry(entry, env, { args: ["--check"] });
+  async function runCheck(env: Record<string, string>) {
+    const spawned = await spawnEntry(env, { args: ["--check"] });
     // Not "exit", which can come before the last output has been read.
     const [code] = (await once(spawned.child, "close")) as [number | null];
     for (const text of [spawned.stdout(), spawned.stderr()]) {
@@ -51,22 +56,22 @@ describe("--check", () => {
     writeFileSync(envFile, lines.join("\n"));
     stub.route("GET", "/api/v1/Variables", { kind: "json", status: 403, body: {} });
 
-    const [stdio, http] = await Promise.all([
-      runCheck("src/index.ts", { DOTENV_CONFIG_PATH: envFile, MCP_METRICS_PORT: "0" }),
-      // The HTTP command also checks its transport.
-      runCheck("src/streamable-http.ts", { SAP_EM_URL: stub.url, MCP_ALLOW_UNAUTHENTICATED: "true" }),
+    const [signedIn, open] = await Promise.all([
+      runCheck({ DOTENV_CONFIG_PATH: envFile, MCP_METRICS_PORT: "0" }),
+      runCheck({ SAP_EM_URL: stub.url, MCP_ALLOW_UNAUTHENTICATED: "true" }),
     ]);
 
-    expect(stdio.code).toBe(1);
-    expect(stdio.report).toMatchObject({ ok: false, failed: [], unsafe: [] });
-    expect(stdio.report.missingRoles).toMatchObject([{ permission: "DataStorePayloadsRead" }]);
-    expect(stdio.report.works.length).toBeGreaterThan(3);
-    expect(stdio.stderr).toContain('"status":403');
+    expect(signedIn.code).toBe(1);
+    expect(signedIn.report).toMatchObject({ ok: false, failed: [], unsafe: [] });
+    expect(signedIn.report.missingRoles).toMatchObject([{ permission: "DataStorePayloadsRead" }]);
+    expect(signedIn.report.works.length).toBeGreaterThan(3);
+    expect(signedIn.report.works.at(-1)).toMatchObject({ service: "Inbound authentication" });
+    expect(signedIn.stderr).toContain('"status":403');
 
-    expect(http.code).toBe(0);
-    expect(http.report).toMatchObject({ ok: true, works: [{ service: "Event Mesh" }] });
-    expect(http.report.unsafe).toEqual([expect.stringMatching(/^MCP_ALLOW_UNAUTHENTICATED=true/)]);
+    expect(open.code).toBe(0);
+    expect(open.report).toMatchObject({ ok: true, works: [{ service: "Event Mesh" }] });
+    expect(open.report.unsafe).toEqual([expect.stringMatching(/^MCP_ALLOW_UNAUTHENTICATED=true/)]);
 
-    for (const { stderr } of [stdio, http]) expect(stderr).not.toMatch(/server\.(started|listening|fatal)|metrics\./);
+    for (const { stderr } of [signedIn, open]) expect(stderr).not.toMatch(/server\.(listening|fatal)|metrics\./);
   }, 60_000);
 });

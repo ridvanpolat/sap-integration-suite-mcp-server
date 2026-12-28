@@ -13,6 +13,7 @@ import { SapApiError } from "../../../core/apiClient.js";
 import { odataKey } from "../../../core/odata.js";
 import type { ToolContext } from "../../../core/tools.js";
 import { compact, isMissing, type MplRecord } from "./diagnostics-support.js";
+import { filteredBy, type MessageFilter } from "./message-filter.js";
 import { DAY_MS, type TimeWindow } from "./time-window.js";
 
 /** `not_available`: the tenant has no such feature. `unknown`: SAP didn't say, for example for lack of a role. */
@@ -68,6 +69,8 @@ const LEVEL_UNKNOWN =
   "SAP's log holds messages with errors only and names no log level. Whether others succeeded isn't known, so there is no failure rate.";
 const LOGGED_OUTSIDE =
   "External Logging is active: messages sent to the external system aren't stored at SAP, so this log may be incomplete.";
+const FILTERED =
+  "Only the messages that fit messageFilter are counted and shown. A message has these values once the integration flow has set them, so one that failed before that isn't among them.";
 const RETENTION = "SAP keeps monitoring data for 30 days by default, so the older part of this window may be missing.";
 
 /** Log levels of the messages found, as SAP names them. */
@@ -116,6 +119,8 @@ export interface BasisFacts {
   /** The selection matched no message. */
   readonly nothingFound?: boolean;
   readonly note?: string;
+  /** The messages of one interface were asked for. */
+  readonly only?: MessageFilter | undefined;
 }
 
 /** The `basis` of a result: the log levels found, the state of External Logging and what follows from them. */
@@ -123,10 +128,12 @@ export function describeBasis(facts: BasisFacts) {
   const notes = [
     facts.note,
     facts.nothingFound && NOTHING_LOGGED,
+    facts.only && FILTERED,
     facts.externalLogging === "active" && LOGGED_OUTSIDE,
     facts.window.from && facts.window.from.getTime() < Date.now() - 30 * DAY_MS && RETENTION,
   ].filter((note): note is string => Boolean(note));
   return compact({
+    filteredBy: facts.only && filteredBy(facts.only),
     logLevels: facts.logLevels?.length ? facts.logLevels : undefined,
     externalLogging: facts.externalLogging,
     notes: notes.length > 0 ? notes : undefined,

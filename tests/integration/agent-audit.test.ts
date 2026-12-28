@@ -1,18 +1,17 @@
 /**
  * tests/integration/agent-audit.test.ts
  *
- * Audit records (ADR 0017) of servers that run as an operator runs them: the entry points as child
- * processes, a file or stderr as the output, and the stub of SAP on 127.0.0.1.
+ * Audit records (ADR 0017) of a server that runs as an operator runs it: as a child process, with a file
+ * or stderr as the output, and the stub of SAP on 127.0.0.1.
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { recordsIn } from "../support/audit-records.js";
 import { startTestIssuer, type TestIssuer } from "../support/oidc-issuer.js";
-import { spawnEntry, type SpawnedEntry } from "../support/spawn-entry.js";
+import { connectClient, spawnEntry, type SpawnedEntry } from "../support/spawn-entry.js";
 import { startStubSap, type StubSap } from "../support/stub-sap.js";
 
 // Windows has no signals: kill() ends the child without running its shutdown handler.
@@ -53,6 +52,12 @@ const env = (more: Record<string, string>) => ({
   MCP_TENANT: "acme-test",
   ...more,
 });
+const OPEN = { MCP_ALLOW_UNAUTHENTICATED: "true" };
+const signIn = (more: Record<string, string>) =>
+  spawnEntry(env({ MCP_AUTH_ISSUER: issuer.issuer, MCP_AUTH_AUDIENCE: AUDIENCE, LOG_LEVEL: "error", ...more }));
+/** The change has arrived at SAP, which doesn't answer yet. */
+const changeAtSap = () =>
+  vi.waitFor(() => expect(stub.requests.some(({ method }) => method === "DELETE")).toBe(true), { timeout: 15_000 });
 const typesOf = (text: string) => recordsIn(text).map(({ type }) => type);
 
 /** A preload with a thread, as one for tracing can have: Node itself then listens for errors of stderr, up to the first. */
@@ -61,57 +66,23 @@ const PRELOAD = `
   if (isMainThread) new Worker("setInterval(() => {}, 60_000)", { eval: true }).unref();`;
 const WITH_THREAD = { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(PRELOAD)}` };
 
-/** Opens the connection of a STDIO client, and gives a function that sends requests. */
-async function initialize({ child, stdout }: SpawnedEntry) {
-  const answer = (id: number) =>
-    vi.waitFor(
-      () => {
-        const message = stdout()
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => JSON.parse(line) as { id?: number; result?: unknown })
-          .find((candidate) => candidate.id === id);
-        if (!message) throw new Error(`no answer to ${id}`);
-        return message.result as Record<string, unknown>;
-      },
-      { timeout: 15_000 },
-    );
-  let id = 0;
-  const send = (message: object) => child.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-  const request = (method: string, params: object) => {
-    send({ id: ++id, method, params });
-    return answer(id);
-  };
-  const clientInfo = { name: "audit-test", version: "1" };
-  await request("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo });
-  send({ method: "notifications/initialized" });
-  return request;
-}
-
-async function httpClient({ baseUrl }: SpawnedEntry, token: string): Promise<Client> {
-  const client = new Client({ name: "audit-test", version: "1" });
-  const requestInit = { headers: { Authorization: `Bearer ${token}` } };
-  await client.connect(new StreamableHTTPClientTransport(new URL(`${baseUrl}/mcp`), { requestInit }));
-  return client;
-}
-
-describe("STDIO", () => {
-  it("holds the whole story of a process, and stdout stays free of it", async () => {
-    proc = await spawnEntry("src/index.ts", env({ MCP_AUDIT_OUTPUT: file, LOG_LEVEL: "error" }));
-    const request = await initialize(proc);
-    expect(await request("tools/call", UNDEPLOY)).not.toHaveProperty("isError", true);
-    proc.child.stdin?.end();
-    expect(await proc.exited).toBe(0);
+describe("a file of records", () => {
+  it("holds the whole story of a process, and nothing else has it", async () => {
+    proc = await spawnEntry(env({ ...OPEN, MCP_AUDIT_OUTPUT: file, LOG_LEVEL: "error" }));
+    const client = await connectClient(proc);
+    expect((await client.callTool(UNDEPLOY)).isError).toBeFalsy();
+    await client.close();
+    await proc.stop();
 
     const records = recordsIn(readFileSync(file, "utf8"));
     expect(records.map(({ type, seq }) => [type, seq])).toEqual([
       ["server_started", 1],
       ["change_requested", 2],
       ["change_completed", 3],
-      ["server_stopped", 4],
+      ...(signals ? [["server_stopped", 4]] : []),
     ]);
     expect(records[0]?.["settings"]).toMatchObject({
-      transport: "stdio",
+      transport: "streamable-http",
       authentication: "none",
       services: [{ service: "cloud-integration", host: new URL(stub.url).host }],
     });
@@ -121,31 +92,27 @@ describe("STDIO", () => {
 
   it("still has the change when the process dies in the middle of it", async () => {
     stub.route("DELETE", ARTIFACT, { kind: "slowHeaders", delayMs: 60_000 });
-    proc = await spawnEntry("src/index.ts", env({ MCP_AUDIT_OUTPUT: file }));
-    const request = await initialize(proc);
-    const change = request("tools/call", UNDEPLOY).catch(() => undefined);
-    await vi.waitFor(() => expect(stub.requests.some(({ method }) => method === "DELETE")).toBe(true), {
-      timeout: 15_000,
-    });
+    proc = await spawnEntry(env({ ...OPEN, MCP_AUDIT_OUTPUT: file }));
+    const client = await connectClient(proc);
+    const change = client.callTool(UNDEPLOY).catch(() => undefined);
+    await changeAtSap();
     proc.child.kill("SIGKILL");
     await proc.exited;
     expect(typesOf(readFileSync(file, "utf8"))).toEqual(["server_started", "change_requested"]);
+    await client.close().catch(() => undefined);
     await change;
   }, 40_000);
 
-  // Windows has no way to notice that nobody reads a pipe any more (docs/operations.md).
   it.runIf(signals)(
-    "still has how the change ended when the client is gone",
+    "still has how the change ended when the server is stopped in the middle of it",
     async () => {
       stub.route("DELETE", ARTIFACT, { kind: "slowHeaders", delayMs: 60_000 });
-      proc = await spawnEntry("src/index.ts", env({ MCP_AUDIT_OUTPUT: file, ...WITH_THREAD }));
-      const request = await initialize(proc);
-      const change = request("tools/call", UNDEPLOY).catch(() => undefined);
-      await vi.waitFor(() => expect(stub.requests.some(({ method }) => method === "DELETE")).toBe(true), {
-        timeout: 15_000,
-      });
-      for (const pipe of [proc.child.stdin, proc.child.stdout, proc.child.stderr]) pipe?.destroy();
-      await proc.exited;
+      proc = await spawnEntry(env({ ...OPEN, MCP_AUDIT_OUTPUT: file, MCP_SHUTDOWN_GRACE_MS: "2000", ...WITH_THREAD }));
+      const client = await connectClient(proc);
+      const change = client.callTool(UNDEPLOY).catch(() => undefined);
+      await changeAtSap();
+      proc.child.kill("SIGTERM");
+      expect(await proc.exited).toBe(0);
       const records = recordsIn(readFileSync(file, "utf8"));
       expect(records.map(({ type, outcome }) => [type, outcome])).toEqual([
         ["server_started", undefined],
@@ -153,54 +120,40 @@ describe("STDIO", () => {
         ["change_completed", "unknown"],
         ["server_stopped", undefined],
       ]);
+      await client.close().catch(() => undefined);
       await change;
     },
     40_000,
   );
 
-  it.runIf(signals)("goes on without its stderr if the records go there, and refuses changes", async () => {
-    proc = await spawnEntry("src/index.ts", env({ MCP_AUDIT_OUTPUT: "stderr", ...WITH_THREAD }));
-    const request = await initialize(proc);
-    proc.child.stderr?.destroy();
-    const change = await request("tools/call", UNDEPLOY);
-    expect(change).toMatchObject({ isError: true, structuredContent: { error_code: "AUDIT_UNAVAILABLE" } });
-    const query = { name: "sap_cpi_query_entities", arguments: { entity: "IntegrationPackages" } };
-    expect(await request("tools/call", query)).not.toHaveProperty("isError", true);
-  });
-
-  it("doesn't start when the file can't be opened, and serves nobody", async () => {
+  it("that can't be opened stops the start, and nobody is served", async () => {
     mkdirSync(file);
-    proc = await spawnEntry("src/index.ts", env({ MCP_AUDIT_OUTPUT: file }));
+    proc = await signIn({ MCP_AUDIT_OUTPUT: file });
     expect(await proc.exited).toBe(1);
     expect(proc.stderr()).toMatch(/"event":"server\.fatal".*MCP_AUDIT_OUTPUT: .* is not a regular file/);
+    expect(proc.stderr()).not.toContain("server.listening");
     expect(proc.stdout()).toBe("");
+  });
+
+  it("needs the name of a customer and of a tenant, and the server says so at the start", async () => {
+    proc = await spawnEntry({ ...OPEN, SAP_EM_URL: stub.url, MCP_AUDIT_OUTPUT: file });
+    expect(await proc.exited).toBe(1);
+    expect(proc.stderr()).toContain("MCP_AUDIT_OUTPUT needs MCP_CUSTOMER as well");
+    expect(proc.stderr()).toContain("MCP_AUDIT_OUTPUT needs MCP_TENANT as well");
+    expect(existsSync(file)).toBe(false);
   });
 });
 
-describe("HTTP", () => {
-  const http = (more: Record<string, string>) =>
-    spawnEntry(
-      "src/streamable-http.ts",
-      env({ MCP_AUTH_ISSUER: issuer.issuer, MCP_AUTH_AUDIENCE: AUDIENCE, LOG_LEVEL: "error", ...more }),
-    );
-  /** The log is off, so the first record is the sign that the server is about to listen. */
-  const listening = async (entry: SpawnedEntry) => {
-    await vi.waitFor(async () => expect((await fetch(`${entry.baseUrl}/livez`)).status).toBe(200), {
-      timeout: 15_000,
-      interval: 50,
-    });
-  };
-
+describe("a server", () => {
   it("writes to stderr, whatever the log level, and names the caller and the person behind it", async () => {
-    proc = await http({ MCP_AUDIT_OUTPUT: "stderr" });
-    await listening(proc);
+    proc = await signIn({ MCP_AUDIT_OUTPUT: "stderr" });
     const token = await issuer.sign({
       sub: "person-1",
       client_id: "agent-1",
       scope: "sap.destructive",
       act: { sub: "agent-1" },
     });
-    const client = await httpClient(proc, token);
+    const client = await connectClient(proc, token);
     await client.callTool({ name: "sap_cpi_query_entities", arguments: { entity: "IntegrationPackages" } });
     await client.callTool(UNDEPLOY);
     await client.close();
@@ -229,19 +182,10 @@ describe("HTTP", () => {
     }
   });
 
-  it("isn't listening when it can't write its records", async () => {
-    mkdirSync(file);
-    proc = await http({ MCP_AUDIT_OUTPUT: file });
-    expect(await proc.exited).toBe(1);
-    expect(proc.stderr()).toContain("The audit records can't be written to MCP_AUDIT_OUTPUT");
-    expect(proc.stderr()).not.toContain("server.listening");
-  });
-
   // Windows has no way to notice that nobody reads a pipe any more (docs/operations.md).
   it.runIf(signals)("finishes its calls and its records before it ends because nobody reads its log", async () => {
-    proc = await http({ MCP_AUDIT_OUTPUT: file, LOG_LEVEL: "info", ...WITH_THREAD });
-    await listening(proc);
-    const client = await httpClient(proc, await issuer.sign({ scope: "sap.destructive" }));
+    proc = await signIn({ MCP_AUDIT_OUTPUT: file, LOG_LEVEL: "info", ...WITH_THREAD });
+    const client = await connectClient(proc, await issuer.sign({ scope: "sap.destructive" }));
     proc.child.stderr?.destroy();
     expect((await client.callTool(UNDEPLOY)).isError).toBeFalsy();
     expect(await proc.exited).toBe(1);
@@ -255,9 +199,8 @@ describe("HTTP", () => {
   });
 
   it.runIf(signals)("refuses changes and goes on reading once nobody reads its stderr", async () => {
-    proc = await http({ MCP_AUDIT_OUTPUT: "stderr", MCP_METRICS_PORT: "0" });
-    await listening(proc);
-    const client = await httpClient(proc, await issuer.sign({ scope: "sap.destructive" }));
+    proc = await signIn({ MCP_AUDIT_OUTPUT: "stderr", MCP_METRICS_PORT: "0", ...WITH_THREAD });
+    const client = await connectClient(proc, await issuer.sign({ scope: "sap.destructive" }));
     proc.child.stderr?.destroy();
     const change = await client.callTool(UNDEPLOY);
     expect(change).toMatchObject({ isError: true, structuredContent: { error_code: "AUDIT_UNAVAILABLE" } });
@@ -270,12 +213,4 @@ describe("HTTP", () => {
     expect(await (await fetch(`${proc.baseUrl}/readyz`)).json()).toEqual({ status: "degraded" });
     await client.close();
   });
-});
-
-it("needs a customer and a tenant for its records, and says so at the start", async () => {
-  proc = await spawnEntry("src/index.ts", { SAP_EM_URL: stub.url, MCP_AUDIT_OUTPUT: file });
-  expect(await proc.exited).toBe(1);
-  expect(proc.stderr()).toContain("MCP_AUDIT_OUTPUT needs MCP_CUSTOMER as well");
-  expect(proc.stderr()).toContain("MCP_AUDIT_OUTPUT needs MCP_TENANT as well");
-  expect(existsSync(file)).toBe(false);
 });

@@ -157,7 +157,7 @@ person.
 |---|---|---|
 | May one deployment write and deploy without a person? | No, it doesn't start (section 6) | A warning at the start. An agent could then write, deploy and test alone on a development tenant |
 | What if `MCP_LANDSCAPE` isn't set? | Refuse to start | Only `prod` is refused |
-| May an agent change the model of a flow? | Not in 3.6. Nobody can review 30 to 500 KB of XML, and a changed channel can send data elsewhere | An action that replaces the whole artifact by an archive. Without it an agent can't build a flow from nothing: a new flow is empty, and a person draws the steps |
+| May an agent change the model of a flow? | Not yet. Nobody can review 30 to 500 KB of XML, and a changed channel can send data elsewhere | An action that replaces the whole artifact by an archive. Without it an agent can't build a flow from nothing: a new flow is empty, and a person draws the steps |
 | Is `replace_resource` a `write` or `destructive`? | `write`, like every update (ADR 0003), if a tenant confirms that the last saved version keeps the old text. If it doesn't, `destructive` | `destructive` in any case, because a draft that was never saved as a version is lost |
 
 ## Alternatives considered

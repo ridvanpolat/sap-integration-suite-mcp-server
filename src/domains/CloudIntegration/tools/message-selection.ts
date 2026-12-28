@@ -11,12 +11,15 @@ import type { SapClient } from "../../../core/apiClient.js";
 import { odataAnd, odataDateCompare, odataEq } from "../../../core/odata.js";
 import type { Collection } from "../../../core/odata-pages.js";
 import {
+  assertHeaderApplies,
   countMessages,
   endOf,
   epochMs,
   latestMessages,
   newestFirst,
+  unusable,
   type MessageOrder,
+  type MessageScope,
   type MplRecord,
 } from "./diagnostics-support.js";
 
@@ -63,16 +66,35 @@ export interface MessageSelection extends Found {
  */
 export async function findMessages(
   client: SapClient,
-  filter: string | undefined,
+  scope: MessageScope,
   max: number,
   { order, countsAll: known = false }: { order?: MessageOrder; countsAll?: boolean } = {},
 ): Promise<Listed> {
-  const { items, total: said } = await latestMessages(client, filter, max, order);
+  const { items, total: said } = await latestMessages(client, scope, max, order);
   const countsAll = known || (said !== undefined && said > items.length);
   const isTotal = said !== undefined && said >= items.length && (countsAll || items.length < max);
   // A count comes later than the list, and some of its messages can have left the status by then.
-  const total = isTotal ? said : Math.max(items.length, await countMessages(client, filter));
+  const total = isTotal ? said : Math.max(items.length, await countAll(client, scope, items.length));
   return { items, total, countsAll, complete: items.length >= total };
+}
+
+/** How many messages match, if a list with `read` of them doesn't say it. */
+async function countAll(client: SapClient, scope: MessageScope, read: number): Promise<number> {
+  if (!scope.only?.customHeader) return countMessages(client, scope);
+  // By a custom header SAP counts in lists alone. The one that goes on after these messages is empty, or has the number.
+  const { items, total = 0 } = await latestMessages(client, scope, 1, undefined, read);
+  if (items.length === 0) return read;
+  if (total > read) return total;
+  throw unusable(
+    "This tenant's lists don't say how many messages match, so nothing can be counted by the custom header of messageFilter. The other filters work without that number.",
+  );
+}
+
+/** The first list of a call. From then on SAP is known to filter by a custom header, if the scope has one. */
+export async function findFirst(...[client, scope, ...how]: Parameters<typeof findMessages>): Promise<Listed> {
+  const found = await findMessages(client, scope, ...how);
+  if (found.total > 0) await assertHeaderApplies(client, scope);
+  return found;
 }
 
 /**
@@ -83,11 +105,14 @@ export async function findMessages(
  */
 const goesOnWithoutEnds = ({ complete, items }: Found) => !complete && epochMs(items.at(-1)?.LogEnd) === undefined;
 
-export async function selectMessages(client: SapClient, scope: string | undefined): Promise<MessageSelection> {
-  const having = (status: string) => odataAnd(odataEq("Status", status), scope);
+export async function selectMessages(client: SapClient, scope: MessageScope): Promise<MessageSelection> {
+  const having = (status: string, ...more: string[]): MessageScope => ({
+    ...scope,
+    filter: odataAnd(odataEq("Status", status), scope.filter, ...more),
+  });
 
   // With room for one more, so that the list of a flow with exactly that many isn't full.
-  const { countsAll, ...newest } = await findMessages(client, scope, ONE_LIST + 1);
+  const { countsAll, ...newest } = await findFirst(client, scope, ONE_LIST + 1);
   const known = new Map(newest.items.map(({ MessageGuid, Status }) => [MessageGuid, Status]));
   // The list holds whatever ended after this. SAP doesn't say where messages without an end stand in it.
   const oldestEnd = Math.min(...newest.items.flatMap(({ LogEnd }) => epochMs(LogEnd) ?? []));
@@ -132,7 +157,7 @@ export async function selectMessages(client: SapClient, scope: string | undefine
       }
       // The time in a filter has whole seconds. With the earliest first, those that ended just before can be left out.
       const second = Math.floor(time / 1000) * 1000;
-      const since = odataAnd(having(status), odataDateCompare(property, "ge", new Date(second)));
+      const since = having(status, odataDateCompare(property, "ge", new Date(second)));
       const found = await findMessages(client, since, SAME_SECOND, { order: property, countsAll });
       const tooEarly = found.items.filter((message) => !isLater(message)).length;
       const filteredOut = later.filter((message) => (epochMs(message[property]) ?? 0) < second).length;

@@ -24,7 +24,8 @@
 ## Decision
 
 - **SSE is removed in 2.0.0**: the entry point, its `npm` scripts and its Express application are
-  gone, and the server offers STDIO and Streamable HTTP.
+  gone, and the server offers STDIO and Streamable HTTP. (STDIO followed in 4.0.0:
+  [ADR 0025](0025-streamable-http-only.md).)
 - **The generated types and the generator are deleted** (owner decision of 2026-12-20):
   `src/generated/`, `scripts/generate-types-and-metadata.ts`, `npm run generate` and the
   generator's development dependencies (`openapi-typescript`, `swagger2openapi`,

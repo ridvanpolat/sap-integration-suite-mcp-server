@@ -15,6 +15,7 @@ import { PLAN_TOOL_NAME } from "../src/core/change-plan/state.js";
 import { DOMAIN_MANIFEST } from "../src/core/domains.js";
 import type { AccessSpec, ContentAccess } from "../src/core/access.js";
 import { loadDomainModule } from "../src/core/registry.js";
+import type { ToolDefinition } from "../src/core/tools.js";
 import { escapeTableCell } from "./markdown.js";
 
 interface JsonSchemaProperty {
@@ -36,6 +37,20 @@ function typeOf(p: JsonSchemaProperty): string {
   if (p.type === "array") return `${p.items ? typeOf(p.items) : "any"}[]`;
   if (Array.isArray(p.type)) return p.type.join(" | ");
   return p.type ?? "any";
+}
+
+/** The rows of a table of parameters. Those of an object follow it, with its name in front of theirs. */
+function parameterRows({ properties = {}, required = [] }: JsonSchemaProperty, parent = ""): string[] {
+  return Object.entries(properties).flatMap(([name, p]) => {
+    const def = p.default !== undefined ? ` (default \`${JSON.stringify(p.default)}\`)` : "";
+    const cells = [
+      `\`${parent}${name}\``,
+      escapeTableCell(typeOf(p)),
+      required.includes(name) ? "yes" : "no",
+      escapeTableCell(`${p.description ?? ""}${def}`),
+    ];
+    return [`| ${cells.join(" | ")} |`, ...parameterRows(p, `${parent}${name}.`)];
+  });
 }
 
 /** The fields of a structured result in TypeScript notation; times and descriptions become comments. */
@@ -101,9 +116,10 @@ function describePayload(name: string, spec: AccessSpec | undefined): string | u
 }
 
 export async function toolReference(): Promise<string> {
-  // The reference lists the whole catalogue: the export tool, the payload calls and the tools for content are switched on.
+  // The reference lists the whole catalogue: the opt-in tools, the payload calls and the tools for content are on.
   const env: Record<string, string> = {
     MCP_ENABLE_EXPORT_TOOL: "true",
+    MCP_ENABLE_MESSAGE_LIST: "true",
     MCP_ALLOW_PAYLOAD_ACCESS: "true",
     MCP_ALLOW_CONTENT_READS: "true",
     LOG_LEVEL: "error",
@@ -118,13 +134,11 @@ export async function toolReference(): Promise<string> {
   await client.close();
   await server.close();
 
-  const accessByTool = new Map<string, AccessSpec>();
-  const requestsByTool = new Map<string, Readonly<Record<string, string>>>();
+  const definitions = new Map<string, ToolDefinition>();
   const domainOf = new Map<string, string>();
   for (const entry of DOMAIN_MANIFEST) {
     for (const tool of (await loadDomainModule(entry)).tools) {
-      accessByTool.set(tool.name, tool.access);
-      if (tool.sapRequests) requestsByTool.set(tool.name, tool.sapRequests);
+      definitions.set(tool.name, tool);
       domainOf.set(tool.name, entry.displayName);
     }
   }
@@ -164,6 +178,7 @@ export async function toolReference(): Promise<string> {
       lines.push(`## ${domain}`, "");
       currentDomain = domain;
     }
+    const { access, optIn, sapRequests = {}, details = [] } = definitions.get(tool.name) ?? {};
     const a = tool.annotations ?? {};
     const hints = [
       a.readOnlyHint ? "read-only" : "mutating",
@@ -173,30 +188,22 @@ export async function toolReference(): Promise<string> {
     ].filter(Boolean);
     lines.push(`### \`${tool.name}\``, "", tool.description ?? "", "");
     lines.push(`- **Annotations**: ${hints.join(", ")}`);
-    lines.push(`- **Access**: ${describeAccess(accessByTool.get(tool.name))}`);
-    const payload = describePayload(tool.name, accessByTool.get(tool.name));
+    lines.push(`- **Access**: ${describeAccess(access)}`);
+    const payload = describePayload(tool.name, access);
     if (payload) lines.push(`- **Payload access**: ${payload}`);
-    const switched = SWITCHES[accessByTool.get(tool.name)?.content ?? "none"];
+    const switched = optIn ? `${optIn.setting}=true` : SWITCHES[access?.content ?? "none"];
     if (switched) lines.push(`- **Switched on by**: \`${switched}\``);
     lines.push("");
-    const requests = Object.entries(requestsByTool.get(tool.name) ?? {});
+    for (const paragraph of details) lines.push(paragraph, "");
+    const requests = Object.entries(sapRequests);
     if (requests.length > 0) {
       lines.push("| One call | Requests to SAP |", "|---|---|");
       for (const [call, count] of requests) lines.push(`| ${escapeTableCell(call)} | ${count} |`);
       lines.push("");
     }
-    const schema = tool.inputSchema as { properties?: Record<string, JsonSchemaProperty>; required?: string[] };
-    const required = new Set(schema.required ?? []);
-    const props = Object.entries(schema.properties ?? {});
-    if (props.length > 0) {
-      lines.push("| Parameter | Type | Required | Description |", "|---|---|---|---|");
-      for (const [name, p] of props) {
-        const def = p.default !== undefined ? ` (default \`${JSON.stringify(p.default)}\`)` : "";
-        lines.push(
-          `| \`${name}\` | ${escapeTableCell(typeOf(p))} | ${required.has(name) ? "yes" : "no"} | ${escapeTableCell(`${p.description ?? ""}${def}`)} |`,
-        );
-      }
-      lines.push("");
+    const parameters = parameterRows(tool.inputSchema as JsonSchemaProperty);
+    if (parameters.length > 0) {
+      lines.push("| Parameter | Type | Required | Description |", "|---|---|---|---|", ...parameters, "");
     }
     if (tool.outputSchema) {
       const { properties = {}, anyOf } = tool.outputSchema as JsonSchemaProperty;

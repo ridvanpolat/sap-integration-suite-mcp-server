@@ -44,12 +44,11 @@ function rawRequest(
   });
 }
 
-const entry = "src/streamable-http.ts";
 const probe = { method: "POST", path: "/mcp", body: INITIALIZE };
 
 describe("Streamable HTTP transport exposure (S1)", () => {
   it("refuses to start without inbound authentication unless MCP_ALLOW_UNAUTHENTICATED=true", async () => {
-    const server = await spawnEntry(entry, {});
+    const server = await spawnEntry({});
     try {
       const outcome = await Promise.race([
         server.exited.then((code) => ({ exited: true, code })),
@@ -67,7 +66,7 @@ describe("Streamable HTTP transport exposure (S1)", () => {
     let server: SpawnedEntry;
 
     beforeAll(async () => {
-      server = await spawnEntry(entry, { MCP_ALLOW_UNAUTHENTICATED: "true" });
+      server = await spawnEntry({ MCP_ALLOW_UNAUTHENTICATED: "true" });
       expect(await server.waitForStderr(LISTENING)).toBe(true);
     });
     afterAll(async () => {
@@ -112,7 +111,7 @@ describe("Streamable HTTP transport exposure (S1)", () => {
 
     beforeAll(async () => {
       issuer = await startTestIssuer({ audience: AUDIENCE });
-      server = await spawnEntry(entry, { MCP_AUTH_ISSUER: issuer.issuer, MCP_AUTH_AUDIENCE: AUDIENCE });
+      server = await spawnEntry({ MCP_AUTH_ISSUER: issuer.issuer, MCP_AUTH_AUDIENCE: AUDIENCE });
       expect(await server.waitForStderr(LISTENING)).toBe(true);
     });
     afterAll(async () => {

@@ -31,3 +31,6 @@ fixes are described in the [CHANGELOG](../../CHANGELOG.md).
 | [0022](0022-reading-the-content-of-artifacts.md) | Reading the content of artifacts | Accepted |
 | [0023](0023-changing-the-content-of-artifacts.md) | Changing the content of artifacts | Accepted |
 | [0024](0024-checking-and-handing-over.md) | Checking an artifact, and what a deployment leaves behind | Accepted |
+| [0025](0025-streamable-http-only.md) | Streamable HTTP is the only transport | Accepted: STDIO removed in 4.0.0 |
+| [0026](0026-listing-ended-messages.md) | A list of the messages that ended | Accepted: off by default |
+| [0027](0027-messages-of-one-interface.md) | The messages of one interface | Accepted |

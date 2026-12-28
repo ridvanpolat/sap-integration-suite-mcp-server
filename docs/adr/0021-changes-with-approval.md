@@ -1,6 +1,7 @@
 # ADR 0021 — Changes with a person's approval
 
-- Status: Accepted
+- Status: Accepted. What it says about STDIO ended with 4.0.0 ([ADR 0025](0025-streamable-http-only.md)): `confirm`
+  always needs a state key
 - Related: ADR 0002 (inbound authentication), ADR 0003 (access levels), ADR 0007 (error model), ADR 0011 (technical identity), ADR 0016 (structured results), ADR 0017 (audit records), ADR 0019 (content hash)
 
 ## Context
