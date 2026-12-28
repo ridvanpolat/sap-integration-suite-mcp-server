@@ -44,7 +44,8 @@ export type LegacyLogger = LegacyLoggerType;
  * Lifecycle events (`server.*`) and warnings are also forwarded to the MCP
  * client through `notifications/message` while connected — best effort, as
  * MCP Logging is deprecated in the 2026-07-28 revision. Tool-call records and
- * audit records are never forwarded.
+ * audit records are never forwarded. Over Streamable HTTP a session has written all
+ * of these lines before its client is connected, so none reaches it.
  */
 export function createSessionLogger(server: McpServer, base: Logger): Logger {
   const forward = (level: LogLevel, event: string, fields: LogFields | undefined) => {
