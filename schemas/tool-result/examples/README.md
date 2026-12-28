@@ -11,6 +11,7 @@ the answer.
 | `flow-not-deployed` | The flow is saved, and SAP runs no version of it |
 | `document-found` | A failed message, found by an order number, and the message of another flow that belongs to it |
 | `document-not-found` | No message has this number. The notes say why that is no proof that none ran |
+| `one-of-two-interfaces` | Orders and payments share a flow. With a `messageFilter` the results are about the orders alone: 30 got through, then 6 failed. `basis.filtered_by` names the parts of the filter that were used |
 | `messages-first-page` | The messages that ended from 23:40 on, four on a page. The error texts of two were asked for, so the third failed message has `error_read: false`. `page.next` has the cursor for the rest |
 | `messages-last-page` | The rest, read with that cursor. There is no `page.next`, and the next run starts at `summary.covered.to` |
 

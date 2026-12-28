@@ -22,23 +22,34 @@ import {
   countMessages,
   endOf,
   epochMs,
+  fewAtOnce,
   flowOf,
   iso,
   newestFirst,
   summarizeMessage,
   type MplRecord,
 } from "./diagnostics-support.js";
+import { readHeaders } from "./custom-headers.js";
 import { failureList, failureListOutput, messageList, messageListOutput } from "./diagnostics-output.js";
 import { ERROR_FINGERPRINT } from "./error-fingerprint.js";
 import { STATE_REQUEST, describeBasis, externalLogging, failureRate, logLevelsOf, withNotes } from "./message-basis.js";
 import { messageError } from "./message-errors.js";
-import { findMessages, selectMessages } from "./message-selection.js";
+import {
+  filterClauses,
+  fitsHeader,
+  fitsProperties,
+  messageFilterSchema,
+  type MessageFilter,
+} from "./message-filter.js";
+import { findFirst, findMessages, selectMessages } from "./message-selection.js";
 import { withRelated, type Followed } from "./related-messages.js";
 import { describeWindow, fromSchema, sinceHoursSchema, timeWindow, toSchema } from "./time-window.js";
 
 /** Hits of a custom header search that are read, and how many SAP is asked for at a time. */
 const MAX_HEADER_HITS = 500;
 const HITS_PER_REQUEST = 100;
+/** Messages of such a search that are looked at for another custom header, with a request each. */
+const MAX_HEADERS_READ = 50;
 /** Messages per integration flow whose error text is read. */
 const ERRORS_PER_FLOW = 3;
 /** Integration flows a summary lists. */
@@ -75,6 +86,21 @@ function messagesOf(hits: readonly HeaderHit[]): MplRecord[] {
   return [...byGuid.values()];
 }
 
+/**
+ * The messages with the custom header of the filter as well. SAP documents one custom header for a query, and the
+ * search took that, so the properties of each message are read.
+ */
+async function withHeader(client: SapClient, logs: readonly MplRecord[], only: MessageFilter | undefined) {
+  if (!only?.customHeader) return { logs, notes: [], all: true };
+  const looked = logs.slice(0, MAX_HEADERS_READ);
+  const fits = await fewAtOnce(looked, async ({ MessageGuid: guid }) =>
+    Boolean(guid && fitsHeader(await readHeaders(client, guid), only)),
+  );
+  const all = looked.length === logs.length;
+  const note = `Of the ${logs.length} messages with this key, the latest ${looked.length} were looked at for the custom header of messageFilter.`;
+  return { logs: looked.filter((_, index) => fits[index]), notes: all ? [] : [note], all };
+}
+
 // ---------------------------------------------------------------------------
 // Failures of one integration flow
 // ---------------------------------------------------------------------------
@@ -90,11 +116,12 @@ interface FlowMessages {
 
 const affected = (f: FlowMessages) => f.FAILED.length + f.ESCALATED.length + f.RETRY.length;
 
-/** Messages grouped by integration flow, the most affected flow first. */
+/** Messages grouped by integration flow, the most affected flow first, and the latest message of each status first. */
 function groupByFlow(messages: Readonly<Record<(typeof MPL_ERROR_STATUSES)[number], readonly MplRecord[]>>) {
   const groups = new Map<string, FlowMessages>();
   for (const status of MPL_ERROR_STATUSES) {
-    for (const item of messages[status]) {
+    // SAP doesn't say where a message without an end stands in its list.
+    for (const item of [...messages[status]].sort(newestFirst)) {
       const flow = flowOf(item);
       const group = groups.get(flow) ?? {
         flow,
@@ -198,6 +225,7 @@ export const messageDiagnosticsTools = [
         .describe(
           "Also list, for each message found, the other messages with the same correlation ID in time order, and the error text of those that failed. Use it when a document may have failed in a later flow than the one that logged its key",
         ),
+      messageFilter: messageFilterSchema,
     },
     outputSchema: messageListOutput,
     identifiers: { integrationFlowId: sapObject.flow },
@@ -205,36 +233,41 @@ export const messageDiagnosticsTools = [
       "By an ID": "1",
       "By a custom header property, depending on the number of hits": "1 to 5",
       "In addition, for a search by an ID that finds exactly `top` messages": "1",
+      "In addition, with `customHeader` in `messageFilter`, for a search by an ID that finds any message": "1",
+      "In addition, with `customHeader` in `messageFilter`, for a search by a custom header property, for each message that has the key (up to 50)":
+        "1",
       "In addition, with `includeRelated`, for each correlation ID of the messages found (up to 10)": "1",
       "In addition, with `includeRelated`, for each message with an error (up to 20)": "1",
       ...STATE_REQUEST,
     },
     handler: async (args, ctx) => {
       const window = timeWindow(args);
-      const searchedIn = args.searchIn;
+      const { searchIn: searchedIn, messageFilter: only } = args;
       const describe = async (logs: readonly MplRecord[]): Promise<Followed> =>
         args.includeRelated
-          ? withRelated(ctx.client, logs)
+          ? withRelated(ctx.client, logs, only)
           : { messages: logs.map(summarizeMessage), complete: true, notes: [] };
 
       if (searchedIn === "custom_header") {
         if (!args.headerName) {
           return ctx.fail("INVALID_REQUEST", "headerName is required when searchIn is custom_header");
         }
-        // SAP searches the properties; flow, status and time are applied to the logs of the hits.
+        // SAP searches the properties; flow, status, time and filter are applied to the logs of the hits.
         const [hits, external] = await Promise.all([
           headerHits(ctx.client, args.headerName, args.key),
           externalLogging(ctx),
         ]);
         const start = (log: MplRecord) => epochMs(log.LogStart) ?? 0;
-        const logs = messagesOf(hits.items)
+        const candidates = messagesOf(hits.items)
           .filter((log) => !args.integrationFlowId || flowOf(log) === args.integrationFlowId)
           .filter((log) => !args.status || log.Status === args.status)
           .filter((log) => !window.from || start(log) >= window.from.getTime())
           .filter((log) => !args.to || start(log) < window.to.getTime())
+          .filter((log) => fitsProperties(log, only))
           .sort((a, b) => start(b) - start(a));
+        const { logs, all, notes: skipped } = await withHeader(ctx.client, candidates, only);
         const { messages, complete, notes } = await describe(logs.slice(0, args.top));
-        const basis = describeBasis({ window, externalLogging: external, nothingFound: logs.length === 0 });
+        const basis = describeBasis({ window, externalLogging: external, nothingFound: logs.length === 0, only });
         const result = {
           searchedIn,
           headerName: args.headerName,
@@ -242,10 +275,10 @@ export const messageDiagnosticsTools = [
           found: logs.length,
           messages,
           hitsRead: hits.items.length,
-          complete: complete && hits.complete && logs.length <= args.top,
-          basis: withNotes(basis, notes),
+          complete: complete && hits.complete && all && logs.length <= args.top,
+          basis: withNotes(basis, [...skipped, ...notes]),
         };
-        return ctx.ok(result, { structured: messageList({ ...result, counted: hits.complete }) });
+        return ctx.ok(result, { structured: messageList({ ...result, counted: hits.complete && all }) });
       }
 
       const property = {
@@ -257,14 +290,15 @@ export const messageDiagnosticsTools = [
         odataEq(property, args.key),
         args.integrationFlowId && odataEq("IntegrationFlowName", args.integrationFlowId),
         args.status && odataEq("Status", args.status),
+        filterClauses(only),
         window.filter,
       );
       const [found, external] = await Promise.all([
-        findMessages(ctx.client, filter, args.top, { order: "LogStart desc" }),
+        findFirst(ctx.client, { filter, only }, args.top, { order: "LogStart desc" }),
         externalLogging(ctx),
       ]);
       const { messages, complete, notes } = await describe(found.items);
-      const basis = describeBasis({ window, externalLogging: external, nothingFound: found.total === 0 });
+      const basis = describeBasis({ window, externalLogging: external, nothingFound: found.total === 0, only });
       const result = {
         searchedIn,
         key: args.key,
@@ -303,12 +337,15 @@ export const messageDiagnosticsTools = [
         .optional()
         .default(5)
         .describe("Integration flows, most affected first, for which error texts are fetched (0-10)"),
+      messageFilter: messageFilterSchema,
     },
     outputSchema: failureListOutput,
     identifiers: { integrationFlowId: sapObject.flow },
     sapRequests: {
       "One integration flow with at most 200 messages in the window": "1",
       "One with more messages, or all integration flows": "4",
+      "All integration flows with a `messageFilter`": "as for one flow",
+      "In addition, with `customHeader` in `messageFilter`, if any message fits": "1",
       "In addition, for all integration flows, for each status with exactly `maxMessages` messages": "1",
       "In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default)":
         "1 to 3",
@@ -316,21 +353,20 @@ export const messageDiagnosticsTools = [
     },
     handler: async (args, ctx) => {
       const window = timeWindow(args);
-      const scope = odataAnd(
-        window.filter,
-        args.integrationFlowId && odataEq("IntegrationFlowName", args.integrationFlowId),
-      );
-      // The messages of one flow often fit into one list. Those of a tenant rarely do, so they are asked for by
-      // status right away: SAP documents no "or" for this list.
-      const ofFlow = args.integrationFlowId ? await selectMessages(ctx.client, scope) : undefined;
+      const { messageFilter: only } = args;
+      const ofFlow = args.integrationFlowId && odataEq("IntegrationFlowName", args.integrationFlowId);
+      const scope = { filter: odataAnd(window.filter, ofFlow, filterClauses(only)), only };
+      // The messages of one flow or interface often fit into one list. Those of a tenant rarely do, so they are asked
+      // for by status right away: SAP documents no "or" for this list.
+      const selected = ofFlow || only ? await selectMessages(ctx.client, scope) : undefined;
       const latest = (status: string) =>
-        ofFlow?.inStatus(status, args.maxMessages) ??
-        findMessages(ctx.client, odataAnd(odataEq("Status", status), scope), args.maxMessages);
+        selected?.inStatus(status, args.maxMessages) ??
+        findMessages(ctx.client, { filter: odataAnd(odataEq("Status", status), scope.filter) }, args.maxMessages);
       const [failed, escalated, retry, allMessages, external] = await Promise.all([
         latest("FAILED"),
         latest("ESCALATED"),
         latest("RETRY"),
-        ofFlow ? ofFlow.total : countMessages(ctx.client, scope),
+        selected ? selected.total : countMessages(ctx.client, scope),
         externalLogging(ctx),
       ]);
 
@@ -362,7 +398,7 @@ export const messageDiagnosticsTools = [
         integrationFlowsWithFailures: ranked.filter((flow) => flow.FAILED.length > 0).length,
         integrationFlowsAffected: ranked.length,
         byIntegrationFlow,
-        basis: describeBasis({ window, externalLogging: external, logLevels, note }),
+        basis: describeBasis({ window, externalLogging: external, logLevels, note, only }),
       };
       return ctx.ok(result, { structured: failureList(result) });
     },

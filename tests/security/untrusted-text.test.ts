@@ -258,7 +258,10 @@ describe("tools with a declared schema on a tenant full of instructions", () => 
       integration_flow_id: HOSTILE,
       custom_status: HOSTILE,
       application_message_id: HOSTILE,
+      application_message_type: HOSTILE,
       correlation_id: HOSTILE,
+      sender: HOSTILE,
+      receiver: HOSTILE,
       error: `com.acme.Error: ${HOSTILE}`,
       custom_headers: [{ name: HOSTILE, value: HOSTILE }],
     });

@@ -16,7 +16,8 @@ import type { QueryParams } from "../../../core/http/url.js";
 import { readCollection } from "../../../core/odata-pages.js";
 import { odataAnd, odataDateCompare } from "../../../core/odata.js";
 import { sapGuid } from "../../../core/results.js";
-import { MPL, epochMs, iso, type MplRecord } from "./diagnostics-support.js";
+import { HEADERS, type RecordWithHeaders } from "./custom-headers.js";
+import { MPL, epochMs, iso, unusable } from "./diagnostics-support.js";
 import { HOUR_MS, isPlainTime, pointInTime } from "./time-window.js";
 
 /** What SAP returns at once. */
@@ -31,6 +32,7 @@ const FIELDS = [
   "MessageGuid",
   "CorrelationId",
   "ApplicationMessageId",
+  "ApplicationMessageType",
   "IntegrationFlowName",
   "IntegrationArtifact",
   "Status",
@@ -38,8 +40,9 @@ const FIELDS = [
   "LogLevel",
   "LogStart",
   "LogEnd",
+  "Sender",
+  "Receiver",
 ];
-const HEADERS = "CustomHeaderProperties";
 
 const startOfSecond = (ms: number) => Math.floor(ms / SECOND_MS) * SECOND_MS;
 
@@ -55,14 +58,10 @@ export interface Position {
   readonly after?: { readonly end: number; readonly guid: string };
 }
 
-export interface ListedRecord extends MplRecord {
-  readonly CustomHeaderProperties?: unknown;
-}
-
 export interface EndedMessage {
   readonly end: number;
   readonly guid: string;
-  readonly record: ListedRecord;
+  readonly record: RecordWithHeaders;
 }
 
 /** Messages in their order, and the time up to which these are all. */
@@ -135,9 +134,6 @@ export function fromCursor(cursor: string, now: number): Place {
 // Reading
 // ---------------------------------------------------------------------------
 
-/** For an answer of SAP that no complete list can be made of. */
-export const unusable = (message: string) => new ToolInputError(message, "UPSTREAM_INVALID_RESPONSE");
-
 const queryFor = (from: number, to: number, withHeaders: boolean): QueryParams => ({
   $filter: odataAnd(odataDateCompare("LogEnd", "ge", new Date(from)), odataDateCompare("LogEnd", "lt", new Date(to))),
   $orderby: "LogEnd",
@@ -152,7 +148,7 @@ function byEndAndGuid(a: Pick<EndedMessage, "end" | "guid">, b: Pick<EndedMessag
 }
 
 /** The entries with an end, each message once. One without an end is still in process, and comes when it has ended. */
-function endedMessages(records: ReadonlyArray<ListedRecord | null>): EndedMessage[] {
+function endedMessages(records: ReadonlyArray<RecordWithHeaders | null>): EndedMessage[] {
   const byGuid = new Map<string, EndedMessage>();
   for (const record of records) {
     const end = epochMs(record?.LogEnd);
@@ -165,7 +161,7 @@ function endedMessages(records: ReadonlyArray<ListedRecord | null>): EndedMessag
 }
 
 /** The second of the last entry of a list that starts at `first`. Whatever ended before that second is in the list. */
-function lastSecondOf(records: ReadonlyArray<ListedRecord | null>, first: number): number {
+function lastSecondOf(records: ReadonlyArray<RecordWithHeaders | null>, first: number): number {
   let last: number | undefined;
   for (const record of records) {
     const end = epochMs(record?.LogEnd);
@@ -196,7 +192,7 @@ async function readSecond({ client, withHeaders }: Reading, second: number): Pro
     items,
     total = 0,
     complete,
-  } = await readCollection<ListedRecord | null>(client, MPL, query, PAGES_PER_SECOND);
+  } = await readCollection<RecordWithHeaders | null>(client, MPL, query, PAGES_PER_SECOND);
   if (!complete) {
     throw new ToolInputError(
       `More than ${items.length} messages ended in the second from ${iso(second)}, and this tool reads no more of one second. To go on without them, start again with from=${iso(next)}`,
@@ -233,7 +229,7 @@ export async function readStretch(reading: Reading, { second, after }: Position)
     const wanted = Math.min(top + 1, SAP_PAGE);
     const limit = Math.ceil(span.to / SECOND_MS) * SECOND_MS;
     const query = { ...queryFor(second, limit, withHeaders), $top: wanted };
-    const { items, complete } = await readCollection<ListedRecord | null>(client, MPL, query, 1);
+    const { items, complete } = await readCollection<RecordWithHeaders | null>(client, MPL, query, 1);
     if (complete && items.length < wanted) return inOrder(endedMessages(items), span.to);
     alone = lastSecondOf(items, second);
     const before = inOrder(endedMessages(items), Math.min(alone, span.to));

@@ -23,7 +23,10 @@
         "untrusted": {
           "integration_flow_id": "acme_orders",
           "application_message_id": "PO-4711",
+          "application_message_type": "Orders",
           "correlation_id": "AGacme-correlation-000000001",
+          "sender": "SHOP",
+          "receiver": "ERP",
           "error": "org.apache.camel.component.ahc.AhcOperationFailedException: HTTP operation failed invoking https://erp.acme.example/orders with statusCode: 503, The MPL ID for the failed message is : AGOrdersFailed--------000020"
         },
         "related": [

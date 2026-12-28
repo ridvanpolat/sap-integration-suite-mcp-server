@@ -51,6 +51,20 @@ export const REQUEST_EXCEPTIONS: readonly RequestException[] = [
   },
 ];
 
+/** Query options that SAP documents for one operation, and not in its definition. */
+export const OPTION_EXCEPTIONS: readonly RequestException[] = [
+  {
+    domain: "CloudIntegration",
+    method: "GET",
+    server: "/api/v1",
+    template: "/MessageProcessingLogs",
+    query: ["filterCustomHeaderProperties"],
+    reason:
+      "SAP documents this option for the list of messages, alone and with $filter, as the way to filter it by a custom header property.",
+    documentation: `${DOCS}/query-options-99f4b70.md`,
+  },
+];
+
 /**
  * Query options SAP documents for a whole API instead of per operation. `except` names the entities
  * for which the same page excludes them.

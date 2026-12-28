@@ -28,8 +28,24 @@ export interface Run {
   /** Log level of this message; the level of the tenant when omitted. */
   readonly level?: string | null;
   readonly customStatus?: string;
+  /** What the flow wrote into the log, or SAP's null. */
+  readonly sender?: string | null;
+  readonly receiver?: string | null;
+  readonly messageType?: string | null;
   readonly headers?: Readonly<Record<string, string>>;
 }
+
+/** Properties of a message by which `$filter` compares texts. */
+const COMPARED: Readonly<Record<string, (run: Run) => string | null | undefined>> = {
+  Status: (run) => run.status ?? "COMPLETED",
+  IntegrationFlowName: (run) => run.flow ?? "acme_orders",
+  MessageGuid: (run) => run.guid,
+  CorrelationId: (run) => run.correlationId,
+  ApplicationMessageId: (run) => run.orderNumber,
+  ApplicationMessageType: (run) => run.messageType,
+  Sender: (run) => run.sender,
+  Receiver: (run) => run.receiver,
+};
 
 export interface MessageLogOptions {
   /** Everything that ran, whether SAP's log holds it or not. */
@@ -52,6 +68,10 @@ export interface MessageLogOptions {
   readonly sortsWholeSeconds?: boolean;
   /** Which of two messages with the same end comes first: the one that started first, or each time another one. */
   readonly ties?: "start" | "changing";
+  /** Properties whose comparison the tenant leaves out without a word. */
+  readonly ignores?: readonly string[];
+  /** Where the tenant leaves out `filterCustomHeaderProperties` without a word; nowhere, as documented. */
+  readonly ignoresHeaderFilter?: "in lists" | "in their number";
   /** Entries that SAP returns at once: 1,000, as documented. */
   readonly pageSize?: number;
 }
@@ -102,6 +122,9 @@ function propertiesOf(run: Run, logLevel: string | null) {
     MessageGuid: run.guid,
     ...(run.correlationId && { CorrelationId: run.correlationId }),
     ...(run.orderNumber && { ApplicationMessageId: run.orderNumber }),
+    ...(run.messageType !== undefined && { ApplicationMessageType: run.messageType }),
+    ...(run.sender !== undefined && { Sender: run.sender }),
+    ...(run.receiver !== undefined && { Receiver: run.receiver }),
     IntegrationFlowName: flow,
     IntegrationArtifact: { Id: flow, Name: flow, PackageId: "acme" },
     Status: run.status ?? "COMPLETED",
@@ -120,23 +143,38 @@ function kept(options: MessageLogOptions): Run[] {
   });
 }
 
-function matches(run: Run, filter: string, wholeSeconds = false): boolean {
+/** The comparisons of a filter: a text can hold spaces, and a doubled quote stands for one. */
+function clausesOf(filter: string): Array<readonly [clause: string, property: string, value: string]> {
+  const clause = /(\w+) (?:eq|ge|lt) (?:datetime)?'((?:[^']|'')*)'(?: and |$)/y;
+  const clauses: Array<readonly [string, string, string]> = [];
+  while (clause.lastIndex < filter.length) {
+    const found = clause.exec(filter);
+    if (!found) throw new Error(`The stub does not know the filter: ${filter}`);
+    clauses.push([found[0], found[1] ?? "", (found[2] ?? "").replaceAll("''", "'")]);
+  }
+  return clauses;
+}
+
+function matches(run: Run, filter: string, { wholeSeconds = false, ignores = [] }: MessageLogOptions): boolean {
   const compared = (ms: number) => (wholeSeconds ? Math.floor(ms / 1000) * 1000 : ms);
-  return filter.split(" and ").every((clause) => {
-    const [property, , literal = ""] = clause.split(" ");
-    const value = literal.replace(/^(?:datetime)?'|'$/g, "");
+  return clausesOf(filter).every(([clause, property, value]) => {
     const limit = Date.parse(`${value}Z`);
     if (clause.startsWith("LogStart ge ")) return compared(startOf(run)) >= limit;
     if (clause.startsWith("LogStart lt ")) return compared(startOf(run)) < limit;
     if (clause.startsWith("LogEnd ge ")) return run.ranMs !== null && compared(endOf(run)) >= limit;
     if (clause.startsWith("LogEnd lt ")) return run.ranMs !== null && compared(endOf(run)) < limit;
-    if (property === "Status") return (run.status ?? "COMPLETED") === value;
-    if (property === "IntegrationFlowName") return (run.flow ?? "acme_orders") === value;
-    if (property === "MessageGuid") return run.guid === value;
-    if (property === "CorrelationId") return run.correlationId === value;
-    if (property === "ApplicationMessageId") return run.orderNumber === value;
-    throw new Error(`The stub does not know the clause: ${clause}`);
+    const textOf = COMPARED[property];
+    if (!textOf || !clause.startsWith(`${property} eq `))
+      throw new Error(`The stub does not know the clause: ${clause}`);
+    return ignores.includes(property) || textOf(run) === value;
   });
+}
+
+/** By SAP's option for custom headers: `'name' eq 'value'`. */
+function hasHeader(run: Run, option: string): boolean {
+  const [, name = "", value] = /^'([^']+)' eq '([^']+)'$/.exec(option) ?? [];
+  if (value === undefined) throw new Error(`The stub does not know the filter for custom headers: ${option}`);
+  return run.headers?.[name] === value;
 }
 
 /** A number that depends on the run and on the list it stands in. */
@@ -179,15 +217,22 @@ export function sapMessageLog(options: MessageLogOptions): StubResponder {
     if (path.endsWith("/MessageProcessingLogs") || path.endsWith("/MessageProcessingLogs/$count")) {
       const filter = option("$filter") ?? "";
       const known = filter.includes("Status eq ") ? log : log.filter((run) => !options.arriving?.includes(run));
-      const found = filter ? known.filter((run) => matches(run, filter, options.wholeSeconds)) : known;
-      if (path.endsWith("/$count")) return text(String(found.length));
+      const inScope = filter ? known.filter((run) => matches(run, filter, options)) : known;
+      const header = option("filterCustomHeaderProperties");
+      const withHeader = header === null ? inScope : inScope.filter((run) => hasHeader(run, header));
+      const { ignoresHeaderFilter: ignored } = options;
+      if (path.endsWith("/$count")) {
+        if (header !== null) throw new Error("SAP documents filterCustomHeaderProperties for the list alone");
+        return text(String(inScope.length));
+      }
+      const found = ignored === "in lists" ? inScope : withHeader;
       // SAP's link to the next page goes on with the same list.
       const [listed = ++lists, before = 0] = (option("$skiptoken")?.split("-") ?? []).map(Number);
       const order = orders(options, listed)[option("$orderby") ?? "LogStart desc"];
       if (!order) throw new Error(`The stub does not know the order: ${option("$orderby")}`);
       const sorted = [...found].sort(order).slice(before);
       const entries = page(sorted).map((run) => record(run, logLevel, option("$select"), option("$expand")));
-      const { inlineCount = String(found.length) } = options;
+      const { inlineCount = String((ignored === "in their number" ? inScope : found).length) } = options;
       const count = typeof inlineCount === "function" ? inlineCount(entries.length) : inlineCount;
       const wanted = Math.min(sorted.length, Number(option("$top") ?? Number.POSITIVE_INFINITY) - before);
       const next = entries.length < wanted && !option("$skip") ? `${listed}-${before + entries.length}` : undefined;
@@ -209,6 +254,11 @@ export function sapMessageLog(options: MessageLogOptions): StubResponder {
       return message[2]
         ? text(run.error)
         : json({ MessageGuid: run.guid, Type: "HTTP", LastErrorModelStepId: "Step_3" });
+    }
+    const properties = /\/MessageProcessingLogs\('([^']+)'\)\/CustomHeaderProperties$/.exec(path);
+    if (properties) {
+      const run = log.find((entry) => entry.guid === properties[1]);
+      return run ? json(headersOf(run, "CustomHeaderProperties")) : sapError(404, "Not found");
     }
     if (/\/IntegrationRuntimeArtifacts\('[^']+'\)$/.test(path)) {
       const status = options.deployment === undefined ? "STARTED" : options.deployment;

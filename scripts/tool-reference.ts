@@ -39,6 +39,20 @@ function typeOf(p: JsonSchemaProperty): string {
   return p.type ?? "any";
 }
 
+/** The rows of a table of parameters. Those of an object follow it, with its name in front of theirs. */
+function parameterRows({ properties = {}, required = [] }: JsonSchemaProperty, parent = ""): string[] {
+  return Object.entries(properties).flatMap(([name, p]) => {
+    const def = p.default !== undefined ? ` (default \`${JSON.stringify(p.default)}\`)` : "";
+    const cells = [
+      `\`${parent}${name}\``,
+      escapeTableCell(typeOf(p)),
+      required.includes(name) ? "yes" : "no",
+      escapeTableCell(`${p.description ?? ""}${def}`),
+    ];
+    return [`| ${cells.join(" | ")} |`, ...parameterRows(p, `${parent}${name}.`)];
+  });
+}
+
 /** The fields of a structured result in TypeScript notation; times and descriptions become comments. */
 function resultType(schema: JsonSchemaProperty, indent = ""): string {
   if (schema.const !== undefined) return JSON.stringify(schema.const);
@@ -178,18 +192,9 @@ export async function toolReference(): Promise<string> {
       for (const [call, count] of requests) lines.push(`| ${escapeTableCell(call)} | ${count} |`);
       lines.push("");
     }
-    const schema = tool.inputSchema as { properties?: Record<string, JsonSchemaProperty>; required?: string[] };
-    const required = new Set(schema.required ?? []);
-    const props = Object.entries(schema.properties ?? {});
-    if (props.length > 0) {
-      lines.push("| Parameter | Type | Required | Description |", "|---|---|---|---|");
-      for (const [name, p] of props) {
-        const def = p.default !== undefined ? ` (default \`${JSON.stringify(p.default)}\`)` : "";
-        lines.push(
-          `| \`${name}\` | ${escapeTableCell(typeOf(p))} | ${required.has(name) ? "yes" : "no"} | ${escapeTableCell(`${p.description ?? ""}${def}`)} |`,
-        );
-      }
-      lines.push("");
+    const parameters = parameterRows(tool.inputSchema as JsonSchemaProperty);
+    if (parameters.length > 0) {
+      lines.push("| Parameter | Type | Required | Description |", "|---|---|---|---|", ...parameters, "");
     }
     if (tool.outputSchema) {
       const { properties = {}, anyOf } = tool.outputSchema as JsonSchemaProperty;

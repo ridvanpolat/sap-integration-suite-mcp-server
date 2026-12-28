@@ -9,8 +9,8 @@ All notable changes to this project are documented in this file. The format foll
 The server is a service that clients reach by address, and no longer a program that a client starts. That is breaking.
 A deployment that is served over HTTP needs no change.
 
-There is a new tool for a program that keeps the headers of messages for longer than SAP does. It is off unless a
-setting turns it on, and has not run against an SAP tenant.
+New are a tool for a program that keeps the headers of messages for longer than SAP does, off unless a setting turns it
+on, and a filter for integration flows that several interfaces share. Neither has run against an SAP tenant.
 
 ### Removed
 
@@ -30,16 +30,33 @@ setting turns it on, and has not run against an SAP tenant.
 ### Added
 
 - **A list of all messages that ended**: `sap_cpi_list_ended_messages` lists the headers of the messages that ended in a
-  time window, up to 1,000 with one request to SAP: status, times, IDs, custom status and the custom header properties
-  you name, and error texts with their fingerprints on request. The order is the same on every call, a page can't skip a
-  message, and every page says which time span it covers, so the next run knows where to start. It reads no payload, no
-  attachment and no trace. The tool is there only with `MCP_ENABLE_MESSAGE_LIST=true`, because it reads in bulk
-  ([runbook](docs/operations.md#listing-every-message), [tool reference](docs/tools.md#sap_cpi_list_ended_messages),
-  [ADR 0026](docs/adr/0026-listing-ended-messages.md)).
+  time window, up to 1,000 with one request to SAP: status, times, IDs, sender, receiver, application message type,
+  custom status and the custom header properties you name, and error texts with their fingerprints on request. The order
+  is the same on every call, a page can't skip a message, and every page says which time span it covers, so the next run
+  knows where to start. It reads no payload, no attachment and no trace. The tool is there only with
+  `MCP_ENABLE_MESSAGE_LIST=true`, because it reads in bulk ([runbook](docs/operations.md#listing-every-message),
+  [tool reference](docs/tools.md#sap_cpi_list_ended_messages), [ADR 0026](docs/adr/0026-listing-ended-messages.md)).
   *Migrate*: nothing, and `tools/list` is the same without the setting. With it, the technical user needs
   `MonitoringDataRead`. In [the schema of all results](schemas/tool-result/v1.json), `page.next` can now hold a `cursor`
   in place of `skip`; only this tool returns one. The settings in the audit records of a start and a stop have a new
   field, `message_list`.
+- **The numbers of one interface**, for an integration flow that several share: `sap_cpi_get_process_health`,
+  `sap_cpi_summarize_failures` and `sap_cpi_find_messages_by_business_key` take a `messageFilter` with any of `sender`,
+  `receiver`, `applicationMessageType` and `customHeader` (a name and a value). Each is compared exactly with what SAP's
+  log holds, and all that are given have to fit. Then everything a result counts or shows is about these messages alone;
+  the deployment stays that of the whole flow. SAP does the filtering, so a call takes as many requests as for a flow of
+  its own, and one more by a custom header; the search by a business key can take more
+  ([tool reference](docs/tools.md#sap_cpi_get_process_health)). If a tenant refuses the filter or ignores it, the call
+  fails, and doesn't return the numbers of the whole flow. A message that failed before the flow set the values isn't
+  found, and a note in every such result says so ([runbook](docs/operations.md#one-interface-of-a-shared-flow),
+  [ADR 0027](docs/adr/0027-messages-of-one-interface.md)). Whether a tenant filters as SAP documents it has not been
+  tried, in particular by a custom header: SAP names that option in its documentation and not in its API definition.
+  *Migrate*: nothing. Calls without the filter send the same requests and return the same results. The input and output
+  schemas of the three tools have new optional fields (`messageFilter`, `basis.filtered_by`), so a snapshot of
+  `tools/list` differs. A program that filters should check that `basis.filtered_by` is there: an older server drops the
+  unknown input without a word.
+- The [tool reference](docs/tools.md) lists the names inside an input that is an object.
+  *Migrate*: nothing.
 - [SAP's API Policy and this server](docs/sap-api-policy.md#a-program-that-keeps-message-headers) quotes what the policy
   says about systematic and large-scale extraction, names the rate for a first load of 30 days, and says what SAP
   documents about [External Logging](docs/sap-api-policy.md#saps-own-ways), its own way to send logs elsewhere.
@@ -58,6 +75,13 @@ setting turns it on, and has not run against an SAP tenant.
 - `MCP_APPROVAL=confirm` always needs `MCP_STATE_KEY` or `MCP_STATE_KEY_FILE`.
   *Migrate*: nothing over HTTP, which needed it before.
 - The entry in the MCP Registry describes a server at `http://127.0.0.1:{PORT}/mcp`, with the settings for signing in.
+  *Migrate*: nothing.
+
+### Fixed
+
+- `sap_cpi_summarize_failures` could name an older failure as the last one of an integration flow (`last_message_guid`
+  and its error) if SAP's log has no end for it and SAP lists it first. `last_failure_at` was right. Now they belong to
+  the same message.
   *Migrate*: nothing.
 
 ## [3.5.1] - 2026-12-27

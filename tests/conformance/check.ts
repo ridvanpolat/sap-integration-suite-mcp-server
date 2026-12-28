@@ -13,12 +13,12 @@ import {
   parsePath,
   type Operation,
 } from "./definitions.js";
-import { GENERAL_QUERY_OPTIONS, REQUEST_EXCEPTIONS, type RequestException } from "./exceptions.js";
+import { GENERAL_QUERY_OPTIONS, OPTION_EXCEPTIONS, REQUEST_EXCEPTIONS, type RequestException } from "./exceptions.js";
 
 export interface Finding {
   /** What is wrong with the request; undefined when SAP publishes it. */
   readonly problem?: string;
-  /** Set when an exception allows the request. */
+  /** Set when an exception allows the request, or an option of it. */
   readonly exception?: RequestException;
 }
 
@@ -52,6 +52,16 @@ function valuesOf(args: unknown): Set<string> {
   return values;
 }
 
+/** The exception for an option of this operation, if there is one. */
+const optionException = (operation: Operation, name: string) =>
+  OPTION_EXCEPTIONS.find(
+    ({ domain, method, template, query }) =>
+      domain === operation.domain &&
+      method === operation.method &&
+      template === operation.template &&
+      query.includes(name),
+  );
+
 function queryProblems(operation: Operation, url: URL, passedOn: ReadonlySet<string>): string[] {
   const sent = [...url.searchParams];
   const names = new Set(sent.map(([name]) => name));
@@ -59,6 +69,7 @@ function queryProblems(operation: Operation, url: URL, passedOn: ReadonlySet<str
   const general = GENERAL_QUERY_OPTIONS[operation.domain];
   const offered = (name: string) =>
     operation.query.has(name) ||
+    optionException(operation, name) !== undefined ||
     (general !== undefined && general.options.includes(name) && !general.except.test(operation.template));
   const composed = sent.filter(([name, value]) => !offered(name) && !passedOn.has(value));
   return [
@@ -108,5 +119,7 @@ export function checkRequest(
   ]);
   const fitting = problems.findIndex((found) => found.length === 0);
   if (fitting === -1) return { problem: problems[0]?.join("; ") };
-  return { exception: exceptionOperations.get(matches[fitting] as Operation) };
+  const operation = matches[fitting] as Operation;
+  const [byOption] = [...url.searchParams.keys()].flatMap((name) => optionException(operation, name) ?? []);
+  return { exception: exceptionOperations.get(operation) ?? byOption };
 }

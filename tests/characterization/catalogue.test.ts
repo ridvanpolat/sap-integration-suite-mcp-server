@@ -104,6 +104,41 @@ describe("Characterization: MCP catalogue", () => {
     }
   });
 
+  it("three tools take the same optional messageFilter, which is closed (ADR 0027)", async () => {
+    const { tools } = await h.client.listTools();
+    const having = tools.filter(({ inputSchema }) => "messageFilter" in (inputSchema.properties ?? {}));
+    expect(having.map(({ name }) => name).sort()).toEqual([
+      "sap_cpi_find_messages_by_business_key",
+      "sap_cpi_get_process_health",
+      "sap_cpi_summarize_failures",
+    ]);
+    const text = (maxLength: number) => ({ type: "string", minLength: 1, maxLength });
+    const described = { description: expect.any(String) as string };
+    for (const { inputSchema } of having) {
+      expect(inputSchema.required ?? []).not.toContain("messageFilter");
+      expect(inputSchema.properties?.["messageFilter"]).toEqual({
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          sender: { ...text(512), ...described },
+          receiver: { ...text(512), ...described },
+          applicationMessageType: { ...text(512), ...described },
+          customHeader: {
+            type: "object",
+            additionalProperties: false,
+            required: ["name", "value"],
+            properties: {
+              name: { ...text(200), pattern: "^[^']+$", ...described },
+              value: { ...text(512), pattern: "^[^']+$", ...described },
+            },
+            ...described,
+          },
+        },
+        ...described,
+      });
+    }
+  });
+
   it("sap_em_consume_message leaves messages in the queue by default (the only changed default or type)", async () => {
     const { tools } = await h.client.listTools();
     const golden = readGolden<Array<{ name: string; inputSchema: unknown }>>("tools-list.json");

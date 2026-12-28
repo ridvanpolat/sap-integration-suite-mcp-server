@@ -1,10 +1,11 @@
 /**
  * scripts/verify/questions.ts
  *
- * Questions that the outcome of a tool doesn't answer: how SAP's log files look, which way to search
- * by a custom header works, which form of a request is faster, what the number in a list counts, whether a
- * list by the end of the messages is in order, whether a flow keeps its content hash, and which sign-in an edge
- * runtime accepts. Only reads, and like the rest of the report no value of the tenant.
+ * Questions that the outcome of a tool doesn't answer: how SAP's log files look, which way to search by a custom
+ * header works, whether messages can be filtered by what a flow writes into the log, which form of a request is
+ * faster, what the number in a list counts, whether a list by the end of the messages is in order, whether a flow
+ * keeps its content hash, and which sign-in an edge runtime accepts. Only reads, and like the rest of the report no
+ * value of the tenant.
  */
 
 import { setTimeout as pause } from "node:timers/promises";
@@ -162,6 +163,51 @@ async function customHeaderSearch(client: SapClient): Promise<string[]> {
   return facts;
 }
 
+/** What `messageFilter` takes from SAP's documentation (docs/adr/0027). */
+async function messageFilters(client: SapClient): Promise<string[]> {
+  const read = (query: Record<string, string | number>) =>
+    timed(() =>
+      readCollection<Entry>(client, MESSAGES, { $orderby: "LogEnd desc", $inlinecount: "allpages", ...query }),
+    );
+  const latest = await read({ $top: 200 });
+  const messages = latest.data?.items ?? [];
+  const facts = [`The latest messages: ${latest.said}, messages: ${messages.length}.`];
+  for (const property of ["Sender", "Receiver", "ApplicationMessageType"]) {
+    const [value] = textsOf(messages, property).filter(Boolean);
+    if (value === undefined) {
+      facts.push(`\`${property}\`: none of them has one.`);
+      continue;
+    }
+    const { data, said } = await read({ $filter: odataEq(property, value), $top: 200 });
+    const fitting = data?.items.filter((entry) => entry[property] === value).length;
+    facts.push(
+      `\`${property} eq …\`: ${said}, messages: ${data?.items.length ?? 0}, with this value: ${fitting ?? 0}.`,
+    );
+  }
+
+  const some = await list(client, HEADERS, { $top: 100 });
+  const isPlain = (text: unknown): text is string => typeof text === "string" && text !== "" && !text.includes("'");
+  const example = some.data?.find(({ Name: name, Value: value }) => isPlain(name) && isPlain(value));
+  if (!example) return [...facts, `Custom header properties: ${some.said}. No example on this tenant.`];
+  const byHeader = (value: string) => ({ filterCustomHeaderProperties: `'${String(example["Name"])}' eq '${value}'` });
+  const [own, nobodys, next] = [
+    await read({ ...byHeader(String(example["Value"])), $top: 1 }),
+    await read({ ...byHeader("(a value that no message has)"), $top: 1 }),
+    await read({ ...byHeader(String(example["Value"])), $top: 1, $skip: 1 }),
+  ];
+  const counted = ({ data: { items, total } = { items: [], complete: true } }: typeof own) => {
+    const number =
+      total === undefined ? "none" : total > items.length ? "more" : total === items.length ? "as many" : "fewer";
+    return `messages: ${items.length}, their number: ${number}`;
+  };
+  return [
+    ...facts,
+    `\`filterCustomHeaderProperties\`, one message: ${own.said}, ${counted(own)}.`,
+    `With a value that no message has: ${nobodys.said}, ${counted(nobodys)}. SAP ignores the option if it has messages or more.`,
+    `With the first value and \`$skip=1\`: ${next.said}, ${counted(next)}.`,
+  ];
+}
+
 /** SAP recommends asking for an ID without other filters; the search by business key adds them. */
 async function idFilters(client: SapClient): Promise<string[]> {
   const latest = await list(client, MESSAGES, { $top: 1, $select: "CorrelationId", $orderby: "LogStart desc" });
@@ -190,7 +236,7 @@ async function numberInList(client: SapClient): Promise<string[]> {
       $select: "MessageGuid",
     }),
   );
-  const counted = await timed(() => countMessages(client, filter));
+  const counted = await timed(() => countMessages(client, { filter }));
   const facts = [`List of one message with \`$inlinecount\`: ${listed.said}. \`$count\`: ${counted.said}.`];
   if (!listed.data || counted.data === undefined) return facts;
   const { items, total } = listed.data;
@@ -331,6 +377,7 @@ export async function askEdgeRuntime(client: SapClient, config: EnvConfig, fetch
 
 const QUESTIONS: ReadonlyArray<readonly [string, (client: SapClient, host: string) => Promise<string[]>]> = [
   ["Which search by a custom header property works?", customHeaderSearch],
+  ["Does SAP filter messages by sender, receiver, type and custom header?", messageFilters],
   ["Does the Log Files API answer, and how do its files look?", logFiles],
   ["Is the search by an ID slower together with other filters?", idFilters],
   ["Does the number in a list of messages cover all matches?", numberInList],

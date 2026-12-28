@@ -54,14 +54,13 @@ async function messagesPerDay(client: SapClient, id: string, since: number) {
   const days = Array.from({ length: DAYS }, (_, n) => since + n * DAY_MS);
   const counts = await Promise.all(
     days.map((day, n) =>
-      countMessages(
-        client,
-        odataAnd(
+      countMessages(client, {
+        filter: odataAnd(
           odataEq("IntegrationFlowName", id),
           odataDateCompare("LogStart", "ge", new Date(day)),
           n < DAYS - 1 && odataDateCompare("LogStart", "lt", new Date(day + DAY_MS)),
         ),
-      ),
+      }),
     ),
   );
   return days.map((day, n) => ({ day: new Date(day).toISOString().slice(0, 10), messages: counts[n] ?? 0 }));
@@ -79,10 +78,10 @@ async function customHeadersOf(client: SapClient, guids: readonly string[]): Pro
 }
 
 async function recentMessages(ctx: ToolContext, id: string, since: number) {
-  const scope = odataAnd(odataEq("IntegrationFlowName", id), odataDateCompare("LogStart", "ge", new Date(since)));
+  const filter = odataAnd(odataEq("IntegrationFlowName", id), odataDateCompare("LogStart", "ge", new Date(since)));
   const [perDay, { items }] = await Promise.all([
     messagesPerDay(ctx.client, id, since),
-    latestMessages(ctx.client, scope, LATEST_MESSAGES),
+    latestMessages(ctx.client, { filter }, LATEST_MESSAGES),
   ]);
   const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
   const guids = items.slice(0, HEADER_MESSAGES).map(({ MessageGuid: guid }) => guid);
