@@ -17,7 +17,7 @@ A deployment that is served over HTTP needs no change.
   ([README](README.md#connecting-mcp-clients)). The settings for SAP move from the client to the server. To try it on
   your own computer, `MCP_ALLOW_UNAUTHENTICATED=true` is enough. Claude Desktop reaches such an address only from the
   internet. A client that has to go on as it is names the last version with STDIO,
-  `sap-integration-suite-mcp-server@3.5.0`, which gets no fixes any more.
+  `sap-integration-suite-mcp-server@3.5.1`, which gets no fixes any more.
 - `dist/index.js` and the npm scripts `start:stdio`, `dev:stdio` and `run:stdio`. `npm start` and `npm run dev` start
   the HTTP server.
   *Migrate*: use `dist/streamable-http.js`, as the container image always has.

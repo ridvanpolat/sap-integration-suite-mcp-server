@@ -43,7 +43,7 @@ is gone. Each needed code and tests that HTTP doesn't need.
   without signing in.
 - **A package of its own for STDIO.** All it could do is pass messages on between the two transports. That needs nothing
   of this server.
-- **One release that only warns.** It would reach whoever reads the log of a child process. 3.5.0 stays on npm, and a
+- **One release that only warns.** It would reach whoever reads the log of a child process. 3.5.1 stays on npm, and a
   client that names this version in its settings isn't affected.
 
 ## Consequences
@@ -51,7 +51,7 @@ is gone. Each needed code and tests that HTTP doesn't need.
 - It breaks every client that starts the server itself, so the version is 4.0.0. The
   [README](../../README.md#connecting-mcp-clients) shows how clients connect by address instead.
 - A client that starts the package without naming a version (`npx -y sap-integration-suite-mcp-server`) loses its
-  connection with the release. `sap-integration-suite-mcp-server@3.5.0` keeps it, and gets no fixes any more.
+  connection with the release. `sap-integration-suite-mcp-server@3.5.1` keeps it, and gets no fixes any more.
 - Claude Desktop reaches a server by address only
   [from Anthropic's cloud](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp),
   not from the computer that it runs on. A server in a private network needs a tunnel or a gateway for it.
