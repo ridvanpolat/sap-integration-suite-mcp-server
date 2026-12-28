@@ -31,7 +31,7 @@ function auditOn(output: MemoryOutput) {
 
 describe("a process", () => {
   const settings = (env: Record<string, string | undefined> = {}) =>
-    auditSettings(parseEnvConfig({ ...AUDIT_ENV, ...env }), () => undefined, { transport: "stdio" });
+    auditSettings(parseEnvConfig({ ...AUDIT_ENV, ...env }), () => undefined, {});
 
   it("records its start and its stop with the settings that matter for security, and no secret", async () => {
     const output = new MemoryOutput();
@@ -43,7 +43,7 @@ describe("a process", () => {
       SAP_OC_URL: undefined,
     });
     const runtime = createRuntime(config, { auditOutput: output });
-    await startAudit(runtime, { transport: "streamable-http", issuer: "https://login.example.test/acme" });
+    await startAudit(runtime, { issuer: "https://login.example.test/acme" });
     await runtime.agentAudit?.stop();
 
     const [started, stopped, ...others] = output.records();
@@ -107,9 +107,7 @@ describe("a process", () => {
     closed.failure = new Error("EACCES");
     const start = (output: MemoryOutput) => {
       const logger = createLogger({ level: "error", sink: () => undefined });
-      return startAudit(createRuntime(parseEnvConfig(AUDIT_ENV), { auditOutput: output, logger }), {
-        transport: "stdio",
-      });
+      return startAudit(createRuntime(parseEnvConfig(AUDIT_ENV), { auditOutput: output, logger }));
     };
     await expect(start(closed)).rejects.toThrow("The audit records can't be written to MCP_AUDIT_OUTPUT: EACCES");
 
@@ -163,7 +161,7 @@ describe("a process", () => {
     });
     const audit = runtime.agentAudit;
     const read = async () => audit?.resourceRead({ resource: undefined, ...nobody }).end({ failed: false });
-    await startAudit(runtime, { transport: "stdio" });
+    await startAudit(runtime);
     // Both are there before the first loss: an alert on an increase can't see a series that starts above zero.
     expect(runtime.metrics.render()).toContain('\nmcp_audit_records_total{result="lost"} 0\n');
     expect(readiness(runtime)).toMatchObject({ status: "ready", audit: "ok" });

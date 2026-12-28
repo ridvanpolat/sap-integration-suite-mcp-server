@@ -3,18 +3,23 @@
 How to run, observe and troubleshoot the SAP Integration Suite MCP server. Design rationale is in
 the [ADRs](adr/README.md); every variable with its default is in [`.env.example`](../.env.example).
 
-## 1. Entry points and ports
+## 1. Command and ports
 
-| Transport | Command (npm `bin`) | Default bind | Endpoints |
-|---|---|---|---|
-| STDIO | `node dist/index.js` (`sap-integration-suite-mcp-server`) | — | stdin/stdout; stdout carries MCP frames only |
-| Streamable HTTP | `node dist/streamable-http.js` (`…-http`) | `127.0.0.1:3001` | `POST/GET/DELETE /mcp`, probes |
-| Operations listener (optional) | started by any transport when `MCP_METRICS_PORT` is set | `127.0.0.1:<MCP_METRICS_PORT>` | `GET /metrics`, `/status`, `/livez` |
+The server is one process that speaks MCP over Streamable HTTP. `sap-integration-suite-mcp-server` starts it, and so
+does `sap-integration-suite-mcp-server-http`; both are `node dist/streamable-http.js`.
 
-`PORT` (alias `MCP_PORT`) and `HOST` choose the HTTP bind. The container image sets `HOST=0.0.0.0`
-and `PORT=3000` and starts Streamable HTTP; override the command for STDIO. With `--check` either
-command reports on the configured services instead of serving
-([checking a deployment](#checking-a-deployment)).
+| Listener | Default bind | Endpoints |
+|---|---|---|
+| MCP | `127.0.0.1:3001` | `POST/GET/DELETE /mcp`, probes |
+| Operations (optional), with `MCP_METRICS_PORT` | `127.0.0.1:<MCP_METRICS_PORT>` | `GET /metrics`, `/status`, `/livez` |
+
+`PORT` (alias `MCP_PORT`) and `HOST` choose the bind of the first one. The container image sets `HOST=0.0.0.0`
+and `PORT=3000`. With `--check` the command reports on the settings and the configured services instead of
+serving ([checking a deployment](#checking-a-deployment)).
+
+A client can't start the server as its child process: STDIO was removed in 4.0.0
+([ADR 0025](adr/0025-streamable-http-only.md)). The [README](../README.md#connecting-mcp-clients) shows how clients
+connect.
 
 The server speaks plain HTTP. Terminate TLS at a gateway or ingress in front of it; the HTTPS-only
 rule applies to the SAP and token URLs the server calls.
@@ -32,9 +37,9 @@ rule applies to the SAP and token URLs the server calls.
   change nothing about what the server may do.
 - The configuration is validated once at start-up. Invalid values stop the process with exit code 1
   and a `server.fatal` log line listing each problem (`Environment validation failed: • …`).
-- `.env` is read from the working directory by the entry points with Node.js's built-in parser
+- `.env` is read from the working directory at the start with Node.js's built-in parser
   (`DOTENV_CONFIG_PATH` selects another file, `DOTENV_CONFIG_ENCODING` its encoding; variables
-  already set win unless `DOTENV_CONFIG_OVERRIDE=true`). Nothing is written to stdout. In
+  already set win unless `DOTENV_CONFIG_OVERRIDE=true`). In
   containers and orchestrators pass variables from the secret store instead; never bake secrets
   into images.
 
@@ -163,7 +168,7 @@ limit per call that is long enough; the TypeScript SDK gives up after 60 seconds
 
 ```bash
 MCP_APPROVAL=confirm
-MCP_STATE_KEY=<output of "openssl rand -base64 48">   # HTTP only: the same on every replica, or MCP_STATE_KEY_FILE
+MCP_STATE_KEY=<output of "openssl rand -base64 48">   # the same on every replica, or MCP_STATE_KEY_FILE
 ```
 
 An answer counts for ten minutes, for the client and the user who were asked, and once. A no is final. Each replica
@@ -173,7 +178,7 @@ take an answer again. After a change of the key, open questions have to be asked
 This mode protects people from surprises and proves nothing, because the client answers for the person. Use `grant`
 where that isn't enough.
 
-**`grant`** needs the HTTP transport with authentication.
+**`grant`** needs callers who sign in (`MCP_AUTH_ISSUER`).
 
 ```bash
 MCP_APPROVAL=grant
@@ -336,20 +341,19 @@ this has run against an SAP tenant yet.
 ### Checking a deployment
 
 `--check` tells you whether the tools can work with these settings and service keys, before a client
-connects. It gets a token for each configured service and sends one small documented `GET` for each
-permission that the offered tools need. It changes nothing and reads no message.
+connects, and whether clients can sign in. It gets a token for each configured service and sends one small documented
+`GET` for each permission that the offered tools need. It changes nothing and reads no message.
 
 ```bash
 npx -y sap-integration-suite-mcp-server --check          # settings from the environment or ./.env
-npx -y -p sap-integration-suite-mcp-server sap-integration-suite-mcp-server-http --check
 docker run --rm --env-file .env <image> node dist/streamable-http.js --check
 kubectl exec deploy/sap-integration-suite-mcp-server -- node dist/streamable-http.js --check
 ```
 
-Use the command you deploy: the HTTP one also checks the settings of its transport and fetches the
-signing keys of the token issuer, and with `MCP_APPROVAL=grant` those of the approval issuer. With audit records on, the check looks whether this user could write to
-their file. The report is one JSON document on stdout. It names settings, roles, tools and error codes, and
-never a configured value; what SAP said about an error is in the log on stderr.
+It also fetches the signing keys of the token issuer, and with `MCP_APPROVAL=grant` those of the approval issuer. With
+audit records on, it looks whether this user could write to their file. The report is one JSON document on stdout. It
+names settings, roles, tools and error codes, and never a configured value; what SAP said about an error is in the log
+on stderr.
 
 | Field | Content |
 |---|---|
@@ -593,17 +597,15 @@ Suggested alerts:
 
 ## 5. Logs
 
-One JSON object per line on **stderr**; stdout is reserved for MCP frames. `LOG_LEVEL` is `debug`,
+One JSON object per line on **stderr**; nothing goes to stdout. `LOG_LEVEL` is `debug`,
 `info` (default), `warn` or `error`. Common fields: `timestamp`, `level`, `event`, `message`.
 Credentials, cookies, tokens, authorization headers and query values are masked before a line is
 written; payloads are never logged at `info` or above. `sessionId` is a SHA-256 prefix of the MCP
-session id, or `local` for STDIO.
+session id.
 
 | Event | Level | Fields / meaning |
 |---|---|---|
 | `server.listening` | info | `transport`, `host`, `port`, `url`, `authentication`, `domains` |
-| `server.started` | info | STDIO process ready for a client; `domains` |
-| `server.connected` | info | STDIO: the client's first message arrived; `domains` |
 | `server.startup_warning` | warn | authentication disabled, Host not validated on a public bind, `MCP_APPROVAL=grant` works for one replica only |
 | `server.metrics.listening` | info | operations listener `host`, `port` |
 | `server.lifecycle` | info/warn/error | domain registration (`Registered domain: …`, `Failed to register domain …`), tool profile. A server built for a single request (MCP 2026-07-28, `MCP_STATELESS=true`) writes the informational lines at debug level |
@@ -621,7 +623,6 @@ session id, or `local` for STDIO.
 | `sap.http` | debug (warn for refreshes) | SAP method, path with masked query, sanitized headers; token and CSRF refreshes |
 | `http.error` | error (warn with `protocol: "2026-07-28"`) | unexpected transport error |
 | `http.rejected` | info | a request refused as malformed (4xx) before any tool code ran, with the reason in `message`. Either its body can't be read: it is larger than `MCP_MAX_BODY_BYTES`, has too many values, isn't a JSON object, has an unknown encoding, or the client went away. Or the MCP 2026-07-28 handler refused it (`protocol`): headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject` |
-| `stdio.error` | warn | STDIO transport error reported by the SDK, such as a message that is too large |
 | `sdk.diagnostic` | debug/warn | diagnostics of the MCP SDK, which would otherwise go to the console |
 | `node.warning` | warn | a warning of Node itself: `name`, and its `code` or `message`. `NODE_NO_WARNINGS=1` switches them off. Node's options `--disable-warning`, `--redirect-warnings`, `--trace-deprecation` and `--trace-warnings` have no effect on them, nor has `NODE_REDIRECT_WARNINGS` |
 | `server.shutdown`, `server.draining` | info | shutdown reason; in-flight calls left after the drain wait |
@@ -657,8 +658,8 @@ MCP_LANDSCAPE=prod        # optional
 
 | `MCP_AUDIT_OUTPUT` | For | Good to know |
 |---|---|---|
-| the absolute path of a file | STDIO, virtual machines | The directory has to exist. The server creates the file with mode `0600`, appends to it and never deletes anything. It has to be a regular file: a link or a directory stops the start |
-| `stderr` | containers | Records and log lines share the stream, and only records start with `{"schema":"agent-audit/v1"`. Whether the platform keeps a line, the server can't see. Not for STDIO, where `stderr` belongs to the client, and not for Windows, where a pipe that nobody reads stops the whole server |
+| the absolute path of a file | virtual machines | The directory has to exist. The server creates the file with mode `0600`, appends to it and never deletes anything. It has to be a regular file: a link or a directory stops the start |
+| `stderr` | containers | Records and log lines share the stream, and only records start with `{"schema":"agent-audit/v1"`. Whether the platform keeps a line, the server can't see. Not for Windows, where a pipe that nobody reads stops the whole server |
 
 **A change needs its record.** `change_requested` is written, and in a file is on the disk, before the change
 reaches SAP. If that fails, the call answers `[AUDIT_UNAVAILABLE]` and nothing is changed. Reads go on,
@@ -679,7 +680,7 @@ changes work again; no restart is needed.
   API proxy or API provider sends data to; an alert on hosts you don't know is worthwhile.
 - `acted_for` is there only if the token proves that a person delegated the access: a token of Microsoft Entra ID
   for a user, or one of any issuer with an `act` claim. An agent that signs in as itself is `client_id`, with
-  nobody behind it. On STDIO nobody signs in, so no record there names anybody.
+  nobody behind it. With `MCP_ALLOW_UNAUTHENTICATED=true` nobody signs in, so no record names anybody.
 - With [approvals](#changes-with-approval), both records of a change have `approval`: its ID, the digest and, with
   `grant`, who approved, who vouches for that, and the ticket. With `confirm` nobody is named, because nobody is
   proven. `approval_requested` stands for a call that ended with a question to the user.
@@ -705,7 +706,7 @@ changes work again; no restart is needed.
 ### Following a call to SAP
 
 - `subject` is the caller: the claim named by `MCP_AUTH_SUBJECT_CLAIM` of the validated token
-  (`sub` by default), or `unauthenticated` on STDIO and without authentication. `clientId` is the
+  (`sub` by default), or `unauthenticated` without authentication. `clientId` is the
   client application of the token when it differs from the subject.
 - `correlationId` is sent to SAP as `X-Correlation-ID` and `traceId` as part of `traceparent`. The
   server calls SAP with its own technical user, so SAP's logs show that user for every caller;
@@ -749,8 +750,6 @@ section 9) and start with `NODE_OPTIONS="--import /app/otel/preload.mjs"`. Rules
 
 - The preload's `@opentelemetry/api` must be 1.x with a minor version at least that of the
   server's (1.9); otherwise the server's API ignores the registered provider and tracing stays off.
-- Never use an exporter that writes to stdout (for example `ConsoleSpanExporter`) with STDIO: it
-  corrupts the MCP stream.
 - The exporter of the example above is not exercised by this repository's tests. Spans still in
   the batch when the process exits after the drain may be lost; shorten `OTEL_BSP_SCHEDULE_DELAY`
   if that matters.
@@ -797,7 +796,7 @@ instance: about 90 MiB RSS idle plus 0.3 MiB per open session; tool-pipeline ove
 
 ## 8. Shutdown
 
-On SIGTERM or SIGINT the HTTP server:
+On SIGTERM or SIGINT the server:
 
 1. report `draining` on `/readyz` (503) and refuse new sessions with 503 and `Retry-After: 5`;
 2. stop accepting connections and wait for in-flight tool calls for up to 80 % of
@@ -808,10 +807,6 @@ On SIGTERM or SIGINT the HTTP server:
 If shutdown takes longer than `MCP_SHUTDOWN_GRACE_MS`, the process exits with code 1
 (`server.shutdown_timeout`). Set the orchestrator's termination grace period above `MCP_SHUTDOWN_GRACE_MS`.
 While a drive with [credentials](#credentials-from-files) hangs, the exit code is 137.
-
-A STDIO server exits on a signal, when the client closes stdin or stdout, and after a message of more than 10 MiB,
-which the MCP SDK doesn't read. It closes the connection at once, which cancels the calls in progress and their SAP
-requests, writes the last audit record, and has 5 seconds for that.
 
 A server that can't write its log any more, because the reader of `stderr` is gone or the disk is full, shuts down in
 the same way, with exit code 1. With `MCP_AUDIT_OUTPUT=stderr` it goes on instead, and refuses changes.
@@ -856,7 +851,8 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 
 | Symptom | Likely cause | Action |
 |---|---|---|
-| Start-up fails: `Refusing to start an HTTP transport without inbound authentication` | fail-closed default | configure `MCP_AUTH_ISSUER`/`MCP_AUTH_AUDIENCE`, or opt out explicitly |
+| Start-up fails: `Refusing to start without inbound authentication` | fail-closed default | configure `MCP_AUTH_ISSUER`/`MCP_AUTH_AUDIENCE`, or opt out explicitly |
+| A client says that the server has ended, or that it gives no answer, since the update to 4.0.0 | the client starts the server as its child process, over STDIO | run the server as a service and give the client its [address](../README.md#connecting-mcp-clients) ([ADR 0025](adr/0025-streamable-http-only.md)) |
 | Start-up fails: `… must use https://` | `http://` SAP or token URL | use `https://` (plain http only for loopback) |
 | Start-up fails: `Environment validation failed` | invalid variable | fix the listed variables; see `.env.example` |
 | Start-up fails: `Credentials can't be read from their files` | the listed files are missing, empty, unreadable for this user or on a drive that doesn't answer; a certificate is damaged or cut off, or a private key doesn't belong to it | fix them; see [Credentials from files](#credentials-from-files) |
@@ -871,7 +867,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | `sap_cpi_list_ended_messages` or `sap_export_get` is missing from the list, also with `MCP_TOOL_VISIBILITY=all` | tools that read in bulk are off by default | read [what SAP's API Policy says](sap-api-policy.md#4-reading-in-bulk-and-the-export-tool), then set `MCP_ENABLE_MESSAGE_LIST=true` or `MCP_ENABLE_EXPORT_TOOL=true` |
 | Tool result `[PAYLOAD_ACCESS_DISABLED]` | the call returns message bodies or stored content | set `MCP_ALLOW_PAYLOAD_ACCESS=true` if that data may reach the model |
 | Tool result `[AUDIT_UNAVAILABLE]` | the server can't record the change, so it doesn't make it | `audit.output` in the log says why: a full disk, missing permissions, or nobody reads the pipe. Changes work again with the next record that can be written |
-| Start-up fails: `MCP_APPROVAL=grant needs the HTTP transport` or `MCP_APPROVAL=confirm needs MCP_STATE_KEY` | the server couldn't check the approvals that it would ask for | [Changes with approval](#changes-with-approval) says what each mode needs |
+| Start-up fails: `MCP_APPROVAL=grant needs MCP_AUTH_ISSUER` or `MCP_APPROVAL=confirm needs MCP_STATE_KEY` | the server couldn't check the approvals that it would ask for | [Changes with approval](#changes-with-approval) says what each mode needs |
 | Tool result `[APPROVAL_REQUIRED]`, or the protocol error -32021 | with `grant`, the call carries no approval; with `confirm`, the client can't show questions | intended. Plan the change and have it approved, or use a client that supports elicitation. If the client did send an approval, look whether a gateway removes `_meta` |
 | Tool result `[APPROVAL_INVALID]` | the message says which rule the approval breaks. Shortly after a restart, approvals are still refused as issued before the start | get a new approval. If the keys can't be fetched, see `approval.keys` in the log |
 | Tool result `[PLAN_STALE]` | SAP has changed since the plan | make a new plan and have it approved. If it happens every time for one integration flow, SAP exports the flow differently each time; please open an issue |
@@ -900,7 +896,6 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Tool result `[UPSTREAM_FORBIDDEN]` | the service key lacks the role for this call | [`--check`](#checking-a-deployment) names it; add the [role](#roles-at-sap) to the service key |
 | Tool result `[UPSTREAM_INVALID_RESPONSE]` that names a web page | a wrong `SAP_*_URL`, or a logon page in front of the API | take the address from the service key |
 | A diagnostic tool shows other field names in another client | one client gives the model the text, the other the structured form | intended, both say the same; see [Results for programs](#results-for-programs) |
-| STDIO client reports parse errors | something writes to stdout (for example a preload or exporter) | send diagnostics to stderr only |
 
 For more detail set `LOG_LEVEL=debug`: SAP requests are logged with method, path, masked query and
 sanitized headers. Debug logs still never contain tokens, secrets or bodies.

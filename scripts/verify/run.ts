@@ -81,7 +81,8 @@ export async function verifyTenant(settings: Settings, options: VerifyOptions = 
 
   const runtime = runtimeOf();
   if (runtime.domains.length === 0) throw new Error("The settings name no SAP service. Set a SAP_*_URL.");
-  const checked = await check(env, { fetch: recorder.fetch, logger });
+  // The settings for clients play no part here, and their token issuer isn't the tenant.
+  const checked = await check(env, { servicesOnly: true, fetch: recorder.fetch, logger });
   const patient = runtimeOf({ resilience: { ...config.resilience, ...PATIENT } });
   const client = await connect(runtime);
   const { tools } = await client.listTools();

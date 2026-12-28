@@ -283,17 +283,15 @@ describe("a name that this server doesn't have", () => {
     expect(await messages({})).toEqual([]);
   });
 
-  it("ends both commands before they serve anyone", async () => {
-    const env = { SAP_CPI_URL: "https://acme.example.test", MCP_ALLOWED_TOOLS: "sap_cpi_get_entty" };
-    const entries = await Promise.all([
-      spawnEntry("src/index.ts", env),
-      spawnEntry("src/streamable-http.ts", { ...env, MCP_ALLOW_UNAUTHENTICATED: "true" }),
-    ]);
-    for (const { exited, stdout, stderr } of entries) {
-      expect(await exited).toBe(1);
-      expect(stdout()).toBe("");
-      expect(stderr()).toMatch(/"event":"server\.fatal".*sap_cpi_get_entty/);
-      expect(stderr()).not.toMatch(/server\.(started|listening)/);
-    }
+  it("ends the process before it serves anyone", async () => {
+    const { exited, stdout, stderr } = await spawnEntry({
+      SAP_CPI_URL: "https://acme.example.test",
+      MCP_ALLOWED_TOOLS: "sap_cpi_get_entty",
+      MCP_ALLOW_UNAUTHENTICATED: "true",
+    });
+    expect(await exited).toBe(1);
+    expect(stdout()).toBe("");
+    expect(stderr()).toMatch(/"event":"server\.fatal".*sap_cpi_get_entty/);
+    expect(stderr()).not.toContain("server.listening");
   }, 30_000);
 });

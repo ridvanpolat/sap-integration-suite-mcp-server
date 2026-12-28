@@ -52,7 +52,7 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
   const config = loadEnvConfig();
   await assertFilesAnswer(config);
   // One runtime per process: domain clients, token caches and breakers are shared by all sessions.
-  const runtime = createRuntime(config, { inbound: { transport: HTTP_TRANSPORT, auth: http.auth } });
+  const runtime = createRuntime(config, { inbound: { auth: http.auth } });
   const log = runtime.logger;
   for (const warning of startupWarnings(http, runtime.config))
     log.warn("server.startup_warning", { transport: HTTP_TRANSPORT, message: warning });
@@ -76,7 +76,7 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
   // Warm-up: load and register every configured domain once before accepting traffic, so the
   // first session does not pay the module-loading cost and a broken domain is reported at start.
   await (await createMcpServer({ runtime })).close();
-  await startAudit(runtime, { transport: HTTP_TRANSPORT, issuer: http.auth?.issuer });
+  await startAudit(runtime, { issuer: http.auth?.issuer });
   watchCertificates(runtime.credentials, log);
 
   const server = await new Promise<Server>((resolve, reject) => {
@@ -121,6 +121,6 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
 
 /** Entry-point wrapper: any start-up failure is fatal and leaves stdout untouched. */
 export function runHttpEntry(): void {
-  const check = async () => (await import("../../check.js")).runCheck({ http: true });
+  const check = async () => (await import("../../check.js")).runCheck();
   runEntry(`SAP MCP Server (${LABEL})`, () => (checkRequested() ? check() : runHttpServer()));
 }

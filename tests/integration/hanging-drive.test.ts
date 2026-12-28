@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { spawnEntry, type SpawnedEntry } from "../support/spawn-entry.js";
+import { connectClient, spawnEntry, type SpawnedEntry } from "../support/spawn-entry.js";
 
 describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
   let folder: string;
@@ -41,16 +41,15 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
   const ends = ({ exited }: SpawnedEntry) =>
     Promise.race([exited.then(() => true), new Promise((resolve) => setTimeout(() => resolve(false), 10_000))]);
 
-  it("stops every command at its start, and each says which file it waits for", async () => {
+  it("stops the server and the check at their start, and each says which file it waits for", async () => {
     const file = path.join(folder, "at-the-start");
     hang(file);
     const reason = "SAP_CPI_CLIENT_SECRET_FILE: the file can't be read in time";
-    const commands = [["src/index.ts"], ["src/streamable-http.ts"], ["src/index.ts", "--check"]] as const;
     await Promise.all(
-      commands.map(async ([entry, ...args]) => {
-        const command = await spawnEntry(entry, env(file), { args });
+      [[], ["--check"]].map(async (args) => {
+        const command = await spawnEntry(env(file), { args });
         try {
-          expect(await ends(command), `${entry} ${args.join(" ")} ends`).toBe(true);
+          expect(await ends(command), `it ends ${args.join(" ")}`).toBe(true);
           expect(args.length > 0 ? command.stdout() : command.stderr()).toContain(reason);
         } finally {
           command.child.kill("SIGKILL");
@@ -62,18 +61,12 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
   /** Starts a server, lets the drive hang, and makes a call that needs the secret from it. */
   const callWhileItHangs = async (file: string, settings: Record<string, string>) => {
     writeFileSync(file, "s3cret");
-    const server = await spawnEntry("src/index.ts", settings);
-    expect(await server.waitForStderr(/"event":"server\.started"/, 30_000)).toBe(true);
+    const server = await spawnEntry(settings);
+    const client = await connectClient(server);
     hang(file);
-    const params = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "tests", version: "1" } };
     const call = { name: "sap_cpi_manage_package", arguments: { action: "get", packageId: "acme" } };
-    for (const message of [
-      { id: 1, method: "initialize", params },
-      { method: "notifications/initialized" },
-      { id: 2, method: "tools/call", params: call },
-    ]) {
-      server.child.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-    }
+    // The server can end before it answers.
+    void client.callTool(call).catch(() => undefined);
     return server;
   };
 
@@ -83,7 +76,7 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
     try {
       expect(await server.waitForStderr(/"event":"sap\.credentials".*"state":"failing"/)).toBe(true);
       expect(await server.waitForStderr(/"event":"tool\.call"/)).toBe(true);
-      server.child.stdin?.end();
+      server.child.kill("SIGTERM");
       expect(await ends(server)).toBe(true);
     } finally {
       server.child.kill("SIGKILL");
@@ -94,10 +87,10 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
     const file = path.join(folder, "for-a-moment");
     // With the real deadline of five seconds, so that the server is stopped before it.
     const { NODE_OPTIONS: _soon, ...settings } = env(file);
-    const server = await callWhileItHangs(file, settings);
+    const server = await callWhileItHangs(file, { ...settings, MCP_SHUTDOWN_GRACE_MS: "1000" });
     try {
       expect(await server.waitForStderr(/"state":"failing"/, 1_000)).toBe(false);
-      server.child.stdin?.end();
+      server.child.kill("SIGTERM");
       expect(await ends(server)).toBe(true);
       expect(server.stderr()).not.toContain('"state":"failing"');
       expect(server.stderr()).toMatch(/"event":"server\.killed".*credentials/);
@@ -106,17 +99,17 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
     }
   }, 60_000);
 
-  it("doesn't either when the client is gone or the server has failed", async () => {
+  it("doesn't either when nobody reads its log or the server has failed", async () => {
     const ways: Array<[name: string, stop: (server: SpawnedEntry) => void, fatal: number]> = [
-      ["client", ({ child }) => [child.stdin, child.stdout, child.stderr].forEach((pipe) => pipe?.destroy()), 0],
-      ["server", ({ child }) => child.kill("SIGUSR2"), 1],
+      ["log", ({ child }) => void (child.stderr?.destroy(), child.kill("SIGTERM")), 0],
+      ["failure", ({ child }) => void child.kill("SIGUSR2"), 1],
     ];
     const fails = 'process.on("SIGUSR2", () => setInterval(() => { throw new Error("made up"); }, 10));';
     const NODE_OPTIONS = `--import data:text/javascript,${encodeURIComponent(fails)}`;
     await Promise.all(
       ways.map(async ([name, stop, fatal]) => {
-        const file = path.join(folder, `without-${name}`);
-        const server = await callWhileItHangs(file, { ...env(file), NODE_OPTIONS });
+        const file = path.join(folder, name);
+        const server = await callWhileItHangs(file, { ...env(file), NODE_OPTIONS, MCP_SHUTDOWN_GRACE_MS: "1000" });
         try {
           expect(await server.waitForStderr(/"state":"failing"/, 1_000)).toBe(false);
           stop(server);

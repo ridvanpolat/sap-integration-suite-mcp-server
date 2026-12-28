@@ -55,7 +55,7 @@ jobs:
           path: coverage/
           retention-days: 14
 
-  # The test suite on the desktop platforms where the server runs through npx (STDIO).
+  # The test suite on the other platforms that Node.js runs on. The image is Linux only.
   portability:
     name: Tests on ${{ matrix.label }}
     strategy:
@@ -103,7 +103,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install --require-hashes -r tests/python/requirements.txt
-      - name: Call the server over HTTP and STDIO
+      - name: Call the server over HTTP
         run: PYTHON="$RUNNER_TEMP/python/bin/python" npx tsx tests/python/run.ts
 
   # The example that sends audit records to a SIEM (deploy/opentelemetry-collector), with the Collector's

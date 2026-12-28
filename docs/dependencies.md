@@ -39,13 +39,13 @@ builds), minus `yaml` (−1.3 MiB).
 
 | Package | Licence | Own size | Purpose and decision |
 |---|---|---|---|
-| `@modelcontextprotocol/server` | Apache-2.0 | 8.6 MiB | MCP protocol for MCP 2026-07-28 and the earlier revisions, the per-request HTTP handler, the STDIO entry and bearer-token checks. Replaces `@modelcontextprotocol/sdk` 1.x, which does not implement 2026-07-28 (ADR 0012). |
+| `@modelcontextprotocol/server` | Apache-2.0 | 8.6 MiB | MCP protocol for MCP 2026-07-28 and the earlier revisions, the per-request HTTP handler and bearer-token checks. Replaces `@modelcontextprotocol/sdk` 1.x, which does not implement 2026-07-28 (ADR 0012). |
 | `@modelcontextprotocol/node` | Apache-2.0 | 0.2 MiB | Node.js binding of the SDK's HTTP transport: the session transport for clients of the earlier revisions and the adapter between Express requests and the SDK's web-standard handler. Part of the SDK, split out by its authors; writing the adapter by hand was rejected. |
 | `@modelcontextprotocol/express` | Apache-2.0 | 0.1 MiB | The SDK's Express middleware for bearer authentication (401 and 403 challenges of RFC 6750 and RFC 9728) and Host header validation. Part of the SDK, split out by its authors; both were in `@modelcontextprotocol/sdk` 1.x. |
 | `zod` | MIT | 8.2 MiB | Tool input and configuration schemas. Upgraded from 3.25 to fix GHSA-mrhx-c7xc-m3w5 (high). Since the move to the MCP SDK 2 the code uses the Zod 4 API (the SDK no longer accepts `zod/v3` schemas); `src/core/schema.ts` keeps the published input schemas unchanged (ADR 0012). |
 | `express` | MIT | 0.1 MiB | HTTP transport. body-parser advisory fixed through the lockfile. |
 | `cors` | MIT | 36 KiB | CORS headers for allowlisted origins only. |
-| `jose` | MIT | 0.5 MiB | JWT signature, issuer, audience and expiry validation with remote JWKS for inbound bearer tokens (ADR 0002). Zero dependencies, maintained, already in the tree via the SDK; loaded lazily so STDIO start-up does not pay for it. Hand-written JWT validation was rejected. |
+| `jose` | MIT | 0.5 MiB | JWT signature, issuer, audience and expiry validation with remote JWKS for inbound bearer tokens (ADR 0002). Zero dependencies, maintained, already in the tree via the SDK; loaded only when authentication is configured. Hand-written JWT validation was rejected. |
 | `@opentelemetry/api` | Apache-2.0 | 2.8 MiB | Tracing API only; a no-op unless an operator preloads an SDK (ADR 0006). The SDK itself is not a runtime dependency. |
 
 The move to the MCP SDK 2 took the production closure from 96 packages and 31.3 MiB to 79 packages
