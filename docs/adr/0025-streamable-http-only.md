@@ -52,6 +52,9 @@ is gone. Each needed code and tests that HTTP doesn't need.
   [README](../../README.md#connecting-mcp-clients) shows how clients connect by address instead.
 - A client that starts the package without naming a version (`npx -y sap-integration-suite-mcp-server`) loses its
   connection with the release. `sap-integration-suite-mcp-server@3.5.1` keeps it, and gets no fixes any more.
+- `MCP_ALLOW_UNAUTHENTICATED=true` had no effect over STDIO. A client that still starts the server with this setting
+  opens a port without sign-in, on `127.0.0.1` unless `HOST` says otherwise, and the server goes on running when the
+  client ends. The changelog says to remove the setting there.
 - Claude Desktop reaches a server by address only
   [from Anthropic's cloud](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp),
   not from the computer that it runs on. A server in a private network needs a tunnel or a gateway for it.

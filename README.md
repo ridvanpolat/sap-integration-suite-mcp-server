@@ -174,6 +174,8 @@ Copy `.env.example` to `.env` in the root of the project to get started:
 cp .env.example .env
 ```
 
+Set who may call the server: `MCP_AUTH_ISSUER` and `MCP_AUTH_AUDIENCE`, or `MCP_ALLOW_UNAUTHENTICATED=true` to try it on your own computer. Without them it doesn't start.
+
 Then check the settings, the service keys and their [roles at SAP](docs/operations.md#roles-at-sap). The report names what is missing, and the exit code is 1 when something can't work ([how to read it](docs/operations.md#checking-a-deployment)):
 
 ```bash

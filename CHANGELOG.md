@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [4.0.0] - 2026-12-28
 
 The server is a service that clients reach by address, and no longer a program that a client starts. That is breaking.
 A deployment that is served over HTTP needs no change.
@@ -21,6 +21,9 @@ on, and a filter for integration flows that several interfaces share. Neither ha
   your own computer, `MCP_ALLOW_UNAUTHENTICATED=true` is enough. Claude Desktop reaches such an address only from the
   internet. A client that has to go on as it is names the last version with STDIO,
   `sap-integration-suite-mcp-server@3.5.1`, which gets no fixes any more.
+  `MCP_ALLOW_UNAUTHENTICATED=true` had no effect over STDIO. Remove it from the settings of a client that starts the
+  server itself: with it, the server now listens without sign-in on `127.0.0.1:3001`, or on `HOST`, and goes on running
+  when the client ends.
 - `dist/index.js` and the npm scripts `start:stdio`, `dev:stdio` and `run:stdio`. `npm start` and `npm run dev` start
   the HTTP server.
   *Migrate*: use `dist/streamable-http.js`, as the container image always has.

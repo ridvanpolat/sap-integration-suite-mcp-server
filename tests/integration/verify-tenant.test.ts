@@ -384,6 +384,18 @@ describe("a run on a tenant with gaps", () => {
   });
 });
 
+describe("the settings of a deployment whose changes need an approval", () => {
+  it.each([
+    ["confirm", {}],
+    ["grant", { MCP_APPROVAL_ISSUER: "https://approvals.acme.example" }],
+  ])("don't stop a run that changes nothing: %s", async (mode, more) => {
+    const { fetch } = tenant((at) => (at === "/oauth/token" ? new Response("", { status: 401 }) : undefined));
+    // Neither names what the mode needs from the server: a state key, or how clients sign in.
+    const report = await verifyTenant({ ...CPI, ...more, MCP_APPROVAL: mode }, { fetch });
+    expect(report).toContain("- Nothing was called. `UPSTREAM_UNAUTHORIZED`");
+  });
+});
+
 describe("what a run can't do", () => {
   it("needs a service to call", async () => {
     await expect(verifyTenant({ LOG_LEVEL: "info" })).rejects.toThrow("The settings name no SAP service");
