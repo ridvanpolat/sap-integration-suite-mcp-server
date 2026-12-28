@@ -1,6 +1,6 @@
 # ADR 0027 — The messages of one interface
 
-- Status: Proposed
+- Status: Accepted (owner decision of 2026-12-28)
 - Related: ADR 0005 (limits towards SAP), ADR 0013 (diagnostic tools), ADR 0015 (published requests), ADR 0016 (structured results), ADR 0026 (list of the messages that ended)
 
 ## Context
