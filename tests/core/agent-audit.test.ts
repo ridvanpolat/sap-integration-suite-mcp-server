@@ -57,6 +57,7 @@ describe("a process", () => {
       allowed_tools: ["sap_cpi_get_entity", "sap_cpi_manage_package:get", "sap_cpi_manage_package:list_artifacts"],
       tool_visibility: "permitted",
       payload_access: true,
+      content_reads: true,
       redact_secrets: true,
       export_tool: true,
       message_list: true,

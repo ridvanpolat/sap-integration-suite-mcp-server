@@ -467,8 +467,8 @@ describe("a tenant that refuses the filter", () => {
         ? refusal()
         : sapMessageLog({ runs: NUMBERED })(request);
 
-  it.each([400, 404, 500, 501])("with %i fails the call, and the error names the filter", async (status) => {
-    for (const [tool, args] of EVERY_TOOL) {
+  describe.each([400, 404, 500, 501])("with %i", (status) => {
+    it.each(EVERY_TOOL)("fails the call, and the error names the filter: %s %o", async (tool, args) => {
       for (const [messageFilter, name] of [
         [{ sender: "SHOP" }, "sender"],
         [byHeader("ORDERS"), "custom_header"],
@@ -486,7 +486,7 @@ describe("a tenant that refuses the filter", () => {
         expect(body).toContain("Property is not filterable");
         expect(structured).toMatchObject({ retryable: false });
       }
-    }
+    });
   });
 
   it("when messages are counted fails the call in the same way", async () => {

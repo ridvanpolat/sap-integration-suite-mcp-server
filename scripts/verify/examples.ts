@@ -6,6 +6,7 @@
  */
 
 import { CPI_ENTITY_KEYS } from "../../src/domains/CloudIntegration/shared.js";
+import { ARTIFACT_TYPES } from "../../src/domains/CloudIntegration/tools/artifact-files.js";
 import { DAY_MS } from "../../src/domains/CloudIntegration/tools/time-window.js";
 
 export type Args = Readonly<Record<string, unknown>>;
@@ -47,6 +48,9 @@ const withThisHeader: Field = (entry) => {
 };
 const daysAgo = (days: number) => () => new Date(Date.now() - days * DAY_MS).toISOString();
 
+/** SAP's type of what is deployed, as the tools for content name it. */
+const artifactType: Field = ({ Type: type }) => ARTIFACT_TYPES.find((kind) => kind.toUpperCase() === type);
+
 const STORE = { dataStoreName: "DataStoreName", integrationFlow: "IntegrationFlow", type: "Type" };
 const VARIABLE = { integrationFlow: "IntegrationFlow" };
 const PARAMETER = { pid: "Pid", id: "Id" };
@@ -76,6 +80,19 @@ export const EXAMPLES: Readonly<Record<string, readonly Example[]>> = {
   ],
   sap_cpi_describe_integration_flow: [
     { from: "sap_cpi_query_entities IntegrationRuntimeArtifacts", take: { integrationFlowId: "Id" } },
+  ],
+  sap_cpi_read_artifact_content: [
+    {
+      from: "sap_cpi_query_entities IntegrationRuntimeArtifacts",
+      take: { artifactType, artifactId: "Id", otherVersion: "Version" },
+    },
+  ],
+  "sap_cpi_read_artifact_content read": [
+    {
+      from: "sap_cpi_read_artifact_content list",
+      list: "files",
+      take: { path: (file) => (file["readable"] === true ? file["path"] : undefined) },
+    },
   ],
   sap_cpi_get_message_processing_logs: [
     { from: "sap_cpi_get_message_processing_logs list", take: { messageGuid: "MessageGuid" } },

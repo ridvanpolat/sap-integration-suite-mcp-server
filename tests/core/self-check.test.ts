@@ -133,6 +133,14 @@ describe("a deployment that works", () => {
     expect(report.works[2]?.tools).toEqual({ sap_cpi_manage_package: ["get"] });
   });
 
+  it("is asked for the role of a tool for content only where that is switched on", async () => {
+    const env = { ...CPI, MCP_ALLOWED_TOOLS: "sap_cpi_read_artifact_content" };
+    expect(names((await run(env)).report.works)).toEqual([]);
+    expect((await run({ ...env, MCP_ALLOW_CONTENT_READS: "true" })).report.works).toMatchObject([
+      { permission: "WorkspacePackagesRead", tools: { sap_cpi_read_artifact_content: "all" } },
+    ]);
+  });
+
   it("asks for nothing on behalf of a tool that isn't turned on, and says so if the list names it", async () => {
     const list = "sap_cpi_list_ended_messages";
     const off = (await run({ ...CPI, MCP_ALLOWED_TOOLS: list })).report;
@@ -392,6 +400,7 @@ describe("the settings", () => {
       NODE_TLS_REJECT_UNAUTHORIZED: "0",
       MCP_REDACT_SECRETS: "false",
       MCP_ALLOW_PAYLOAD_ACCESS: "true",
+      MCP_ALLOW_CONTENT_READS: "true",
       MCP_ENABLE_EXPORT_TOOL: "true",
       MCP_ENABLE_MESSAGE_LIST: "true",
       SAP_RATE_LIMIT_PER_MINUTE: "0",
@@ -403,6 +412,7 @@ describe("the settings", () => {
       "NODE_TLS_REJECT_UNAUTHORIZED",
       "MCP_REDACT_SECRETS",
       "MCP_ALLOW_PAYLOAD_ACCESS",
+      "MCP_ALLOW_CONTENT_READS",
       "MCP_ENABLE_EXPORT_TOOL",
       "MCP_ENABLE_MESSAGE_LIST",
       "SAP_RATE_LIMIT_PER_MINUTE",

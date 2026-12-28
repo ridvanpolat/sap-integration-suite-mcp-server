@@ -7,14 +7,15 @@
 
 import { z } from "zod";
 import { sapObject } from "../../../core/agent-audit/identifiers.js";
-import { SapApiError, type BinaryPayload, type SapClient } from "../../../core/apiClient.js";
+import { SapApiError, type SapClient } from "../../../core/apiClient.js";
 import { CONTENT_HASH } from "../../../core/content-hash.js";
 import { odataAnd, odataDateCompare, odataEq, odataKey } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
 import { REDACTED } from "../../../core/redaction.js";
 import { defineTool, type ToolContext } from "../../../core/tools.js";
+import { artifactPath, downloadArchive } from "./artifact-files.js";
 import { compact, countMessages, isMissing, latestMessages, MPL } from "./diagnostics-support.js";
-import { describeParameter, MAX_ARCHIVE_BYTES, namesSecret, readFlowContent } from "./flow-content.js";
+import { describeParameter, namesSecret, readFlowContent } from "./flow-content.js";
 import { endpointsOf, rowsOf, type Row } from "./flow-endpoints.js";
 import { flow, flowOutput, type FlowDescription } from "./flow-output.js";
 import { describeBasis, externalLogging, logLevelsOf, withNotes } from "./message-basis.js";
@@ -139,7 +140,7 @@ export const flowDescriptionTools = [
     handler: async (args, ctx) => {
       const { client } = ctx;
       const id = args.integrationFlowId;
-      const saved = `/api/v1/IntegrationDesigntimeArtifacts${odataKey({ Id: id, Version: args.version })}`;
+      const saved = artifactPath({ type: "integration_flow", id, version: args.version });
       // Without the flow there is nothing to describe, so this answer decides about the others.
       const artifact = (await client.get<Row | null>(saved)).data ?? {};
 
@@ -150,12 +151,7 @@ export const flowDescriptionTools = [
         part("Endpoints", "MonitoringDataRead", () => endpointsOf(client, id)),
         part("Parameters", "WorkspacePackagesRead", () => readCollection<unknown>(client, `${saved}/Configurations`)),
         part("Content hash, channels, start events and exception subprocesses", "WorkspacePackagesRead", () =>
-          client.request<BinaryPayload>({
-            method: "GET",
-            path: `${saved}/$value`,
-            responseType: "binary",
-            maxResponseBytes: MAX_ARCHIVE_BYTES,
-          }),
+          downloadArchive(client, saved),
         ),
         part("Messages and custom headers", "MonitoringDataRead", () => recentMessages(ctx, id, since)),
         externalLogging(ctx),
@@ -168,8 +164,7 @@ export const flowDescriptionTools = [
           typeof value !== "string" || !value ? "" : namesSecret(String(name)) ? REDACTED : value,
         ]),
       );
-      const content =
-        archive.value && (await readFlowContent(Buffer.from(archive.value.data.base64, "base64"), values));
+      const content = archive.value && (await readFlowContent(archive.value, values));
 
       const total = messages.value?.perDay.reduce((sum, day) => sum + day.messages, 0);
       const { version } = deployment.value ?? {};

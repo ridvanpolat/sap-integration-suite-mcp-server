@@ -34,6 +34,7 @@ const READ_ONLY_TOOLS = [
   "sap_cpi_describe_integration_flow",
   "sap_cpi_list_recent_changes",
   "sap_cpi_list_ended_messages",
+  "sap_cpi_read_artifact_content",
   "sap_apim_query_entities",
   "sap_apim_manage_application",
   "sap_apim_get_analytics",
@@ -90,7 +91,7 @@ describe("S4: tool annotations", () => {
   it("every tool declares readOnlyHint, destructiveHint and openWorldHint", async () => {
     h = await connectHarness();
     const { tools } = await h.client.listTools();
-    expect(tools).toHaveLength(57);
+    expect(tools).toHaveLength(58);
     for (const tool of tools) {
       expect(tool.annotations, tool.name).toBeDefined();
       expect(typeof tool.annotations?.readOnlyHint, tool.name).toBe("boolean");

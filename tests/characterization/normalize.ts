@@ -322,6 +322,13 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
       "Lists, and objects whose values are checked, have a limit, because every entry is looked at. No real call comes near it. The input schemas name it.",
     assertedBy: "tests/core/schema.test.ts",
   },
+  {
+    id: "artifact-content",
+    phase: 13,
+    justification:
+      "ADR 0022: sap_cpi_read_artifact_content shows the files of a saved artifact. Offered only with MCP_ALLOW_CONTENT_READS=true, which the characterization environment sets. Additive, read-only tool.",
+    assertedBy: "tests/domains/ArtifactContent.test.ts",
+  },
 ];
 
 /** Tools added after Phase 0: left out of the golden comparison and asserted by their own tests. */
@@ -337,6 +344,7 @@ export const ADDED_TOOLS: Readonly<Record<string, string>> = {
   sap_cpi_describe_integration_flow: "flow-description",
   sap_cpi_list_ended_messages: "message-list",
   sap_plan_change: "change-plan",
+  sap_cpi_read_artifact_content: "artifact-content",
 };
 
 /** Optional parameters added after Phase 0, by tool: left out of schemas and generated arguments. */

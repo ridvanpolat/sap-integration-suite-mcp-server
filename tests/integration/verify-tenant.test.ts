@@ -179,7 +179,13 @@ describe("a run on a tenant that has everything", () => {
     ]);
     const outcomes = new Set(rowsOf(report).map(({ outcome }) => outcome));
     expect([...outcomes].sort()).toEqual(
-      ["[NOT_AVAILABLE]", "no example on this tenant", "not run: returns payloads", "ok"].sort(),
+      [
+        "[NOT_AVAILABLE]",
+        "no example on this tenant",
+        "not run: returns payloads",
+        "not run: shows files of artifacts",
+        "ok",
+      ].sort(),
     );
   });
 
@@ -199,6 +205,29 @@ describe("a run on a tenant that has everything", () => {
     expect(report).toContain("- `Size` counts the bytes unpacked.");
     expect(report).toContain("- The access log tool reads 1 of 1 lines.");
     expect(report).toContain('`99.9.9.9 - a-a [99/x/9999:99:99:99 +9999] "GET /http/a/a?a=9999 HTTP/9.9" 999 99` (1)');
+  });
+});
+
+describe("the calls that take a setting", () => {
+  const outcomes = (report: string, tool: string) =>
+    rowsOf(report).flatMap((row) => (row.tool === tool ? [`${row.call}: ${row.outcome}`] : []));
+
+  it("are made with it, and still no value is in the report", async () => {
+    const { fetch } = tenant((at) => {
+      if (/DesigntimeArtifacts\(.*\/\$value$/.test(at)) {
+        const files = ["acme.iflw", "acme.groovy"].map((name) => ({ path: name, content: "acme4711" }));
+        return new Response(new Uint8Array(zipOf(files)));
+      }
+      const types = ["MESSAGE_QUEUE", "INTEGRATION_FLOW"];
+      return at.endsWith("/IntegrationRuntimeArtifacts")
+        ? Response.json({ d: { results: types.map((Type) => ({ ...ENTRY, Type })) } })
+        : undefined;
+    });
+    const allowed = { ...CPI, MCP_ALLOW_CONTENT_READS: "true", MCP_ALLOW_PAYLOAD_ACCESS: "true" };
+    const report = await verifyTenant(allowed, { fetch });
+    expect(outcomes(report, "sap_cpi_read_artifact_content")).toEqual(["list: ok", "read: ok", "compare: ok"]);
+    expect(rowsOf(report).filter(({ outcome }) => outcome.startsWith("not run"))).toEqual([]);
+    expect(report).not.toMatch(VALUES);
   });
 });
 
@@ -325,6 +354,52 @@ describe("the content hash of a flow", () => {
     const report = await verifyTenant(CPI, { fetch });
     expect(report).toContain("another hash; files that differ: `.iflw` (1), `another kind` (1).");
     expect(report).not.toMatch(VALUES);
+  });
+});
+
+describe("the versions of a flow", () => {
+  /** Two flows: one runs its current version, the other an earlier one. */
+  const versions = (earlier: (number: string) => Response, running = "1.0.4") =>
+    tenant((at) => {
+      if (at.endsWith("/IntegrationRuntimeArtifacts")) {
+        const flows = { "acme-1": "1.0.5", "acme-2": running };
+        const results = Object.entries(flows).map(([Id, Version]) => ({ Id, Type: "INTEGRATION_FLOW", Version }));
+        return Response.json({ d: { results } });
+      }
+      const [, version, content] = /DesigntimeArtifacts\(Id='acme-\d',Version='(.+)'\)(\/\$value)?$/.exec(at) ?? [];
+      if (!version) return undefined;
+      if (content) return version === "active" ? archive("1.0.5") : earlier(version);
+      return Response.json({
+        d: { ...ENTRY, Version: at.includes("acme-2") && running !== "1.0.5" ? "Active" : "1.0.5" },
+      });
+    });
+  const archive = (number: string) =>
+    new Response(
+      new Uint8Array(
+        zipOf([{ path: "META-INF/MANIFEST.MF", content: `Bundle-Name: acme\nBundle-Version: ${number}\n` }]),
+      ),
+    );
+  const BY_NUMBER = "- A version that runs, by its number: ";
+
+  it.each([
+    ["hands out", archive, "with other files than the current one. Its manifest names this number."],
+    [
+      "doesn't know",
+      () => archive("1.0.5"),
+      "with the same files as the current one. Its manifest names another number.",
+    ],
+    ["refuses", () => new Response("acme says no", { status: 404 }), /404 UPSTREAM_NOT_FOUND in \S+ s\.$/m],
+  ])("are named as SAP names them, and SAP %s an earlier one", async (_what, earlier, said) => {
+    const report = await verifyTenant(CPI, { fetch: versions(earlier).fetch });
+    expect(report).toContain("- The current version of a saved flow, as SAP names it: `1.2.3` (1), `Active` (1).");
+    expect(report.slice(report.indexOf(BY_NUMBER)).split("\n")[0]).toEqual(expect.stringMatching(said));
+    expect(report).not.toMatch(VALUES);
+  });
+
+  it("need a flow that runs an earlier one", async () => {
+    const report = await verifyTenant(CPI, { fetch: versions(archive, "1.0.5").fetch });
+    expect(report).toContain("as SAP names it: `1.2.3` (2).\n- No flow runs another version than the current one");
+    expect(report).not.toContain(BY_NUMBER);
   });
 });
 

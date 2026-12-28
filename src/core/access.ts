@@ -17,9 +17,17 @@ export type AccessLevel = "read" | "write" | "destructive";
  */
 export type PayloadSpec = true | { readonly field: string; readonly values: readonly string[] };
 
+/** What a deployment may do with the content of artifacts, such as scripts (docs/adr/0022 and 0023). */
+export interface ContentAccess {
+  /** MCP_ALLOW_CONTENT_READS */
+  readonly reads: boolean;
+}
+
 interface AccessBase {
   /** Calls that return business payloads; they need payload access (MCP_ALLOW_PAYLOAD_ACCESS). */
   readonly payload?: PayloadSpec;
+  /** The tool isn't offered to anybody before the operator allows this, not even with MCP_TOOL_VISIBILITY=all. */
+  readonly content?: keyof ContentAccess;
 }
 
 export type AccessSpec = AccessBase &
@@ -85,6 +93,8 @@ export interface AccessLimits {
   readonly maxLevel: AccessLevel;
   readonly payload: boolean;
   readonly tools?: AllowedTools | undefined;
+  /** Without it the tools for content are left out. */
+  readonly content?: ContentAccess | undefined;
 }
 
 export const UNLIMITED_ACCESS: AccessLimits = { maxLevel: "destructive", payload: true };
@@ -112,6 +122,7 @@ export function restrictAccess(
     values.add(value);
     removed.set(field, values);
   };
+  if (spec.content && !limits.content?.[spec.content]) return undefined;
   for (const action of leftOut) remove("action", action);
   if (spec.payload !== undefined && !limits.payload) {
     if (spec.payload === true) return undefined;

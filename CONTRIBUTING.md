@@ -105,7 +105,8 @@ DOTENV_CONFIG_PATH=<settings file outside the repository> npx tsx scripts/verify
 - The file holds outcomes, error codes, times and the names of published fields, never a value of the
   tenant. SAP's error texts can hold some, so they are printed and not written. Read the file before
   you commit it.
-- `MCP_ALLOW_PAYLOAD_ACCESS=true` includes the calls that return the content of messages.
+- `MCP_ALLOW_PAYLOAD_ACCESS=true` includes the calls that return the content of messages, and
+  `MCP_ALLOW_CONTENT_READS=true` those that read the files of integration artifacts.
 - With `MCP_AUTH_ISSUER`, `MCP_AUTH_AUDIENCE` and a client application in `VERIFY_CLIENT_ID` and
   `VERIFY_CLIENT_SECRET`, one more call goes through the HTTP server with a token of that identity
   provider. Microsoft Entra ID also needs `VERIFY_SCOPE=api://<application ID>/.default`.
