@@ -9,6 +9,14 @@ import { SapApiError, type SapClient } from "../../../core/apiClient.js";
 import { ToolInputError } from "../../../core/errors.js";
 import { readCollection, type Collection } from "../../../core/odata-pages.js";
 import { truncateText } from "../../../core/redaction.js";
+import {
+  assertFits,
+  headerOption,
+  matchingNothing,
+  notApplied,
+  withFilter,
+  type MessageFilter,
+} from "./message-filter.js";
 import { isPlainTime } from "./time-window.js";
 
 export const MPL = "/api/v1/MessageProcessingLogs";
@@ -138,30 +146,71 @@ export function summarizeMessage(m: MplRecord) {
 export const endOf = (m: MplRecord | undefined) => epochMs(m?.LogEnd) ?? epochMs(m?.LogStart);
 export const newestFirst = (a: MplRecord, b: MplRecord) => (endOf(b) ?? 0) - (endOf(a) ?? 0);
 
+const AT_ONCE = 5;
+
+/** Runs `read` for each item, a few at a time: SAP limits the requests of a tenant. */
+export async function fewAtOnce<T, R>(items: readonly T[], read: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  for (let start = 0; start < items.length; start += AT_ONCE) {
+    results.push(...(await Promise.all(items.slice(start, start + AT_ONCE).map(read))));
+  }
+  return results;
+}
+
+/** The messages that SAP is asked for. */
+export interface MessageScope {
+  /** SAP's `$filter`, with the clauses of `only`. */
+  readonly filter?: string | undefined;
+  /** The messages of one interface. Its custom header isn't part of `$filter`. */
+  readonly only?: MessageFilter | undefined;
+}
+
 export type MessageOrder = "LogEnd desc" | "LogEnd" | "LogStart desc" | "LogStart";
 
 /**
  * The latest messages that match, up to `max` (at most 1,000, which is all that SAP returns at once), and the
  * number that SAP gives with them. See `findMessages` for what that is worth.
  */
-export function latestMessages(
+export async function latestMessages(
   client: SapClient,
-  filter: string | undefined,
+  { filter, only }: MessageScope,
   max: number,
   order: MessageOrder = "LogEnd desc",
+  skip?: number,
 ): Promise<Collection<MplRecord>> {
-  return readCollection<MplRecord>(client, MPL, {
+  const query = {
     $filter: filter,
+    ...headerOption(only),
     $orderby: order,
     $top: max,
+    $skip: skip,
     $inlinecount: "allpages",
     $select: MPL_SELECT,
-  });
+  };
+  const found = await withFilter(only, readCollection<MplRecord>(client, MPL, query));
+  assertFits(found.items, only);
+  return found;
 }
 
-/** Number of messages that match. Anything but a number is an error: taken as 0 it would read as "nothing failed". */
-export async function countMessages(client: SapClient, filter: string | undefined): Promise<number> {
-  const res = await client.get<unknown>(`${MPL}/$count`, { $filter: filter }, TEXT_ACCEPT);
+/**
+ * Fails unless SAP filters its lists, and the number that comes with them, by the custom header of the scope. SAP's
+ * definition doesn't list that option, so a tenant might ignore it without a word. Asked after a list that isn't
+ * empty: where the option is ignored, the messages of that list come again.
+ */
+export async function assertHeaderApplies(client: SapClient, { filter, only }: MessageScope): Promise<void> {
+  if (!only?.customHeader) return;
+  const { items, total = 0 } = await latestMessages(client, { filter, only: matchingNothing(only) }, 1);
+  if (items.length > 0 || total > 0) {
+    throw notApplied("it returned messages for a custom header value that no message has");
+  }
+}
+
+/**
+ * Number of messages that match, but not for a scope with a custom header: SAP documents that option for lists alone.
+ * Anything but a number is an error: taken as 0 it would read as "nothing failed".
+ */
+export async function countMessages(client: SapClient, { filter, only }: MessageScope): Promise<number> {
+  const res = await withFilter(only, client.get<unknown>(`${MPL}/$count`, { $filter: filter }, TEXT_ACCEPT));
   const text = String(res.data).trim();
   if (!/^\d+$/.test(text)) {
     throw new SapApiError({
@@ -175,6 +224,9 @@ export async function countMessages(client: SapClient, filter: string | undefine
   }
   return Number(text);
 }
+
+/** For an answer of SAP that no result can be made of. */
+export const unusable = (message: string) => new ToolInputError(message, "UPSTREAM_INVALID_RESPONSE");
 
 /** True when a resource or a whole API does not exist on the tenant: SAP says so, or its definition does. */
 export function isMissing(err: unknown): boolean {

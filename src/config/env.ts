@@ -3,7 +3,7 @@
  *
  * Validated application configuration. Domain blocks and their environment
  * variable names are derived from the domain manifest (src/core/domains.ts).
- * Parsing has no side effects: `.env` files are loaded by the entry points,
+ * Parsing has no side effects: `.env` files are loaded by the entry point,
  * and nothing is cached at module scope.
  */
 
@@ -200,6 +200,8 @@ const GlobalSchema = z.object({
   redactSecrets: envBoolean(true),
   /** Allow tool calls that return message bodies, attachments and stored payloads (off by default). */
   payloadAccess: envBoolean(false),
+  /** Offer the list of all messages that ended, which reads in bulk (docs/adr/0026; off by default). */
+  messageList: envBoolean(false),
   /** What is allowed with the content of artifacts, such as scripts and mappings. */
   content: ContentEnvSchema.prefault({}),
   /** "permitted" (default): a caller is offered only the tools and actions it may use; "all": every tool. */
@@ -306,6 +308,7 @@ function mapEnv(e: Record<string, string | undefined>): Record<string, unknown> 
     toolProfile: e["MCP_TOOL_PROFILE"] || undefined,
     redactSecrets: e["MCP_REDACT_SECRETS"],
     payloadAccess: e["MCP_ALLOW_PAYLOAD_ACCESS"],
+    messageList: e["MCP_ENABLE_MESSAGE_LIST"],
     content: contentEnv(e),
     toolVisibility: e["MCP_TOOL_VISIBILITY"] || undefined,
     allowedTools: e["MCP_ALLOWED_TOOLS"] || undefined,

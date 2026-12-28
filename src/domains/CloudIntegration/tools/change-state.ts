@@ -60,7 +60,7 @@ async function impactOf(client: SapClient, id: string, running: Row): Promise<Im
   const lastDay = odataDateCompare("LogStart", "ge", new Date(Date.now() - DAY_MS));
   const [endpoints, messages] = await Promise.all([
     endpointsOf(client, id),
-    countMessages(client, odataAnd(odataEq("IntegrationFlowName", id), lastDay)),
+    countMessages(client, { filter: odataAnd(odataEq("IntegrationFlowName", id), lastDay) }),
   ]);
   return { status: sapCode(running["Status"]), inbound_endpoints: endpoints.length, messages_24h: messages };
 }

@@ -14,6 +14,7 @@
  *   - Partner Directory (B2B Partners, authorized users, parameters, alternative partners)
  *   - Diagnostics (message search by business key, failure summary, flow health,
  *     expiring security material, inbound access log, recent changes, what a flow is made of)
+ *   - The list of all messages that ended, for a program that keeps them (off by default)
  *   - Content (files of an artifact, differences between two versions, changes of one)
  *
  */
@@ -25,6 +26,7 @@ import { runtimeTools } from "./tools/runtime.js";
 import { storesTools } from "./tools/stores.js";
 import { queueTools } from "./tools/queues.js";
 import { messageDiagnosticsTools } from "./tools/diagnostics.js";
+import { endedMessagesTools } from "./tools/ended-messages.js";
 import { processHealthTools } from "./tools/process-health.js";
 import { tenantDiagnosticsTools } from "./tools/diagnostics-tenant.js";
 import { changeTools } from "./tools/changes.js";
@@ -50,6 +52,7 @@ const CloudIntegrationDomain = defineDomain({
     ...tenantDiagnosticsTools,
     ...changeTools,
     ...flowDescriptionTools,
+    ...endedMessagesTools,
     ...contentReadingTools,
     ...contentChangingTools,
   ],

@@ -87,9 +87,12 @@
         "total": { "type": "integer", "minimum": 0, "description": "Number of matches, if that is known" },
         "next": {
           "type": "object",
-          "required": ["skip"],
           "description": "Arguments that get the next page when the same call is sent with them",
-          "properties": { "skip": { "type": "integer", "minimum": 1 } }
+          "properties": {
+            "skip": { "type": "integer", "minimum": 1 },
+            "cursor": { "type": "string", "description": "From a tool whose list goes on with a cursor" }
+          },
+          "oneOf": [{ "required": ["skip"] }, { "required": ["cursor"] }]
         }
       }
     },

@@ -1,6 +1,6 @@
 # ADR 0016 — Structured results
 
-- Status: Accepted (the format of fingerprints added to section 1 on 2026-12-27)
+- Status: Accepted (the format of fingerprints added to section 1 on 2026-12-27, and a `cursor` in `page.next`)
 - Related: ADR 0007 (error model), ADR 0008 (redaction), ADR 0012 (published schemas), ADR 0013
   (diagnostic tools)
 
@@ -55,7 +55,7 @@ content under stable names:
 |---|---|
 | `source` | `customer`, `tenant` and `landscape` of the deployment, as far as they are set |
 | `items` or `item` | What was found: a list, or one thing |
-| `page` | For a list: `truncated` (something is missing), `returned`, `total` if known, and `next`, the arguments that get the next page from the same call |
+| `page` | For a list: `truncated` (something is missing), `returned`, `total` if known, and `next`, the arguments that get the next page from the same call: a `skip`, or a `cursor` ([ADR 0026](0026-listing-ended-messages.md)) |
 | `summary`, `basis` | Figures about the whole result, and what they rest on |
 | `untrusted` | Text by other people or systems, see section 2 |
 

@@ -1,7 +1,8 @@
 # ADR 0012 — Zod 4, MCP SDK 2 and MCP 2026-07-28
 
 - Status: **accepted and implemented**. Zod 4.6.7 through the `zod/v3` API (2.0.0); Zod 4 API and
-  MCP SDK 2 with MCP 2026-07-28 (owner decision of 2026-12-19: "Move to MCP 2026-07-28")
+  MCP SDK 2 with MCP 2026-07-28 (owner decision of 2026-12-19: "Move to MCP 2026-07-28"). What it says
+  about STDIO ended with 4.0.0 ([ADR 0025](0025-streamable-http-only.md))
 - Findings: N10 (production dependency advisories; Zod's fix requires a major upgrade)
 
 ## Context

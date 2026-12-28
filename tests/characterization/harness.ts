@@ -23,7 +23,7 @@ const STUB_BASE_URLS = {
   SAP_EIC_URL: "https://eic.example.test",
 } as const;
 
-/** Full environment enabling every domain plus the opt-in export tool and payload access. */
+/** Full environment enabling every domain plus the opt-in tools and payload access. */
 export const CHARACTERIZATION_ENV: Record<string, string> = {
   ...STUB_BASE_URLS,
   SAP_CPI_TOKEN_URL: "https://auth.example.test/cpi/oauth/token",
@@ -44,6 +44,7 @@ export const CHARACTERIZATION_ENV: Record<string, string> = {
   SAP_EIC_CLIENT_ID: "eic-client",
   SAP_EIC_CLIENT_SECRET: "eic-secret-value",
   MCP_ENABLE_EXPORT_TOOL: "true",
+  MCP_ENABLE_MESSAGE_LIST: "true",
   MCP_ALLOW_PAYLOAD_ACCESS: "true",
   MCP_ALLOW_CONTENT_READS: "true",
   // The harness sends several hundred requests in one burst; the request rate limit has its own tests.

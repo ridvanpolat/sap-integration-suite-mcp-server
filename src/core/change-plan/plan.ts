@@ -125,6 +125,7 @@ async function firstChange({ definition, args, config, context }: ChangeCall, pl
     request: { ...context, readOnly: true },
     config,
     ok: () => ({ content: [] }),
+    page: () => ({ content: [] }),
     found: () => undefined,
     record: () => undefined,
     fail: errorResult,

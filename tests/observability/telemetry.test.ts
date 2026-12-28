@@ -171,7 +171,7 @@ describe("MCP log notifications", () => {
     logger.warn("server.startup_warning", { message: "before the client is connected" });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-    logger.info("server.connected", { transport: "stdio", domains: ["cloud-integration"] });
+    logger.info("server.draining", { inFlight: 2 });
     logger.warn("sap.circuit", { domain: "cloud-integration", clientSecret: "secret-marker" });
     logger.error("http.error", { message: "Authorization: Bearer token-marker-123" });
     logger.info("tool.call", { toolName: "sap_cpi_query_entities" });
@@ -182,11 +182,7 @@ describe("MCP log notifications", () => {
 
     const source = { logger: "sap-integration-suite" };
     expect(received).toEqual([
-      {
-        ...source,
-        level: "info",
-        data: { event: "server.connected", transport: "stdio", domains: ["cloud-integration"] },
-      },
+      { ...source, level: "info", data: { event: "server.draining", inFlight: 2 } },
       {
         ...source,
         level: "warning",

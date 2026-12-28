@@ -26,7 +26,7 @@ import { neededCalls, type PermissionCalls, type SapPermission } from "./core/pe
 import { loadDomainModule } from "./core/registry.js";
 import { certificateState, type CertificateState } from "./core/credentials/certificate.js";
 import { assertFilesAnswer } from "./core/credentials/service.js";
-import { accessLimits } from "./core/tools.js";
+import { accessLimits, isTurnedOn, namedButOff } from "./core/tools.js";
 import { createRuntime, type DomainRuntime, type Runtime } from "./runtime.js";
 import { endProcess } from "./transports/lifecycle.js";
 import { packageVersion } from "./version.js";
@@ -75,8 +75,8 @@ export interface CheckReport extends Findings {
 }
 
 export interface CheckOptions {
-  /** Include the settings of the HTTP transport and the signing keys of its token issuer. */
-  readonly http?: boolean;
+  /** For a script that only calls SAP: leaves out how clients reach the server and who approves changes. */
+  readonly servicesOnly?: boolean;
   readonly fetch?: FetchLike;
   readonly logger?: Logger;
 }
@@ -161,7 +161,10 @@ async function checkService(checked: ServiceToCheck, logger: Logger): Promise<Fi
     fail(error, "Its tools can't be loaded, so the server doesn't offer them.");
   });
   if (!module) return found;
-  const { tools, permissions } = module;
+  const { permissions } = module;
+  const tools = module.tools.filter((tool) => isTurnedOn(tool, config));
+  for (const { name, reason } of namedButOff(module.tools, config))
+    found.notChecked.push({ service, tools: { [name]: "all" }, reason });
   if (unset.length > 0 && unset.length < credentials.length) {
     found.failed.push({ service, reason: `Requests carry no credentials. Not set: ${unset.join(", ")}.` });
     failed = true;
@@ -246,13 +249,12 @@ function checkIssuers(auth: AuthConfig | undefined, approval: ApprovalConfig | u
   return parts;
 }
 
-/** The runtime as the server builds it. Without its HTTP settings, which are reported already, it has no approvals. */
+/** The runtime as the server builds it. Without the settings for its clients it has no approvals. */
 function runtimeFor(config: EnvConfig, http: HttpConfig | undefined, logger: Logger, options: CheckOptions): Runtime {
-  const known = !options.http || http !== undefined;
-  return createRuntime(known ? config : { ...config, approval: { mode: "off" } }, {
+  return createRuntime(http ? config : { ...config, approval: { mode: "off" } }, {
     logger,
     metrics: false,
-    inbound: { transport: options.http ? "streamable-http" : "stdio", auth: http?.auth },
+    inbound: { auth: http?.auth },
     ...(options.fetch && { fetch: options.fetch }),
   });
 }
@@ -279,13 +281,13 @@ export async function check(env: Env, options: CheckOptions = {}): Promise<Check
   };
 
   const config = read(() => parseEnvConfig(env));
-  const http = options.http
-    ? read(() => {
+  const http = options.servicesOnly
+    ? undefined
+    : read(() => {
         const parsed = parseHttpConfig(env, 0);
         assertAuthenticationConfigured(parsed);
         return parsed;
-      })
-    : undefined;
+      });
   const logger = options.logger ?? createLogger({ level: config?.logLevel ?? "info" });
   const filesAnswer = config && (await assertFilesAnswer(config).then(() => true, refused));
   const runtime = filesAnswer && read(() => runtimeFor(config, http, logger, options));
@@ -320,7 +322,7 @@ export async function check(env: Env, options: CheckOptions = {}): Promise<Check
     }
   }
   if (http) unsafe.push(...unsafeHttpSettings(http));
-  parts.push(...checkIssuers(http?.auth, config?.approval, logger));
+  if (!options.servicesOnly) parts.push(...checkIssuers(http?.auth, config?.approval, logger));
 
   const all = [settings, ...(await Promise.all(parts))];
   const section = (name: keyof Findings) => all.flatMap((part) => part[name]);
@@ -347,11 +349,11 @@ export function formatReport(report: CheckReport): string {
 }
 
 /**
- * `--check`: prints the report and ends the process with 0 or 1. This mode serves no client, so it is
- * the only one that writes something else than MCP frames to stdout.
+ * `--check`: prints the report and ends the process with 0 or 1. The report is the only thing that this program
+ * ever writes to stdout.
  */
-export async function runCheck(options: CheckOptions = {}): Promise<void> {
-  const report = await check(process.env, options);
+export async function runCheck(): Promise<void> {
+  const report = await check(process.env);
   await new Promise<void>((resolve) => {
     process.stdout.write(`${formatReport(report)}\n`, () => resolve());
   });

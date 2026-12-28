@@ -1,15 +1,15 @@
 /**
  * tests/integration/approvals.test.ts
  *
- * ADR 0021 as an operator runs it: the entry points as child processes, a stub of SAP and an issuer of
- * tokens and approvals on 127.0.0.1.
+ * ADR 0021 as an operator runs it: the server as a child process, a stub of SAP and an issuer of tokens and
+ * approvals on 127.0.0.1.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Client } from "@modelcontextprotocol/client";
 import { recordsIn } from "../support/audit-records.js";
 import { startTestIssuer, type TestIssuer } from "../support/oidc-issuer.js";
-import { spawnEntry, type SpawnedEntry } from "../support/spawn-entry.js";
+import { connectClient, spawnEntry, type SpawnedEntry } from "../support/spawn-entry.js";
 import { startStubSap, type StubSap } from "../support/stub-sap.js";
 
 const SERVER = "https://mcp.example.test/mcp";
@@ -45,10 +45,9 @@ const env = (more: Record<string, string>) => ({
 const deletions = () => stub.requests.filter(({ method }) => method === "DELETE");
 const textOf = (result: unknown) => (result as { content: Array<{ text: string }> }).content[0]?.text;
 
-describe("HTTP with grant", () => {
-  const http = async () => {
+describe("grant", () => {
+  const connect = async () => {
     proc = await spawnEntry(
-      "src/streamable-http.ts",
       env({
         MCP_AUTH_ISSUER: issuer.issuer,
         MCP_AUTH_AUDIENCE: SERVER,
@@ -57,16 +56,12 @@ describe("HTTP with grant", () => {
         MCP_APPROVAL_ISSUER: issuer.issuer,
       }),
     );
-    expect(await proc.waitForStderr(/"event":"server.listening"/)).toBe(true);
     const token = await issuer.sign({ sub: "agent-object", client_id: "acme-agent", scope: "sap.destructive" });
-    const client = new Client({ name: "approval-test", version: "1" });
-    const requestInit = { headers: { Authorization: `Bearer ${token}` } };
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${proc.baseUrl}/mcp`), { requestInit }));
-    return client;
+    return connectClient(proc, token);
   };
 
   it("runs a change that a person approved, once, and knows nothing after a restart", async () => {
-    let client = await http();
+    let client = await connect();
     expect(proc!.stderr()).toMatch(/"event":"server.startup_warning".*Run one replica/);
     const plan = await client.callTool({
       name: "sap_plan_change",
@@ -114,16 +109,15 @@ describe("HTTP with grant", () => {
     });
 
     await proc!.stop();
-    client = await http();
+    client = await connect();
     expect(textOf(await apply(ann))).toContain("issued before this server started");
     expect(deletions()).toHaveLength(1);
     await client.close();
   }, 60_000);
 });
 
-it("HTTP with confirm asks over the session of a client of an earlier revision", async () => {
+it("confirm asks over the session of a client of an earlier revision", async () => {
   proc = await spawnEntry(
-    "src/streamable-http.ts",
     env({
       MCP_AUTH_ISSUER: issuer.issuer,
       MCP_AUTH_AUDIENCE: SERVER,
@@ -131,61 +125,33 @@ it("HTTP with confirm asks over the session of a client of an earlier revision",
       MCP_STATE_KEY: "k".repeat(32),
     }),
   );
-  expect(await proc.waitForStderr(/"event":"server.listening"/)).toBe(true);
   const token = await issuer.sign({ sub: "ann", client_id: "desk", scope: "sap.destructive" });
   const client = new Client({ name: "approval-test", version: "1" }, { capabilities: { elicitation: {} } });
   const answers = ["decline", "accept"] as const;
-  let asked = 0;
-  client.setRequestHandler("elicitation/create", () => ({ action: answers[asked++]!, content: {} }));
-  const requestInit = { headers: { Authorization: `Bearer ${token}` } };
-  await client.connect(new StreamableHTTPClientTransport(new URL(`${proc.baseUrl}/mcp`), { requestInit }));
+  const questions: string[] = [];
+  client.setRequestHandler("elicitation/create", ({ params }) => {
+    questions.push(params.message);
+    return { action: answers[questions.length - 1]!, content: {} };
+  });
+  await connectClient(proc, token, client);
   expect(textOf(await client.callTool(CHANGE))).toMatch(/^\[APPROVAL_DECLINED\]/);
   expect(deletions()).toEqual([]);
   expect((await client.callTool(CHANGE)).isError).not.toBe(true);
   expect(deletions()).toHaveLength(1);
+  expect(questions).toHaveLength(2);
+  for (const question of questions) expect(question).toContain("Allow this change in SAP?");
   await client.close();
 }, 40_000);
 
-describe("STDIO", () => {
-  it("asks the user of a client that can show questions", async () => {
-    proc = await spawnEntry("src/index.ts", env({ MCP_APPROVAL: "confirm" }));
-    const { child, stdout } = proc;
-    const send = (message: object) => child.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-    const received = (find: (message: Record<string, unknown>) => boolean) =>
-      vi.waitFor(
-        () => {
-          const lines = stdout().split("\n").filter(Boolean);
-          const message = lines.map((line) => JSON.parse(line) as Record<string, unknown>).find(find);
-          if (!message) throw new Error("not yet");
-          return message;
-        },
-        { timeout: 15_000 },
-      );
-    const params = {
-      protocolVersion: "2025-11-25",
-      capabilities: { elicitation: {} },
-      clientInfo: { name: "t", version: "1" },
-    };
-    send({ id: 1, method: "initialize", params });
-    await received(({ id }) => id === 1);
-    send({ method: "notifications/initialized" });
-    send({ id: 2, method: "tools/call", params: CHANGE });
-    const question = await received(({ method }) => method === "elicitation/create");
-    expect(JSON.stringify(question["params"])).toContain("Allow this change in SAP?");
-    expect(deletions()).toEqual([]);
-    send({ id: question["id"], result: { action: "accept", content: {} } });
-    const { result } = await received(({ id, result }) => id === 2 && result !== undefined);
-    expect(textOf(result)).not.toMatch(/^\[/);
-    expect(deletions()).toHaveLength(1);
-  }, 40_000);
-
-  it("doesn't start with grant, because nobody signs in there", async () => {
-    proc = await spawnEntry(
-      "src/index.ts",
-      env({ MCP_APPROVAL: "grant", MCP_APPROVAL_ISSUER: "https://approvals.example.test" }),
-    );
-    expect(await proc.exited).toBe(1);
-    expect(proc.stderr()).toMatch(/"event":"server\.fatal".*MCP_APPROVAL=grant needs the HTTP transport/);
-    expect(proc.stdout()).toBe("");
-  });
+it("doesn't start with grant where nobody signs in", async () => {
+  proc = await spawnEntry(
+    env({
+      MCP_ALLOW_UNAUTHENTICATED: "true",
+      MCP_APPROVAL: "grant",
+      MCP_APPROVAL_ISSUER: "https://approvals.example.test",
+    }),
+  );
+  expect(await proc.exited).toBe(1);
+  expect(proc.stderr()).toMatch(/"event":"server\.fatal".*MCP_APPROVAL=grant needs MCP_AUTH_ISSUER/);
+  expect(proc.stdout()).toBe("");
 });

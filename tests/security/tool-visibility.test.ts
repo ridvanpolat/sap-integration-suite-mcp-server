@@ -60,7 +60,7 @@ const PAYLOAD_OFF = { MCP_ALLOW_PAYLOAD_ACCESS: "false" };
 describe("tool list: tool profile", () => {
   it("lists every tool and action in the full profile", async () => {
     const all = await listed({});
-    expect(all.names).toHaveLength(57);
+    expect(all.names).toHaveLength(58);
     expect(all.actions("sap_cpi_manage_package")).toEqual(["get", "create", "update", "delete", "list_artifacts"]);
     expect(all.tool("sap_cpi_manage_package")?.description).not.toContain("Not available to this caller");
   });
@@ -85,7 +85,7 @@ describe("tool list: tool profile", () => {
 
   it("lists everything in the read-only profile with MCP_TOOL_VISIBILITY=all", async () => {
     const all = await listed({ MCP_TOOL_PROFILE: "read-only", MCP_TOOL_VISIBILITY: "all" });
-    expect(all.names).toHaveLength(57);
+    expect(all.names).toHaveLength(58);
     expect(all.actions("sap_cpi_manage_package")).toContain("delete");
   });
 });
@@ -94,7 +94,7 @@ describe("tool list: payload access", () => {
   it("leaves out payload tools and payload actions while payload access is off", async () => {
     const off = await listed(PAYLOAD_OFF);
     expect(off.names).not.toContain("sap_em_consume_message");
-    expect(off.names).toHaveLength(56);
+    expect(off.names).toHaveLength(57);
     const store = off.actions("sap_eic_manage_message_store") ?? [];
     expect(store.length).toBeGreaterThan(0);
     expect(store).not.toContain("get_entry_payload");
@@ -185,7 +185,7 @@ describe("tool list: scopes of the caller's token", () => {
 
   it("a destructive token is offered everything", async () => {
     const full = await withScopes(["sap.destructive"]);
-    expect(full.names).toHaveLength(57);
+    expect(full.names).toHaveLength(58);
     expect(full.actions("sap_cpi_manage_package")).toContain("delete");
   });
 
@@ -197,7 +197,7 @@ describe("tool list: scopes of the caller's token", () => {
 
   it("scopes do not shape the list when scope enforcement is off", async () => {
     const open = await listed({}, { grantedScopes: ["sap.read"] });
-    expect(open.names).toHaveLength(57);
+    expect(open.names).toHaveLength(58);
   });
 
   it("still checks every call against the scopes of its own request", async () => {
@@ -262,6 +262,26 @@ describe("calls to tools and actions that are not offered", () => {
         offered: false,
         targets: { queueName: "Q1" },
       }),
+    ]);
+  });
+
+  it("refuses a tool that a setting has to turn on, whatever else is allowed, and audits the attempt", async () => {
+    const tool = "sap_cpi_list_ended_messages";
+    const MCP_ALLOWED_TOOLS = `${tool},sap_cpi_get_entity`;
+    const settings = { MCP_ENABLE_MESSAGE_LIST: "false", MCP_TOOL_VISIBILITY: "all", MCP_ALLOWED_TOOLS };
+    const out = captureStderr();
+    try {
+      h = await connectHarness({ ...CHARACTERIZATION_ENV, ...settings });
+      expect((await h.client.listTools()).tools.map(({ name }) => name)).toEqual(["sap_cpi_get_entity"]);
+      await expect(expectRefused(h.client.callTool({ name: tool, arguments: { top: 1000 } }))).resolves.toBe(
+        "protocol",
+      );
+      expect(h.recorder.calls).toHaveLength(0);
+    } finally {
+      out.restore();
+    }
+    expect(out.events("audit")).toEqual([
+      expect.objectContaining({ toolName: tool, outcome: "denied", errorCode: "NOT_OFFERED", offered: false }),
     ]);
   });
 
@@ -356,7 +376,7 @@ describe("access limits", () => {
     const scoped = { ...DEFAULT_TOOL_POLICY, enforceScopes: true };
     expect(accessLimits({ ...scoped, grantedScopes: ["sap.write"] }).maxLevel).toBe("write");
     expect(accessLimits({ ...scoped, grantedScopes: ["other"] }).maxLevel).toBe("read");
-    // Without the caller's scopes (STDIO, or a server built before a caller is known) nothing is narrowed.
+    // Without the caller's scopes (a server that is built before a caller is known) nothing is narrowed.
     expect(accessLimits(scoped).maxLevel).toBe("destructive");
   });
 

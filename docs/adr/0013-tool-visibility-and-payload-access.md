@@ -1,7 +1,8 @@
 # ADR 0013 — Tool visibility, payload access and diagnostic tools
 
 - Status: Accepted (owner decision of 2026-12-19, after an external review of the server; section 6
-  added on 2026-12-24, the number of requests in section 5 on 2026-12-26)
+  added on 2026-12-24, the number of requests in section 5 on 2026-12-26). Since 2026-12-27 a tool can need a setting of
+  its own ([ADR 0026](0026-listing-ended-messages.md))
 - Related: ADR 0002 (scopes), ADR 0003 (access classification), ADR 0008 (redaction)
 
 ## Context
@@ -83,7 +84,8 @@ tool code runs. So that such an attempt is
 still on record, the server looks at incoming `tools/call` messages and writes an audit record
 with `outcome: "denied"`, `offered: false` and the code the per-call check would have given
 (`FORBIDDEN_BY_PROFILE`, `INSUFFICIENT_SCOPE`, `PAYLOAD_ACCESS_DISABLED`, or `NOT_OFFERED` when the
-request's own token would have allowed the call but the session's list was built for fewer rights).
+request's own token would have allowed the call but the session's list was built for fewer rights, or when
+a setting has to turn the tool on).
 The observation cannot change how the message is answered.
 
 ### 5. Diagnostic tools
@@ -124,8 +126,8 @@ its actions; an action is a value of the tool's `action` parameter.
 - **What the list leaves out is not offered**, with `MCP_TOOL_VISIBILITY=all` too: that setting is about
   the caller's rights, the list is about the deployment. Section 2 applies to what is left: the `action`
   values shrink, and the annotations describe what remains.
-- **The list only takes away.** It turns on no service, no payload access and no export tool, and the
-  profile and the caller's scopes still apply to what it names.
+- **The list only takes away.** It turns on no service, no payload access, no export tool and no other tool that
+  a setting has to turn on, and the profile and the caller's scopes still apply to what it names.
 - **Resources follow the tools.** Each resource names the tool calls that return the same rows
   (`sameAs`, compared with the requests in the conformance test) and is offered only when the list has one
   of them. Otherwise it would hand out what the list was meant to leave out. Prompts are texts that call

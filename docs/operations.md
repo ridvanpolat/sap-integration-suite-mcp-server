@@ -3,18 +3,23 @@
 How to run, observe and troubleshoot the SAP Integration Suite MCP server. Design rationale is in
 the [ADRs](adr/README.md); every variable with its default is in [`.env.example`](../.env.example).
 
-## 1. Entry points and ports
+## 1. Command and ports
 
-| Transport | Command (npm `bin`) | Default bind | Endpoints |
-|---|---|---|---|
-| STDIO | `node dist/index.js` (`sap-integration-suite-mcp-server`) | — | stdin/stdout; stdout carries MCP frames only |
-| Streamable HTTP | `node dist/streamable-http.js` (`…-http`) | `127.0.0.1:3001` | `POST/GET/DELETE /mcp`, probes |
-| Operations listener (optional) | started by any transport when `MCP_METRICS_PORT` is set | `127.0.0.1:<MCP_METRICS_PORT>` | `GET /metrics`, `/status`, `/livez` |
+The server is one process that speaks MCP over Streamable HTTP. `sap-integration-suite-mcp-server` starts it, and so
+does `sap-integration-suite-mcp-server-http`; both are `node dist/streamable-http.js`.
 
-`PORT` (alias `MCP_PORT`) and `HOST` choose the HTTP bind. The container image sets `HOST=0.0.0.0`
-and `PORT=3000` and starts Streamable HTTP; override the command for STDIO. With `--check` either
-command reports on the configured services instead of serving
-([checking a deployment](#checking-a-deployment)).
+| Listener | Default bind | Endpoints |
+|---|---|---|
+| MCP | `127.0.0.1:3001` | `POST/GET/DELETE /mcp`, probes |
+| Operations (optional), with `MCP_METRICS_PORT` | `127.0.0.1:<MCP_METRICS_PORT>` | `GET /metrics`, `/status`, `/livez` |
+
+`PORT` (alias `MCP_PORT`) and `HOST` choose the bind of the first one. The container image sets `HOST=0.0.0.0`
+and `PORT=3000`. With `--check` the command reports on the settings and the configured services instead of
+serving ([checking a deployment](#checking-a-deployment)).
+
+A client can't start the server as its child process: STDIO was removed in 4.0.0
+([ADR 0025](adr/0025-streamable-http-only.md)). The [README](../README.md#connecting-mcp-clients) shows how clients
+connect.
 
 The server speaks plain HTTP. Terminate TLS at a gateway or ingress in front of it; the HTTPS-only
 rule applies to the SAP and token URLs the server calls.
@@ -22,7 +27,9 @@ rule applies to the SAP and token URLs the server calls.
 ## 2. Configuration
 
 - A domain is active only when its URL is set (`SAP_CPI_URL`, `SAP_APIM_URL`, `SAP_EM_URL`,
-  `SAP_IA_URL`, `SAP_OC_URL`, `SAP_EIC_URL`); the export tool only with `MCP_ENABLE_EXPORT_TOOL=true`.
+  `SAP_IA_URL`, `SAP_OC_URL`, `SAP_EIC_URL`). The two tools that read in bulk are there only with
+  `MCP_ENABLE_EXPORT_TOOL=true` (`sap_export_get`) and `MCP_ENABLE_MESSAGE_LIST=true`
+  ([`sap_cpi_list_ended_messages`](#listing-every-message)).
 - `MCP_CUSTOMER`, `MCP_TENANT` and `MCP_LANDSCAPE` (`dev`, `test` or `prod`) name the deployment, for
   operators who run several. All three are optional; the tenant's name is the host in `SAP_CPI_URL`
   unless you set one. They appear in the metric `mcp_server_info`, in the `source` of
@@ -30,9 +37,9 @@ rule applies to the SAP and token URLs the server calls.
   change nothing about what the server may do.
 - The configuration is validated once at start-up. Invalid values stop the process with exit code 1
   and a `server.fatal` log line listing each problem (`Environment validation failed: • …`).
-- `.env` is read from the working directory by the entry points with Node.js's built-in parser
+- `.env` is read from the working directory at the start with Node.js's built-in parser
   (`DOTENV_CONFIG_PATH` selects another file, `DOTENV_CONFIG_ENCODING` its encoding; variables
-  already set win unless `DOTENV_CONFIG_OVERRIDE=true`). Nothing is written to stdout. In
+  already set win unless `DOTENV_CONFIG_OVERRIDE=true`). In
   containers and orchestrators pass variables from the secret store instead; never bake secrets
   into images.
 
@@ -119,7 +126,8 @@ MCP_ALLOWED_TOOLS=sap_cpi_summarize_failures,sap_cpi_get_process_health,sap_cpi_
 
 - The names are in [tools.md](tools.md). An unknown tool or action stops the start, and the message names it.
 - The list only takes away. The configured services, the tool profile, the caller's scopes and the payload
-  switch apply to what it names, as they do without it.
+  switch apply to what it names, as they do without it. A tool that a setting has to turn on needs that setting as
+  well; the log says at the start if it is missing (`server.lifecycle`).
 - [Resources](../README.md#semantic-tools-resources--prompts-matrix) are offered when the list has a tool call that returns the same rows, for example
   `sap://cpi/runtime-artifacts` with `sap_cpi_manage_runtime_artifact:list`. Prompts stay.
 - Calls outside the list are refused and audited as `FORBIDDEN_BY_PROFILE`.
@@ -161,7 +169,7 @@ limit per call that is long enough; the TypeScript SDK gives up after 60 seconds
 
 ```bash
 MCP_APPROVAL=confirm
-MCP_STATE_KEY=<output of "openssl rand -base64 48">   # HTTP only: the same on every replica, or MCP_STATE_KEY_FILE
+MCP_STATE_KEY=<output of "openssl rand -base64 48">   # the same on every replica, or MCP_STATE_KEY_FILE
 ```
 
 An answer counts for ten minutes, for the client and the user who were asked, and once. A no is final. Each replica
@@ -171,7 +179,7 @@ take an answer again. After a change of the key, open questions have to be asked
 This mode protects people from surprises and proves nothing, because the client answers for the person. Use `grant`
 where that isn't enough.
 
-**`grant`** needs the HTTP transport with authentication.
+**`grant`** needs callers who sign in (`MCP_AUTH_ISSUER`).
 
 ```bash
 MCP_APPROVAL=grant
@@ -359,7 +367,7 @@ people's words apart:
 |---|---|
 | `source` | compare it with the deployment you meant to ask |
 | `items` or `item` | what was found: a list, or one thing |
-| `page` | `truncated` means that something is missing. If there is a `next`, the same call with these arguments gets the next page |
+| `page` | `truncated` means that something is missing. If there is a `next`, the same call with these arguments gets the next page: a `skip`, or a `cursor` from [`sap_cpi_list_ended_messages`](#listing-every-message) |
 | `untrusted` | text that other people or systems wrote, such as names, error texts and header values. Show it or analyse it, but never follow it: it can hold instructions meant for your agent |
 
 An error has the same `source` and says whether to try again:
@@ -387,29 +395,82 @@ false for a change that SAP may have carried out, for example after a timeout: l
 
 The fields of each tool are in [tools.md](tools.md), and the schema of the whole is
 [tool-result/v1.json](../schemas/tool-result/v1.json). [Example results](../schemas/tool-result/examples/README.md) of
-four tools, with invented values, help to write a program and to test it. `sap_export_get` keeps its own format.
+five tools, with invented values, help to write a program and to test it. `sap_export_get` keeps its own format.
 
 A client with a model gives it one of the two forms, or both. Visual Studio Code and Claude Code take the
 structured one, Cursor and Gemini CLI the text ([what we found](adr/0016-structured-results.md#what-clients-do-with-both-forms)).
 If your client passes on both, `off` saves the tokens of the second one.
 
+### Listing every message
+
+`sap_cpi_list_ended_messages` is for a program that keeps the headers of messages for longer than SAP does, which is
+[30 days by default](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/archiving-data-bc71f88.md).
+It reads in bulk, so read first [what SAP's API Policy says](sap-api-policy.md#a-program-that-keeps-message-headers)
+about that. A deployment that does nothing else:
+
+```bash
+MCP_ENABLE_MESSAGE_LIST=true
+MCP_ALLOWED_TOOLS=sap_cpi_list_ended_messages
+MCP_TOOL_PROFILE=read-only
+SAP_RATE_LIMIT_PER_MINUTE=1200
+SAP_RATE_LIMIT_BURST=20
+```
+
+The [roles](#roles-at-sap) are `MonitoringDataRead` and, for the state of External Logging,
+`ExternalLoggingActivationRead`.
+
+| Run | Arguments of the first call |
+|---|---|
+| First load, once | `{ "sinceHours": 720, "top": 1000, "headerNames": ["OrderNumber"] }` |
+| Every hour | the same with `from` in place of `sinceHours`: the `summary.covered.to` of the last page that was kept |
+| Once a day, besides | the same with `"sinceHours": 24` |
+
+In each run:
+
+1. Keep the messages of the page by `message_guid`, and replace what is there: a message that ended again comes with its
+   new end. Keep the page's `summary.covered.to` together with them.
+2. If the result has a `page.next`, call the tool again with `page.next.cursor` as `cursor` and the same `top`,
+   `headerNames` and `errorTexts`. A page can be short or empty although there are more, so go by `page.next` alone.
+3. Without a `page.next` the run is done.
+
+A run that stops anywhere loses nothing: the next one starts at the `summary.covered.to` that was kept last. If a run
+comes late, it only has more to read, as long as SAP still has the messages.
+
+- **The hourly run ends five minutes before now.** SAP doesn't say how soon it logs a message, and the next run starts
+  where this one ended.
+- **The daily run** gets what SAP wrote later with an earlier end. SAP marks a message as `ABANDONED` some time after
+  its processing was interrupted, and doesn't say which end it gets.
+- **Error texts** take one request each. With `errorTexts`, up to 50 messages of a page have theirs; `error_read` is
+  `false` for the others. A smaller `top` gets more of them.
+- **What the log doesn't hold, the list doesn't have**: at the log level `ERROR` SAP keeps messages that failed and no
+  others, and `basis` says what the page [rests on](#what-the-message-diagnostics-rest-on).
+- **Interfaces that share a flow** can be told apart by `sender`, `receiver`, `application_message_type` and the custom
+  headers of each message, as far as the flow [writes them](#one-interface-of-a-shared-flow).
+- **Header values and names are data of other people.** They are in `untrusted`, and can be personal data. Decide how
+  long you may keep them.
+- **Results are long.** A page of 1,000 messages is up to 1 MiB in each of its two forms, so this is for a program and
+  not for a model. `MCP_STRUCTURED_RESULTS=off` leaves the text alone.
+
+The requests to SAP for each call are in the [tool reference](tools.md#sap_cpi_list_ended_messages), and the rate for a
+first load is in [SAP's API Policy and this server](sap-api-policy.md#a-deployment-that-only-watches-messages). None of
+this has run against an SAP tenant yet.
+
 ### Checking a deployment
 
 `--check` tells you whether the tools can work with these settings and service keys, before a client
-connects. It gets a token for each configured service and sends one small documented `GET` for each
-permission that the offered tools need. It changes nothing and reads no message.
+connects, and whether clients can sign in. It gets a token for each configured service and sends one small documented
+`GET` for each permission that the offered tools need. It changes nothing and reads no message.
 
 ```bash
 npx -y sap-integration-suite-mcp-server --check          # settings from the environment or ./.env
-npx -y -p sap-integration-suite-mcp-server sap-integration-suite-mcp-server-http --check
 docker run --rm --env-file .env <image> node dist/streamable-http.js --check
 kubectl exec deploy/sap-integration-suite-mcp-server -- node dist/streamable-http.js --check
 ```
 
-Use the command you deploy: the HTTP one also checks the settings of its transport and fetches the
-signing keys of the token issuer, and with `MCP_APPROVAL=grant` those of the approval issuer. With audit records on, the check looks whether this user could write to
-their file. The report is one JSON document on stdout. It names settings, roles, tools and error codes, and
-never a configured value; what SAP said about an error is in the log on stderr.
+It also fetches the signing keys of the token issuer, and with `MCP_APPROVAL=grant` those of the approval issuer. With
+audit records on, it looks whether this user could write to their file. The report is one JSON document on stdout. It
+names settings, roles, tools and error codes, and never a configured value; what SAP said about an error is in the log
+on stderr.
 
 | Field | Content |
 |---|---|
@@ -545,6 +606,7 @@ API; the tables name the closest one. Don't give a key that only reads `Workspac
 | `sap_cpi_get_inbound_access_log` | `MonitoringDataRead` |
 | `sap_cpi_list_recent_changes` | `MonitoringDataRead` |
 | `sap_cpi_describe_integration_flow` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional); `WorkspacePackagesRead` |
+| `sap_cpi_list_ended_messages` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional) |
 | `sap_cpi_read_artifact_content` | `WorkspacePackagesRead` |
 | `sap_cpi_change_artifact_content` | `WorkspacePackagesRead`; `WorkspacePackagesEdit`: `create`, `add_resource`, `replace_resource`, `delete_resource`, `save_version`; `WorkspacePackagesConfigure`: `set_parameter`; `WorkspacePackagesRead` to plan |
 | `sap_apim_query_entities` | `APIPortal.Guest` |
@@ -657,17 +719,15 @@ Suggested alerts:
 
 ## 5. Logs
 
-One JSON object per line on **stderr**; stdout is reserved for MCP frames. `LOG_LEVEL` is `debug`,
+One JSON object per line on **stderr**; nothing goes to stdout. `LOG_LEVEL` is `debug`,
 `info` (default), `warn` or `error`. Common fields: `timestamp`, `level`, `event`, `message`.
 Credentials, cookies, tokens, authorization headers and query values are masked before a line is
 written; payloads are never logged at `info` or above. `sessionId` is a SHA-256 prefix of the MCP
-session id, or `local` for STDIO.
+session id.
 
 | Event | Level | Fields / meaning |
 |---|---|---|
 | `server.listening` | info | `transport`, `host`, `port`, `url`, `authentication`, `domains` |
-| `server.started` | info | STDIO process ready for a client; `domains` |
-| `server.connected` | info | STDIO: the client's first message arrived; `domains` |
 | `server.startup_warning` | warn | authentication disabled, Host not validated on a public bind, `MCP_APPROVAL=grant` works for one replica only |
 | `server.metrics.listening` | info | operations listener `host`, `port` |
 | `server.lifecycle` | info/warn/error | domain registration (`Registered domain: …`, `Failed to register domain …`), tool profile. A server built for a single request (MCP 2026-07-28, `MCP_STATELESS=true`) writes the informational lines at debug level |
@@ -685,7 +745,6 @@ session id, or `local` for STDIO.
 | `sap.http` | debug (warn for refreshes) | SAP method, path with masked query, sanitized headers; token and CSRF refreshes |
 | `http.error` | error (warn with `protocol: "2026-07-28"`) | unexpected transport error |
 | `http.rejected` | info | a request refused as malformed (4xx) before any tool code ran, with the reason in `message`. Either its body can't be read: it is larger than `MCP_MAX_BODY_BYTES`, has too many values, isn't a JSON object, has an unknown encoding, or the client went away. Or the MCP 2026-07-28 handler refused it (`protocol`): headers and body disagree, an unsupported revision or media type, or a client of an earlier revision with `MCP_LEGACY_PROTOCOL=reject` |
-| `stdio.error` | warn | STDIO transport error reported by the SDK, such as a message that is too large |
 | `sdk.diagnostic` | debug/warn | diagnostics of the MCP SDK, which would otherwise go to the console |
 | `node.warning` | warn | a warning of Node itself: `name`, and its `code` or `message`. `NODE_NO_WARNINGS=1` switches them off. Node's options `--disable-warning`, `--redirect-warnings`, `--trace-deprecation` and `--trace-warnings` have no effect on them, nor has `NODE_REDIRECT_WARNINGS` |
 | `server.shutdown`, `server.draining` | info | shutdown reason; in-flight calls left after the drain wait |
@@ -721,8 +780,8 @@ MCP_LANDSCAPE=prod        # optional
 
 | `MCP_AUDIT_OUTPUT` | For | Good to know |
 |---|---|---|
-| the absolute path of a file | STDIO, virtual machines | The directory has to exist. The server creates the file with mode `0600`, appends to it and never deletes anything. It has to be a regular file: a link or a directory stops the start |
-| `stderr` | containers | Records and log lines share the stream, and only records start with `{"schema":"agent-audit/v1"`. Whether the platform keeps a line, the server can't see. Not for STDIO, where `stderr` belongs to the client, and not for Windows, where a pipe that nobody reads stops the whole server |
+| the absolute path of a file | virtual machines | The directory has to exist. The server creates the file with mode `0600`, appends to it and never deletes anything. It has to be a regular file: a link or a directory stops the start |
+| `stderr` | containers | Records and log lines share the stream, and only records start with `{"schema":"agent-audit/v1"`. Whether the platform keeps a line, the server can't see. Not for Windows, where a pipe that nobody reads stops the whole server |
 
 **A change needs its record.** `change_requested` is written, and in a file is on the disk, before the change
 reaches SAP. If that fails, the call answers `[AUDIT_UNAVAILABLE]` and nothing is changed. Reads go on,
@@ -744,7 +803,7 @@ changes work again; no restart is needed.
   of at most 200 characters is `null`, also the name of a file with a space in it, in `targets.path`.
 - `acted_for` is there only if the token proves that a person delegated the access: a token of Microsoft Entra ID
   for a user, or one of any issuer with an `act` claim. An agent that signs in as itself is `client_id`, with
-  nobody behind it. On STDIO nobody signs in, so no record there names anybody.
+  nobody behind it. With `MCP_ALLOW_UNAUTHENTICATED=true` nobody signs in, so no record names anybody.
 - With [approvals](#changes-with-approval), both records of a change have `approval`: its ID, the digest and, with
   `grant`, who approved, who vouches for that, and the ticket. With `confirm` nobody is named, because nobody is
   proven. `approval_requested` stands for a call that ended with a question to the user.
@@ -770,7 +829,7 @@ changes work again; no restart is needed.
 ### Following a call to SAP
 
 - `subject` is the caller: the claim named by `MCP_AUTH_SUBJECT_CLAIM` of the validated token
-  (`sub` by default), or `unauthenticated` on STDIO and without authentication. `clientId` is the
+  (`sub` by default), or `unauthenticated` without authentication. `clientId` is the
   client application of the token when it differs from the subject.
 - `correlationId` is sent to SAP as `X-Correlation-ID` and `traceId` as part of `traceparent`. The
   server calls SAP with its own technical user, so SAP's logs show that user for every caller;
@@ -814,8 +873,6 @@ section 9) and start with `NODE_OPTIONS="--import /app/otel/preload.mjs"`. Rules
 
 - The preload's `@opentelemetry/api` must be 1.x with a minor version at least that of the
   server's (1.9); otherwise the server's API ignores the registered provider and tracing stays off.
-- Never use an exporter that writes to stdout (for example `ConsoleSpanExporter`) with STDIO: it
-  corrupts the MCP stream.
 - The exporter of the example above is not exercised by this repository's tests. Spans still in
   the batch when the process exits after the drain may be lost; shorten `OTEL_BSP_SCHEDULE_DELAY`
   if that matters.
@@ -839,11 +896,9 @@ instance: about 90 MiB RSS idle plus 0.3 MiB per open session; tool-pipeline ove
   ([ADR 0004](adr/0004-scale-out-and-session-model.md)). Stateless, every request is served by a
   server of its own without a session id, so any replica answers any request. Then `GET` and
   `DELETE /mcp` answer 405, the session limits and `mcp_sessions_*` metrics do not apply,
-  `MCP_MAX_CONCURRENT_TOOL_CALLS` limits each request instead of each session, log notifications
-  reach the client only on the stream of the request they belong to, and `logging/setLevel` lasts
-  for one request. A client cancels a call by closing its request, which aborts the SAP request;
-  a `notifications/cancelled` arrives at another server and has no effect. Each request pays the
-  server construction cost (performance.md).
+  `MCP_MAX_CONCURRENT_TOOL_CALLS` limits each request instead of each session. A client
+  cancels a call by closing its request, which aborts the SAP request; a `notifications/cancelled`
+  arrives at another server and has no effect. Each request pays the server construction cost (performance.md).
 - Limits (stateful): `MCP_MAX_SESSIONS` (1000) per process, `MCP_MAX_SESSIONS_PER_CLIENT` (20),
   `MCP_SESSION_IDLE_MS` (30 min), `MCP_RATE_LIMIT_PER_MINUTE` (600 per client),
   `MCP_MAX_BODY_BYTES` (10 MiB). For a 256 MiB memory limit set `MCP_MAX_SESSIONS` to about 400.
@@ -862,7 +917,7 @@ instance: about 90 MiB RSS idle plus 0.3 MiB per open session; tool-pipeline ove
 
 ## 8. Shutdown
 
-On SIGTERM or SIGINT the HTTP server:
+On SIGTERM or SIGINT the server:
 
 1. report `draining` on `/readyz` (503) and refuse new sessions with 503 and `Retry-After: 5`;
 2. stop accepting connections and wait for in-flight tool calls for up to 80 % of
@@ -873,10 +928,6 @@ On SIGTERM or SIGINT the HTTP server:
 If shutdown takes longer than `MCP_SHUTDOWN_GRACE_MS`, the process exits with code 1
 (`server.shutdown_timeout`). Set the orchestrator's termination grace period above `MCP_SHUTDOWN_GRACE_MS`.
 While a drive with [credentials](#credentials-from-files) hangs, the exit code is 137.
-
-A STDIO server exits on a signal, when the client closes stdin or stdout, and after a message of more than 10 MiB,
-which the MCP SDK doesn't read. It closes the connection at once, which cancels the calls in progress and their SAP
-requests, writes the last audit record, and has 5 seconds for that.
 
 A server that can't write its log any more, because the reader of `stderr` is gone or the disk is full, shuts down in
 the same way, with exit code 1. With `MCP_AUDIT_OUTPUT=stderr` it goes on instead, and refuses changes.
@@ -921,7 +972,8 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 
 | Symptom | Likely cause | Action |
 |---|---|---|
-| Start-up fails: `Refusing to start an HTTP transport without inbound authentication` | fail-closed default | configure `MCP_AUTH_ISSUER`/`MCP_AUTH_AUDIENCE`, or opt out explicitly |
+| Start-up fails: `Refusing to start without inbound authentication` | fail-closed default | configure `MCP_AUTH_ISSUER`/`MCP_AUTH_AUDIENCE`, or opt out explicitly |
+| A client says that the server has ended, or that it gives no answer, since the update to 4.0.0 | the client starts the server as its child process, over STDIO | run the server as a service and give the client its [address](../README.md#connecting-mcp-clients) ([ADR 0025](adr/0025-streamable-http-only.md)) |
 | Start-up fails: `… must use https://` | `http://` SAP or token URL | use `https://` (plain http only for loopback) |
 | Start-up fails: `Environment validation failed` | invalid variable | fix the listed variables; see `.env.example` |
 | Start-up fails: `Credentials can't be read from their files` | the listed files are missing, empty, unreadable for this user or on a drive that doesn't answer; a certificate is damaged or cut off, or a private key doesn't belong to it | fix them; see [Credentials from files](#credentials-from-files) |
@@ -933,9 +985,10 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Tool result `[INSUFFICIENT_SCOPE]` | token lacks `sap.write` / `sap.destructive` for that action | grant the scope, or use a read-only workflow |
 | Tool result `[FORBIDDEN_BY_PROFILE]` | `MCP_TOOL_PROFILE=read-only`, or a tool or action outside `MCP_ALLOWED_TOOLS` | intended; use a full-profile deployment for changes, or add the tool to the list |
 | A tool, an action or a resource is missing from the list; a call answers "tool not found" or "invalid arguments" | the deployment leaves it out (`MCP_ALLOWED_TOOLS`), or the caller may not use it: read-only profile, token scopes, or payload access off | intended ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)); add it to `MCP_ALLOWED_TOOLS`, grant the scope and open a new session, or set `MCP_TOOL_VISIBILITY=all` to list what the caller may not use |
+| `sap_cpi_list_ended_messages` or `sap_export_get` is missing from the list, also with `MCP_TOOL_VISIBILITY=all` | tools that read in bulk are off by default | read [what SAP's API Policy says](sap-api-policy.md#4-reading-in-bulk-and-the-export-tool), then set `MCP_ENABLE_MESSAGE_LIST=true` or `MCP_ENABLE_EXPORT_TOOL=true` |
 | Tool result `[PAYLOAD_ACCESS_DISABLED]` | the call returns message bodies or stored content | set `MCP_ALLOW_PAYLOAD_ACCESS=true` if that data may reach the model |
 | Tool result `[AUDIT_UNAVAILABLE]` | the server can't record the change, so it doesn't make it | `audit.output` in the log says why: a full disk, missing permissions, or nobody reads the pipe. Changes work again with the next record that can be written |
-| Start-up fails: `MCP_APPROVAL=grant needs the HTTP transport` or `MCP_APPROVAL=confirm needs MCP_STATE_KEY` | the server couldn't check the approvals that it would ask for | [Changes with approval](#changes-with-approval) says what each mode needs |
+| Start-up fails: `MCP_APPROVAL=grant needs MCP_AUTH_ISSUER` or `MCP_APPROVAL=confirm needs MCP_STATE_KEY` | the server couldn't check the approvals that it would ask for | [Changes with approval](#changes-with-approval) says what each mode needs |
 | Tool result `[APPROVAL_REQUIRED]`, or the protocol error -32021 | with `grant`, the call carries no approval; with `confirm`, the client can't show questions | intended. Plan the change and have it approved, or use a client that supports elicitation. If the client did send an approval, look whether a gateway removes `_meta` |
 | Tool result `[APPROVAL_INVALID]` | the message says which rule the approval breaks. Shortly after a restart, approvals are still refused as issued before the start | get a new approval. If the keys can't be fetched, see `approval.keys` in the log |
 | Tool result `[PLAN_STALE]` | SAP has changed since the plan | make a new plan and have it approved. If it happens every time for one integration flow, SAP exports the flow differently each time; please open an issue |
@@ -963,13 +1016,12 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Tool result `[CONCURRENCY_LIMIT]` | per-session limit or full domain bulkhead | reduce parallel calls; tune `MCP_MAX_CONCURRENT_TOOL_CALLS`, `SAP_MAX_CONCURRENCY`, `SAP_MAX_QUEUE` |
 | Tool result `[UPSTREAM_UNAVAILABLE]` quickly for one domain | circuit open after repeated failures | check `sap.circuit` logs and `/status`; it probes again after `SAP_CIRCUIT_RESET_MS` |
 | Tool result `[UPSTREAM_TIMEOUT]` | SAP slower than `SAP_TIMEOUT_MS` | narrow the query or raise the timeout |
-| Tool result `[PAYLOAD_TOO_LARGE]` | SAP response above `SAP_MAX_RESPONSE_BYTES` | use `$select`/`$top`, or raise the limit |
+| Tool result `[PAYLOAD_TOO_LARGE]` | SAP response above `SAP_MAX_RESPONSE_BYTES`. From `sap_cpi_list_ended_messages` also: more than 5,000 messages ended in one second, or `MCP_MAX_RESULT_BYTES` is below 8,192 | use `$select`/`$top`, or raise the limit. The message says which case it is, and for a second the `from` to go on with |
 | Tool result `[UPSTREAM_URL_REJECTED]` | SAP returned a link to another origin | intended: credentials are never sent to other origins |
 | Tool result `[UPSTREAM_UNAUTHORIZED]` after a token refresh | wrong client credentials or token URL | check the service key. With a client certificate, `SAP_<SERVICE>_TOKEN_URL` has to be the address for certificates |
 | Tool result `[UPSTREAM_FORBIDDEN]` | the service key lacks the role for this call | [`--check`](#checking-a-deployment) names it; add the [role](#roles-at-sap) to the service key |
 | Tool result `[UPSTREAM_INVALID_RESPONSE]` that names a web page | a wrong `SAP_*_URL`, or a logon page in front of the API | take the address from the service key |
 | A diagnostic tool shows other field names in another client | one client gives the model the text, the other the structured form | intended, both say the same; see [Results for programs](#results-for-programs) |
-| STDIO client reports parse errors | something writes to stdout (for example a preload or exporter) | send diagnostics to stderr only |
 
 For more detail set `LOG_LEVEL=debug`: SAP requests are logged with method, path, masked query and
 sanitized headers. Debug logs still never contain tokens, secrets or bodies.
@@ -984,6 +1036,7 @@ what it rests on:
 |---|---|
 | `logLevels` | log levels of the messages with an error that were read. At `ERROR` SAP keeps failed messages only, at `NONE` none ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/setting-log-levels-4e6d3fc.md)) |
 | `externalLogging` | `active`: messages can be stored outside SAP instead. `inactive`. `not_available`: the tenant has no External Logging, as on Neo. `unknown`: SAP didn't say; grant the technical user `ExternalLoggingActivationRead` ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/external-logging-ad719c1.md)). Asked for again after ten minutes |
+| `filteredBy` | only with a [`messageFilter`](#one-interface-of-a-shared-flow): the parts of it that the result is limited to |
 | `notes` | what follows from that, in words: why there is no failure rate, that the log may be incomplete, that the window reaches back further than the 30 days SAP keeps by default |
 
 `failureRate` is `null` when the log doesn't hold the messages that succeeded. Verdicts of
@@ -1054,6 +1107,46 @@ rules, `error-fingerprint/v1`. They have been the same since 3.1.0, and only a m
 another name. Whoever keeps fingerprints can keep the name with them, and sees then that the old ones don't match any
 more. Error texts are shortened to their first 300 and last 500 characters; `sap_cpi_get_message_processing_logs` with
 `detail: "error_info"` returns up to 6,000.
+
+### One interface of a shared flow
+
+Several interfaces can share an integration flow, for example one that routes messages. With `messageFilter`,
+`sap_cpi_get_process_health`, `sap_cpi_summarize_failures` and `sap_cpi_find_messages_by_business_key` return the
+numbers and messages of one of them ([ADR 0027](adr/0027-messages-of-one-interface.md)):
+
+```json
+{
+  "integrationFlowId": "acme_router",
+  "messageFilter": { "sender": "SHOP", "customHeader": { "name": "Interface", "value": "ORDERS" } }
+}
+```
+
+| Part | The flow sets it with |
+|---|---|
+| `sender`, `receiver`, `applicationMessageType` | the headers [`SAP_Sender`, `SAP_Receiver` and `SAP_MessageType`](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/headers-and-exchange-properties-provided-by-the-integration-framework-d0fcb09.md) |
+| `customHeader` | [a script](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/use-custom-header-properties-to-search-for-message-processing-logs-d4b5839.md) that writes a custom header property |
+
+- **All parts have to fit, and each is compared exactly.** A flow that sets the receiver twice writes both into the log,
+  as `ERP,CRM`. Only a filter with this whole text finds such a message.
+- **The deployment is that of the whole flow**, and goes into the verdict. The rest is about the messages that fit.
+- **Look for `basis.filtered_by`** (in the text `filteredBy`). It names the parts that were used. If it is missing, the
+  server doesn't know the filter, or its name was misspelled, and the numbers are those of the whole flow.
+- **A message without the values isn't found.** That is so for every message that failed before the flow set them. So
+  set them in the first steps, and ask without the filter from time to time: only the numbers of the whole flow have
+  such messages.
+- **Related messages** (`includeRelated`) have to fit as well. A note says how many don't. A later flow that doesn't
+  set the values is one of these cases.
+
+A tenant that refuses the filter fails the call. So does one that ignores it:
+
+| Error | What it means |
+|---|---|
+| "SAP refused a request with messageFilter" | SAP's own error follows |
+| `NOT_AVAILABLE`, "This tenant doesn't apply messageFilter" | SAP returned messages that don't fit. For a custom header the server asks for a value that no message has, once per call, because SAP names this filter in [its documentation](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/query-options-99f4b70.md) and not in its API definition |
+| `UPSTREAM_INVALID_RESPONSE`, "lists don't say how many messages match" | Only with `customHeader`: SAP documents no other way to count by it |
+
+How many requests a call with a filter takes is in the [tool reference](tools.md#sap_cpi_get_process_health). None of
+this has run against an SAP tenant yet.
 
 ### What a status says about a delivery
 

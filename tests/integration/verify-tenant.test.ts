@@ -37,7 +37,11 @@ const ENTRY = {
   ...{ MessageGuid: "acme-guid", CorrelationId: "acme-correlation", ApplicationMessageId: "acme-order-4711" },
   ...{ DataStoreName: "acme-store", IntegrationFlow: "acme_orders", Type: "", VariableName: "acme-variable" },
   ...{ Agency: "acme", Scheme: "acme", Hexagency: "61636d65", Hexscheme: "61636d65", Hexid: "61636d65" },
+  ...{ Sender: "acme-shop", Receiver: "acme-erp", ApplicationMessageType: "" },
   ...{ queueName: "acme-queue", jmsMessageId: "acme-jms", Value: "acme-value", Status: "FAILED" },
+  // An hour ago, so that every list by time has it.
+  LogEnd: `/Date(${Date.now() - 3_600_000})/`,
+  CustomHeaderProperties: { results: [{ Name: "acme name", Value: "acme-value" }] },
   ...Object.fromEntries(
     ["proxyEndPoints", "targetEndPoints", "policies", "apiProxies", "apiProducts"].map((name) => [
       name,
@@ -46,6 +50,8 @@ const ENTRY = {
   ),
   globexOrderNumber: "acme-order-4711",
 };
+/** SAP's way to ask for the messages with the custom header of ENTRY. */
+const HEADER_OF_ENTRY = "'acme name' eq 'acme-value'";
 const LOG_LINES = `10.0.0.1 - acme-user [19/Dec/2026:08:00:00 +0000] "GET /http/acme/orders?id=4711 HTTP/1.1" 401 12\n`;
 const LOG_FILE = {
   Name: "http_access_04766fd_2026-12-19.log.gz",
@@ -66,9 +72,15 @@ function tenant(reply: Reply = () => undefined) {
     const at = decodeURIComponent(url.pathname);
     sent.push(`${init.method ?? "GET"} ${url.origin}${at}`);
     const one = /[)]$|\/(acme[^/]*|\d+)$/.test(at);
+    const byHeader = url.searchParams.get("filterCustomHeaderProperties");
     const odata = (entry: object) => (one ? { d: entry } : { d: { results: [entry] } });
     const answer = (): Response => {
       if (input === TOKEN_URL) return Response.json({ access_token: "acme-token", expires_in: 3600 });
+      if (byHeader !== null) {
+        const fitting = byHeader === HEADER_OF_ENTRY ? [ENTRY] : [];
+        const results = fitting.slice(Number(url.searchParams.get("$skip") ?? 0));
+        return Response.json({ d: { results, __count: String(fitting.length) } });
+      }
       if (at.endsWith("/$count")) return new Response("4711", { headers: { "content-type": "text/plain" } });
       if (/LogFiles\(.*\/\$value$/.test(at)) return new Response(gzipSync(LOG_LINES));
       if (/DesigntimeArtifacts\(.*\/\$value$/.test(at)) {
@@ -234,6 +246,90 @@ describe("the number in a list of messages", () => {
     const report = await verifyTenant(CPI, { fetch });
     expect(report).toContain(`- ${fact}`);
     expect(report).not.toMatch(VALUES);
+  });
+});
+
+it("asks the token issuer for nothing: the check is about SAP's services only", async () => {
+  const audience = "https://mcp.example.test/mcp";
+  const issuer = await startTestIssuer({ audience });
+  try {
+    const settings = { ...CPI, MCP_AUTH_ISSUER: issuer.issuer, MCP_AUTH_AUDIENCE: audience };
+    const report = await verifyTenant(settings, { fetch: tenant().fetch });
+    expect(report).toContain("- `--check`: works with `MonitoringDataRead`");
+    expect(issuer.jwksFetches()).toBe(0);
+  } finally {
+    await issuer.close();
+  }
+});
+
+describe("the filters for the messages of one interface", () => {
+  /** A tenant that filters, or one that ignores the option for custom headers. */
+  const factsOf = async (ignores: boolean) => {
+    const { fetch } = tenant();
+    const filtering: FetchLike = (input, init) => {
+      const { pathname, searchParams } = new URL(input);
+      const option = searchParams.get("filterCustomHeaderProperties");
+      if (!pathname.endsWith("/MessageProcessingLogs") || option === null) return fetch(input, init);
+      const found = ignores || option === HEADER_OF_ENTRY ? 4711 : 0;
+      const results = found > 0 ? [ENTRY] : [];
+      return Promise.resolve(Response.json({ d: { results, __count: String(found) } }));
+    };
+    const report = await verifyTenant(CPI, { fetch: filtering });
+    expect(report).not.toMatch(VALUES);
+    const [, facts = ""] = report.split("Does SAP filter messages by sender, receiver, type and custom header?");
+    return facts
+      .split("\n#")[0]!
+      .replace(/ in \S+ s/g, "")
+      .split("\n")
+      .filter((line) => line.startsWith("- "));
+  };
+
+  it("are asked for one by one, and by a header value that no message has", async () => {
+    const facts = await factsOf(false);
+    expect(facts).toEqual([
+      "- The latest messages: 200, messages: 1.",
+      "- `Sender eq …`: 200, messages: 1, with this value: 1.",
+      "- `Receiver eq …`: 200, messages: 1, with this value: 1.",
+      "- `ApplicationMessageType`: none of them has one.",
+      "- `filterCustomHeaderProperties`, one message: 200, messages: 1, their number: more.",
+      "- With a value that no message has: 200, messages: 0, their number: as many. SAP ignores the option if it has messages or more.",
+      "- With the first value and `$skip=1`: 200, messages: 1, their number: more.",
+    ]);
+    const ignored = await factsOf(true);
+    expect(ignored[5]).toContain("messages: 1, their number: more.");
+  });
+});
+
+describe("a list of messages by their end", () => {
+  const second = Math.floor((Date.now() - 3_600_000) / 1000) * 1000;
+  const answersOf = async (ends: readonly (number | null)[], more: object = {}) => {
+    const results = ends.map((end) => ({ ...ENTRY, LogEnd: end === null ? null : `/Date(${end})/`, ...more }));
+    const { fetch } = tenant((at) =>
+      at.endsWith("/api/v1/MessageProcessingLogs") ? Response.json({ d: { results } }) : undefined,
+    );
+    const report = await verifyTenant(CPI, { fetch });
+    expect(report).not.toMatch(VALUES);
+    return report
+      .split("\n")
+      .filter((line) => /^- (?:Up to 1,000 messages|The same with|Messages that have)/.test(line));
+  };
+
+  it.each([
+    ["in order", [0, 5, 5, 2000]],
+    ["in order of their seconds only", [5, 0, 7, 2000]],
+    ["not in order", [2000, 0, 0, 0]],
+  ])("is %s", async (order, offsets) => {
+    const [listed] = await answersOf(offsets.map((ms) => second + ms));
+    expect(listed).toContain(` s, messages: 4, without an end: 0, ${order}, at most 3 in one second.`);
+  });
+
+  it("shows messages without an end, and whether their custom headers came with it", async () => {
+    const [listed, expanded, statuses] = await answersOf([second, null]);
+    expect(listed).toContain("messages: 2, without an end: 1, in order, at most 1 in one second.");
+    expect(expanded).toMatch(/messages: 2, with a list of their properties: 2, properties: 2\.$/);
+    expect(statuses).toContain("`COMPLETED` 1 of 2, `FAILED` 1 of 2");
+    const deferred = { CustomHeaderProperties: { __deferred: { uri: "https://acme.example/x" } } };
+    expect((await answersOf([second], deferred))[1]).toContain("with a list of their properties: 0, properties: 0.");
   });
 });
 
@@ -417,6 +513,18 @@ describe("a run on a tenant with gaps", () => {
     expect(report).toContain(
       "- Nothing was called. `UPSTREAM_UNAUTHORIZED`: No access token. Check SAP_CPI_TOKEN_URL, ",
     );
+  });
+});
+
+describe("the settings of a deployment whose changes need an approval", () => {
+  it.each([
+    ["confirm", {}],
+    ["grant", { MCP_APPROVAL_ISSUER: "https://approvals.acme.example" }],
+  ])("don't stop a run that changes nothing: %s", async (mode, more) => {
+    const { fetch } = tenant((at) => (at === "/oauth/token" ? new Response("", { status: 401 }) : undefined));
+    // Neither names what the mode needs from the server: a state key, or how clients sign in.
+    const report = await verifyTenant({ ...CPI, ...more, MCP_APPROVAL: mode }, { fetch });
+    expect(report).toContain("- Nothing was called. `UPSTREAM_UNAUTHORIZED`");
   });
 });
 

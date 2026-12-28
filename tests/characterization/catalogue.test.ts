@@ -2,7 +2,7 @@
  * tests/characterization/catalogue.test.ts
  *
  * The MCP catalogue (tools/list, resources/list, prompts/list) with every
- * domain and the export tool enabled, compared with the immutable Phase 0
+ * domain and the opt-in tools enabled, compared with the immutable Phase 0
  * golden files. Annotations (added in Phase 1) are pinned by their own snapshot.
  */
 
@@ -45,7 +45,7 @@ describe("Characterization: MCP catalogue", () => {
 
   it("tools/list matches the Phase 0 golden (names, descriptions, input schemas)", async () => {
     const { tools } = await h.client.listTools();
-    expect(tools.length).toBe(57);
+    expect(tools.length).toBe(58);
     const golden = readGolden<Array<Record<string, unknown>>>("tools-list.json");
     const phase0 = tools.filter((t) => !(t.name in ADDED_TOOLS));
     expect(phase0.map((t) => normalizeTool(t))).toEqual(golden.map(normalizeTool));
@@ -101,6 +101,41 @@ describe("Characterization: MCP catalogue", () => {
         const known = before.properties[name]?.["enum"] as string[];
         expect(now.properties[name]?.["enum"], `${tool}.${name}`).toEqual([...known, ...values]);
       }
+    }
+  });
+
+  it("three tools take the same optional messageFilter, which is closed (ADR 0027)", async () => {
+    const { tools } = await h.client.listTools();
+    const having = tools.filter(({ inputSchema }) => "messageFilter" in (inputSchema.properties ?? {}));
+    expect(having.map(({ name }) => name).sort()).toEqual([
+      "sap_cpi_find_messages_by_business_key",
+      "sap_cpi_get_process_health",
+      "sap_cpi_summarize_failures",
+    ]);
+    const text = (maxLength: number) => ({ type: "string", minLength: 1, maxLength });
+    const described = { description: expect.any(String) as string };
+    for (const { inputSchema } of having) {
+      expect(inputSchema.required ?? []).not.toContain("messageFilter");
+      expect(inputSchema.properties?.["messageFilter"]).toEqual({
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          sender: { ...text(512), ...described },
+          receiver: { ...text(512), ...described },
+          applicationMessageType: { ...text(512), ...described },
+          customHeader: {
+            type: "object",
+            additionalProperties: false,
+            required: ["name", "value"],
+            properties: {
+              name: { ...text(200), pattern: "^[^']+$", ...described },
+              value: { ...text(512), pattern: "^[^']+$", ...described },
+            },
+            ...described,
+          },
+        },
+        ...described,
+      });
     }
   });
 

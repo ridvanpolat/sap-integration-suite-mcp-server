@@ -31,9 +31,11 @@ const DEFAULTS: Settings = { SAP_RATE_LIMIT_PER_MINUTE: "300", SAP_RATE_LIMIT_BU
 /** Whatever the settings say: every read and nothing else, whole results, and no call that is answered without SAP. */
 const FIXED: Settings = {
   MCP_TOOL_PROFILE: "read-only",
+  MCP_APPROVAL: "off",
   MCP_TOOL_VISIBILITY: "permitted",
   MCP_ALLOWED_TOOLS: "",
   MCP_ENABLE_EXPORT_TOOL: "false",
+  MCP_ENABLE_MESSAGE_LIST: "true",
   MCP_MAX_RESULT_BYTES: String(64 * 1024 * 1024),
   SAP_CIRCUIT_FAILURE_THRESHOLD: "0",
 };
@@ -82,7 +84,8 @@ export async function verifyTenant(settings: Settings, options: VerifyOptions = 
 
   const runtime = runtimeOf();
   if (runtime.domains.length === 0) throw new Error("The settings name no SAP service. Set a SAP_*_URL.");
-  const checked = await check(env, { fetch: recorder.fetch, logger });
+  // The settings for clients play no part here, and their token issuer isn't the tenant.
+  const checked = await check(env, { servicesOnly: true, fetch: recorder.fetch, logger });
   const patient = runtimeOf({ resilience: { ...config.resilience, ...PATIENT } });
   const client = await connect(runtime);
   const { tools } = await client.listTools();

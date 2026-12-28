@@ -1,8 +1,8 @@
 /**
  * tests/regression/entry-points.test.ts
  *
- * The package offers exactly two transports, STDIO and Streamable HTTP. The HTTP+SSE transport was
- * removed in 2.0.0 (docs/adr/0010).
+ * The package has one transport, Streamable HTTP. HTTP+SSE was removed in 2.0.0 (docs/adr/0010) and STDIO
+ * in 4.0.0 (docs/adr/0025).
  */
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -19,20 +19,18 @@ const pkg = JSON.parse(read("package.json")) as {
   scripts: Record<string, string>;
 };
 
-describe("entry points", () => {
-  it("are STDIO and Streamable HTTP, each compiled from a source file", () => {
+describe("the entry point", () => {
+  it("is the server for Streamable HTTP, under both names that the package has had", () => {
+    const server = "dist/streamable-http.js";
+    expect(pkg.main).toBe(server);
     expect(pkg.bin).toEqual({
-      "sap-integration-suite-mcp-server": "dist/index.js",
-      "sap-integration-suite-mcp-server-http": "dist/streamable-http.js",
+      "sap-integration-suite-mcp-server": server,
+      "sap-integration-suite-mcp-server-http": server,
     });
-    for (const target of [pkg.main, ...Object.values(pkg.bin)]) {
-      expect(existsSync(path.join(REPO_ROOT, target.replace(/^dist\//, "src/").replace(/\.js$/, ".ts"))), target).toBe(
-        true,
-      );
-    }
+    expect(existsSync(path.join(REPO_ROOT, "src/streamable-http.ts"))).toBe(true);
   });
 
-  it("start from npm scripts that point at existing files", () => {
+  it("starts from npm scripts that point at existing files", () => {
     for (const [name, command] of Object.entries(pkg.scripts)) {
       for (const source of command.match(/\b(?:src|scripts)\/[\w/-]+\.ts\b/g) ?? []) {
         expect(existsSync(path.join(REPO_ROOT, source)), `${name}: ${source}`).toBe(true);
@@ -44,13 +42,13 @@ describe("entry points", () => {
     }
   });
 
-  it("do not use the SDK's SSE transport", () => {
+  it("uses no other transport of the SDK", () => {
     const sources = readdirSync(path.join(REPO_ROOT, "src"), { recursive: true, encoding: "utf8" }).filter((file) =>
       file.endsWith(".ts"),
     );
     expect(sources.length).toBeGreaterThan(50);
-    const users = sources.filter((file) => read(path.join("src", file)).includes("SSEServerTransport"));
-    expect(users).toEqual([]);
-    expect(existsSync(path.join(REPO_ROOT, "src/sse.ts"))).toBe(false);
+    const others = /SSEServerTransport|StdioServerTransport|serveStdio|server\/stdio/;
+    expect(sources.filter((file) => others.test(read(path.join("src", file))))).toEqual([]);
+    for (const removed of ["src/sse.ts", "src/index.ts"]) expect(existsSync(path.join(REPO_ROOT, removed))).toBe(false);
   });
 });
