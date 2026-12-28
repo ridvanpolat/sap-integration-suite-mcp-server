@@ -123,9 +123,6 @@ A script or workflow that runs fixed steps without a model is not what 2.2.2 (a)
 rule-based RPA tools (question 40). Every other rule applies to it, 2.2.2 (b) as well: the FAQ names it for data
 extraction tools (question 55).
 
-On STDIO the server runs on one person's computer, with the service key in its configuration and
-without inbound authentication. For a shared or production deployment use HTTP with authentication.
-
 ## 4. Reading in bulk and the export tool
 
 The policy forbids "scraping, harvesting, or systematic and/or large-scale data extraction or

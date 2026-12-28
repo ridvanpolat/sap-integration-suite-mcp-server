@@ -28,4 +28,5 @@ fixes are described in the [CHANGELOG](../../CHANGELOG.md).
 | [0019](0019-describing-an-integration-flow.md) | Describing an integration flow, and a hash of its content | Accepted |
 | [0020](0020-certificates-and-secret-files.md) | Client certificates, and secrets that change while the server runs | Accepted |
 | [0021](0021-changes-with-approval.md) | Changes with a person's approval | Accepted |
+| [0025](0025-streamable-http-only.md) | Streamable HTTP is the only transport | Accepted: STDIO removed in 4.0.0 |
 | [0026](0026-listing-ended-messages.md) | A list of the messages that ended | Accepted: off by default |

@@ -211,6 +211,19 @@ describe("the number in a list of messages", () => {
   });
 });
 
+it("asks the token issuer for nothing: the check is about SAP's services only", async () => {
+  const audience = "https://mcp.example.test/mcp";
+  const issuer = await startTestIssuer({ audience });
+  try {
+    const settings = { ...CPI, MCP_AUTH_ISSUER: issuer.issuer, MCP_AUTH_AUDIENCE: audience };
+    const report = await verifyTenant(settings, { fetch: tenant().fetch });
+    expect(report).toContain("- `--check`: works with `MonitoringDataRead`");
+    expect(issuer.jwksFetches()).toBe(0);
+  } finally {
+    await issuer.close();
+  }
+});
+
 describe("a list of messages by their end", () => {
   const second = Math.floor((Date.now() - 3_600_000) / 1000) * 1000;
   const answersOf = async (ends: readonly (number | null)[], more: object = {}) => {

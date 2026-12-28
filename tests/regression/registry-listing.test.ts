@@ -4,7 +4,8 @@
  * server.json is the server's entry in the MCP Registry, published by publish.yml for every
  * release. The registry accepts it only when the npm package of that version names the server in
  * `mcpName`, the name lies in the publisher's GitHub namespace and the description fits 100
- * characters; the listed environment variables must be ones the server reads.
+ * characters; the listed environment variables must be ones the server reads. The address of a package
+ * that is served over HTTP can only name variables of that list.
  */
 
 import { readFileSync } from "node:fs";
@@ -25,8 +26,8 @@ interface ServerJson {
     registryType: string;
     identifier: string;
     version: string;
-    transport: { type: string };
-    environmentVariables: Array<{ name: string; isSecret?: boolean }>;
+    transport: { type: string; url: string };
+    environmentVariables: Array<{ name: string; isSecret?: boolean; default?: string }>;
   }>;
 }
 
@@ -51,10 +52,18 @@ describe("MCP Registry entry", () => {
         registryType: "npm",
         identifier: pkg.name,
         version: pkg.version,
-        transport: { type: "stdio" },
+        transport: { type: "streamable-http", url: "http://127.0.0.1:{PORT}/mcp" },
       }),
     ]);
     expect(pkg.repository.url).toBe(`git+${server.repository.url}.git`);
+  });
+
+  it("has an address whose variables are settings with a default", () => {
+    const [entry] = server.packages;
+    const names = [...(entry?.transport.url ?? "").matchAll(/\{(\w+)\}/g)].map(([, name]) => name);
+    expect(names).toEqual(["PORT"]);
+    const port = entry?.environmentVariables.find(({ name }) => name === "PORT");
+    expect(read("src/transports/http/serve.ts")).toContain(`const DEFAULT_PORT = ${port?.default};`);
   });
 
   it("keeps the description within the registry's limit", () => {

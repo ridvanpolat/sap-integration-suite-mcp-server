@@ -48,7 +48,8 @@ SSE and Streamable HTTP accepted every request, bound to `0.0.0.0`, answered any
   rule); `Host` validated with the SDK's `localhostHostValidation`/`hostHeaderValidation`
   (`MCP_ALLOWED_HOSTS`); per-client rate limit and per-client session quota; sessions are bound to
   the authenticated subject.
-- STDIO keeps environment credentials, as the specification recommends.
+- STDIO keeps environment credentials, as the specification recommends. (Removed in 4.0.0:
+  [ADR 0025](0025-streamable-http-only.md).)
 
 ## Alternatives considered
 

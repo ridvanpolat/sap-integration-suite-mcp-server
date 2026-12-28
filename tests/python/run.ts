@@ -1,9 +1,9 @@
 /**
  * tests/python/run.ts
  *
- * Runs client.py, a client of the official Python SDK, against the built server (dist/), over HTTP with
- * a bearer token and over STDIO, at MCP 2026-07-28 and with the client's own choice of protocol. SAP and
- * the token issuer are local stubs. CI job "Python client"; by hand:
+ * Runs client.py, a client of the official Python SDK, against the built server (dist/) with a bearer
+ * token, at MCP 2026-07-28 and with the client's own choice of protocol. SAP and the token issuer are
+ * local stubs. CI job "Python client"; by hand:
  *
  *   python3 -m venv <folder> && <folder>/bin/pip install --require-hashes -r tests/python/requirements.txt
  *   npm run build && PYTHON=<folder>/bin/python npx tsx tests/python/run.ts
@@ -61,18 +61,18 @@ function listening(server: ChildProcess): Promise<number> {
   });
 }
 
-async function client(mode: string, version: string, target: readonly string[], env: Record<string, string>) {
-  const args = [path.join(ROOT, "tests/python/client.py"), mode, version, ...target];
+async function client(mode: string, version: string, url: string, token: string) {
+  const args = [path.join(ROOT, "tests/python/client.py"), mode, version, url];
   sap.requests.length = 0;
   const child = spawn(process.env["PYTHON"] ?? "python3", args, {
-    env: { ...base, ...env },
+    env: { ...base, MCP_TOKEN: token },
     stdio: ["ignore", "inherit", "inherit"],
   });
   const [code] = (await once(child, "exit")) as [number | null];
-  if (code !== 0) throw new Error(`${mode} ${target[0]}: the client ended with ${code}`);
+  if (code !== 0) throw new Error(`${mode}: the client ended with ${code}`);
   const reads = sap.requests.filter(({ path: requested }) => requested.startsWith("/api/v1/IntegrationPackages"));
   if (!reads.some(({ headers }) => String(headers["traceparent"]).includes(TRACE_ID))) {
-    throw new Error(`${mode} ${target[0]}: the trace context of the client didn't reach SAP`);
+    throw new Error(`${mode}: the trace context of the client didn't reach SAP`);
   }
 }
 
@@ -82,15 +82,13 @@ const server = spawn(process.execPath, [path.join(ROOT, "dist/streamable-http.js
 });
 try {
   const url = `http://127.0.0.1:${await listening(server)}/mcp`;
-  const token = { MCP_TOKEN: await issuer.sign({ scope: "sap.read" }) };
-  const stdio = ["stdio", process.execPath, path.join(ROOT, "dist/index.js")];
+  const token = await issuer.sign({ scope: "sap.read" });
   for (const [mode, version] of [
     [LATEST, LATEST],
     ["auto", LATEST],
     ["legacy", LEGACY],
   ] as const) {
-    await client(mode, version, ["http", url], token);
-    await client(mode, version, stdio, { ...settings, LOG_LEVEL: "error" });
+    await client(mode, version, url, token);
   }
 } finally {
   server.kill("SIGTERM");
