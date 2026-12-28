@@ -202,6 +202,14 @@ describe("messages in RETRY", () => {
     });
     expect(report.byIntegrationFlow[1].errors.map((e: Json) => e.error)).toEqual(["Failed", "Escalated"]);
   });
+
+  it("names the failure that is the latest, also if SAP lists one without an end before it", async () => {
+    const lost = { guid: "lost", status: "FAILED", hoursAgo: 5, ranMs: null, error: "Timeout" };
+    const later = { guid: "later", status: "FAILED", hoursAgo: 1, error: "Refused" };
+    await tenant({ runs: [lost, later], withoutEnd: "first" });
+    const expected = { lastFailure: "2025-12-31T23:00:01.000Z", lastMessageGuid: "later", lastError: "Refused" };
+    expect((await summary()).byIntegrationFlow[0]).toMatchObject(expected);
+  });
 });
 
 describe("External Logging", () => {

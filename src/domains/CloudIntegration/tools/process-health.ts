@@ -33,6 +33,7 @@ import {
   logLevelsOf,
 } from "./message-basis.js";
 import { errorExcerpt, messageError } from "./message-errors.js";
+import { filterClauses, messageFilterSchema } from "./message-filter.js";
 import { selectMessages, type Found, type MessageSelection } from "./message-selection.js";
 import { describeWindow, fromSchema, sinceHoursSchema, timeWindow, toSchema } from "./time-window.js";
 
@@ -165,6 +166,7 @@ export const processHealthTools = [
       sinceHours: sinceHoursSchema,
       from: fromSchema,
       to: toSchema,
+      messageFilter: messageFilterSchema,
     },
     outputSchema: healthOutput,
     identifiers: { integrationFlowId: sapObject.flow },
@@ -182,12 +184,15 @@ export const processHealthTools = [
         "1",
       "In addition, if SAP's log has no end for some messages, for each of FAILED, ESCALATED and RETRY with more than 100 of them, and for COMPLETED with more than 20":
         "1 or 2",
+      "In addition, with `customHeader` in `messageFilter`, if any message fits": "1",
       ...STATE_REQUEST,
     },
     handler: async (args, ctx) => {
       const { client } = ctx;
+      const { messageFilter: only } = args;
       const window = timeWindow(args);
-      const scope = odataAnd(odataEq("IntegrationFlowName", args.integrationFlowId), window.filter);
+      const ofFlow = odataEq("IntegrationFlowName", args.integrationFlowId);
+      const scope = { filter: odataAnd(ofFlow, filterClauses(only), window.filter), only };
 
       const [deployment, external, messages] = await Promise.all([
         deploymentOf(client, args.integrationFlowId),
@@ -269,7 +274,7 @@ export const processHealthTools = [
         }),
         ...outcomes,
         ...(oldestProcessing && { oldestProcessing }),
-        basis: describeBasis({ window, externalLogging: external, logLevels, note }),
+        basis: describeBasis({ window, externalLogging: external, logLevels, note, only }),
       };
       return ctx.ok(result, { structured: health(result) });
     },

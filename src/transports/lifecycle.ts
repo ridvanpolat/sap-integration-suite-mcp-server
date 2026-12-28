@@ -1,9 +1,8 @@
 /**
  * src/transports/lifecycle.ts
  *
- * Process lifecycle shared by every entry point: one shutdown path for
- * SIGINT/SIGTERM with a grace period, and one handler for fatal errors. Neither
- * writes to stdout, which STDIO reserves for MCP frames.
+ * Process lifecycle: one shutdown path for SIGINT/SIGTERM with a grace period,
+ * and one handler for fatal errors. Both write to the log only.
  */
 
 import { readsEnd } from "../core/credentials/source.js";

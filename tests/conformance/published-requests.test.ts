@@ -25,7 +25,7 @@ import { CONTENT_CHANGES, CONTENT_CHANGES_ENV, EXTRA_CASES, type ConformanceCase
 import { requestCallSites, traceCallSites } from "./call-sites.js";
 import { checkRequest, type Finding } from "./check.js";
 import { loadOperations } from "./definitions.js";
-import { REQUEST_EXCEPTIONS } from "./exceptions.js";
+import { OPTION_EXCEPTIONS, REQUEST_EXCEPTIONS } from "./exceptions.js";
 import { INCLUDED, permissionFor } from "./sap-permissions.js";
 
 const operations = loadOperations();
@@ -149,8 +149,9 @@ describe("ADR 0015: the server sends published requests only", () => {
 
   it("needs every exception, and each has a reason and a link to SAP's documentation", () => {
     const used = new Set(sent.map((s) => s.exception));
-    expect(REQUEST_EXCEPTIONS.filter((exception) => !used.has(exception)).map((e) => e.template)).toEqual([]);
-    for (const exception of REQUEST_EXCEPTIONS) {
+    const all = [...REQUEST_EXCEPTIONS, ...OPTION_EXCEPTIONS];
+    expect(all.filter((exception) => !used.has(exception)).map((e) => e.template)).toEqual([]);
+    for (const exception of all) {
       expect(exception.reason.length).toBeGreaterThan(40);
       expect(exception.documentation).toMatch(/^https:\/\/(api\.sap\.com|help\.sap\.com|github\.com\/SAP-docs)\//);
     }
@@ -324,6 +325,12 @@ describe("the check notices requests that SAP does not publish", () => {
     expect(check("CloudIntegration", "GET /api/v1/KeystoreEntries")).toBe("required option keystoreName is missing");
     expect(check("CloudIntegration", "GET /api/v1/Variables?$filter=IntegrationFlow%20eq%20'a'")).toBe(
       "option $filter is not offered",
+    );
+    // SAP documents this one for the list of messages, and not for their number.
+    const byHeader = "filterCustomHeaderProperties='po_number'%20eq%20'12345'";
+    expect(check("CloudIntegration", `GET /api/v1/MessageProcessingLogs?${byHeader}`)).toBeUndefined();
+    expect(check("CloudIntegration", `GET /api/v1/MessageProcessingLogs/$count?${byHeader}`)).toBe(
+      "option filterCustomHeaderProperties is not offered",
     );
     // The same option is the caller's business when the caller wrote it.
     const filter = "IntegrationFlow eq 'a'";

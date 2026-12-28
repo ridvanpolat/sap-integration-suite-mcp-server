@@ -1,6 +1,7 @@
 # ADR 0017 — One audit record for every agent call
 
-- Status: Accepted (owner decision of 2026-12-24, with the answers in section 9)
+- Status: Accepted (owner decision of 2026-12-24, with the answers in section 9). What it says about STDIO ended with
+  4.0.0 ([ADR 0025](0025-streamable-http-only.md))
 - Related: ADR 0006 (observability), ADR 0011 (technical identity), ADR 0016 (structured results)
 
 ## Context

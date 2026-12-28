@@ -129,6 +129,13 @@
     }
   },
   {
+    "name": "sap_cpi_list_ended_messages",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "sap_cpi_check_artifact",
     "annotations": {
       "readOnlyHint": true,

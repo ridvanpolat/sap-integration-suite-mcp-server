@@ -1,6 +1,6 @@
 # Example results
 
-Calls of four tools with the structured results that they return, for writing a program that calls this server and for
+Calls of five tools with the structured results that they return, for writing a program that calls this server and for
 testing it without one. Each file has the name of its `tool`, the `arguments` of the call and the `structuredContent` of
 the answer.
 
@@ -11,6 +11,12 @@ the answer.
 | `flow-not-deployed` | The flow is saved, and SAP runs no version of it |
 | `document-found` | A failed message, found by an order number, and the message of another flow that belongs to it |
 | `document-not-found` | No message has this number. The notes say why that is no proof that none ran |
+| `one-of-two-interfaces` | Orders and payments share a flow. With a `messageFilter` the results are about the orders alone: 30 got through, then 6 failed. `basis.filtered_by` names the parts of the filter that were used |
+| `messages-first-page` | The messages that ended from 23:40 on, four on a page. The error texts of two were asked for, so the third failed message has `error_read: false`. `page.next` has the cursor for the rest |
+| `messages-last-page` | The rest, read with that cursor. There is no `page.next`, and the next run starts at `summary.covered.to` |
+
+The last two are of `sap_cpi_list_ended_messages`, which is there only with `MCP_ENABLE_MESSAGE_LIST=true`
+([Listing every message](../../../docs/operations.md#listing-every-message)).
 
 **None of this comes from an SAP tenant.** The customer `acme`, its flows, numbers and errors are invented, and the
 results are what the tools make of a simulated SAP at 2026-01-01T00:00:00Z. A tenant can leave out values that are here.

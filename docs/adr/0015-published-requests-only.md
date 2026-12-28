@@ -67,6 +67,12 @@ sent and links to SAP's documentation. An entry that no request uses fails the t
 | `GET /MessageProcessingLogCustomHeaderProperties` with `$expand=Log` | Documented by SAP as the way to search logs by a custom header. |
 | `GET /apiportal/api/1.0/Management.svc/VirtualHosts` | Documented by SAP as the way to read a virtual host's ID. |
 
+The same goes for a query option that SAP documents for one operation only, and not in its definition. There is one:
+
+| Option | Reason |
+|---|---|
+| `filterCustomHeaderProperties` of `GET /MessageProcessingLogs` | Documented by SAP as the way to filter the list of messages by a custom header. The server doesn't send it to `/$count`, for which SAP doesn't mention it ([ADR 0027](0027-messages-of-one-interface.md)). |
+
 ### 3. What SAP doesn't offer is refused, with the reason
 
 Two answers, both before the request is sent:

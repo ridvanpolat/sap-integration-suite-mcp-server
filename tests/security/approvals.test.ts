@@ -725,10 +725,7 @@ const agent: Partial<AuthInfo> = {
 };
 
 describe("grant", () => {
-  const inbound: RuntimeOptions["inbound"] = {
-    transport: "streamable-http",
-    auth: { resourceUrl: SERVER, clockToleranceSeconds: TOLERANCE },
-  };
+  const inbound: RuntimeOptions["inbound"] = { auth: { resourceUrl: SERVER, clockToleranceSeconds: TOLERANCE } };
   const grantEnv = () => ({ MCP_APPROVAL: "grant", MCP_APPROVAL_ISSUER: issuer.issuer });
   const start = async (options: AuditedOptions = {}) => {
     await connect({ auth: agent, ...options, env: { ...grantEnv(), ...options.env }, runtime: { inbound } });
@@ -1130,7 +1127,6 @@ describe("every change of every tool", () => {
 
 describe("a deployment starts only if it can check the approvals that it asks for", () => {
   const config = (env: Record<string, string>) => parseEnvConfig({ ...AUDIT_ENV, ...env });
-  const http = { transport: "streamable-http" } as const;
   const GRANT = { MCP_APPROVAL: "grant", MCP_APPROVAL_ISSUER: "https://approvals.example.test" };
 
   it.each([
@@ -1153,13 +1149,12 @@ describe("a deployment starts only if it can check the approvals that it asks fo
   });
 
   it("not with grant where nobody signs in", () => {
-    expect(() => createRuntime(config(GRANT))).toThrow("MCP_AUTH_ISSUER");
-    expect(() => createRuntime(config(GRANT), { inbound: http })).toThrow("MCP_AUTH_ISSUER");
+    expect(() => createRuntime(config(GRANT))).toThrow("MCP_APPROVAL=grant needs MCP_AUTH_ISSUER");
   });
 
-  it("not with confirm over HTTP without a key that every replica has", () => {
-    expect(() => createRuntime(config({ MCP_APPROVAL: "confirm" }), { inbound: http })).toThrow("MCP_STATE_KEY");
-    expect(createRuntime(config({ MCP_APPROVAL: "confirm" })).approval).toBeDefined();
+  it("not with confirm without a key that every replica has", () => {
+    expect(() => createRuntime(config({ MCP_APPROVAL: "confirm" }))).toThrow("MCP_STATE_KEY");
+    expect(createRuntime(config({ MCP_APPROVAL: "confirm", MCP_STATE_KEY: STATE_KEY })).approval).toBeDefined();
   });
 
   it("and no server without the check", () => {

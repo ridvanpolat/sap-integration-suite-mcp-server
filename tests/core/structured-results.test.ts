@@ -19,6 +19,8 @@ import { EXTRA_CASES } from "../conformance/cases.js";
 import { captureStderr, type CapturedStderr } from "../support/capture-stderr.js";
 import { closed, ENVELOPE, problemsOf, STRICT_ENVELOPE, trustedPart } from "../support/structured-results.js";
 import { parseEnvConfig } from "../../src/config/env.js";
+import { longestPage } from "../../src/core/tool-results.js";
+import { DEFAULT_TOOL_POLICY, defineTool } from "../../src/core/tools.js";
 
 const DECLARED = [
   "sap_cpi_check_artifact",
@@ -27,6 +29,7 @@ const DECLARED = [
   "sap_cpi_find_messages_by_business_key",
   "sap_cpi_get_inbound_access_log",
   "sap_cpi_get_process_health",
+  "sap_cpi_list_ended_messages",
   "sap_cpi_list_recent_changes",
   "sap_cpi_manage_designtime_artifact",
   "sap_cpi_manage_messaging_queues",
@@ -305,6 +308,40 @@ describe("the page of a list", () => {
   it("ignores a count that is no number", async () => {
     await start({ MCP_STRUCTURED_RESULTS: "all" }, rows(1, { __count: "many" }));
     expect(await page({ inlinecount: "allpages" })).toEqual({ truncated: false, returned: 1 });
+  });
+});
+
+describe("a page that goes on with a cursor", () => {
+  const definition = defineTool({
+    name: "acme_list",
+    description: "Lists something",
+    access: { level: "read" },
+    inputSchema: {},
+    identifiers: {},
+    handler: (_args, ctx) => Promise.resolve(ctx.ok({})),
+  });
+  /** Room for a few entries of about 100 bytes. */
+  const policy = { ...DEFAULT_TOOL_POLICY, maxResultBytes: 2000 };
+  const pageOf = (count: number) => {
+    const items = Array.from({ length: count }, (_, id) => ({ id, text: "x".repeat(id % 3 === 0 ? 150 : 50) }));
+    return { data: { items }, structured: { items, next: { cursor: String(count) } } };
+  };
+  const bytes = (count: number) => Buffer.byteLength(JSON.stringify(pageOf(count).data, null, 2));
+
+  it("has as many entries as there is room for, and the cursor of the last of them", () => {
+    const asked: number[] = [];
+    const { structured } = longestPage(definition, policy, (most) => {
+      asked.push(most);
+      return pageOf(Math.min(most, 300));
+    });
+    const { length } = structured.items;
+    expect(structured.next).toEqual({ cursor: String(length) });
+    expect([bytes(length) <= 2000, bytes(length + 2) <= 2000]).toEqual([true, false]);
+    expect(asked.length).toBeLessThan(6);
+  });
+
+  it("is an error if it doesn't get shorter, and no loop without an end", () => {
+    expect(() => longestPage(definition, policy, () => pageOf(300))).toThrow("A page with 300 entries was made");
   });
 });
 

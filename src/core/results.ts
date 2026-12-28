@@ -30,12 +30,16 @@ const sourceSchema = z
   })
   .describe("The deployment that answered");
 
-const pageSchema = z.object({
-  truncated: z.boolean().describe("Something of what was asked for is missing"),
-  returned: z.int(),
-  total: z.int().optional(),
-  next: z.object({ skip: z.int() }).optional().describe("Arguments that get the next page from the same call"),
-});
+const pageSchemaWith = <N extends z.ZodType>(next: N) =>
+  z.object({
+    truncated: z.boolean().describe("Something of what was asked for is missing"),
+    returned: z.int(),
+    total: z.int().optional(),
+    next: next.optional().describe("Arguments that get the next page from the same call"),
+  });
+
+const pageSchema = pageSchemaWith(z.object({ skip: z.int() }));
+const cursorPageSchema = pageSchemaWith(z.object({ cursor: z.string() }));
 
 const errorSchema = z.object({
   // Not an enum: a release can add a code without a new schema.
@@ -61,6 +65,10 @@ export const untrustedSchema = <T extends string>(...names: T[]) =>
 /** Schema of a tool that returns a list. */
 export const listSchema = <I extends z.ZodType, E extends z.ZodRawShape>(item: I, more: E) =>
   z.object({ source: sourceSchema, ...more, items: z.array(item), page: pageSchema });
+
+/** Schema of a tool whose list goes on with a cursor. */
+export const cursorListSchema = <I extends z.ZodType, E extends z.ZodRawShape>(item: I, more: E) =>
+  z.object({ source: sourceSchema, ...more, items: z.array(item), page: cursorPageSchema });
 
 /** Schema of a tool that returns one thing. `page` is there only when it had to be shortened. */
 export const itemSchema = <I extends z.ZodType, E extends z.ZodRawShape>(item: I, more: E) =>
@@ -147,13 +155,15 @@ export interface StructuredData {
   /** Something of what was asked for is missing from `items`. */
   readonly truncated?: boolean;
   readonly total?: number;
+  /** Where the list goes on, for a tool that takes a cursor and not `skip`. */
+  readonly next?: { readonly cursor: string };
   /** How much of something longer `item` has, in units that `skip` counts as well, such as the lines of a file. */
   readonly part?: { readonly returned: number; readonly total: number };
 }
 
 /** The data that a tool with this output schema hands over. */
 export type DataFor<T extends z.ZodObject> = Omit<z.input<T>, "source" | "page"> &
-  Pick<StructuredData, "truncated" | "total" | "part">;
+  Pick<StructuredData, "truncated" | "total" | "next" | "part">;
 
 export interface ResultFrame {
   readonly source: ResultSource;
@@ -165,12 +175,13 @@ export interface ResultFrame {
 }
 
 function pageOf(data: StructuredData, frame: ResultFrame, returned: number, shortened: boolean): object {
-  const { items = [], total } = data;
+  const { items = [], total, next } = data;
   const more = Boolean(data.truncated) || returned < items.length;
   return {
     truncated: more || shortened,
     returned,
     ...(Number.isSafeInteger(total) && { total }),
+    ...(next && { next }),
     // Without a single entry the next page would be this one.
     ...(more && returned > 0 && frame.skip !== undefined && { next: { skip: frame.skip + returned } }),
   };
@@ -186,15 +197,26 @@ function itemPageOf({ part }: StructuredData, frame: ResultFrame, shortened: boo
   return { truncated: more || shortened, returned, total, ...(more && !shortened && { next: { skip: next } }) };
 }
 
+/** What a tool found, and the bytes of what stands around it. */
+function parts(data: StructuredData, frame: ResultFrame) {
+  const { truncated: _truncated, total: _total, next: _next, part: _part, ...found } = data;
+  // The page can only get shorter than this one, which names every entry and the next page.
+  const page =
+    (data.part && itemPageOf(data, frame, false)) ??
+    pageOf({ ...data, truncated: true }, frame, data.items?.length ?? 1, false);
+  return { found, around: Buffer.byteLength(JSON.stringify({ source: frame.source, page }), "utf8") };
+}
+
+/** Length of the structured form. Up to `frame.maxBytes`, `structuredResult` cuts nothing. */
+export function structuredBytes(data: StructuredData, frame: ResultFrame): number {
+  const { found, around } = parts(data, frame);
+  return around + Buffer.byteLength(JSON.stringify(found), "utf8");
+}
+
 /** The structured form of a success, no longer than `frame.maxBytes`. */
 export function structuredResult(data: StructuredData, frame: ResultFrame): object {
   const { source } = frame;
-  const { truncated: _truncated, total: _total, part: _part, ...found } = data;
-  // The page can only get shorter than this one, which names every entry and the next page.
-  const longestPage =
-    (data.part && itemPageOf(data, frame, false)) ??
-    pageOf({ ...data, truncated: true }, frame, data.items?.length ?? 1, false);
-  const around = Buffer.byteLength(JSON.stringify({ source, page: longestPage }), "utf8");
+  const { found, around } = parts(data, frame);
   const { value, shortened } = fitJson(found, frame.maxBytes - around, { keepProperties: frame.declared });
   const { summary, items, item, basis } = value as StructuredData;
   const itemPage = item && itemPageOf(data, frame, shortened);

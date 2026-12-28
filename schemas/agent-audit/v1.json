@@ -266,6 +266,10 @@
         },
         "redact_secrets": { "type": "boolean" },
         "export_tool": { "type": "boolean" },
+        "message_list": {
+          "type": "boolean",
+          "description": "Whether callers can list the headers of all messages (docs/adr/0026-listing-ended-messages.md)"
+        },
         "approval": {
           "enum": ["off", "confirm", "grant"],
           "description": "What a change needs besides its scope: nothing, an answer of the client's user, or a signed approval (docs/adr/0021-changes-with-approval.md)"

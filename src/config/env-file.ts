@@ -1,10 +1,9 @@
 /**
  * src/config/env-file.ts
  *
- * Loads a `.env` file for the entry points with Node.js's built-in parser
- * (`util.parseEnv`). Nothing is written to stdout, which carries the STDIO
- * transport. A byte order mark at the start of the file is ignored, as dotenv
- * (used up to 2.0.1) did.
+ * Loads a `.env` file for the entry point with Node.js's built-in parser
+ * (`util.parseEnv`). Nothing is printed. A byte order mark at the start of the
+ * file is ignored, as dotenv (used up to 2.0.1) did.
  *
  * Honoured: DOTENV_CONFIG_PATH (default `./.env`), DOTENV_CONFIG_ENCODING and
  * DOTENV_CONFIG_OVERRIDE=true. Variables already set win unless override is set.

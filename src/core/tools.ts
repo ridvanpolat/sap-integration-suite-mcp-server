@@ -63,7 +63,7 @@ import type { ChangeState, ChangeStates } from "./change-plan/state.js";
 import type { AgentAudit, AuditedCall } from "./agent-audit/agent-audit.js";
 import type { Identifiers, RecordedNames } from "./agent-audit/identifiers.js";
 import type { ResultSource, StructuredData, StructuredMode } from "./results.js";
-import { invalidArguments, success, withStructuredError } from "./tool-results.js";
+import { invalidArguments, longestPage, success, withStructuredError, type CursorPage } from "./tool-results.js";
 import { auditTargets } from "./redaction.js";
 import type { RequestContext, SapApiClient, SapClient } from "./apiClient.js";
 import { noRequests } from "./http/types.js";
@@ -171,6 +171,8 @@ export interface ToolContext {
   readonly isPlan?: boolean;
   /** Wraps data into a success result, applying the redaction policy. */
   ok(data: unknown, more?: boolean | ResultOptions): McpToolResult;
+  /** The same for a page that goes on with a cursor: `build` makes one with at most so many entries, until it fits. */
+  page(build: (most: number) => CursorPage): McpToolResult;
   /** Says what SAP returned, for a result that is not built with `ok`. The audit record counts a list. */
   found(data: unknown): void;
   /** Adds names to the record of this call that aren't among its arguments, such as the package of an artifact. */
@@ -192,6 +194,12 @@ export interface ResultOptions {
 
 export type ToolArgs<S extends ToolShape> = z.infer<z.ZodObject<S>>;
 
+/** A setting that has to turn a tool on. */
+export interface OptIn {
+  readonly setting: string;
+  readonly isOn: (config: EnvConfig) => boolean;
+}
+
 export interface ToolDefinition<S extends ToolShape = ToolShape> {
   readonly name: string;
   readonly description: string;
@@ -199,6 +207,8 @@ export interface ToolDefinition<S extends ToolShape = ToolShape> {
   /** Declares `structuredContent` (see `toolOutputSchema`); every success then passes `structured`. */
   readonly outputSchema?: StandardSchemaWithJSON;
   readonly access: AccessSpec;
+  /** Without it, the tool is there wherever its service is configured. */
+  readonly optIn?: OptIn;
   /**
    * The arguments that name an object in SAP, with their place in an audit record (ADR 0017). The
    * record shows them and no other argument, so leave out free text, search values and secrets.
@@ -221,6 +231,8 @@ export interface ToolDefinition<S extends ToolShape = ToolShape> {
   readonly checks?: readonly string[];
   /** How many requests a call sends to SAP, by kind of call. docs/tools.md shows it, and a test counts them. */
   readonly sapRequests?: Readonly<Record<string, string>>;
+  /** Paragraphs for docs/tools.md alone: whoever writes a program needs them, and a model doesn't. */
+  readonly details?: readonly string[];
   /** Arguments with a file in base64, of all actions or by action. A plan shows its size and hash (ADR 0021). */
   readonly fileArguments?: readonly string[] | Readonly<Record<string, readonly string[]>>;
   /** Arguments with the text of a file. A plan shows its size and hash, and what it changes line by line (ADR 0023). */
@@ -237,6 +249,18 @@ export interface ToolDeps {
   readonly domain?: string;
   readonly telemetry?: ToolTelemetry;
 }
+
+/** False for a tool that a setting has to turn on, as long as it doesn't. */
+export const isTurnedOn = ({ optIn }: Pick<ToolDefinition, "optIn">, config: EnvConfig | undefined): boolean =>
+  !optIn || (config !== undefined && optIn.isOn(config));
+
+/** The tools that MCP_ALLOWED_TOOLS names although the setting that turns them on is off. */
+export const namedButOff = (tools: readonly Pick<ToolDefinition, "name" | "optIn">[], config: EnvConfig) =>
+  tools.flatMap(({ name, optIn }) =>
+    optIn && !optIn.isOn(config) && config.allowedTools?.has(name)
+      ? [{ name, reason: `MCP_ALLOWED_TOOLS names it, but it isn't there without ${optIn.setting}=true.` }]
+      : [],
+  );
 
 /** Identity helper that keeps the argument types of a tool definition. */
 export function defineTool<S extends ToolShape>(definition: ToolDefinition<S>): ToolDefinition<S> {
@@ -333,6 +357,10 @@ async function execute<S extends ToolShape>(
         const options = typeof more === "object" ? more : { hasMore: more };
         audited?.found(data, options.structured?.items);
         return success(definition, args, policy, data, options);
+      },
+      page: (build) => {
+        const { data, structured } = longestPage(definition, policy, build);
+        return ctx.ok(data, { structured });
       },
       found: (data) => audited?.found(data),
       record: (names) => audited?.name(names),
@@ -464,12 +492,11 @@ export function registerTool<S extends ToolShape>(
   definition: ToolDefinition<S>,
 ): boolean {
   const policy = deps.policy ?? DEFAULT_TOOL_POLICY;
-  const view: ToolView | undefined = restrictTool(
-    definition,
+  const limits =
     policy.visibility === "all"
       ? { ...UNLIMITED_ACCESS, tools: policy.allowedTools, content: policy.content }
-      : accessLimits(policy),
-  );
+      : accessLimits(policy);
+  const view: ToolView | undefined = isTurnedOn(definition, deps.config) ? restrictTool(definition, limits) : undefined;
   const entry = { definition, view, deps, policy };
   addToCatalogue(server, entry);
   if (!view) return false;

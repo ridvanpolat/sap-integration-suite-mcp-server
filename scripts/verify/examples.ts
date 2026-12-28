@@ -33,6 +33,20 @@ const cpiKey: Field = (entry, { entity }) => {
 };
 
 const nameOrText: Field = (entry) => (typeof entry === "string" ? entry : entry["name"]);
+const textIn = (entry: Entry, name: string) => (typeof entry[name] === "string" && entry[name]) || undefined;
+/** What the log says about a message, as a filter for others like it. */
+const likeThis: Field = (entry) => {
+  const filter = {
+    sender: textIn(entry, "Sender"),
+    receiver: textIn(entry, "Receiver"),
+    applicationMessageType: textIn(entry, "ApplicationMessageType"),
+  };
+  return Object.values(filter).some(Boolean) ? filter : undefined;
+};
+const withThisHeader: Field = (entry) => {
+  const [name, value] = [textIn(entry, "Name"), textIn(entry, "Value")];
+  return name && value && !`${name}${value}`.includes("'") ? { customHeader: { name, value } } : undefined;
+};
 const daysAgo = (days: number) => () => new Date(Date.now() - days * DAY_MS).toISOString();
 
 /** SAP's type of what is deployed, as the tools for content name it. */
@@ -106,6 +120,18 @@ export const EXAMPLES: Readonly<Record<string, readonly Example[]>> = {
   ],
   "sap_cpi_find_messages_by_business_key custom_header": [
     { from: "sap_cpi_get_message_processing_logs custom_headers", take: { headerName: "Name", key: "Value" } },
+  ],
+  "sap_cpi_summarize_failures by sender, receiver and type": [
+    { from: "sap_cpi_get_message_processing_logs list", take: { messageFilter: likeThis } },
+  ],
+  "sap_cpi_summarize_failures by a custom header": [
+    { from: "sap_cpi_get_message_processing_logs custom_headers", take: { messageFilter: withThisHeader } },
+  ],
+  "sap_cpi_list_ended_messages with a custom header": [
+    {
+      from: "sap_cpi_get_message_processing_logs custom_headers",
+      take: { headerNames: ({ Name: name }) => (name ? [name] : undefined) },
+    },
   ],
   sap_cpi_get_inbound_access_log: [
     {
@@ -276,6 +302,9 @@ export const MORE_CALLS: ReadonlyArray<{
     args: { category: "parameters", action: "get", parameterType: "binary" },
   },
   { tool: "sap_cpi_get_inbound_access_log", choice: "one file", args: {}, needsExample: true },
+  { tool: "sap_cpi_list_ended_messages", choice: "with a custom header", args: {}, needsExample: true },
+  { tool: "sap_cpi_summarize_failures", choice: "by sender, receiver and type", args: {}, needsExample: true },
+  { tool: "sap_cpi_summarize_failures", choice: "by a custom header", args: {}, needsExample: true },
   {
     tool: "sap_ia_get_entity",
     choice: "Application, its ApplicationInstances",

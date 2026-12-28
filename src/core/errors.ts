@@ -127,6 +127,9 @@ const PASSING: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
   "AUDIT_UNAVAILABLE",
 ]);
 
+/** True for a failure that passes without a change of the call. */
+export const canPass = (error: SapApiError | ToolInputError): boolean => PASSING.has(error.code);
+
 /** The error in `structuredContent`; the tool pipeline adds the deployment's name. */
 export interface StructuredError {
   readonly error_code: ErrorCode;

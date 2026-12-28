@@ -113,7 +113,7 @@ function start(env: Env, answer: (sent: Sent) => Answer = () => undefined) {
 }
 
 async function connectTo(runtime: Runtime) {
-  await startAudit(runtime, { transport: "stdio" });
+  await startAudit(runtime);
   const server = await createServer({ runtime });
   const [there, here] = InMemoryTransport.createLinkedPair();
   const connected = new Client({ name: "tests", version: "1.0.0" });
@@ -257,7 +257,7 @@ describe("a secret from a file", () => {
     const names = { MCP_AUDIT_OUTPUT: "stderr", MCP_CUSTOMER: "acme" };
     const env = { ...rest, ...names, SAP_CPI_CLIENT_ID_FILE: write("id", "sb-first\n") };
     const { runtime, client: service, sent, auditOutput } = start(env);
-    await startAudit(runtime, { transport: "stdio" });
+    await startAudit(runtime);
     const clientId = () => {
       const { settings, sap } = auditOutput.records().at(-1) as {
         settings?: { services: Array<{ client_id: string }> };
@@ -577,7 +577,7 @@ describe("--check", () => {
   const run = async (env: Env, answer: () => Response = () => Response.json({ d: { results: [] } })) => {
     const written: string[] = [];
     const logger = createLogger({ level: "debug", sink: (line) => void written.push(line) });
-    const report = await check(env, { logger, fetch: () => Promise.resolve(answer()) });
+    const report = await check(env, { servicesOnly: true, logger, fetch: () => Promise.resolve(answer()) });
     const text = formatReport(report);
     for (const secret of [SECRET, folder, "sb-acme", "BEGIN"]) expect(text).not.toContain(secret);
     return { report, written };
