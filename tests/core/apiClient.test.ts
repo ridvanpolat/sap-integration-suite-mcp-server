@@ -564,7 +564,7 @@ describe("Error Handling", () => {
     expect(await answer(value, JSON.stringify(list), "application/json")).toEqual(list);
   });
 
-  it("routes logging exclusively through the logger callback without STDIO pollution", async () => {
+  it("logs through the logger callback only", async () => {
     const loggedMessages: Array<{ level: string; msg: string }> = [];
     const mockLogger = (level: "debug" | "info" | "warn" | "error", msg: string) => {
       loggedMessages.push({ level, msg });

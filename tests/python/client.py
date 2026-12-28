@@ -3,8 +3,7 @@
 The other tests use the TypeScript SDK, which shares its protocol code with the server. This client
 doesn't. tests/python/run.ts starts it once per connection:
 
-    client.py <mode> <version> http <url>                  token in MCP_TOKEN
-    client.py <mode> <version> stdio <command> [argument…]
+    client.py <mode> <version> <url>      token in MCP_TOKEN
 
 `mode` is what the SDK's client takes: a protocol version, "auto" or "legacy". `version` is the protocol
 version that has to come out of it. Any difference from what the server promises ends with exit code 1.
@@ -18,7 +17,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import httpx2
-from mcp import Client, MCPError, StdioServerParameters
+from mcp import Client, MCPError
 from mcp.client.streamable_http import streamable_http_client
 
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -31,21 +30,15 @@ def expect(condition: bool, what: str) -> None:
 
 
 @asynccontextmanager
-async def connect(mode: str, transport: str, target: list[str]) -> AsyncIterator[Client]:
-    if transport == "stdio":
-        # The SDK hands the child only a few variables of this process, so the settings are named.
-        settings = {name: value for name, value in os.environ.items() if name.startswith(("SAP_", "MCP_", "DOTENV_", "LOG_"))}
-        async with Client(StdioServerParameters(command=target[0], args=target[1:], env=settings), mode=mode) as client:
-            yield client
-        return
+async def connect(mode: str, url: str) -> AsyncIterator[Client]:
     headers = {"Authorization": f"Bearer {os.environ['MCP_TOKEN']}"}
     async with httpx2.AsyncClient(headers=headers, timeout=30) as http:
-        async with Client(streamable_http_client(target[0], http_client=http), mode=mode) as client:
+        async with Client(streamable_http_client(url, http_client=http), mode=mode) as client:
             yield client
 
 
-async def main(mode: str, version: str, transport: str, *target: str) -> None:
-    async with connect(mode, transport, list(target)) as client:
+async def main(mode: str, version: str, url: str) -> None:
+    async with connect(mode, url) as client:
         expect(client.protocol_version == version, f"protocol {client.protocol_version}, not {version}")
         # With a fixed version the SDK doesn't ask who the server is.
         if mode != version:
@@ -96,7 +89,7 @@ async def main(mode: str, version: str, transport: str, *target: str) -> None:
         prompts = [prompt.name for prompt in (await client.list_prompts()).prompts]
         expect("cpi-troubleshoot-failed-messages" in prompts, f"prompts: {prompts}")
 
-    print(f"{transport} {mode}: protocol {version}, {len(tools)} tools, {len(resources)} resources, {len(prompts)} prompts")
+    print(f"{mode}: protocol {version}, {len(tools)} tools, {len(resources)} resources, {len(prompts)} prompts")
 
 
 def causes(error: BaseException) -> list[BaseException]:

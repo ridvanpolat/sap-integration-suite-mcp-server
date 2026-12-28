@@ -208,6 +208,19 @@ describe("the number in a list of messages", () => {
   });
 });
 
+it("asks the token issuer for nothing: the check is about SAP's services only", async () => {
+  const audience = "https://mcp.example.test/mcp";
+  const issuer = await startTestIssuer({ audience });
+  try {
+    const settings = { ...CPI, MCP_AUTH_ISSUER: issuer.issuer, MCP_AUTH_AUDIENCE: audience };
+    const report = await verifyTenant(settings, { fetch: tenant().fetch });
+    expect(report).toContain("- `--check`: works with `MonitoringDataRead`");
+    expect(issuer.jwksFetches()).toBe(0);
+  } finally {
+    await issuer.close();
+  }
+});
+
 describe("the content hash of a flow", () => {
   const flow = (at: string) =>
     at.endsWith("/IntegrationRuntimeArtifacts")

@@ -9,15 +9,15 @@
  */
 
 import { deepStrictEqual } from "node:assert";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { recordsIn, type AuditRecord } from "../support/audit-records.js";
 import { startStubSap } from "../support/stub-sap.js";
 
@@ -126,26 +126,36 @@ const sap = await startStubSap();
 
 /** Runs the server for a read and a change, and resolves with what it wrote to stderr. */
 async function useServer(auditOutput: string): Promise<string> {
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [path.join(ROOT, "dist/index.js")],
+  const server = spawn(process.execPath, [path.join(ROOT, "dist/streamable-http.js")], {
     env: {
       DOTENV_CONFIG_PATH: devNull,
+      PORT: "0",
+      MCP_ALLOW_UNAUTHENTICATED: "true",
       SAP_CPI_URL: sap.url,
       MCP_CUSTOMER: "acme",
       MCP_TENANT: "acme-test",
       MCP_AUDIT_OUTPUT: auditOutput,
     },
-    stderr: "pipe",
+    stdio: ["ignore", "ignore", "pipe"],
   });
   let output = "";
-  transport.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
+  const closed = once(server, "close");
+  const url = await new Promise<string>((resolve, reject) => {
+    server.stderr.setEncoding("utf8").on("data", (text: string) => {
+      output += text;
+      const listening = /"event":"server\.listening".*"url":"([^"]+)"/.exec(output)?.[1];
+      if (listening) resolve(listening);
+    });
+    server.once("exit", () => reject(new Error(`The server didn't start:\n${output}`)));
+  });
   const client = new Client({ name: "collector-test", version: "1" });
-  await client.connect(transport);
+  await client.connect(new StreamableHTTPClientTransport(new URL(url)));
   await client.callTool({ name: "sap_cpi_query_entities", arguments: { entity: "IntegrationPackages" } });
   const undeploy = { action: "undeploy", artifactId: "acme_orders" };
   await client.callTool({ name: "sap_cpi_manage_runtime_artifact", arguments: undeploy });
   await client.close();
+  server.kill("SIGTERM");
+  await closed;
   return output;
 }
 

@@ -4,6 +4,39 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+The server is a service that clients reach by address, and no longer a program that a client starts. That is breaking.
+A deployment that is served over HTTP needs no change.
+
+### Removed
+
+- **STDIO**: a client can't start this server as its child process any more. Streamable HTTP is the only transport
+  ([ADR 0025](docs/adr/0025-streamable-http-only.md)).
+  *Migrate*: start the server with `MCP_AUTH_ISSUER` and `MCP_AUTH_AUDIENCE`, and give each client its address
+  ([README](README.md#connecting-mcp-clients)). The settings for SAP move from the client to the server. To try it on
+  your own computer, `MCP_ALLOW_UNAUTHENTICATED=true` is enough. Claude Desktop reaches such an address only from the
+  internet. A client that has to go on as it is names the last version with STDIO,
+  `sap-integration-suite-mcp-server@3.5.1`, which gets no fixes any more.
+- `dist/index.js` and the npm scripts `start:stdio`, `dev:stdio` and `run:stdio`. `npm start` and `npm run dev` start
+  the HTTP server.
+  *Migrate*: use `dist/streamable-http.js`, as the container image always has.
+- The log events `server.started`, `server.connected` and `stdio.error`, which only STDIO had.
+  *Migrate*: nothing over HTTP. There, `server.listening` says that the server is ready.
+
+### Changed
+
+- The command `sap-integration-suite-mcp-server` starts the HTTP server, as `sap-integration-suite-mcp-server-http`
+  does. Without authentication it refuses to start, and its message says that STDIO is gone.
+  *Migrate*: nothing for whoever uses the second name.
+- `--check` always covers the settings for clients as well: the token issuer, its signing keys, and what reduces
+  protection. Without these settings `ok` is `false`.
+  *Migrate*: run the check with all settings of the server.
+- `MCP_APPROVAL=confirm` always needs `MCP_STATE_KEY` or `MCP_STATE_KEY_FILE`.
+  *Migrate*: nothing over HTTP, which needed it before.
+- The entry in the MCP Registry describes a server at `http://127.0.0.1:{PORT}/mcp`, with the settings for signing in.
+  *Migrate*: nothing.
+
 ## [3.5.1] - 2026-12-27
 
 One fix for the security of a server that clients use over HTTP. No tool, parameter, action, field or setting changes.

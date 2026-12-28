@@ -145,7 +145,7 @@ function parseTrustProxy(value: string | undefined): boolean | number | string {
   return value.trim();
 }
 
-/** Parses the HTTP transport configuration; `defaultPort` differs per transport. */
+/** Parses the HTTP transport configuration; `defaultPort` is for an environment without PORT and MCP_PORT. */
 export function parseHttpConfig(env: Record<string, string | undefined>, defaultPort: number): HttpConfig {
   const result = HttpEnvSchema.safeParse({
     host: env["HOST"] || undefined,
@@ -210,13 +210,15 @@ export function parseHttpConfig(env: Record<string, string | undefined>, default
   });
 }
 
-/** Fail-closed rule: the HTTP transport needs authentication unless explicitly opted out. */
+/** Fail-closed rule: the server needs inbound authentication unless explicitly opted out. */
 export function assertAuthenticationConfigured(config: HttpConfig): void {
   if (!config.auth && !config.allowUnauthenticated) {
     throw new Error(
-      "Refusing to start an HTTP transport without inbound authentication. Configure MCP_AUTH_ISSUER and " +
-        "MCP_AUTH_AUDIENCE (OAuth 2.0 bearer tokens), or set MCP_ALLOW_UNAUTHENTICATED=true to accept the risk " +
-        "of exposing every tool under the server's SAP identity.",
+      "Refusing to start without inbound authentication. Configure MCP_AUTH_ISSUER and MCP_AUTH_AUDIENCE " +
+        "(OAuth 2.0 bearer tokens), or set MCP_ALLOW_UNAUTHENTICATED=true to accept the risk of exposing every " +
+        // Whoever updates a client that starts the server as its child process ends up here.
+        "tool under the server's SAP identity. Clients connect over HTTP: since 4.0.0 no client can start this " +
+        "server over STDIO.",
     );
   }
 }

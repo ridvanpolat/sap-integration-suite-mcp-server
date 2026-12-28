@@ -94,9 +94,8 @@ export class ApprovalGate {
   }
 }
 
-/** How clients reach this process. */
+/** How clients sign in to this server. */
 export interface InboundAccess {
-  readonly transport: "stdio" | "streamable-http";
   /** Without it nobody signs in. */
   readonly auth?:
     | {
@@ -110,19 +109,19 @@ export interface InboundAccess {
 /** Throws when the deployment can't check the approvals that it asks for: it must not start then. */
 export function createApprovalGate(
   { approval }: Pick<EnvConfig, "approval">,
-  { transport, auth }: InboundAccess,
+  { auth }: InboundAccess,
   logger: Logger,
 ): ApprovalGate | undefined {
   if (approval.mode === "off") return undefined;
   if (approval.mode === "confirm") {
-    const key = stateKeySource(approval, transport, (state, message) =>
+    const key = stateKeySource(approval, (state, message) =>
       logger[state === "replaced" ? "info" : "warn"]("approval.state_key", { state, message }),
     );
     return new ApprovalGate(new ConfirmCheck(key));
   }
   if (!auth) {
     throw new Error(
-      "MCP_APPROVAL=grant needs the HTTP transport with MCP_AUTH_ISSUER. Where nobody signs in, the server can't tell the caller from the person who approves.",
+      "MCP_APPROVAL=grant needs MCP_AUTH_ISSUER. Where nobody signs in, the server can't tell the caller from the person who approves.",
     );
   }
   const { issuer, jwksUri } = approval;

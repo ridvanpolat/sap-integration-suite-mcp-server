@@ -63,7 +63,7 @@ export interface RuntimeOptions {
   readonly auditLogger?: Logger;
   /** Takes the audit records of agent calls instead of what MCP_AUDIT_OUTPUT names. */
   readonly auditOutput?: AuditOutput;
-  /** How clients reach the process (default: STDIO, where nobody signs in). MCP_APPROVAL depends on it. */
+  /** How clients sign in (default: they don't). MCP_APPROVAL depends on it. */
   readonly inbound?: InboundAccess;
   /** Force metrics on or off (default: on when MCP_METRICS_PORT is configured). */
   readonly metrics?: boolean;
@@ -183,7 +183,7 @@ export function createRuntime(config: EnvConfig, options: RuntimeOptions = {}): 
       instruments,
       logger,
     ),
-    approval: createApprovalGate(config, options.inbound ?? { transport: "stdio" }, logger),
+    approval: createApprovalGate(config, options.inbound ?? {}, logger),
     metrics,
     instruments,
     lifecycle: { draining: false, inFlight: 0 },
@@ -200,7 +200,7 @@ export function toolTelemetry(runtime: Runtime): ToolTelemetry {
  * Writes the first audit record, if the deployment keeps them. Call it before the first client is
  * served. Rejects when the record can't be written: without its audit records the server must not start.
  */
-export async function startAudit(runtime: Runtime, inbound: Inbound): Promise<void> {
+export async function startAudit(runtime: Runtime, inbound: Inbound = {}): Promise<void> {
   try {
     await runtime.agentAudit?.start(auditSettings(runtime.config, clientIdOf(runtime), inbound));
   } catch (error) {
