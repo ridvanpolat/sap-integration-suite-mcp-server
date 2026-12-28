@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [4.0.0] - 2026-12-28
 
 The server is a service that clients reach by address, and no longer a program that a client starts. That is breaking.
 A deployment that is served over HTTP needs no change.
