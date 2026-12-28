@@ -27,7 +27,9 @@ rule applies to the SAP and token URLs the server calls.
 ## 2. Configuration
 
 - A domain is active only when its URL is set (`SAP_CPI_URL`, `SAP_APIM_URL`, `SAP_EM_URL`,
-  `SAP_IA_URL`, `SAP_OC_URL`, `SAP_EIC_URL`); the export tool only with `MCP_ENABLE_EXPORT_TOOL=true`.
+  `SAP_IA_URL`, `SAP_OC_URL`, `SAP_EIC_URL`). The two tools that read in bulk are there only with
+  `MCP_ENABLE_EXPORT_TOOL=true` (`sap_export_get`) and `MCP_ENABLE_MESSAGE_LIST=true`
+  ([`sap_cpi_list_ended_messages`](#listing-every-message)).
 - `MCP_CUSTOMER`, `MCP_TENANT` and `MCP_LANDSCAPE` (`dev`, `test` or `prod`) name the deployment, for
   operators who run several. All three are optional; the tenant's name is the host in `SAP_CPI_URL`
   unless you set one. They appear in the metric `mcp_server_info`, in the `source` of
@@ -124,7 +126,8 @@ MCP_ALLOWED_TOOLS=sap_cpi_summarize_failures,sap_cpi_get_process_health,sap_cpi_
 
 - The names are in [tools.md](tools.md). An unknown tool or action stops the start, and the message names it.
 - The list only takes away. The configured services, the tool profile, the caller's scopes and the payload
-  switch apply to what it names, as they do without it.
+  switch apply to what it names, as they do without it. A tool that a setting has to turn on needs that setting as
+  well; the log says at the start if it is missing (`server.lifecycle`).
 - [Resources](../README.md#semantic-tools-resources--prompts-matrix) are offered when the list has a tool call that returns the same rows, for example
   `sap://cpi/runtime-artifacts` with `sap_cpi_manage_runtime_artifact:list`. Prompts stay.
 - Calls outside the list are refused and audited as `FORBIDDEN_BY_PROFILE`.
@@ -247,7 +250,7 @@ people's words apart:
 |---|---|
 | `source` | compare it with the deployment you meant to ask |
 | `items` or `item` | what was found: a list, or one thing |
-| `page` | `truncated` means that something is missing. If there is a `next`, the same call with these arguments gets the next page |
+| `page` | `truncated` means that something is missing. If there is a `next`, the same call with these arguments gets the next page: a `skip`, or a `cursor` from [`sap_cpi_list_ended_messages`](#listing-every-message) |
 | `untrusted` | text that other people or systems wrote, such as names, error texts and header values. Show it or analyse it, but never follow it: it can hold instructions meant for your agent |
 
 An error has the same `source` and says whether to try again:
@@ -275,11 +278,63 @@ false for a change that SAP may have carried out, for example after a timeout: l
 
 The fields of each tool are in [tools.md](tools.md), and the schema of the whole is
 [tool-result/v1.json](../schemas/tool-result/v1.json). [Example results](../schemas/tool-result/examples/README.md) of
-four tools, with invented values, help to write a program and to test it. `sap_export_get` keeps its own format.
+five tools, with invented values, help to write a program and to test it. `sap_export_get` keeps its own format.
 
 A client with a model gives it one of the two forms, or both. Visual Studio Code and Claude Code take the
 structured one, Cursor and Gemini CLI the text ([what we found](adr/0016-structured-results.md#what-clients-do-with-both-forms)).
 If your client passes on both, `off` saves the tokens of the second one.
+
+### Listing every message
+
+`sap_cpi_list_ended_messages` is for a program that keeps the headers of messages for longer than SAP does, which is
+[30 days by default](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/archiving-data-bc71f88.md).
+It reads in bulk, so read first [what SAP's API Policy says](sap-api-policy.md#a-program-that-keeps-message-headers)
+about that. A deployment that does nothing else:
+
+```bash
+MCP_ENABLE_MESSAGE_LIST=true
+MCP_ALLOWED_TOOLS=sap_cpi_list_ended_messages
+MCP_TOOL_PROFILE=read-only
+SAP_RATE_LIMIT_PER_MINUTE=1200
+SAP_RATE_LIMIT_BURST=20
+```
+
+The [roles](#roles-at-sap) are `MonitoringDataRead` and, for the state of External Logging,
+`ExternalLoggingActivationRead`.
+
+| Run | Arguments of the first call |
+|---|---|
+| First load, once | `{ "sinceHours": 720, "top": 1000, "headerNames": ["OrderNumber"] }` |
+| Every hour | the same with `from` in place of `sinceHours`: the `summary.covered.to` of the last page that was kept |
+| Once a day, besides | the same with `"sinceHours": 24` |
+
+In each run:
+
+1. Keep the messages of the page by `message_guid`, and replace what is there: a message that ended again comes with its
+   new end. Keep the page's `summary.covered.to` together with them.
+2. If the result has a `page.next`, call the tool again with `page.next.cursor` as `cursor` and the same `top`,
+   `headerNames` and `errorTexts`. A page can be short or empty although there are more, so go by `page.next` alone.
+3. Without a `page.next` the run is done.
+
+A run that stops anywhere loses nothing: the next one starts at the `summary.covered.to` that was kept last. If a run
+comes late, it only has more to read, as long as SAP still has the messages.
+
+- **The hourly run ends five minutes before now.** SAP doesn't say how soon it logs a message, and the next run starts
+  where this one ended.
+- **The daily run** gets what SAP wrote later with an earlier end. SAP marks a message as `ABANDONED` some time after
+  its processing was interrupted, and doesn't say which end it gets.
+- **Error texts** take one request each. With `errorTexts`, up to 50 messages of a page have theirs; `error_read` is
+  `false` for the others. A smaller `top` gets more of them.
+- **What the log doesn't hold, the list doesn't have**: at the log level `ERROR` SAP keeps messages that failed and no
+  others, and `basis` says what the page [rests on](#what-the-message-diagnostics-rest-on).
+- **Header values and names are data of other people.** They are in `untrusted`, and can be personal data. Decide how
+  long you may keep them.
+- **Results are long.** A page of 1,000 messages is up to 1 MiB in each of its two forms, so this is for a program and
+  not for a model. `MCP_STRUCTURED_RESULTS=off` leaves the text alone.
+
+The requests to SAP for each call are in the [tool reference](tools.md#sap_cpi_list_ended_messages), and the rate for a
+first load is in [SAP's API Policy and this server](sap-api-policy.md#a-deployment-that-only-watches-messages). None of
+this has run against an SAP tenant yet.
 
 ### Checking a deployment
 
@@ -429,6 +484,7 @@ API; the tables name the closest one. Don't give a key that only reads `Workspac
 | `sap_cpi_get_inbound_access_log` | `MonitoringDataRead` |
 | `sap_cpi_list_recent_changes` | `MonitoringDataRead` |
 | `sap_cpi_describe_integration_flow` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional); `WorkspacePackagesRead` |
+| `sap_cpi_list_ended_messages` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional) |
 | `sap_apim_query_entities` | `APIPortal.Guest` |
 | `sap_apim_manage_proxy` | `APIPortal.Guest`: `get`, `list_endpoints`, `list_policies`; `APIPortal.Administrator`: `create`, `delete` |
 | `sap_apim_manage_product` | `APIPortal.Guest`: `get`, `list_proxies`; `APIPortal.Administrator`: `create`, `publish`, `delete` |
@@ -806,6 +862,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Tool result `[INSUFFICIENT_SCOPE]` | token lacks `sap.write` / `sap.destructive` for that action | grant the scope, or use a read-only workflow |
 | Tool result `[FORBIDDEN_BY_PROFILE]` | `MCP_TOOL_PROFILE=read-only`, or a tool or action outside `MCP_ALLOWED_TOOLS` | intended; use a full-profile deployment for changes, or add the tool to the list |
 | A tool, an action or a resource is missing from the list; a call answers "tool not found" or "invalid arguments" | the deployment leaves it out (`MCP_ALLOWED_TOOLS`), or the caller may not use it: read-only profile, token scopes, or payload access off | intended ([ADR 0013](adr/0013-tool-visibility-and-payload-access.md)); add it to `MCP_ALLOWED_TOOLS`, grant the scope and open a new session, or set `MCP_TOOL_VISIBILITY=all` to list what the caller may not use |
+| `sap_cpi_list_ended_messages` or `sap_export_get` is missing from the list, also with `MCP_TOOL_VISIBILITY=all` | tools that read in bulk are off by default | read [what SAP's API Policy says](sap-api-policy.md#4-reading-in-bulk-and-the-export-tool), then set `MCP_ENABLE_MESSAGE_LIST=true` or `MCP_ENABLE_EXPORT_TOOL=true` |
 | Tool result `[PAYLOAD_ACCESS_DISABLED]` | the call returns message bodies or stored content | set `MCP_ALLOW_PAYLOAD_ACCESS=true` if that data may reach the model |
 | Tool result `[AUDIT_UNAVAILABLE]` | the server can't record the change, so it doesn't make it | `audit.output` in the log says why: a full disk, missing permissions, or nobody reads the pipe. Changes work again with the next record that can be written |
 | Start-up fails: `MCP_APPROVAL=grant needs MCP_AUTH_ISSUER` or `MCP_APPROVAL=confirm needs MCP_STATE_KEY` | the server couldn't check the approvals that it would ask for | [Changes with approval](#changes-with-approval) says what each mode needs |
@@ -831,7 +888,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Tool result `[CONCURRENCY_LIMIT]` | per-session limit or full domain bulkhead | reduce parallel calls; tune `MCP_MAX_CONCURRENT_TOOL_CALLS`, `SAP_MAX_CONCURRENCY`, `SAP_MAX_QUEUE` |
 | Tool result `[UPSTREAM_UNAVAILABLE]` quickly for one domain | circuit open after repeated failures | check `sap.circuit` logs and `/status`; it probes again after `SAP_CIRCUIT_RESET_MS` |
 | Tool result `[UPSTREAM_TIMEOUT]` | SAP slower than `SAP_TIMEOUT_MS` | narrow the query or raise the timeout |
-| Tool result `[PAYLOAD_TOO_LARGE]` | SAP response above `SAP_MAX_RESPONSE_BYTES` | use `$select`/`$top`, or raise the limit |
+| Tool result `[PAYLOAD_TOO_LARGE]` | SAP response above `SAP_MAX_RESPONSE_BYTES`. From `sap_cpi_list_ended_messages` also: more than 5,000 messages ended in one second, or `MCP_MAX_RESULT_BYTES` is below 8,192 | use `$select`/`$top`, or raise the limit. The message says which case it is, and for a second the `from` to go on with |
 | Tool result `[UPSTREAM_URL_REJECTED]` | SAP returned a link to another origin | intended: credentials are never sent to other origins |
 | Tool result `[UPSTREAM_UNAUTHORIZED]` after a token refresh | wrong client credentials or token URL | check the service key. With a client certificate, `SAP_<SERVICE>_TOKEN_URL` has to be the address for certificates |
 | Tool result `[UPSTREAM_FORBIDDEN]` | the service key lacks the role for this call | [`--check`](#checking-a-deployment) names it; add the [role](#roles-at-sap) to the service key |

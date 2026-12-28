@@ -3,8 +3,8 @@
  *
  * Questions that the outcome of a tool doesn't answer: how SAP's log files look, which way to search
  * by a custom header works, which form of a request is faster, what the number in a list counts, whether a
- * flow keeps its content hash, and which sign-in an edge runtime accepts. Only reads, and like the rest of the
- * report no value of the tenant.
+ * list by the end of the messages is in order, whether a flow keeps its content hash, and which sign-in an edge
+ * runtime accepts. Only reads, and like the rest of the report no value of the tenant.
  */
 
 import { setTimeout as pause } from "node:timers/promises";
@@ -203,6 +203,53 @@ async function numberInList(client: SapClient): Promise<string[]> {
   ];
 }
 
+/** SAP documents these for a message, and not which of them have an end. */
+const STATUSES = ["COMPLETED", "FAILED", "RETRY", "ESCALATED", "PROCESSING", "CANCELLED", "DISCARDED", "ABANDONED"];
+
+const orderOf = (ends: readonly number[]) => {
+  const rises = (unit: number) =>
+    ends.every((end, i) => i === 0 || Math.floor(end / unit) >= Math.floor((ends[i - 1] ?? 0) / unit));
+  return rises(1) ? "in order" : rises(1000) ? "in order of their seconds only" : "not in order";
+};
+
+/** What sap_cpi_list_ended_messages takes from SAP's documentation (docs/adr/0026). */
+async function messagesByEnd(client: SapClient): Promise<string[]> {
+  const read = (query: Record<string, string | number>) =>
+    timed(() => readCollection<Entry>(client, MESSAGES, { $select: "MessageGuid,LogEnd", ...query }, 1));
+  const [since, until] = [WEEK_MS, 0].map((ago) => new Date(Date.now() - ago).toISOString().slice(0, 19));
+  const week = { $filter: `LogEnd ge datetime'${since}' and LogEnd lt datetime'${until}'`, $orderby: "LogEnd" };
+  const listed = await read({ ...week, $top: 1000 });
+  const messages = listed.data?.items ?? [];
+  const ends = messages.map((entry) => epochMs(entry["LogEnd"])).filter((end) => end !== undefined);
+  const inSecond = new Map<number, number>();
+  for (const second of ends.map((end) => Math.floor(end / 1000))) inSecond.set(second, (inSecond.get(second) ?? 0) + 1);
+  const facts = [
+    `Up to 1,000 messages of a week by their end: ${listed.said}, messages: ${messages.length}, without an end: ${messages.length - ends.length}, ${orderOf(ends)}, at most ${Math.max(0, ...inSecond.values())} in one second.`,
+  ];
+
+  const properties = { $select: "MessageGuid,LogEnd,CustomHeaderProperties", $expand: "CustomHeaderProperties" };
+  const expanded = await read({ ...week, ...properties, $top: 1000 });
+  const linked = (expanded.data?.items ?? []).map(({ CustomHeaderProperties: value }) => value);
+  const inline = linked.map((value) => (value as { results?: unknown } | null | undefined)?.results ?? value);
+  const lists = inline.filter((value) => Array.isArray(value));
+  facts.push(
+    `The same with \`$expand=CustomHeaderProperties\`: ${expanded.said}, messages: ${linked.length}, with a list of their properties: ${lists.length}, properties: ${lists.flat().length}.`,
+  );
+
+  const newest = await read({ $orderby: "LogEnd desc", $top: 1 });
+  const end = epochMs(newest.data?.items[0]?.["LogEnd"]);
+  const ago = end === undefined ? "none has an end" : `it ended ${Math.round((Date.now() - end) / 1000)} s before`;
+  facts.push(`The message that ended last: ${newest.said}, ${ago}.`);
+
+  const byStatus: string[] = [];
+  for (const status of STATUSES) {
+    const { data, said } = await read({ $filter: odataEq("Status", status), $top: 50 });
+    const withEnd = data?.items.filter((entry) => epochMs(entry["LogEnd"]) !== undefined).length;
+    byStatus.push(`\`${status}\` ${data ? `${withEnd} of ${data.items.length}` : said}`);
+  }
+  return [...facts, `Messages that have an end, of up to 50 with each status: ${byStatus.join(", ")}.`];
+}
+
 /** The tool asks with the first part of the host name and assumes that SAP ignores the key. */
 async function externalLogging(client: SapClient, host: string): Promise<string[]> {
   const ask = (key: string) =>
@@ -287,6 +334,7 @@ const QUESTIONS: ReadonlyArray<readonly [string, (client: SapClient, host: strin
   ["Does the Log Files API answer, and how do its files look?", logFiles],
   ["Is the search by an ID slower together with other filters?", idFilters],
   ["Does the number in a list of messages cover all matches?", numberInList],
+  ["Is a list of messages by their end in order, and does it bring their custom headers?", messagesByEnd],
   ["Does SAP ignore the key of the External Logging status?", externalLogging],
   ["Has a flow the same content hash when it is downloaded twice?", contentHashes],
 ];

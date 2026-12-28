@@ -9,6 +9,9 @@ All notable changes to this project are documented in this file. The format foll
 The server is a service that clients reach by address, and no longer a program that a client starts. That is breaking.
 A deployment that is served over HTTP needs no change.
 
+There is a new tool for a program that keeps the headers of messages for longer than SAP does. It is off unless a
+setting turns it on, and has not run against an SAP tenant.
+
 ### Removed
 
 - **STDIO**: a client can't start this server as its child process any more. Streamable HTTP is the only transport
@@ -23,6 +26,26 @@ A deployment that is served over HTTP needs no change.
   *Migrate*: use `dist/streamable-http.js`, as the container image always has.
 - The log events `server.started`, `server.connected` and `stdio.error`, which only STDIO had.
   *Migrate*: nothing over HTTP. There, `server.listening` says that the server is ready.
+
+### Added
+
+- **A list of all messages that ended**: `sap_cpi_list_ended_messages` lists the headers of the messages that ended in a
+  time window, up to 1,000 with one request to SAP: status, times, IDs, custom status and the custom header properties
+  you name, and error texts with their fingerprints on request. The order is the same on every call, a page can't skip a
+  message, and every page says which time span it covers, so the next run knows where to start. It reads no payload, no
+  attachment and no trace. The tool is there only with `MCP_ENABLE_MESSAGE_LIST=true`, because it reads in bulk
+  ([runbook](docs/operations.md#listing-every-message), [tool reference](docs/tools.md#sap_cpi_list_ended_messages),
+  [ADR 0026](docs/adr/0026-listing-ended-messages.md)).
+  *Migrate*: nothing, and `tools/list` is the same without the setting. With it, the technical user needs
+  `MonitoringDataRead`. In [the schema of all results](schemas/tool-result/v1.json), `page.next` can now hold a `cursor`
+  in place of `skip`; only this tool returns one. The settings in the audit records of a start and a stop have a new
+  field, `message_list`.
+- [SAP's API Policy and this server](docs/sap-api-policy.md#a-program-that-keeps-message-headers) quotes what the policy
+  says about systematic and large-scale extraction, names the rate for a first load of 30 days, and says what SAP
+  documents about [External Logging](docs/sap-api-policy.md#saps-own-ways), its own way to send logs elsewhere.
+  *Migrate*: nothing.
+- The start and `--check` say when `MCP_ALLOWED_TOOLS` names a tool that another setting has to turn on.
+  *Migrate*: nothing.
 
 ### Changed
 

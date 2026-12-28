@@ -1,7 +1,7 @@
 /**
  * tests/regression/example-results.test.ts
  *
- * The files in schemas/tool-result/examples: calls of four tools with their structured results, for whoever writes a
+ * The files in schemas/tool-result/examples: calls of five tools with their structured results, for whoever writes a
  * program that calls them. They are what the tools answer to a simulated SAP, so they change with the tools:
  * `npx vitest run tests/regression/example-results.test.ts -u` writes them again.
  */
@@ -181,7 +181,9 @@ const list = (results: readonly unknown[]) => json({ results });
 
 /** The tenant: the message log of the runs, and what the description of a flow reads besides. */
 function tenant(): StubResponder {
-  const log = sapMessageLog({ runs: RUNS });
+  const log = sapMessageLog({
+    runs: RUNS.map((run) => ({ ...run, ...(run.orderNumber && { headers: { OrderNumber: run.orderNumber } }) })),
+  });
   return (request) => {
     const path = decodeURIComponent(request.url.pathname);
     const [, id = ""] = /Artifacts\((?:Id=)?'([^']+)'/.exec(path) ?? [];
@@ -226,22 +228,30 @@ const HEALTH = "sap_cpi_get_process_health";
 const FAILURES = "sap_cpi_summarize_failures";
 const FLOW = "sap_cpi_describe_integration_flow";
 const MESSAGES = "sap_cpi_find_messages_by_business_key";
+const ENDED = "sap_cpi_list_ended_messages";
+
+type Arguments = Record<string, unknown>;
+const EACH_PAGE = { top: 4, headerNames: ["OrderNumber"], errorTexts: 2 };
+const FIRST_PAGE = { from: "2025-12-31T23:40:00Z", ...EACH_PAGE };
+/** With the cursor from the result of the first page, as a program would send it. */
+const lastPage = async (): Promise<Arguments> => {
+  const { structuredContent } = await h.client.callTool({ name: ENDED, arguments: FIRST_PAGE });
+  return { ...(structuredContent as { page: { next: Arguments } }).page.next, ...EACH_PAGE };
+};
 
 /** What the call is about, the tool and its arguments. */
-const CALLS: ReadonlyArray<[string, string, Record<string, unknown>]> = [
+const CALLS: ReadonlyArray<[string, string, Arguments | (() => Promise<Arguments>)]> = [
   ...[
     ["flow-without-errors", "acme_invoices"],
     ["flow-with-errors", "acme_orders"],
     ["flow-not-deployed", "acme_returns"],
   ].flatMap(([about = "", integrationFlowId]) =>
-    [HEALTH, FAILURES, FLOW].map((tool): [string, string, Record<string, unknown>] => [
-      about,
-      tool,
-      { integrationFlowId },
-    ]),
+    [HEALTH, FAILURES, FLOW].map((tool): [string, string, Arguments] => [about, tool, { integrationFlowId }]),
   ),
   ["document-found", MESSAGES, { key: "PO-4711", includeRelated: true }],
   ["document-not-found", MESSAGES, { key: "PO-4712", includeRelated: true }],
+  ["messages-first-page", ENDED, FIRST_PAGE],
+  ["messages-last-page", ENDED, lastPage],
 ];
 
 let h: ConnectedHarness;
@@ -262,8 +272,9 @@ beforeEach(freezeNondeterminism);
 afterAll(() => h.close());
 
 describe("the example results", () => {
-  it.each(CALLS)("%s: %s", async (about, tool, args) => {
+  it.each(CALLS)("%s: %s", async (about, tool, given) => {
     h.recorder.respondWith(tenant());
+    const args = typeof given === "function" ? await given() : given;
     const { structuredContent, isError } = await h.client.callTool({ name: tool, arguments: args });
     expect(isError, JSON.stringify(structuredContent)).toBe(false);
     expect(problemsOf(schemas.get(tool) ?? {}, structuredContent)).toBeUndefined();

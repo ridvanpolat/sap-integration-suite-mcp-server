@@ -26,7 +26,7 @@ import { neededCalls, type PermissionCalls, type SapPermission } from "./core/pe
 import { loadDomainModule } from "./core/registry.js";
 import { certificateState, type CertificateState } from "./core/credentials/certificate.js";
 import { assertFilesAnswer } from "./core/credentials/service.js";
-import { accessLimits } from "./core/tools.js";
+import { accessLimits, isTurnedOn, namedButOff } from "./core/tools.js";
 import { createRuntime, type DomainRuntime, type Runtime } from "./runtime.js";
 import { endProcess } from "./transports/lifecycle.js";
 import { packageVersion } from "./version.js";
@@ -161,7 +161,10 @@ async function checkService(checked: ServiceToCheck, logger: Logger): Promise<Fi
     fail(error, "Its tools can't be loaded, so the server doesn't offer them.");
   });
   if (!module) return found;
-  const { tools, permissions } = module;
+  const { permissions } = module;
+  const tools = module.tools.filter((tool) => isTurnedOn(tool, config));
+  for (const { name, reason } of namedButOff(module.tools, config))
+    found.notChecked.push({ service, tools: { [name]: "all" }, reason });
   if (unset.length > 0 && unset.length < credentials.length) {
     found.failed.push({ service, reason: `Requests carry no credentials. Not set: ${unset.join(", ")}.` });
     failed = true;

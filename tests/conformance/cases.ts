@@ -6,7 +6,7 @@
  */
 
 import type { StubResponder } from "../characterization/harness.js";
-import { runs, sapMessageLog } from "../support/sap-message-log.js";
+import { ended, runs, sapMessageLog } from "../support/sap-message-log.js";
 import { zipOf } from "../support/zip.js";
 import { CPI_ENTITY_KEYS } from "../../src/domains/CloudIntegration/shared.js";
 import { IA_NAVIGATION } from "../../src/domains/IntegrationAssessment/shared.js";
@@ -60,6 +60,16 @@ const downFlow = sapMessageLog({
     ...runs(30, { status: "PROCESSING", hoursAgo: 5, ranMs: null }),
   ],
 });
+
+/** Three messages with an error that ended in the same second, for pages of two. */
+const sameSecond = {
+  args: { from: "2025-12-31T00:00:00Z", to: "2026-01-01T00:00:00Z", top: 2, headerNames: ["order"], errorTexts: 2 },
+  answer: sapMessageLog({
+    runs: [500, 600, 700].map((ms) =>
+      ended(3_600_000 - ms, { status: "FAILED", error: "Refused", headers: { order: "4711" } }),
+    ),
+  }),
+};
 
 const FLOW_ARCHIVE = zipOf([{ path: "META-INF/MANIFEST.MF", content: "Bundle-Version: 1.0.7" }]);
 
@@ -117,6 +127,7 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
   call("sap_cpi_summarize_failures", busyFlow.args, busyFlow.answer),
   call("sap_cpi_get_process_health", busyFlow.args, busyFlow.answer),
   call("sap_cpi_get_process_health", { integrationFlowId: "acme_orders", sinceHours: 48 }, downFlow),
+  call("sap_cpi_list_ended_messages", sameSecond.args, sameSecond.answer),
   call("sap_cpi_describe_integration_flow", { integrationFlowId: "acme_orders", version: "1.0.5" }, failingTenant),
   call(
     "sap_cpi_get_inbound_access_log",

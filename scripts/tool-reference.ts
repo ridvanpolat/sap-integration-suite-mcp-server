@@ -15,6 +15,7 @@ import { PLAN_TOOL_NAME } from "../src/core/change-plan/state.js";
 import { DOMAIN_MANIFEST } from "../src/core/domains.js";
 import type { AccessSpec } from "../src/core/access.js";
 import { loadDomainModule } from "../src/core/registry.js";
+import type { ToolDefinition } from "../src/core/tools.js";
 import { escapeTableCell } from "./markdown.js";
 
 interface JsonSchemaProperty {
@@ -95,9 +96,10 @@ function describePayload(name: string, spec: AccessSpec | undefined): string | u
 }
 
 export async function toolReference(): Promise<string> {
-  // The reference lists the whole catalogue: the export tool and the payload calls are switched on.
+  // The reference lists the whole catalogue: the opt-in tools and the payload calls are switched on.
   const env: Record<string, string> = {
     MCP_ENABLE_EXPORT_TOOL: "true",
+    MCP_ENABLE_MESSAGE_LIST: "true",
     MCP_ALLOW_PAYLOAD_ACCESS: "true",
     LOG_LEVEL: "error",
   };
@@ -111,13 +113,11 @@ export async function toolReference(): Promise<string> {
   await client.close();
   await server.close();
 
-  const accessByTool = new Map<string, AccessSpec>();
-  const requestsByTool = new Map<string, Readonly<Record<string, string>>>();
+  const definitions = new Map<string, ToolDefinition>();
   const domainOf = new Map<string, string>();
   for (const entry of DOMAIN_MANIFEST) {
     for (const tool of (await loadDomainModule(entry)).tools) {
-      accessByTool.set(tool.name, tool.access);
-      if (tool.sapRequests) requestsByTool.set(tool.name, tool.sapRequests);
+      definitions.set(tool.name, tool);
       domainOf.set(tool.name, entry.displayName);
     }
   }
@@ -156,6 +156,7 @@ export async function toolReference(): Promise<string> {
       lines.push(`## ${domain}`, "");
       currentDomain = domain;
     }
+    const { access, optIn, sapRequests = {}, details = [] } = definitions.get(tool.name) ?? {};
     const a = tool.annotations ?? {};
     const hints = [
       a.readOnlyHint ? "read-only" : "mutating",
@@ -165,11 +166,13 @@ export async function toolReference(): Promise<string> {
     ].filter(Boolean);
     lines.push(`### \`${tool.name}\``, "", tool.description ?? "", "");
     lines.push(`- **Annotations**: ${hints.join(", ")}`);
-    lines.push(`- **Access**: ${describeAccess(accessByTool.get(tool.name))}`);
-    const payload = describePayload(tool.name, accessByTool.get(tool.name));
+    lines.push(`- **Access**: ${describeAccess(access)}`);
+    const payload = describePayload(tool.name, access);
     if (payload) lines.push(`- **Payload access**: ${payload}`);
+    if (optIn) lines.push(`- **Opt-in**: only with \`${optIn.setting}=true\``);
     lines.push("");
-    const requests = Object.entries(requestsByTool.get(tool.name) ?? {});
+    for (const paragraph of details) lines.push(paragraph, "");
+    const requests = Object.entries(sapRequests);
     if (requests.length > 0) {
       lines.push("| One call | Requests to SAP |", "|---|---|");
       for (const [call, count] of requests) lines.push(`| ${escapeTableCell(call)} | ${count} |`);

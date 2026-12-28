@@ -81,6 +81,12 @@ export const EXAMPLES: Readonly<Record<string, readonly Example[]>> = {
   "sap_cpi_find_messages_by_business_key custom_header": [
     { from: "sap_cpi_get_message_processing_logs custom_headers", take: { headerName: "Name", key: "Value" } },
   ],
+  "sap_cpi_list_ended_messages with a custom header": [
+    {
+      from: "sap_cpi_get_message_processing_logs custom_headers",
+      take: { headerNames: ({ Name: name }) => (name ? [name] : undefined) },
+    },
+  ],
   sap_cpi_get_inbound_access_log: [
     {
       from: "sap_cpi_get_inbound_access_log",
@@ -250,6 +256,7 @@ export const MORE_CALLS: ReadonlyArray<{
     args: { category: "parameters", action: "get", parameterType: "binary" },
   },
   { tool: "sap_cpi_get_inbound_access_log", choice: "one file", args: {}, needsExample: true },
+  { tool: "sap_cpi_list_ended_messages", choice: "with a custom header", args: {}, needsExample: true },
   {
     tool: "sap_ia_get_entity",
     choice: "Application, its ApplicationInstances",

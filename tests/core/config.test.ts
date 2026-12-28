@@ -25,6 +25,7 @@ describe("environment configuration", () => {
       maxResultBytes: 1024 * 1024,
       maxConcurrentToolCalls: 8,
       exportTool: { enabled: false, maxBytes: 15 * 1024 * 1024 },
+      messageList: false,
       resilience: { timeoutMs: 30_000, retryMaxAttempts: 3, circuitFailureThreshold: 5, maxConcurrency: 16 },
       metrics: { host: "127.0.0.1" },
     });
@@ -54,6 +55,7 @@ describe("environment configuration", () => {
 
   it.each([
     [{ MCP_ENABLE_EXPORT_TOOL: "maybe" }, "exportTool.enabled"],
+    [{ MCP_ENABLE_MESSAGE_LIST: "maybe" }, "messageList"],
     [{ SAP_MAX_RESULTS: "-1" }, "maxResults"],
     [{ MCP_TOOL_PROFILE: "admin" }, "toolProfile"],
     [{ LOG_LEVEL: "verbose" }, "logLevel"],

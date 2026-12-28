@@ -38,6 +38,9 @@ const ENTRY = {
   ...{ DataStoreName: "acme-store", IntegrationFlow: "acme_orders", Type: "", VariableName: "acme-variable" },
   ...{ Agency: "acme", Scheme: "acme", Hexagency: "61636d65", Hexscheme: "61636d65", Hexid: "61636d65" },
   ...{ queueName: "acme-queue", jmsMessageId: "acme-jms", Value: "acme-value", Status: "FAILED" },
+  // An hour ago, so that every list by time has it.
+  LogEnd: `/Date(${Date.now() - 3_600_000})/`,
+  CustomHeaderProperties: { results: [{ Name: "acme name", Value: "acme-value" }] },
   ...Object.fromEntries(
     ["proxyEndPoints", "targetEndPoints", "policies", "apiProxies", "apiProducts"].map((name) => [
       name,
@@ -219,6 +222,39 @@ it("asks the token issuer for nothing: the check is about SAP's services only", 
   } finally {
     await issuer.close();
   }
+});
+
+describe("a list of messages by their end", () => {
+  const second = Math.floor((Date.now() - 3_600_000) / 1000) * 1000;
+  const answersOf = async (ends: readonly (number | null)[], more: object = {}) => {
+    const results = ends.map((end) => ({ ...ENTRY, LogEnd: end === null ? null : `/Date(${end})/`, ...more }));
+    const { fetch } = tenant((at) =>
+      at.endsWith("/api/v1/MessageProcessingLogs") ? Response.json({ d: { results } }) : undefined,
+    );
+    const report = await verifyTenant(CPI, { fetch });
+    expect(report).not.toMatch(VALUES);
+    return report
+      .split("\n")
+      .filter((line) => /^- (?:Up to 1,000 messages|The same with|Messages that have)/.test(line));
+  };
+
+  it.each([
+    ["in order", [0, 5, 5, 2000]],
+    ["in order of their seconds only", [5, 0, 7, 2000]],
+    ["not in order", [2000, 0, 0, 0]],
+  ])("is %s", async (order, offsets) => {
+    const [listed] = await answersOf(offsets.map((ms) => second + ms));
+    expect(listed).toContain(` s, messages: 4, without an end: 0, ${order}, at most 3 in one second.`);
+  });
+
+  it("shows messages without an end, and whether their custom headers came with it", async () => {
+    const [listed, expanded, statuses] = await answersOf([second, null]);
+    expect(listed).toContain("messages: 2, without an end: 1, in order, at most 1 in one second.");
+    expect(expanded).toMatch(/messages: 2, with a list of their properties: 2, properties: 2\.$/);
+    expect(statuses).toContain("`COMPLETED` 1 of 2, `FAILED` 1 of 2");
+    const deferred = { CustomHeaderProperties: { __deferred: { uri: "https://acme.example/x" } } };
+    expect((await answersOf([second], deferred))[1]).toContain("with a list of their properties: 0, properties: 0.");
+  });
 });
 
 describe("the content hash of a flow", () => {

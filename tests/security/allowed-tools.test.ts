@@ -112,7 +112,7 @@ describe("with a list, a deployment offers", () => {
 
   it("those tools and actions, and the resources that return the same rows", async () => {
     const all = await offered("");
-    expect(all.names).toHaveLength(56);
+    expect(all.names).toHaveLength(57);
     expect(all.resources).toHaveLength(21);
     const health = all.tool("sap_cpi_get_process_health");
 
@@ -163,6 +163,15 @@ describe("with a list, a deployment offers", () => {
     expect(readToken.names).toEqual(readOnly.names);
     // The service isn't configured: its tools exist, and this deployment doesn't have them.
     expect((await offered(list, { SAP_APIM_URL: undefined })).names).not.toContain("sap_apim_manage_proxy");
+  });
+
+  it("no tool that a setting has to turn on, without that setting", async () => {
+    const list = "sap_cpi_list_ended_messages,sap_cpi_get_process_health";
+    expect((await offered(list)).names).toEqual(["sap_cpi_get_process_health", "sap_cpi_list_ended_messages"]);
+    for (const off of [undefined, "false"]) {
+      const { names } = await offered(list, { MCP_ENABLE_MESSAGE_LIST: off });
+      expect(names).toEqual(["sap_cpi_get_process_health"]);
+    }
   });
 });
 
@@ -251,6 +260,27 @@ describe("a name that this server doesn't have", () => {
   it("is not one of a service that isn't configured, or of the export tool", async () => {
     const server = await start("sap_apim_get_analytics,sap_oc_manage_hub:list,sap_export_get,sap_cpi_get_entity");
     await server.close();
+  });
+
+  it("is not a tool that a setting has to turn on, but the start says that it isn't there", async () => {
+    const named = "sap_cpi_list_ended_messages,sap_cpi_get_entity";
+    const messages = async (env: Record<string, string>) => {
+      const out = captureStderr();
+      try {
+        const config = { SAP_CPI_URL: "https://acme.example.test", LOG_LEVEL: "info", ...env };
+        await (await createServer({ config: parseEnvConfig(config) })).close();
+      } finally {
+        out.restore();
+      }
+      const mentions = out.events("server.lifecycle").map(({ message }) => String(message));
+      return mentions.filter((message) => message.includes("sap_cpi_list_ended_messages"));
+    };
+    expect(await messages({ MCP_ALLOWED_TOOLS: named })).toEqual([
+      "sap_cpi_list_ended_messages: MCP_ALLOWED_TOOLS names it, but it isn't there without MCP_ENABLE_MESSAGE_LIST=true.",
+    ]);
+    expect(await messages({ MCP_ALLOWED_TOOLS: named, MCP_ENABLE_MESSAGE_LIST: "true" })).toEqual([]);
+    // Without a list nobody has asked for it.
+    expect(await messages({})).toEqual([]);
   });
 
   it("ends the process before it serves anyone", async () => {
