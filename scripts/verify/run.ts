@@ -31,6 +31,7 @@ const DEFAULTS: Settings = { SAP_RATE_LIMIT_PER_MINUTE: "300", SAP_RATE_LIMIT_BU
 /** Whatever the settings say: every read and nothing else, whole results, and no call that is answered without SAP. */
 const FIXED: Settings = {
   MCP_TOOL_PROFILE: "read-only",
+  MCP_APPROVAL: "off",
   MCP_TOOL_VISIBILITY: "permitted",
   MCP_ALLOWED_TOOLS: "",
   MCP_ENABLE_EXPORT_TOOL: "false",
