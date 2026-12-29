@@ -140,8 +140,9 @@ patch version. npm never accepts the same version twice.
 3. Open a pull request and merge it once every check is green.
 4. Publish a GitHub release on the merge commit, with the tag `v<version>` and notes for users:
    `gh release create v<version> --target <merge commit> --title v<version> --notes-file <notes>`.
-5. The release starts two workflows. Each first runs the CI gate and stops unless the tag is
-   `v` plus the package version:
+5. The release starts two workflows. Each first runs the CI gate, without the tests on Windows and
+   macOS, and stops unless the tag is `v` plus the package version. Those two have passed on the pull
+   request, so a release has to be on the merge commit of `main`, never on another one:
    - `publish.yml` publishes to npm with trusted publishing and provenance (no token), then
      publishes `server.json` to the MCP Registry with GitHub OIDC, after the package is visible.
    - `publish-ghcr.yml` pushes the image as `<version>`, `<major>.<minor>`, `<major>` and
