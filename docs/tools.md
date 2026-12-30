@@ -658,14 +658,16 @@ Structured result:
   };
   items: {
     last_modified_at?: string; // date-time
-    size_bytes?: number;
+    size_bytes?: number; // Size of the file, on Neo
+    entries?: number; // Number of its entries, which SAP gives on Cloud Foundry in place of the size
     at?: string; // date-time
     status?: number;
-    bytes?: number;
+    bytes?: number; // Size of the answer, on Neo
     untrusted: {
       file_name?: string;
       application?: string;
       client?: string;
+      forwarded_for?: string;
       user?: string;
       method?: string;
       path?: string;

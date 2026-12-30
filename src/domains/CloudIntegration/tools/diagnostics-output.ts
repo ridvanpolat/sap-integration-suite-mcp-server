@@ -21,7 +21,6 @@ import {
   type DataFor,
 } from "../../../core/results.js";
 import { MPL_ERROR_STATUSES, UNKNOWN_FLOW } from "./diagnostics-support.js";
-import type { AccessLogEntry } from "./diagnostics-tenant.js";
 import { ERROR_FINGERPRINT } from "./error-fingerprint.js";
 import { FILTERS } from "./message-filter.js";
 import type { describeBasis } from "./message-basis.js";
@@ -66,7 +65,7 @@ export const basisOf = (basis: Partial<ReturnType<typeof describeBasis>>) => ({
 
 /** SAP names no flow for some messages; the text then says "(unknown)". */
 export const flowName = (flow: unknown) => (flow === UNKNOWN_FLOW ? undefined : flow);
-const numeric = (value: unknown) => (Number.isFinite(value) ? (value as number) : undefined);
+export const numeric = (value: unknown) => (Number.isFinite(value) ? (value as number) : undefined);
 
 // ---------------------------------------------------------------------------
 // sap_cpi_find_messages_by_business_key
@@ -481,84 +480,5 @@ export function expiryList(report: {
     })),
     truncated: !report.complete,
     total: report.complete ? report.findings.length : undefined,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// sap_cpi_get_inbound_access_log
-// ---------------------------------------------------------------------------
-
-const accessLogSchema = listSchema(
-  z.object({
-    last_modified_at: timeSchema().optional(),
-    size_bytes: z.number().optional(),
-    at: timeSchema().optional(),
-    status: z.int().optional(),
-    bytes: z.number().optional(),
-    untrusted: untrustedSchema("file_name", "application", "client", "user", "method", "path", "raw"),
-  }),
-  {
-    summary: z.object({
-      view: z.enum(["files", "entries"]).describe("What `items` holds: log files, or entries of one file"),
-      lines_in_file: z.int().optional(),
-      last_modified_at: timeSchema().optional(),
-      untrusted: untrustedSchema("file_name", "application"),
-    }),
-    basis: z.object({ notes: z.array(z.string()) }).optional(),
-  },
-);
-
-export const accessLogOutput = toolOutputSchema(accessLogSchema);
-
-export function accessLogFiles(list: {
-  logFiles: number;
-  files: ReadonlyArray<Partial<Record<"fileName" | "application" | "lastModified" | "sizeBytes", unknown>>>;
-  complete: boolean;
-  basis?: { notes: string[] };
-}): DataFor<typeof accessLogSchema> {
-  return {
-    summary: { view: "files", untrusted: {} },
-    items: list.files.map((file) => ({
-      last_modified_at: file.lastModified as string | undefined,
-      size_bytes: numeric(file.sizeBytes),
-      untrusted: untrustedTexts({ file_name: file.fileName, application: file.application }),
-    })),
-    truncated: !list.complete,
-    total: list.logFiles,
-    basis: list.basis,
-  };
-}
-
-/** `19/Dec/2026:10:00:00 +0000` as ISO 8601; undefined for anything else. */
-function logTime(text: string | undefined): string | undefined {
-  const match = /^(\d{1,2})\/([A-Z][a-z]{2})\/(\d{4}):(\d{2}:\d{2}:\d{2} [+-]\d{4})$/.exec(text ?? "");
-  const ms = match ? Date.parse(match.slice(1).join(" ")) : Number.NaN;
-  return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
-}
-
-export function accessLogEntries(log: {
-  fileName?: string;
-  application?: string;
-  lastModified?: string;
-  linesInFile?: number;
-  matched?: number;
-  entries?: readonly AccessLogEntry[];
-}): DataFor<typeof accessLogSchema> {
-  const { matched = 0, entries = [] } = log;
-  return {
-    summary: {
-      view: "entries",
-      lines_in_file: log.linesInFile,
-      last_modified_at: log.lastModified,
-      untrusted: untrustedTexts({ file_name: log.fileName, application: log.application }),
-    },
-    items: entries.map(({ time, status, bytes, ...texts }) => ({
-      at: logTime(time),
-      status,
-      bytes,
-      untrusted: untrustedTexts(texts),
-    })),
-    truncated: matched > entries.length,
-    total: matched,
   };
 }

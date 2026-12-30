@@ -35,6 +35,10 @@ export const ENVIRONMENT_HOSTS: Readonly<Record<BtpEnvironment, RegExp>> = {
   Neo: /[-.]tmn\..+\.ondemand\.com$/,
 };
 
+/** The environment that a host shows, if it does. */
+export const environmentAt = (host: string): BtpEnvironment | undefined =>
+  (Object.keys(ENVIRONMENT_HOSTS) as BtpEnvironment[]).find((name) => ENVIRONMENT_HOSTS[name].test(host));
+
 export interface DomainManifestEntry {
   /** Stable machine key (tool routing, export tool, logs, metrics). */
   readonly key: string;

@@ -46,7 +46,8 @@ export const permissions: readonly SapPermission[] = [
     // https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/creating-a-custom-role-collection-for-fine-grained-access-control-4a26b60.md
     name: "MonitoringDataRead",
     opens: "HTTP access log",
-    probe: { path: "/api/v1/LogFiles", query: { $top: 1, $select: "Name", $filter: "LogFileType eq 'http'" } },
+    // The request of the tool: a tenant on Cloud Foundry answered it, and not the same with $top and $select.
+    probe: { path: "/api/v1/LogFiles", query: { $filter: "LogFileType eq 'http'" } },
     onSomeTenants: true,
     calls: { sap_cpi_get_inbound_access_log: "all" },
   },
