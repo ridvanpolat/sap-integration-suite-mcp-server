@@ -5,6 +5,7 @@
  * never their configured values. The production checklist in docs/operations.md explains them.
  */
 
+import { changesAtRuntime, changesContent } from "./content.js";
 import type { EnvConfig } from "./env.js";
 import type { HttpConfig } from "./http.js";
 import { isLoopbackHostname } from "./shared.js";
@@ -28,6 +29,14 @@ export function unsafeSettings(config: EnvConfig, env: Record<string, string | u
       config.content.reads,
       "MCP_ALLOW_CONTENT_READS=true: scripts, mappings and schemas can enter the model's context. Secrets in them are masked in the usual forms, not in all.",
     ],
+    [
+      changesContent(config),
+      "MCP_ALLOW_CONTENT_WRITES=true: callers can write scripts into the packages of MCP_WRITE_PACKAGES. Once one is deployed, it runs in the tenant and sees every message of its flow.",
+    ],
+    ...changesAtRuntime(config).map((tool): Rule => [
+      true,
+      `${tool} is offered next to MCP_ALLOW_CONTENT_WRITES=true, and MCP_APPROVAL is off: together they can change what runs without a deployment and without a person. Leave it out with MCP_ALLOWED_TOOLS.`,
+    ]),
     [
       config.exportTool.enabled,
       "MCP_ENABLE_EXPORT_TOOL=true: callers can read in bulk, which SAP's API Policy restricts (docs/sap-api-policy.md, section 4).",

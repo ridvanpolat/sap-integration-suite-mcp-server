@@ -6,36 +6,28 @@
  */
 
 import { z } from "zod";
-import { sapObject, usedBy, type Identifier } from "../../../core/agent-audit/identifiers.js";
+import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { DEFAULT_MAX_RESULT_BYTES, type SapClient } from "../../../core/apiClient.js";
 import { maskCode } from "../../../core/code-secrets.js";
-import { CONTENT_HASH, fileHash } from "../../../core/content-hash.js";
+import { CONTENT_HASH } from "../../../core/content-hash.js";
 import { fitJson } from "../../../core/fit.js";
 import { defineTool, type ToolContext } from "../../../core/tools.js";
-import type { ZipFile } from "../../../core/zip.js";
 import {
   areOtherVersions,
   ARTIFACT_TYPES,
+  artifactName,
   hiddenBecause,
+  LINES_OF_A_PART,
   readArtifact,
   textOf,
   versionIn,
   type ArtifactFiles,
   type SavedArtifact,
 } from "./artifact-files.js";
-import {
-  compared,
-  contentOutput,
-  listed,
-  shownText,
-  type FileChange,
-  type FileFacts,
-  type Listed,
-  type VersionFacts,
-} from "./content-output.js";
+import { compared, contentOutput, listed, shownText, type Listed, type VersionFacts } from "./content-output.js";
 import { compact } from "./diagnostics-support.js";
+import { changesOf, factsOf } from "./file-changes.js";
 
-const DEFAULT_TOP = 500;
 const MAX_TOP = 2_000;
 /** Of the text of a file, as JSON writes it. */
 const MAX_SHOWN_BYTES = 200_000;
@@ -54,13 +46,6 @@ const doubtsAbout = (found: VersionFacts, parameter: string) =>
     ? [`The archive that SAP sent for ${parameter} names another version, so its files may be those of that one.`]
     : [];
 
-const factsOf = (file: ZipFile): FileFacts => ({
-  path: file.path,
-  bytes: file.content.length,
-  sha256: fileHash(file),
-  readable: hiddenBecause(file) === undefined,
-});
-
 const versionOf = ({ version }: SavedArtifact, { files, hash }: ArtifactFiles): VersionFacts => ({
   version,
   named: versionIn(files),
@@ -68,27 +53,9 @@ const versionOf = ({ version }: SavedArtifact, { files, hash }: ArtifactFiles): 
   files: files.length,
 });
 
-/** The names, sizes and hashes only, so that two archives needn't be in memory at once. */
 async function readFacts(client: SapClient, artifact: SavedArtifact) {
   const found = await readArtifact(client, artifact);
-  const files = found.files.map(factsOf).sort((a, b) => (a.path < b.path ? -1 : 1));
-  return { version: versionOf(artifact, found), files };
-}
-
-function changesOf(files: readonly FileFacts[], otherFiles: readonly FileFacts[]): FileChange[] {
-  const others = new Map(otherFiles.map((file) => [file.path, file]));
-  const own = new Set(files.map(({ path }) => path));
-  return [
-    ...files.flatMap((file): FileChange[] => {
-      const { path } = file;
-      const before = others.get(path);
-      if (!before) return [{ path, change: "added", file }];
-      return before.sha256 === file.sha256 ? [] : [{ path, change: "changed", file, other: before }];
-    }),
-    ...otherFiles
-      .filter(({ path }) => !own.has(path))
-      .map((file): FileChange => ({ path: file.path, change: "removed", other: file })),
-  ].sort((a, b) => (a.path < b.path ? -1 : 1));
+  return { version: versionOf(artifact, found), files: factsOf(found.files) };
 }
 
 function pageOf<T>(entries: readonly T[], { skip, top }: { readonly skip: number; readonly top: number }): Listed<T> {
@@ -135,9 +102,6 @@ const textForm = ({ type, id }: SavedArtifact, { version, named, hash }: Version
     ...more,
   });
 
-const artifactName: Identifier = (id, { artifactType }) =>
-  artifactType === "integration_flow" ? [sapObject.flow, id] : ["targets.artifact", id];
-
 export const contentReadingTools = [
   defineTool({
     name: "sap_cpi_read_artifact_content",
@@ -168,7 +132,7 @@ export const contentReadingTools = [
         .min(1)
         .max(MAX_TOP)
         .optional()
-        .default(DEFAULT_TOP)
+        .default(LINES_OF_A_PART)
         .describe("Lines of the file, or files, to return at most"),
     },
     outputSchema: contentOutput,
@@ -193,7 +157,8 @@ export const contentReadingTools = [
         const hidden = hiddenBecause(file);
         if (hidden) return ctx.fail("NOT_AVAILABLE", `The text of this file isn't shown: ${hidden}.`);
 
-        const facts = factsOf(file);
+        const [facts] = factsOf([file]);
+        if (!facts) throw new Error("A file has a name and a size");
         const version = versionOf(artifact, found);
         // The whole file is masked before it is cut, because no rule finds a part of a secret.
         const { text, places, characters } = maskCode(textOf(file.content) ?? "");

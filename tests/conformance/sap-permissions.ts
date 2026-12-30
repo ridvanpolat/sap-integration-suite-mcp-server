@@ -29,7 +29,11 @@ const RULES: Readonly<Record<string, readonly Rule[]>> = {
       /^GET \/api\/v1\/(?:IntegrationPackages|(?:Integration|ScriptCollection|MessageMapping|ValueMapping)DesigntimeArtifacts)\b/,
       "WorkspacePackagesRead",
     ],
-    [/^(?:POST|PUT|DELETE) \/api\/v1\/IntegrationPackages\b/, "WorkspacePackagesEdit"],
+    [/^PUT \/api\/v1\/IntegrationDesigntimeArtifacts\(.*\)\/\$links\/Configurations\b/, "WorkspacePackagesConfigure"],
+    [
+      /^(?:POST|PUT|DELETE) \/api\/v1\/(?:IntegrationPackages|(?:Integration|ScriptCollection)DesigntimeArtifact(?:s|SaveAsVersion))\b/,
+      "WorkspacePackagesEdit",
+    ],
     [
       /^(?:POST \/api\/v1\/DeployIntegrationDesigntimeArtifact|GET \/api\/v1\/BuildAndDeployStatus)\b/,
       "WorkspaceArtifactsDeploy",

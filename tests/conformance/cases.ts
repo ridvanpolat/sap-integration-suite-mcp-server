@@ -8,6 +8,7 @@
 import type { StubResponder } from "../characterization/harness.js";
 import { ended, runs, sapMessageLog } from "../support/sap-message-log.js";
 import { zipOf } from "../support/zip.js";
+import { contentHash } from "../../src/core/content-hash.js";
 import { CPI_ENTITY_KEYS } from "../../src/domains/CloudIntegration/shared.js";
 import { IA_NAVIGATION } from "../../src/domains/IntegrationAssessment/shared.js";
 
@@ -35,7 +36,9 @@ const failingTenant: StubResponder = ({ url }) => {
   if (url.pathname.endsWith("/$count")) return text("1");
   if (url.pathname.endsWith("/ErrorInformation/$value")) return text("HTTP operation failed with statusCode: 500");
   if (url.pathname.endsWith("/MessageProcessingLogs")) return list(FAILED_MESSAGE);
-  if (/IntegrationRuntimeArtifacts\(/.test(decodeURIComponent(url.pathname))) return entity({ Status: "ERROR" });
+  if (/IntegrationRuntimeArtifacts\(/.test(decodeURIComponent(url.pathname))) {
+    return entity({ Status: "ERROR", Version: "1.0.5" });
+  }
   return undefined;
 };
 
@@ -60,6 +63,8 @@ const downFlow = sapMessageLog({
     ...runs(30, { status: "PROCESSING", hoursAgo: 5, ranMs: null }),
   ],
 });
+
+const asFile = ({ path, content }: { path: string; content: string }) => ({ path, content: Buffer.from(content) });
 
 /** Three messages with an error that ended in the same second, for pages of two. */
 const sameSecond = {
@@ -92,6 +97,62 @@ const call = (tool: string, args: Record<string, unknown>, answer?: StubResponde
   args,
   answer,
 });
+
+const FLOW_FILES = [
+  { path: "META-INF/MANIFEST.MF", content: "Bundle-Version: 1.0.7" },
+  { path: "src/main/resources/script/check.groovy", content: "def x = 0" },
+  { path: "src/main/resources/wsdl/order.xsd", content: "<schema/>" },
+];
+
+let artifacts = 0;
+/**
+ * A change of an artifact in the one package that may be changed. Each has an artifact of its own: this SAP shows none
+ * of the changes, and until it does, the server makes no other one in the same artifact.
+ */
+const changing = (args: Record<string, unknown>): ConformanceCase =>
+  call(
+    "sap_cpi_change_artifact_content",
+    {
+      artifactId: `acme_orders_${++artifacts}`,
+      ...(args["action"] !== "create" && { expectedContentHash: contentHash(FLOW_FILES.map(asFile)) }),
+      ...args,
+    },
+    ({ url, method }) => {
+      const path = decodeURIComponent(url.pathname);
+      if (method !== "GET") return entity({});
+      if (path.endsWith("/$value")) return new Response(Uint8Array.from(zipOf(FLOW_FILES)));
+      if (path.endsWith("/Configurations")) return list({ ParameterKey: "Order Limit", ParameterValue: "10" });
+      if (args["action"] === "create") return Response.json({ error: { message: "Not found" } }, { status: 404 });
+      return entity({ Id: "acme_orders", PackageId: "acme", Version: "1.0.7" });
+    },
+  );
+
+/** What a deployment needs so that it may change content: it must not deploy without approvals (ADR 0023). */
+export const CONTENT_CHANGES_ENV = {
+  MCP_ALLOW_CONTENT_WRITES: "true",
+  MCP_WRITE_PACKAGES: "acme",
+  MCP_LANDSCAPE: "dev",
+  MCP_ALLOWED_TOOLS: "sap_cpi_change_artifact_content,sap_plan_change",
+};
+
+export const CONTENT_CHANGES: readonly ConformanceCase[] = [
+  ...["integration_flow", "script_collection"].flatMap((artifactType) =>
+    [
+      { action: "create", packageId: "acme" },
+      { action: "add_resource", fileName: "enrich.groovy", content: "def x = 1" },
+      { action: "replace_resource", path: "src/main/resources/script/check.groovy", content: "def x = 1" },
+      { action: "delete_resource", path: "src/main/resources/script/check.groovy" },
+      { action: "save_version", newVersion: "1.0.8" },
+    ].map((args) => changing({ ...args, artifactType })),
+  ),
+  // A schema that belongs to a WSDL file has a parameter more.
+  changing({
+    action: "delete_resource",
+    artifactType: "integration_flow",
+    path: "src/main/resources/wsdl/order.xsd",
+  }),
+  changing({ action: "set_parameter", artifactType: "integration_flow", parameter: "Order Limit", value: "20" }),
+];
 
 export const EXTRA_CASES: readonly ConformanceCase[] = [
   // Every entity with the keys SAP names for it.

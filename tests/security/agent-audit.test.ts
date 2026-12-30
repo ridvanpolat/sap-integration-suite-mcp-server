@@ -797,6 +797,8 @@ describe("what a record says and doesn't say", () => {
       await connect({ env, beforeRequest });
       for (const { name, inputSchema, identifiers, access } of await allTools()) {
         if (env === location && name !== "sap_eic_manage_partner_directory") continue;
+        // Works only with content that is there: tests/domains/ChangeContent.test.ts looks at its records.
+        if (name === "sap_cpi_change_artifact_content") continue;
         for (const everything of callsOf(inputSchema)) {
           const choices = Object.keys(everything).filter((parameter) => CHOICES.has(parameter));
           const call = [name, ...choices.map((parameter) => String(everything[parameter]))].join(" ");

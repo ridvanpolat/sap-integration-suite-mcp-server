@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Changes of scripts, mappings and schemas**, for a deployment that serves a development agent:
+  `sap_cpi_change_artifact_content` creates an empty integration flow or script collection, adds, replaces or deletes a
+  file, sets an externalized parameter, or saves a version, one change per call. It is refused with the new error code
+  `CONTENT_CHANGED` if the content isn't what the caller has read. The result has the new content hash and names every
+  file that differs. It is off, and it takes `MCP_ALLOW_CONTENT_WRITES=true`, the packages in `MCP_WRITE_PACKAGES`, and
+  `MCP_LANDSCAPE=dev` or `test`. A deployment that could write a script and deploy it without a person doesn't start
+  ([ADR 0023](docs/adr/0023-changing-the-content-of-artifacts.md),
+  [runbook](docs/operations.md#changing-the-content-of-artifacts)). It has not run against a tenant.
+  *Migrate*: nothing. Without the setting, `tools/list` doesn't have the tool. The first audit record of a process has
+  the new setting `content_writes`.
+- **What a deployment changes**: the plan of a deployment (`sap_plan_change`) names the files that differ from the
+  version that runs (`not_deployed_yet`), and so does the question of `MCP_APPROVAL=confirm`. If it can't be known, a
+  note says why. For a change of a file, both show the lines that differ (`difference`).
+  *Migrate*: the output schema of `sap_plan_change` has two new fields and another description of `content_hash`, so a
+  snapshot of `tools/list` differs. The plan of a deployment, and the question about one, send one request more to SAP
+  and can have a note more. If SAP sends an archive that can't be read, the text of the error is another one, with the
+  same code. Digests are the same as before.
+
 ## [4.1.0] - 2026-12-28
 
 For reviewing what is inside an integration flow without opening SAP's editor: one new tool that reads scripts, mappings

@@ -15,15 +15,14 @@ import {
   type DataFor,
 } from "../../../core/results.js";
 import { ARTIFACT_TYPES, type SavedArtifact } from "./artifact-files.js";
-
-const CHANGES = ["added", "removed", "changed"] as const;
+import { FILE_CHANGES, type FileChange, type FileFacts } from "./file-changes.js";
 
 const hashSchema = () => z.string().optional().describe("SHA-256 by the rules of content_hash_format");
 
 const contentSchema = listOrItemSchema(
   z.object({
     change: z
-      .enum(CHANGES)
+      .enum(FILE_CHANGES)
       .optional()
       .describe("From compare. added: only `version` has the file. removed: only `otherVersion` has it"),
     bytes: z.int().optional(),
@@ -72,13 +71,6 @@ export const contentOutput = toolOutputSchema(contentSchema);
 
 type ContentData = DataFor<typeof contentSchema>;
 
-export interface FileFacts {
-  readonly path: string;
-  readonly bytes: number;
-  readonly sha256: string;
-  readonly readable: boolean;
-}
-
 /** One version of an artifact. */
 export interface VersionFacts {
   readonly version: string;
@@ -87,14 +79,6 @@ export interface VersionFacts {
   readonly hash?: string | undefined;
   /** Number of its files. */
   readonly files: number;
-}
-
-/** The same file in both versions, or in one of them. */
-export interface FileChange {
-  readonly path: string;
-  readonly change: (typeof CHANGES)[number];
-  readonly file?: FileFacts | undefined;
-  readonly other?: FileFacts | undefined;
 }
 
 export interface FilePart {

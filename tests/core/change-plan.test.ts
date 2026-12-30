@@ -138,6 +138,8 @@ const DEPLOYED = {
 const flow = ({ saved, content = archive(), archive: download, runtime, messages }: Flow = {}) => ({
   "/IntegrationDesigntimeArtifacts(Id='acme_orders',Version='active')":
     saved ?? (() => entity({ Id: "acme_orders", Name: "Orders", Version: "1.0.7" })),
+  // The version that runs, by its number.
+  "Version='1.0.6')/$value": download ?? (() => new Response(Uint8Array.from(archive("Bundle-Version: 1.0.6")))),
   "/$value": download ?? (() => new Response(Uint8Array.from(content))),
   "/IntegrationRuntimeArtifacts('acme_orders')": runtime ?? (() => entity(DEPLOYED)),
   "/ServiceEndpoints": () =>
@@ -256,6 +258,103 @@ describe("the plan of a deployment", () => {
   ])("doesn't exist when %s", async (_what, changed, code) => {
     await start({ SAP_RETRY_MAX_ATTEMPTS: "1" });
     expect(await refusal("sap_cpi_manage_designtime_artifact", DEPLOY, flow(changed))).toContain(`[${code}]`);
+  });
+});
+
+describe("the files that a deployment changes", () => {
+  type Content = Readonly<Record<string, string>>;
+  const SCRIPTS = "src/main/resources/script";
+  const MANIFEST = "META-INF/MANIFEST.MF";
+  const BEFORE: Content = { [`${SCRIPTS}/a.js`]: "var a", [`${SCRIPTS}/b.js`]: "var b", [MANIFEST]: "1" };
+  const AFTER: Content = { [`${SCRIPTS}/a.js`]: "var a2", [`${SCRIPTS}/c.js`]: "var c", [MANIFEST]: "1" };
+  const zipped = (files: Content) =>
+    new Response(Uint8Array.from(zipOf(Object.entries(files).map(([path, content]) => ({ path, content })))));
+
+  /** SAP with the saved flow, and the version that runs under its number. */
+  const versions = (saved: Content, running: () => Response, more: Flow = {}): Answers => ({
+    "Version='active')/$value": () => zipped(saved),
+    "/$value": running,
+    ...Object.fromEntries(Object.entries(flow(more)).filter(([end]) => !end.endsWith("/$value"))),
+  });
+  const deploy = (answers: Answers) => plan("sap_cpi_manage_designtime_artifact", DEPLOY, answers);
+  const filesOf = ({ untrusted }: Plan) =>
+    (untrusted as { not_deployed_yet?: ReadonlyArray<{ change: string; path: string }> }).not_deployed_yet?.map(
+      ({ change, path }) => `${change} ${path}`,
+    );
+
+  it("are named, by the number of the version that runs", async () => {
+    const found = await deploy(versions(AFTER, () => zipped(BEFORE)));
+    expect(filesOf(found)).toEqual([`changed ${SCRIPTS}/a.js`, `removed ${SCRIPTS}/b.js`, `added ${SCRIPTS}/c.js`]);
+    expect(found).not.toHaveProperty("notes");
+    expect(requests().map(({ url }) => decodeURIComponent(url.pathname).split("/api/v1/")[1])).toContain(
+      "IntegrationDesigntimeArtifacts(Id='acme_orders',Version='1.0.6')/$value",
+    );
+    // What runs is in the digest by its number and the time of its deployment.
+    expect((await deploy(versions(AFTER, () => zipped(AFTER)))).digest).toBe(found.digest);
+  });
+
+  it.each(["1.0.7", "1.0.6"])("are never said to be none, whatever number runs (%s)", async (Version) => {
+    const runtime = () => entity({ ...DEPLOYED, Version });
+    const same = await deploy(versions(BEFORE, () => zipped(BEFORE), { runtime }));
+    expect(filesOf(same)).toBeUndefined();
+    expect(same.notes).toEqual([expect.stringMatching(/^SAP has the same files .* it isn't known whether/)]);
+    // If the content differs, SAP has kept both.
+    const draft = await deploy(versions(AFTER, () => zipped(BEFORE), { runtime }));
+    expect(filesOf(draft)).toHaveLength(3);
+    expect(draft).not.toHaveProperty("notes");
+  });
+
+  it("come with a doubt when SAP's archive of what gets deployed names another version", async () => {
+    const saved = (number: string) => ({ ...AFTER, [MANIFEST]: `Bundle-Version: ${number}\n` });
+    const doubt = expect.stringContaining("the content hash is perhaps not that of what gets deployed") as string;
+    const found = await deploy(versions(saved("1.0.5"), () => zipped(BEFORE)));
+    expect(found.notes).toEqual([doubt]);
+    expect(filesOf(found)).toHaveLength(4);
+    expect(await deploy(versions(saved("1.0.7"), () => zipped(BEFORE)))).not.toHaveProperty("notes");
+    // A draft has a name in place of a number.
+    const draft = () => entity({ Id: "acme_orders", Version: "Active" });
+    const drafted = await deploy(versions(saved("1.0.5"), () => zipped(BEFORE), { saved: draft }));
+    expect(drafted).not.toHaveProperty("notes");
+  });
+
+  it("are unknown when SAP sends another version than the one that runs", async () => {
+    const [saved, running] = [AFTER, BEFORE].map((files) => ({ ...files, [MANIFEST]: "Bundle-Version: 1.0.7\n" }));
+    const found = await deploy(versions(saved!, () => zipped(running!)));
+    expect(filesOf(found)).toBeUndefined();
+    expect(found.notes).toEqual([expect.stringContaining("SAP sent an archive that names another one")]);
+    const right = { ...running!, [MANIFEST]: "Bundle-Version: 1.0.6\n" };
+    const named = await deploy(versions(saved!, () => zipped(right)));
+    expect(filesOf(named)).toHaveLength(4);
+    expect(named).not.toHaveProperty("notes");
+    expect(named.digest).toBe(found.digest);
+  });
+
+  it.each<[string, () => Response, string]>([
+    ["SAP doesn't have the version any more", nothing, "UPSTREAM_NOT_FOUND"],
+    ["what SAP sends isn't an archive", () => new Response("<html>"), "UPSTREAM_INVALID_RESPONSE"],
+  ])("are unknown when %s, and the plan is the same otherwise", async (_what, running, code) => {
+    const whole = await deploy(versions(AFTER, () => zipped(BEFORE)));
+    const part = await deploy(versions(AFTER, running));
+    expect(filesOf(part)).toBeUndefined();
+    expect(part.notes).toEqual([
+      `Which files differ from the version that runs isn't known: SAP's answer was ${code}.`,
+    ]);
+    expect([part.digest, part.impact]).toEqual([whole.digest, whole.impact]);
+  });
+
+  it("aren't looked for when nothing runs or nothing is saved", async () => {
+    const first = await deploy(versions(AFTER, () => zipped(BEFORE), { runtime: nothing }));
+    expect(filesOf(first)).toBeUndefined();
+    expect(requests().filter(({ url }) => url.pathname.endsWith("$value"))).toHaveLength(1);
+    const gone = { ...versions(AFTER, nothing, { saved: nothing }), "Version='active')/$value": nothing };
+    expect(filesOf(await deploy(gone))).toBeUndefined();
+  });
+
+  it("are a hundred at most, with a note about the others", async () => {
+    const many = Object.fromEntries(Array.from({ length: 130 }, (_, n) => [`${SCRIPTS}/${n + 100}.js`, "var a"]));
+    const found = await deploy(versions(many, () => zipped({ [`${SCRIPTS}/100.js`]: "var a" })));
+    expect(filesOf(found)).toHaveLength(100);
+    expect(found.notes).toEqual(["129 files differ. The first 100 are named."]);
   });
 });
 

@@ -81,7 +81,9 @@ describe("a deployment that works", () => {
     expect(report).toMatchObject({ ok: true, failed: [], missingRoles: [], notOnTenant: [] });
     expect(names(report.works)).toEqual(permissions.filter(({ probe }) => probe).map(({ name }) => name));
     const unseen = permissions.filter(({ probe }) => !probe).map(({ name }) => name);
-    expect(names(report.notChecked)).toEqual([undefined, ...unseen]);
+    // Only the tool that changes content needs this one, and it isn't offered here.
+    const needed = unseen.filter((name) => name !== "WorkspacePackagesConfigure");
+    expect(names(report.notChecked)).toEqual([undefined, ...needed]);
     expect(report.notChecked[0]).toMatchObject({ service: "Export", tools: { sap_export_get: "all" } });
     expect(new Date(report.checkedAt).getTime()).toBeGreaterThan(Date.now() - 60_000);
     expect(report.version).toMatch(/^\d+\.\d+\.\d+/);
@@ -139,6 +141,19 @@ describe("a deployment that works", () => {
     expect((await run({ ...env, MCP_ALLOW_CONTENT_READS: "true" })).report.works).toMatchObject([
       { permission: "WorkspacePackagesRead", tools: { sap_cpi_read_artifact_content: "all" } },
     ]);
+  });
+
+  it("needs more roles to change content, which no read can show", async () => {
+    const report = async (tools: string) => {
+      const writes = { MCP_ALLOW_CONTENT_WRITES: "true", MCP_WRITE_PACKAGES: "acme", MCP_LANDSCAPE: "dev" };
+      return (await run({ ...CPI, ...writes, MCP_ALLOWED_TOOLS: tools })).report;
+    };
+    const tool = "sap_cpi_change_artifact_content";
+    const all = await report(tool);
+    expect(all.works).toMatchObject([{ permission: "WorkspacePackagesRead", tools: { [tool]: "all" } }]);
+    expect(names(all.notChecked)).toEqual(["WorkspacePackagesEdit", "WorkspacePackagesConfigure"]);
+    expect(names((await report(`${tool}:set_parameter`)).notChecked)).toEqual(["WorkspacePackagesConfigure"]);
+    expect(names((await report(`${tool}:add_resource`)).notChecked)).toEqual(["WorkspacePackagesEdit"]);
   });
 
   it("asks for nothing on behalf of a tool that isn't turned on, and says so if the list names it", async () => {

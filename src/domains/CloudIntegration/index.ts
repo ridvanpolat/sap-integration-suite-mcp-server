@@ -15,7 +15,7 @@
  *   - Diagnostics (message search by business key, failure summary, flow health,
  *     expiring security material, inbound access log, recent changes, what a flow is made of)
  *   - The list of all messages that ended, for a program that keeps them (off by default)
- *   - Content (files of an artifact, differences between two versions)
+ *   - Content (files of an artifact, differences between two versions, changes of one)
  *
  */
 
@@ -32,6 +32,7 @@ import { tenantDiagnosticsTools } from "./tools/diagnostics-tenant.js";
 import { changeTools } from "./tools/changes.js";
 import { flowDescriptionTools } from "./tools/flow-description.js";
 import { contentReadingTools } from "./tools/content-reading.js";
+import { contentChangingTools } from "./tools/content-changing.js";
 import { permissions } from "./permissions.js";
 import { resources } from "./resources.js";
 import { prompts } from "./prompts.js";
@@ -53,6 +54,7 @@ const CloudIntegrationDomain = defineDomain({
     ...flowDescriptionTools,
     ...endedMessagesTools,
     ...contentReadingTools,
+    ...contentChangingTools,
   ],
   permissions,
   resources,

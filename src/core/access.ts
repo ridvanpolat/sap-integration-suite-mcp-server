@@ -21,6 +21,8 @@ export type PayloadSpec = true | { readonly field: string; readonly values: read
 export interface ContentAccess {
   /** MCP_ALLOW_CONTENT_READS */
   readonly reads: boolean;
+  /** MCP_ALLOW_CONTENT_WRITES, in the packages of MCP_WRITE_PACKAGES */
+  readonly writes: boolean;
 }
 
 interface AccessBase {

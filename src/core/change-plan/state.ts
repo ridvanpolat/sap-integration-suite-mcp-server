@@ -43,12 +43,29 @@ export interface ChangeState {
 /** Numbers, and codes that SAP's runtime sets. */
 export type Impact = Readonly<Record<string, number | string | undefined>>;
 
+/** A file that differs between two states of an artifact. */
+export interface ChangedFile {
+  readonly change: "added" | "removed" | "changed";
+  readonly path: string;
+}
+
+/** What a person should see besides, all of it text of others. It follows from what the digest covers. */
+export interface Details {
+  /** What the change does to the text of a file, line by line. */
+  readonly difference?: string | undefined;
+  /** The files that differ between what gets deployed and what runs. */
+  readonly not_deployed_yet?: readonly ChangedFile[] | undefined;
+  /** What of it isn't known, in this server's words. */
+  readonly note?: string | undefined;
+}
+
 export interface Observed {
   readonly state: ChangeState;
   /** What the request doesn't tell a person, in this server's words. */
   readonly note?: string | undefined;
   /** Read only when somebody will see it. */
   readonly impact?: () => Promise<Impact> | Impact;
+  readonly details?: () => Promise<Details> | Details;
 }
 
 export type StateReader = (input: StateInput) => Promise<Observed>;

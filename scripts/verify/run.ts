@@ -90,7 +90,9 @@ export async function verifyTenant(settings: Settings, options: VerifyOptions = 
   const client = await connect(runtime);
   const { tools } = await client.listTools();
   // The calls that return payloads, and those for the content of artifacts, are offered only with a setting of their own.
-  const everything = await (await connect(runtimeOf({ payloadAccess: true, content: { reads: true } }))).listTools();
+  const everything = await (
+    await connect(runtimeOf({ payloadAccess: true, content: { reads: true, writes: false, packages: [] } }))
+  ).listTools();
 
   const services: ServiceRun[] = [];
   for (const { entry } of runtime.domains) {

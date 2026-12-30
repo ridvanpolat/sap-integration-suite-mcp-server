@@ -61,7 +61,7 @@ import {
 } from "./approval/gate.js";
 import type { ChangeStates } from "./change-plan/state.js";
 import type { AgentAudit, AuditedCall } from "./agent-audit/agent-audit.js";
-import type { Identifiers } from "./agent-audit/identifiers.js";
+import type { Identifiers, RecordedNames } from "./agent-audit/identifiers.js";
 import type { ResultSource, StructuredData, StructuredMode } from "./results.js";
 import { invalidArguments, longestPage, success, withStructuredError, type CursorPage } from "./tool-results.js";
 import { auditTargets } from "./redaction.js";
@@ -171,6 +171,8 @@ export interface ToolContext {
   page(build: (most: number) => CursorPage): McpToolResult;
   /** Says what SAP returned, for a result that is not built with `ok`. The audit record counts a list. */
   found(data: unknown): void;
+  /** Adds names to the record of this call that aren't among its arguments, such as the package of an artifact. */
+  record(names: RecordedNames): void;
   /** Builds an error result with a stable code. */
   fail(code: ErrorCode, message: string, details?: ErrorDetails): McpToolResult;
 }
@@ -225,6 +227,8 @@ export interface ToolDefinition<S extends ToolShape = ToolShape> {
   readonly details?: readonly string[];
   /** Arguments with a file in base64, of all actions or by action. A plan shows its size and hash (ADR 0021). */
   readonly fileArguments?: readonly string[] | Readonly<Record<string, readonly string[]>>;
+  /** Arguments with the text of a file. A plan shows its size and hash, and what it changes line by line (ADR 0023). */
+  readonly textArguments?: readonly string[];
   handler(args: ToolArgs<S>, ctx: ToolContext): Promise<CallToolResult>;
 }
 
@@ -262,6 +266,7 @@ const NEVER_ABORTED = new AbortController().signal;
  * export tool decides from the requested path.
  */
 const REFUSED_LATE: ReadonlySet<string> = new Set<ErrorCode>([
+  "FORBIDDEN_BY_PROFILE",
   "PAYLOAD_ACCESS_DISABLED",
   "AUDIT_UNAVAILABLE",
   "APPROVAL_REQUIRED",
@@ -349,6 +354,7 @@ async function execute<S extends ToolShape>(
         return ctx.ok(data, { structured });
       },
       found: (data) => audited?.found(data),
+      record: (names) => audited?.name(names),
       fail: errorResult,
     };
     return { answer: await definition.handler(args, ctx), approval: approved?.record };

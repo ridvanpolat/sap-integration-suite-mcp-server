@@ -182,7 +182,7 @@
       "properties": {
         "ci": {
           "type": "object",
-          "description": "Objects of Cloud Integration that the arguments name, also those on an Edge Integration Cell",
+          "description": "Objects of Cloud Integration that the arguments name, also those on an Edge Integration Cell. The last record of a change can name more, as SAP returned them",
           "minProperties": 1,
           "properties": {
             "package": {
@@ -219,7 +219,7 @@
     },
     "targets": {
       "type": "object",
-      "description": "All other objects that the arguments name, such as a queue",
+      "description": "All other objects that the arguments name, such as a queue, and hashes of content",
       "minProperties": 1,
       "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
       "additionalProperties": {
@@ -254,6 +254,15 @@
         "content_reads": {
           "type": "boolean",
           "description": "Whether the files of integration artifacts, such as scripts, can be read (docs/adr/0022-reading-the-content-of-artifacts.md)"
+        },
+        "content_writes": {
+          "type": "boolean",
+          "description": "Whether they can be changed (docs/adr/0023-changing-the-content-of-artifacts.md)"
+        },
+        "write_packages": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "IDs of the packages in which they can be changed"
         },
         "redact_secrets": { "type": "boolean" },
         "export_tool": { "type": "boolean" },

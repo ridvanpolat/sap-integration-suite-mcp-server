@@ -75,10 +75,12 @@ export const permissions: readonly SapPermission[] = [
       sap_cpi_manage_designtime_artifact: ["list", "get", "configurations"],
       sap_cpi_describe_integration_flow: "all",
       sap_cpi_read_artifact_content: "all",
+      sap_cpi_change_artifact_content: "all",
     },
     plans: {
       sap_cpi_manage_package: ["create", "update", "delete"],
       sap_cpi_manage_designtime_artifact: ["deploy"],
+      sap_cpi_change_artifact_content: "all",
     },
   },
   {
@@ -133,8 +135,22 @@ export const permissions: readonly SapPermission[] = [
   },
   {
     name: "WorkspacePackagesEdit",
-    opens: "changes to packages",
-    calls: { sap_cpi_manage_package: ["create", "update", "delete"] },
+    opens: "changes to packages and to the content of artifacts",
+    calls: {
+      sap_cpi_manage_package: ["create", "update", "delete"],
+      sap_cpi_change_artifact_content: [
+        "create",
+        "add_resource",
+        "replace_resource",
+        "delete_resource",
+        "save_version",
+      ],
+    },
+  },
+  {
+    name: "WorkspacePackagesConfigure",
+    opens: "changes of externalized parameters",
+    calls: { sap_cpi_change_artifact_content: ["set_parameter"] },
   },
   {
     // SAP names this role for deploying; for reading how a deployment went it names none.
