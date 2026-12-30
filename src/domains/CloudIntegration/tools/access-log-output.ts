@@ -67,9 +67,9 @@ const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 const LOG_TIME = /^(\d{1,2})\/(\d{1,2}|[A-Z][a-z]{2})\/(\d{4}):(\d{2}:\d{2}:\d{2} [+-]\d{4})$/;
 
 /**
- * `19/Dec/2026:10:00:00 +0000` as ISO 8601; undefined for anything else. Cloud Foundry writes `19/12/2026`, and SAP
- * doesn't say which of the two numbers is the month. So of two possible days it is the one closer to the last change of
- * the file.
+ * `19/Dec/2026:10:00:00 +0000` as ISO 8601; undefined for anything else. Cloud Foundry writes `19/12/2026`. The day came
+ * first on a test tenant, but SAP documents no order. So of two possible days it is the one closer to the last change
+ * of the file.
  */
 function logTime(text: string | undefined, lastModified: string | undefined): string | undefined {
   const [, first = "", second = "", year, time] = LOG_TIME.exec(text ?? "") ?? [];

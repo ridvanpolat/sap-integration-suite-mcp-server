@@ -147,10 +147,10 @@ On 2026-12-30 the tool ran against a test tenant on Cloud Foundry.
 
 - **SAP refused every download with 403**, for all flows and script collections, also for new ones of our own: "The
   integration content cannot be downloaded due to security restrictions. For more information and instructions on how
-  to request temporary access, see SAP Note 3869706." The service key had the role for viewing packages. The note can
-  be read only with an SAP user, so we don't know yet which tenants the block is for and how long it stays. The tool
-  answers `NOT_AVAILABLE` with SAP's reason, so that nobody looks for a missing role. It takes no other way to the same
-  content.
+  to request temporary access, see SAP Note 3869706." The service key had the role for viewing packages. The note needs
+  an SAP user; it says whom the block concerns and why. The tool answers `NOT_AVAILABLE` with SAP's reason, so that
+  nobody looks for a missing role. It takes no other way to the same content.
+- **The tool stays** (owner decision of 2026-12-30), for tenants with temporary access and for the time after the block.
 - **SAP has the current version of an artifact only.** As soon as version 1.0.1 was saved, it answered 404 for 1.0.0.
   That fits the words of its definition, "for retrieving the current version". So on such a tenant `compare` can't show
   what has changed since an earlier version. The tool answers `NOT_AVAILABLE` and names the current version. Whoever

@@ -32,8 +32,8 @@ On 2026-12-30 the API answered on a test tenant on Cloud Foundry. That it works 
 Cloud Foundry, so if your agents use this tool there, put it into your question to SAP
 ([section 3](#3-agents-which-route)).
 
-**SAP can block the download of integration content.** The same tenant refused every download of an artifact and named
-security restrictions as the reason
+**SAP blocks the download of integration content at present.** The same tenant refused every download of an artifact and
+named security restrictions as the reason
 ([ADR 0022](adr/0022-reading-the-content-of-artifacts.md#what-a-tenant-has-shown)). That is one of the controls that the
 last rule of the table is about: the server says so and takes no other way to the same content. SAP Note 3869706 tells
 your SAP users how to ask for temporary access.

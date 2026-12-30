@@ -265,8 +265,7 @@ describe("a tenant on which SAP blocks every download", () => {
   const refusedWith = (body: string) => () =>
     new Response(body, { status: 403, headers: { "content-type": "application/xml" } });
   const blocked = artifact("1.0.1", refusedWith(xml("Forbidden", WORDS)));
-  const EXPLAINED =
-    /SAP blocks the download of integration content on this tenant.*not a missing role.*SAP Note 3869706/;
+  const EXPLAINED = /SAP blocks the download of integration content\. .*not a missing role.*SAP Note 3869706/;
 
   it("isn't taken for one whose service key lacks a role", async () => {
     await start(blocked);

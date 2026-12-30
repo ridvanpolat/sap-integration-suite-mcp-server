@@ -8,7 +8,7 @@ All notable changes to this project are documented in this file. The format foll
 
 Corrections after the first run against an SAP tenant: the tools that read from Cloud Integration, on a test tenant on
 Cloud Foundry. Nearly all of them worked as SAP documents it. Four calls failed there, and two tools gave a reason that
-wasn't the right one.
+wasn't the right one. A second run with the corrections had no error.
 
 No tool, parameter or field is removed or renamed. A snapshot of `tools/list` differs all the same: the descriptions of
 five tools changed, and the output schemas of `sap_cpi_list_ended_messages` and `sap_cpi_get_inbound_access_log` have new
@@ -29,7 +29,7 @@ optional fields.
   *Migrate*: nothing.
 - **The runs of a message**: `sap_cpi_get_message_processing_logs` with `detail: "runs"` failed with
   `[UPSTREAM_ERROR]`. It asked for the steps of each run as well, for which SAP publishes no request.
-  *Migrate*: a run comes without `RunSteps`. For what went wrong in a step, use `detail: "error_info"`.
+  *Migrate*: `RunSteps` of a run has only SAP's link to the steps. For what went wrong in one, use `detail: "error_info"`.
 - **The resource `sap://cpi/packages`** failed, because SAP can't be asked for some fields of a package alone. The server
   now picks them from the answer.
   *Migrate*: nothing. An entry has the same four fields as before, without SAP's `__metadata`.
@@ -40,11 +40,12 @@ optional fields.
   there. `untrusted.forwarded_for` (in the text `forwardedFor`) has the second address of a line.
 - **`--check`** reported the access log as missing on Cloud Foundry, because it asked in another way than the tool.
   *Migrate*: nothing.
-- **A tenant that blocks downloads**: SAP can block the download of integration content for a whole tenant (SAP Note
-  3869706). `sap_cpi_describe_integration_flow` then said that the service key lacks a role, and
-  `sap_cpi_read_artifact_content` and the plan of a deployment had only SAP's error. All three name the block now
+- **Downloads that SAP blocks**: SAP blocks the download of integration content at present (SAP Note 3869706).
+  `sap_cpi_describe_integration_flow` then said that the service key lacks a role, and `sap_cpi_read_artifact_content`
+  and the plan of a deployment had only SAP's error. All three name the block now
   ([ADR 0022](docs/adr/0022-reading-the-content-of-artifacts.md#what-a-tenant-has-shown)).
-  *Migrate*: the code of this error is `NOT_AVAILABLE` in place of `UPSTREAM_FORBIDDEN`.
+  *Migrate*: the code of this error is `NOT_AVAILABLE` in place of `UPSTREAM_FORBIDDEN`. While the block lasts, no
+  deployment can be approved (`MCP_APPROVAL=confirm` or `grant`): use SAP's web interface for it.
 - **An earlier version of an artifact**: SAP has the current version only, and its error reads as if there were no such
   artifact. `sap_cpi_read_artifact_content` and `sap_cpi_describe_integration_flow` now say which version there is. So
   `compare` can't show what has changed since an earlier version: keep the result of `list` for that.

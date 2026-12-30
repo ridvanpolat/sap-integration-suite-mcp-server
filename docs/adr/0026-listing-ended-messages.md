@@ -103,6 +103,7 @@ interrupted. Which end it writes isn't documented. So the documentation advises 
 
 Until 4.1.0 the tool asked for the custom headers together with the list (`$expand=CustomHeaderProperties`). SAP documents
 the option in general, so this had seemed to be allowed. A tenant answered 501, and every call with `headerNames` failed.
+Asked for one message at a time, the same tenant gave them.
 
 ### 7. No receiver for External Logging
 

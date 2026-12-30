@@ -181,7 +181,7 @@ its actions; an action is a value of the tool's `action` parameter.
   On 2026-12-30 a test tenant on Cloud Foundry answered all three with `scripts/verify-tenant.ts`: the search works, the
   log files are there, and the number counts every match. Another tenant can differ, so these checks stay.
 - **The access log of Cloud Foundry has another format**, which SAP doesn't document. A line names a second address in
-  parentheses after the first, writes the month as a number and has no size of the answer. The number that SAP gives for
-  a file is that of its entries, and not its size. The tool reads both formats, and a line in a third one is
-  returned as it is. If `minStatus` leaves out such lines, a note says how many, because "no refused call" would
-  otherwise only mean that no line could be read.
+  parentheses after the first, writes the date as three numbers with the day first, and has no size of the answer. The
+  number that SAP gives for a file is that of its entries, and not its size. The tool reads both formats, and a line in
+  a third one is returned as it is. If `minStatus` leaves out such lines, a note says how many, because "no refused
+  call" would otherwise only mean that no line could be read.

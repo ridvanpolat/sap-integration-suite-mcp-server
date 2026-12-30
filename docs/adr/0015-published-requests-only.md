@@ -111,7 +111,7 @@ Some tools give `NOT_AVAILABLE` after asking SAP:
   [for Neo only](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ci/Development/log-files-neo-environment-93bc372.md),
   while its definition names no environment. The tool therefore asks every tenant. When SAP answers that
   there is no such resource, it says where to look instead.
-- SAP blocks the download of integration content on some tenants, and has no earlier versions of an
+- SAP blocks the download of integration content at present, and has no earlier versions of an
   artifact. The tools that read content say which of the two it is
   ([ADR 0022](0022-reading-the-content-of-artifacts.md)).
 
@@ -167,11 +167,11 @@ SAP's definitions. Four things follow from the manifest:
 On 2026-12-30 `scripts/verify-tenant.ts` ran the read actions of version 4.1.0 for Cloud Integration against
 a test tenant on Cloud Foundry. Nearly all of them worked, the search by a custom header among them. The
 three requests above failed. The Log Files API answered as well, with lines in another format than on Neo
-([ADR 0013](0013-tool-visibility-and-payload-access.md)).
+([ADR 0013](0013-tool-visibility-and-payload-access.md)). A second run on the same day, with the corrections,
+had no error: `Runs` answers without an option, and SAP gives custom headers for one message at a time.
 
 No other service has run against a tenant. Still open:
 
-- whether `Runs` answers without an option;
 - whether API Management accepts a batch without a CSRF token inside the part;
 - whether Integration Assessment asks for a CSRF token at all;
 - whether the credentials of one service key serve both the local and the cloud access of an edge

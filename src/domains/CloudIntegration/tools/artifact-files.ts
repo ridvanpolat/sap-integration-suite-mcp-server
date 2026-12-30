@@ -43,15 +43,15 @@ export const artifactPath = ({ type, id, version }: SavedArtifact): string =>
   `/api/v1/${COLLECTIONS[type]}${odataKey({ Id: id, Version: version })}`;
 
 /**
- * SAP doesn't hand out the archive of any artifact on this tenant. It answers 403, as it does without a role, but the
- * reason is another one: "The integration content cannot be downloaded due to security restrictions. For more
- * information and instructions on how to request temporary access, see SAP Note 3869706."
+ * SAP blocks the download of integration content. It answers 403, as it does without a role, but the reason is another
+ * one: "The integration content cannot be downloaded due to security restrictions. For more information and
+ * instructions on how to request temporary access, see SAP Note 3869706."
  *   https://me.sap.com/notes/3869706
  */
 export class DownloadBlockedError extends ToolInputError {
   constructor(consequence = "") {
     const reason =
-      "SAP blocks the download of integration content on this tenant. It names security restrictions as the reason, not a missing role. SAP Note 3869706 says how to ask for temporary access.";
+      "SAP blocks the download of integration content. It names security restrictions as the reason, not a missing role. SAP Note 3869706 says how to ask for temporary access.";
     super(`${reason} ${consequence}`.trim(), "NOT_AVAILABLE");
   }
 }

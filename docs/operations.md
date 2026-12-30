@@ -155,11 +155,13 @@ for one that changes, if both have the same `MCP_TENANT` and the same SAP addres
 both. Keep a plan confidential if it says that arguments are masked: a short secret can be guessed from the digest.
 Secrets are found by the name of their field, so one in an address or inside a text is shown.
 
-**What can't be approved.** SAP doesn't hand out the content of integration flows in packages that can only be
-configured, and the server reads none of more than 16 MB, 2,000 files or 100 MB unpacked. Nobody could tell what gets
-deployed, so with `confirm` and `grant` the deployment of such a flow is refused. Deploy it in SAP's web interface.
-Undeploying works. A call whose arguments have more than 20,000 values is refused as well, because nobody would read
-them. A large message can go as one text instead of an object: a plan shows its size and its hash.
+**What can't be approved.** With `confirm` and `grant`, the deployment of a flow whose content the server can't read is
+refused, because nobody could tell what gets deployed. **At present that is every flow**, because
+[SAP blocks the download](#reading-the-content-of-artifacts) (SAP Note 3869706). Without the block it is so for flows in
+packages that can only be configured, which SAP doesn't hand out, and for those of more than 16 MB, 2,000 files or
+100 MB unpacked. Deploy them in SAP's web interface. Undeploying works. A call whose arguments have more than 20,000
+values is refused as well, because nobody would read them. A large message can go as one text instead of an object: a
+plan shows its size and its hash.
 
 **`confirm`** needs a client that can show questions (*elicitation*). Others get the protocol error -32021, or
 `[APPROVAL_REQUIRED]` with a revision of MCP before 2026-07-28. A client of an earlier revision can only be asked
@@ -245,8 +247,9 @@ inside the saved integration flows, script collections, message mappings and val
   for them. `MCP_REDACT_SECRETS=false` changes nothing here. `masked_places` says how many places are masked, and
   `masked_characters` how long they are together. Now and then a mark stands for a word that is no secret. The hashes
   are those of the original, so a short password can be found by trying.
-- **SAP can block the download** for a whole tenant. It names security restrictions as the reason, not a missing role.
-  The tool then answers `[NOT_AVAILABLE]` and names SAP Note 3869706, which says how to ask for temporary access.
+- **SAP blocks the download at present.** It names security restrictions as the reason, not a missing role. The tool then
+  answers `[NOT_AVAILABLE]` and names SAP Note 3869706, which says how to ask for temporary access and needs an SAP
+  user. The tool stays, for tenants with that access and for the time after the block.
 - **SAP has the current version only.** A number that isn't the current one gets `[NOT_AVAILABLE]` with the current
   number, and `compare` can't look back. To see later what has changed, keep the result of `list`.
 - **To compare two tenants**, or today with the day before, compare two lists. Files with equal hashes are equal.
@@ -258,7 +261,7 @@ inside the saved integration flows, script collections, message mappings and val
 - What a script says, in a comment for example, comes from whoever wrote it. It is marked as untrusted, and a model must
   not follow it.
 
-The test tenant that this was tried on blocks downloads, so the tool has not read the content of a tenant yet
+Because of the block the tool has not read the content of a tenant yet
 ([ADR 0022](adr/0022-reading-the-content-of-artifacts.md#what-a-tenant-has-shown)).
 
 ### Results for programs
@@ -378,8 +381,7 @@ comes late, it only has more to read, as long as SAP still has the messages.
 
 The requests to SAP for each call are in the [tool reference](tools.md#sap_cpi_list_ended_messages), and the rate for a
 first load is in [SAP's API Policy and this server](sap-api-policy.md#a-deployment-that-only-watches-messages). The list
-has run against a test tenant on Cloud Foundry, with a few messages. A first load, and a page with custom headers as they
-are read now, haven't.
+has run against a test tenant on Cloud Foundry, with a few messages and their custom headers. A first load hasn't.
 
 ### Checking a deployment
 
@@ -918,9 +920,9 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Inbound calls to an integration flow are refused, and `sap_cpi_get_inbound_access_log` finds no log | the tenant doesn't write them, or SAP's API doesn't have them. SAP documents this API for Neo only; a test tenant on Cloud Foundry has it too | open *System Log Files* under *Access Logs* in the monitor, where [SAP has enabled it](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-logs-c1649cd.md). Check the authentication and authorization settings of the sender adapter, and the caller's role: `ESBMessaging.send` unless the adapter names another |
 | Tool result `[INVALID_REQUEST] Say which messages are meant` | a move or a retry of JMS messages without an ID, a filter or `allMessages` | intended: SAP would take such a call for the whole queue. Name the messages, or set `allMessages: true` |
 | `sap_cpi_manage_messaging_queues` answers `[UPSTREAM_NOT_FOUND]` or `[UPSTREAM_FORBIDDEN]` for `broker_status` | the tenant has no messaging instance, or the service key lacks `DataStoresAndQueuesRead` | look at *Message Queues* in the monitor ([SAP's page](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/managing-message-queues-cdcce24.md)); if it shows queues, add the role |
-| `sap_cpi_describe_integration_flow` shows no channels, no `started_by`, no `exception_subprocesses`, no `content_hash` or no parameters | `basis.notes` says why: SAP blocks downloads on this tenant or offers none for flows of configure-only packages, the service key lacks a role, or the archive breaks a limit of [ADR 0019](adr/0019-describing-an-integration-flow.md) | add the [role](#roles-at-sap), ask SAP as SAP Note 3869706 says, or look at the flow in SAP's editor |
+| `sap_cpi_describe_integration_flow` shows no channels, no `started_by`, no `exception_subprocesses`, no `content_hash` or no parameters | `basis.notes` says why: SAP blocks the download, or offers none for flows of configure-only packages, the service key lacks a role, or the archive breaks a limit of [ADR 0019](adr/0019-describing-an-integration-flow.md) | add the [role](#roles-at-sap), ask SAP as SAP Note 3869706 says, or look at the flow in SAP's editor |
 | `sap_cpi_read_artifact_content` isn't in the tool list | the tools for content are off | set `MCP_ALLOW_CONTENT_READS=true` if [scripts and mappings](#reading-the-content-of-artifacts) may reach the model |
-| `[NOT_AVAILABLE]` "SAP blocks the download of integration content on this tenant", also for the plan of a deployment | a restriction that SAP has set for the tenant. It names security as the reason, not a missing role | SAP Note 3869706 says how to ask for temporary access. Until then look at the content in SAP's editor. A deployment that needs an [approval](#changes-with-approval) has to be made in SAP's web interface |
+| `[NOT_AVAILABLE]` "SAP blocks the download of integration content", also for the plan of a deployment | a restriction that SAP has set. It names security as the reason, not a missing role | SAP Note 3869706 says how to ask for temporary access. Until then look at the content in SAP's editor. A deployment that needs an [approval](#changes-with-approval) has to be made in SAP's web interface |
 | `sap_cpi_read_artifact_content` answers with an error of SAP | SAP hands out no content of packages that can only be configured, or the key lacks `WorkspacePackagesRead` | look at the package in SAP's web interface, and check the [roles](#roles-at-sap) |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
 | Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier. The pause it asked for (`Retry-After`), alone or with the requests that waited before this one, takes longer than the deadline | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |
