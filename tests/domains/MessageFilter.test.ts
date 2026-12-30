@@ -600,15 +600,40 @@ describe("related messages", () => {
     expect(items?.map(({ related }) => related?.map(({ message_guid: guid }) => guid))).toEqual([["erp"]]);
   });
 
-  it("fail the call if SAP leaves out the custom headers that they were asked for with", async () => {
-    const log = sapMessageLog({ runs: PATH });
-    await tenant((request) => {
-      if (!request.url.searchParams.has("$expand")) return log(request);
-      request.url.searchParams.delete("$expand");
-      return log(request);
-    });
-    const { isError, structured, body } = await search(byHeader("A"));
-    expect([isError, structured.error_code]).toEqual([true, "UPSTREAM_INVALID_RESPONSE"]);
-    expect(body).toContain("Call the tool without includeRelated");
+  it("are asked for their custom headers one by one, and only if the rest of the filter fits", async () => {
+    await tenant({ runs: PATH });
+    await search({ receiver: "ERP", ...byHeader("A") });
+    // `in` was found by its number, and SAP applied the filter to it.
+    expect(sent("/CustomHeaderProperties").map(({ pathname }) => decodeURIComponent(pathname))).toEqual([
+      "/api/v1/MessageProcessingLogs('erp')/CustomHeaderProperties",
+    ]);
+  });
+
+  it("are looked at up to 50 of them, and a note says so if there are more", async () => {
+    const documents = (count: number): Run[] =>
+      Array.from({ length: 2 }, (_, document) => [
+        { guid: `in${document}`, correlationId: `C${document}`, orderNumber: "4711", headers: { interface: "A" } },
+        ...Array.from({ length: count }, (_, n) => ({
+          guid: `d${document}-${n}`,
+          correlationId: `C${document}`,
+          hoursAgo: 1 - n / 1000,
+          headers: { interface: n % 2 ? "B" : "A" },
+        })),
+      ]).flat();
+    await tenant({ runs: documents(25) });
+    const all = (await search(byHeader("A"))).structured;
+    expect(sent("/CustomHeaderProperties")).toHaveLength(50);
+    expect(all.page).toMatchObject({ truncated: false });
+    expect(all.basis.notes).toContain("Of the related messages, 24 don't fit messageFilter and aren't shown.");
+
+    await tenant({ runs: documents(30) });
+    const some = (await search(byHeader("A"))).structured;
+    expect(sent("/CustomHeaderProperties")).toHaveLength(50);
+    expect(some.page).toMatchObject({ truncated: true });
+    expect(some.items?.map(({ related }) => related?.length)).toEqual([15, 10]);
+    expect(some.basis.notes?.slice(0, 2)).toEqual([
+      "Of 60 related messages, the first 50 were looked at for the custom header of messageFilter.",
+      "Of the related messages, 25 don't fit messageFilter and aren't shown.",
+    ]);
   });
 });

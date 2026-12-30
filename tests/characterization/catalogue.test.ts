@@ -23,6 +23,7 @@ import {
   stableStringify,
   PUBLISHED_DIALECT,
   REWORDED_PARAMETERS,
+  REWORDED_TOOLS,
   withoutLimit,
 } from "./normalize.js";
 import { GOLDEN_ROOT, readGolden } from "./golden.js";
@@ -56,6 +57,13 @@ describe("Characterization: MCP catalogue", () => {
     const golden = readGolden<Array<{ name: string }>>("tools-list.json");
     const added = tools.filter((t) => !golden.some((g) => g.name === t.name)).map((t) => t.name);
     expect(added.sort()).toEqual(Object.keys(ADDED_TOOLS).sort());
+  });
+
+  it("describes only the tools in other words that are listed", async () => {
+    const { tools } = await h.client.listTools();
+    const golden = readGolden<Array<{ name: string; description: string }>>("tools-list.json");
+    const reworded = golden.filter((g) => tools.find((t) => t.name === g.name)?.description !== g.description);
+    expect(reworded.map(({ name }) => name)).toEqual(Object.keys(REWORDED_TOOLS));
   });
 
   it("changes parameters only as declared: additions are optional, enums only grow, rewordings change nothing but the text", async () => {
@@ -176,7 +184,9 @@ describe("Characterization: MCP catalogue", () => {
     const ids = new Set(JUSTIFIED_DIFFERENCES.map((d) => d.id));
     expect(ids.size).toBe(JUSTIFIED_DIFFERENCES.length);
     for (const differenceId of Object.values(EXPECTED_RECORD_CHANGES)) expect(ids.has(differenceId)).toBe(true);
-    for (const differenceId of Object.values(ADDED_TOOLS)) expect(ids.has(differenceId)).toBe(true);
+    for (const differenceId of Object.values({ ...ADDED_TOOLS, ...REWORDED_TOOLS })) {
+      expect(ids.has(differenceId)).toBe(true);
+    }
     for (const parameters of [ADDED_PARAMETERS, ADDED_LIMITS, REWORDED_PARAMETERS, DROPPED_DEFAULTS].flatMap(
       Object.values,
     )) {

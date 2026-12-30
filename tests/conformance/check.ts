@@ -13,7 +13,7 @@ import {
   parsePath,
   type Operation,
 } from "./definitions.js";
-import { GENERAL_QUERY_OPTIONS, OPTION_EXCEPTIONS, REQUEST_EXCEPTIONS, type RequestException } from "./exceptions.js";
+import { OPTION_EXCEPTIONS, REQUEST_EXCEPTIONS, type RequestException } from "./exceptions.js";
 
 export interface Finding {
   /** What is wrong with the request; undefined when SAP publishes it. */
@@ -62,15 +62,16 @@ const optionException = (operation: Operation, name: string) =>
       query.includes(name),
   );
 
+/**
+ * SAP's page about query options lists them for the whole API and sends its readers to the definition of each resource
+ * for those that it takes. A tenant answers 501 to the others, so the page doesn't count here:
+ *   https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/query-options-99f4b70.md
+ */
 function queryProblems(operation: Operation, url: URL, passedOn: ReadonlySet<string>): string[] {
   const sent = [...url.searchParams];
   const names = new Set(sent.map(([name]) => name));
   const missing = [...operation.query].filter(([name, required]) => required && !names.has(name));
-  const general = GENERAL_QUERY_OPTIONS[operation.domain];
-  const offered = (name: string) =>
-    operation.query.has(name) ||
-    optionException(operation, name) !== undefined ||
-    (general !== undefined && general.options.includes(name) && !general.except.test(operation.template));
+  const offered = (name: string) => operation.query.has(name) || optionException(operation, name) !== undefined;
   const composed = sent.filter(([name, value]) => !offered(name) && !passedOn.has(value));
   return [
     ...missing.map(([name]) => `required option ${name} is missing`),

@@ -6,6 +6,9 @@
 
 import type { ResourceDefinition } from "../../core/domain.js";
 
+/** SAP offers no `$select` for packages, so the server leaves out the rest, such as long descriptions. */
+const PACKAGE_FIELDS = ["Id", "Name", "Version", "ShortText"];
+
 export const resources: ResourceDefinition[] = [
   {
     name: "cpi-packages",
@@ -13,9 +16,11 @@ export const resources: ResourceDefinition[] = [
     label: "packages",
     sameAs: ["sap_cpi_query_entities"],
     load: async (client) => {
-      const res = await client.get("/api/v1/IntegrationPackages?$top=50&$select=Id,Name,Version,ShortText");
-
-      return res.data;
+      const { data } = await client.get<unknown>("/api/v1/IntegrationPackages?$top=50");
+      if (!Array.isArray(data)) return data;
+      return (data as Array<Record<string, unknown> | null>).map((entry) =>
+        Object.fromEntries(PACKAGE_FIELDS.map((name) => [name, entry?.[name]])),
+      );
     },
   },
   {

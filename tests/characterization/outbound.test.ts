@@ -84,7 +84,7 @@ describe("Characterization: outbound requests per tool", () => {
     }
     const comparison = compareWithGolden(records, readGolden<CaseRecord[]>("resource-outbound.json"));
     expectGolden(comparison);
-    expect(comparison.changed).toEqual([]);
+    expect(comparison.changed).toEqual(["sap://cpi/packages"]);
   });
 
   it("prompt rendering matches the Phase 0 golden", async () => {

@@ -103,18 +103,16 @@ export const startOf = (run: Run) => NOW - Math.round((run.hoursAgo ?? 1) * HOUR
 /** For a run without an end, its start. */
 export const endOf = (run: Run) => startOf(run) + (run.ranMs === undefined ? 1000 : (run.ranMs ?? 0));
 
-/** The message as SAP gives it. `selected` names its properties; related ones come only if they are `expanded`. */
-function record(run: Run, logLevel: string | null, selected?: string | null, expanded?: string | null) {
-  const all = { ...propertiesOf(run, logLevel), CustomHeaderProperties: headersOf(run, expanded) };
+/** The message as SAP gives it, with a link in place of its custom headers. `selected` names its properties. */
+function record(run: Run, logLevel: string | null, selected?: string | null) {
+  const link = { __deferred: { uri: `MessageProcessingLogs('${run.guid}')/CustomHeaderProperties` } };
+  const all = { ...propertiesOf(run, logLevel), CustomHeaderProperties: link };
   const names = selected?.split(",");
   return names ? Object.fromEntries(Object.entries(all).filter(([name]) => names.includes(name))) : all;
 }
 
-function headersOf({ guid, headers = {} }: Run, expanded?: string | null) {
-  if (expanded !== "CustomHeaderProperties") return { __deferred: { uri: `MessageProcessingLogs('${guid}')/…` } };
-  const results = Object.entries(headers).map(([Name, Value], index) => ({ Id: `${guid}-${index}`, Name, Value }));
-  return { results };
-}
+const headersOf = ({ guid, headers = {} }: Run) =>
+  Object.entries(headers).map(([Name, Value], index) => ({ Id: `${guid}-${index}`, Name, Value }));
 
 function propertiesOf(run: Run, logLevel: string | null) {
   const flow = run.flow ?? "acme_orders";
@@ -215,6 +213,9 @@ export function sapMessageLog(options: MessageLogOptions): StubResponder {
       return state instanceof Response ? state.clone() : json({ Id: "TENANT", Active: state });
     }
     if (path.endsWith("/MessageProcessingLogs") || path.endsWith("/MessageProcessingLogs/$count")) {
+      // SAP offers $expand for a single message only, and a tenant refuses it for a list.
+      const isExpanded = option("$expand") !== null || option("$select")?.includes("CustomHeaderProperties");
+      if (isExpanded) return sapError(501, "Not implemented");
       const filter = option("$filter") ?? "";
       const known = filter.includes("Status eq ") ? log : log.filter((run) => !options.arriving?.includes(run));
       const inScope = filter ? known.filter((run) => matches(run, filter, options)) : known;
@@ -231,7 +232,7 @@ export function sapMessageLog(options: MessageLogOptions): StubResponder {
       const order = orders(options, listed)[option("$orderby") ?? "LogStart desc"];
       if (!order) throw new Error(`The stub does not know the order: ${option("$orderby")}`);
       const sorted = [...found].sort(order).slice(before);
-      const entries = page(sorted).map((run) => record(run, logLevel, option("$select"), option("$expand")));
+      const entries = page(sorted).map((run) => record(run, logLevel, option("$select")));
       const { inlineCount = String((ignored === "in their number" ? inScope : found).length) } = options;
       const count = typeof inlineCount === "function" ? inlineCount(entries.length) : inlineCount;
       const wanted = Math.min(sorted.length, Number(option("$top") ?? Number.POSITIVE_INFINITY) - before);
@@ -258,7 +259,7 @@ export function sapMessageLog(options: MessageLogOptions): StubResponder {
     const properties = /\/MessageProcessingLogs\('([^']+)'\)\/CustomHeaderProperties$/.exec(path);
     if (properties) {
       const run = log.find((entry) => entry.guid === properties[1]);
-      return run ? json(headersOf(run, "CustomHeaderProperties")) : sapError(404, "Not found");
+      return run ? list(headersOf(run)) : sapError(404, "Not found");
     }
     if (/\/IntegrationRuntimeArtifacts\('[^']+'\)$/.test(path)) {
       const status = options.deployment === undefined ? "STARTED" : options.deployment;

@@ -3,7 +3,7 @@
  *
  * sap_cpi_list_ended_messages (ADR 0026) for a program that keeps the headers of all messages: whatever SAP does with
  * messages of the same second, the pages together have each message once, and `covered` says up to where they are
- * complete. The simulated SAP sorts, cuts and expands as SAP documents it, and as awkwardly as that allows.
+ * complete. The simulated SAP sorts and cuts as SAP documents it, and as awkwardly as that allows.
  */
 
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -51,6 +51,7 @@ interface Page {
     readonly message_guid: string;
     readonly ended_at: string;
     readonly error_read?: boolean;
+    readonly custom_headers_read?: boolean;
     readonly fingerprint?: string;
     readonly untrusted: Record<string, unknown>;
   }>;
@@ -132,8 +133,30 @@ const lists = () =>
     .map(({ url }) => decodeURIComponent(new URL(url).pathname + new URL(url).search).replaceAll("+", " "))
     .filter((url) => url.includes("/MessageProcessingLogs?"));
 
-/** The queries of error texts. */
+/** The queries of error texts, and those of custom header properties. */
 const errorRequests = () => h.recorder.calls.filter(({ url }) => url.includes("/ErrorInformation/")).length;
+const headerRequests = () =>
+  h.recorder.calls.flatMap(({ url }) => {
+    const [, guid] = /\('([^']+)'\)\/CustomHeaderProperties$/.exec(decodeURIComponent(url)) ?? [];
+    return guid === undefined ? [] : [guid];
+  });
+
+/** Runs `act` and returns how many requests to SAP were open at the same time at most. */
+async function mostAtOnce(act: () => Promise<unknown>): Promise<number> {
+  let open = 0;
+  let most = 0;
+  const { fetch } = globalThis;
+  const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    open++;
+    most = Math.max(most, open);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    open--;
+    return fetch(input, init);
+  });
+  await act();
+  spy.mockRestore();
+  return most;
+}
 
 // ---------------------------------------------------------------------------
 // Nothing is missed
@@ -584,6 +607,7 @@ describe("what a message has", () => {
         started_at: at(T - 1500),
         ended_at: at(T),
         error_read: true,
+        custom_headers_read: true,
         fingerprint,
         fingerprint_format: "error-fingerprint/v1",
         untrusted: {
@@ -619,6 +643,7 @@ describe("what a message has", () => {
           error,
           fingerprint,
           fingerprintFormat: "error-fingerprint/v1",
+          customHeadersRead: true,
           customHeaders: [{ name: "OrderNo", value: "4711" }],
         },
       ],
@@ -642,6 +667,7 @@ describe("what a message has", () => {
         status: "COMPLETED",
         started_at: at(T - 1000),
         ended_at: at(T),
+        custom_headers_read: true,
         untrusted: { integration_flow_id: "acme_orders" },
       },
     ]);
@@ -652,42 +678,52 @@ describe("custom header properties", () => {
   const args = { from: at(T), to: at(T + 1000) };
   const run = endedAt(T, { guid: "a", headers: { OrderNo: "4711", ApiToken: "acme4711", Region: "EMEA" } });
   const headersIn = (page: Page) => page.items[0]!.untrusted["custom_headers"];
+  const readOf = ({ items }: Page) => items.map((item) => item.custom_headers_read);
+  /** A tenant that answers with this for the properties of a message. */
+  const answering = (log: MessageLogOptions, answers: (guid: string) => Response | undefined) => {
+    const others = sapMessageLog(log);
+    tenant((request) => {
+      const [, guid] = /\('([^']+)'\)\/CustomHeaderProperties$/.exec(decodeURIComponent(request.url.pathname)) ?? [];
+      return (guid !== undefined && answers(guid)) || others(request);
+    });
+  };
 
-  it("come with the list, each name once", async () => {
-    await connect();
-    tenant({ runs: [run] });
+  beforeEach(() => connect());
+
+  it("are asked for message by message, because a tenant refuses them for a list, and each name once", async () => {
+    tenant({ runs: [run, endedAt(T + 1, { guid: "b" }), endedAt(T + 2, { guid: "c", headers: { Region: "APJ" } })] });
     const page = await read({ ...args, headerNames: ["Region", "OrderNo", "Region"] });
-    expect(headersIn(page)).toEqual([
-      { name: "Region", value: "EMEA" },
-      { name: "OrderNo", value: "4711" },
+    expect(page.items.map(({ untrusted }) => untrusted["custom_headers"])).toEqual([
+      [
+        { name: "Region", value: "EMEA" },
+        { name: "OrderNo", value: "4711" },
+      ],
+      // It has none, and says that this is known.
+      undefined,
+      [{ name: "Region", value: "APJ" }],
     ]);
+    expect(readOf(page)).toEqual([true, true, true]);
     expect(lists()).toHaveLength(1);
-    expect(lists()[0]).toMatch(/Receiver,CustomHeaderProperties&\$expand=CustomHeaderProperties&\$top=51$/);
-    expect(h.recorder.calls.filter(({ url }) => url.includes("CustomHeaderProperties"))).toHaveLength(1);
+    expect(lists()[0]).toMatch(/Sender,Receiver&\$top=51$/);
+    expect(headerRequests()).toEqual(["a", "b", "c"]);
   });
 
   it("aren't asked for if none is named", async () => {
-    await connect();
     tenant({ runs: [run] });
-    expect(headersIn(await read(args))).toBeUndefined();
-    expect(lists()[0]).not.toContain("CustomHeaderProperties");
+    const page = await read(args);
+    expect(headersIn(page)).toBeUndefined();
+    expect(readOf(page)).toEqual([undefined]);
+    expect(headerRequests()).toEqual([]);
   });
 
   it("can be there more than once, and hold something else than text", async () => {
-    await connect();
-    const property = (Name: unknown, Value: unknown) => ({ Name, Value });
-    const values = ["1", "2", 3, { a: 4 }, null].map((value) => property("No", value));
-    const results = [null, ...values];
-    const message = { MessageGuid: "a", LogEnd: `/Date(${T})/`, CustomHeaderProperties: results };
-    tenant(({ url }) =>
-      url.pathname.endsWith("/MessageProcessingLogs") ? Response.json({ d: { results: [message] } }) : undefined,
-    );
+    const values = ["1", "2", 3, { a: 4 }, null].map((value) => ({ Name: "No", Value: value }));
+    answering({ runs: [run] }, () => Response.json({ d: { results: [null, ...values] } }));
     const page = await read({ ...args, headerNames: ["No"] });
     expect(headersIn(page)).toEqual(["1", "2", "3", '{"a":4}'].map((value) => ({ name: "No", value })));
   });
 
   it("are masked if their name is one of a credential, unless the operator has turned that off", async () => {
-    await connect();
     tenant({ runs: [run] });
     const call = { ...args, headerNames: ["ApiToken", "OrderNo"] };
     const masked = await read(call);
@@ -701,19 +737,52 @@ describe("custom header properties", () => {
     expect(headersIn(await read(call))).toContainEqual({ name: "ApiToken", value: "acme4711" });
   });
 
-  it.each([
-    ["SAP leaves them out of the list", undefined],
-    ["SAP sends a link instead", { __deferred: { uri: "https://x.test" } }],
-  ])("fail the call if %s: a message would seem to have none", async (_name, linked) => {
-    await connect();
-    const message = { MessageGuid: "a", LogEnd: `/Date(${T})/`, CustomHeaderProperties: linked };
-    tenant(({ url }) =>
-      url.pathname.endsWith("/MessageProcessingLogs") ? Response.json({ d: { results: [message] } }) : undefined,
-    );
-    const { body } = await call({ ...args, headerNames: ["OrderNo"] });
-    expect(body).toBe(
-      "[UPSTREAM_INVALID_RESPONSE] SAP's list came without the custom header properties that were asked for. Call the tool without headerNames, and read them message by message with sap_cpi_get_message_processing_logs.",
-    );
+  it("make a page of 100 messages at most, and the list still has every message once", async () => {
+    // More than two pages of them within one second, and others around it.
+    const runs = [
+      ...Array.from({ length: 30 }, (_, i) => endedAt(T + i * 100, { guid: `before${i}` })),
+      ...inSecond(T + 5000, 230),
+      ...Array.from({ length: 130 }, (_, i) => endedAt(T + 7000 + i * 100, { guid: `after${i}` })),
+    ].map((message) => ({ ...message, headers: { OrderNo: `of ${message.guid}` } }));
+    tenant({ runs });
+    const pages = await readAll({ from: at(T), to: at(T + 60_000), top: 1000, headerNames: ["OrderNo"] });
+    expect(guidsOf(pages)).toEqual(expected(runs, T, T + 60_000));
+    expect(Math.max(...pages.map(({ items }) => items.length))).toBe(100);
+    for (const { message_guid: guid, untrusted } of pages.flatMap(({ items }) => items)) {
+      expect(untrusted["custom_headers"]).toEqual([{ name: "OrderNo", value: `of ${guid}` }]);
+    }
+    // No message is asked for that isn't on the page.
+    expect(headerRequests()).toHaveLength(runs.length);
+    // Without them, a page takes them all.
+    expect(guidsOf([await read({ from: at(T), to: at(T + 60_000), top: 1000 })])).toHaveLength(runs.length);
+  });
+
+  it("are read five at a time", async () => {
+    tenant({ runs: inSecond(T, 12) });
+    // Among them is the state of External Logging, which is asked for together with the list.
+    expect(await mostAtOnce(() => read({ ...args, headerNames: ["OrderNo"] }))).toBe(5);
+    expect(headerRequests()).toHaveLength(12);
+  });
+
+  it("are marked as not read if SAP can't give them, for example because the log has just been deleted", async () => {
+    const runs = [run, endedAt(T + 1, { guid: "b" }), endedAt(T + 2, { guid: "c", headers: { OrderNo: "4713" } })];
+    answering({ runs }, (guid) => (guid === "b" ? sapError(404) : undefined));
+    const page = await read({ ...args, headerNames: ["OrderNo"] });
+    expect(guidsOf([page])).toEqual(["a", "b", "c"]);
+    expect(readOf(page)).toEqual([true, false, true]);
+    expect(page.basis.notes).toEqual([
+      "SAP didn't give the custom header properties of 1 message (UPSTREAM_NOT_FOUND). They are marked as not read.",
+    ]);
+    answering({ runs }, (guid) => (guid === "a" ? undefined : sapError(guid === "b" ? 500 : 404)));
+    expect((await read({ ...args, headerNames: ["OrderNo"] })).basis.notes).toEqual([
+      "SAP didn't give the custom header properties of 2 messages (UPSTREAM_ERROR, UPSTREAM_NOT_FOUND). They are marked as not read.",
+    ]);
+  });
+
+  it("fail the call if the reason can pass, because the same call can be sent again", async () => {
+    answering({ runs: [run] }, () => sapError(503));
+    const { result } = await call({ ...args, headerNames: ["OrderNo"] });
+    expect(result.structuredContent).toMatchObject({ error_code: "UPSTREAM_UNAVAILABLE", retryable: true });
   });
 });
 
@@ -785,19 +854,10 @@ describe("error texts", () => {
 
   it("are read five at a time", async () => {
     const failed = Array.from({ length: 12 }, (_, i) => endedAt(T + i * 1000, { guid: `m${i}`, status: "FAILED" }));
-    const log = sapMessageLog({ runs: failed });
-    let open = 0;
-    let most = 0;
-    const { fetch } = globalThis;
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      open++;
-      most = Math.max(most, open);
-      await new Promise((resolve) => setTimeout(resolve, 2));
-      open--;
-      return fetch(input, init);
+    tenant({ runs: failed });
+    const most = await mostAtOnce(async () => {
+      expect(readOf(await read({ ...args, errorTexts: 50 }))).toEqual(failed.map(() => true));
     });
-    tenant(log);
-    expect(readOf(await read({ ...args, errorTexts: 50 }))).toEqual(failed.map(() => true));
     expect(errorRequests()).toBe(12);
     expect(most).toBe(5);
   });

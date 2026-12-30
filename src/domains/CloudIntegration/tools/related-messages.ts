@@ -13,25 +13,15 @@
 import type { SapClient } from "../../../core/apiClient.js";
 import { odataEq } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
-import { HEADERS, headersWith } from "./custom-headers.js";
-import {
-  MPL,
-  MPL_ERROR_STATUSES,
-  MPL_SELECT,
-  summarizeMessage,
-  unusable,
-  type MplRecord,
-} from "./diagnostics-support.js";
+import { havingHeader } from "./custom-headers.js";
+import { MPL, MPL_ERROR_STATUSES, MPL_SELECT, summarizeMessage, type MplRecord } from "./diagnostics-support.js";
 import { messageError } from "./message-errors.js";
-import { fitsHeader, fitsProperties, type MessageFilter } from "./message-filter.js";
+import { fitsProperties, type MessageFilter } from "./message-filter.js";
 
 /** One request each. */
 const MAX_CORRELATION_IDS = 10;
 const MAX_ERRORS = 20;
 const MESSAGES_PER_ID = 50;
-
-const NO_HEADERS =
-  "SAP's list of related messages came without their custom header properties, so nothing says which of them fit messageFilter. Call the tool without includeRelated.";
 
 type Message = ReturnType<typeof summarizeMessage> & { readonly error?: string };
 export type FoundMessage = Message & { readonly related?: readonly Message[] };
@@ -55,7 +45,6 @@ export async function withRelated(
   found: readonly MplRecord[],
   only?: MessageFilter,
 ): Promise<Followed> {
-  const withHeaders = only?.customHeader !== undefined;
   const firstOf = new Map<string, MplRecord>();
   for (const message of found) {
     const id = textOf(message.CorrelationId);
@@ -70,29 +59,24 @@ export async function withRelated(
         // One more than are shown: SAP's number is no proof (see findMessages).
         $top: MESSAGES_PER_ID + 1,
         $inlinecount: "allpages",
-        $select: withHeaders ? `${MPL_SELECT},${HEADERS}` : MPL_SELECT,
-        ...(withHeaders && { $expand: HEADERS }),
+        $select: MPL_SELECT,
       }),
     ),
   );
   const known = new Set(found.map(({ MessageGuid: guid }) => guid));
-  const fits = (message: MplRecord) => {
-    if (!withHeaders) return fitsProperties(message, only);
-    const headers = headersWith(message);
-    if (!headers) throw unusable(NO_HEADERS);
-    return fitsProperties(message, only) && fitsHeader(headers, only);
-  };
-  let leftOut = 0;
-  const related = new Map(
-    asked.map(([, first], index) => {
-      const others = (lists[index]?.items ?? [])
-        .slice(0, MESSAGES_PER_ID)
-        .filter((message): message is MplRecord => message !== null && !known.has(message.MessageGuid));
-      const fitting = others.filter(fits);
-      leftOut += others.length - fitting.length;
-      return [first, fitting] as const;
-    }),
+  const others = lists.map(({ items }) =>
+    items
+      .slice(0, MESSAGES_PER_ID)
+      .filter((message): message is MplRecord => message !== null && !known.has(message.MessageGuid)),
   );
+  const candidates = others.flat().filter((message) => fitsProperties(message, only));
+  const { fitting, lookedAt } = await havingHeader(client, candidates, only);
+  const shown = new Set(fitting);
+  const related = new Map(
+    asked.map(([, first], index) => [first, (others[index] ?? []).filter((message) => shown.has(message))] as const),
+  );
+  const notLookedAt = candidates.length - lookedAt;
+  const leftOut = others.flat().length - fitting.length - notLookedAt;
 
   const failed = [...found, ...[...related.values()].flat()].filter(({ Status: status }) => WITH_ERROR.has(status));
   const read = failed.slice(0, MAX_ERRORS);
@@ -113,6 +97,11 @@ export async function withRelated(
     ...(cut > 0
       ? [
           `For ${cut} correlation ID${cut > 1 ? "s" : ""}, SAP has more than ${MESSAGES_PER_ID} messages; the first ones were read.`,
+        ]
+      : []),
+    ...(notLookedAt > 0
+      ? [
+          `Of ${candidates.length} related messages, the first ${lookedAt} were looked at for the custom header of messageFilter.`,
         ]
       : []),
     ...(failed.length > read.length ? [`Error texts were read for ${read.length} of ${failed.length} messages.`] : []),

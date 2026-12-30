@@ -22,25 +22,18 @@ import {
   countMessages,
   endOf,
   epochMs,
-  fewAtOnce,
   flowOf,
   iso,
   newestFirst,
   summarizeMessage,
   type MplRecord,
 } from "./diagnostics-support.js";
-import { readHeaders } from "./custom-headers.js";
+import { havingHeader } from "./custom-headers.js";
 import { failureList, failureListOutput, messageList, messageListOutput } from "./diagnostics-output.js";
 import { ERROR_FINGERPRINT } from "./error-fingerprint.js";
 import { STATE_REQUEST, describeBasis, externalLogging, failureRate, logLevelsOf, withNotes } from "./message-basis.js";
 import { messageError } from "./message-errors.js";
-import {
-  filterClauses,
-  fitsHeader,
-  fitsProperties,
-  messageFilterSchema,
-  type MessageFilter,
-} from "./message-filter.js";
+import { filterClauses, fitsProperties, messageFilterSchema, type MessageFilter } from "./message-filter.js";
 import { findFirst, findMessages, selectMessages } from "./message-selection.js";
 import { withRelated, type Followed } from "./related-messages.js";
 import { describeWindow, fromSchema, sinceHoursSchema, timeWindow, toSchema } from "./time-window.js";
@@ -48,8 +41,6 @@ import { describeWindow, fromSchema, sinceHoursSchema, timeWindow, toSchema } fr
 /** Hits of a custom header search that are read, and how many SAP is asked for at a time. */
 const MAX_HEADER_HITS = 500;
 const HITS_PER_REQUEST = 100;
-/** Messages of such a search that are looked at for another custom header, with a request each. */
-const MAX_HEADERS_READ = 50;
 /** Messages per integration flow whose error text is read. */
 const ERRORS_PER_FLOW = 3;
 /** Integration flows a summary lists. */
@@ -91,14 +82,10 @@ function messagesOf(hits: readonly HeaderHit[]): MplRecord[] {
  * search took that, so the properties of each message are read.
  */
 async function withHeader(client: SapClient, logs: readonly MplRecord[], only: MessageFilter | undefined) {
-  if (!only?.customHeader) return { logs, notes: [], all: true };
-  const looked = logs.slice(0, MAX_HEADERS_READ);
-  const fits = await fewAtOnce(looked, async ({ MessageGuid: guid }) =>
-    Boolean(guid && fitsHeader(await readHeaders(client, guid), only)),
-  );
-  const all = looked.length === logs.length;
-  const note = `Of the ${logs.length} messages with this key, the latest ${looked.length} were looked at for the custom header of messageFilter.`;
-  return { logs: looked.filter((_, index) => fits[index]), notes: all ? [] : [note], all };
+  const { fitting, lookedAt } = await havingHeader(client, logs, only);
+  const all = lookedAt === logs.length;
+  const note = `Of the ${logs.length} messages with this key, the latest ${lookedAt} were looked at for the custom header of messageFilter.`;
+  return { logs: fitting, notes: all ? [] : [note], all };
 }
 
 // ---------------------------------------------------------------------------
@@ -237,6 +224,8 @@ export const messageDiagnosticsTools = [
       "In addition, with `customHeader` in `messageFilter`, for a search by a custom header property, for each message that has the key (up to 50)":
         "1",
       "In addition, with `includeRelated`, for each correlation ID of the messages found (up to 10)": "1",
+      "In addition, with `includeRelated` and `customHeader` in `messageFilter`, for each related message that fits the rest of it (up to 50)":
+        "1",
       "In addition, with `includeRelated`, for each message with an error (up to 20)": "1",
       ...STATE_REQUEST,
     },

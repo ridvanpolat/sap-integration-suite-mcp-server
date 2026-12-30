@@ -329,6 +329,13 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
       "ADR 0022: sap_cpi_read_artifact_content shows the files of a saved artifact. Offered only with MCP_ALLOW_CONTENT_READS=true, which the characterization environment sets. Additive, read-only tool.",
     assertedBy: "tests/domains/ArtifactContent.test.ts",
   },
+  {
+    id: "published-options",
+    phase: 14,
+    justification:
+      "ADR 0015: a tenant answered 501 to query options that SAP's definition doesn't offer for the operation, $expand=RunSteps for the runs of a message and $select for the packages. Neither is sent any more. The runs come without their steps, for which SAP publishes no request, and the descriptions say so.",
+    assertedBy: "tests/regression/tenant-findings.test.ts, tests/conformance/published-requests.test.ts",
+  },
 ];
 
 /** Tools added after Phase 0: left out of the golden comparison and asserted by their own tests. */
@@ -372,9 +379,15 @@ export const EXTENDED_ENUMS: Readonly<
   },
 };
 
+/** Tools described in other words since Phase 0. Only the description is left out of the comparison. */
+export const REWORDED_TOOLS: Readonly<Record<string, string>> = {
+  sap_cpi_get_message_processing_logs: "published-options",
+};
+
 /** Parameters described in other words since Phase 0. Only the description is left out of the comparison. */
 export const REWORDED_PARAMETERS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   sap_cpi_get_entity: { id: "published-entity-keys" },
+  sap_cpi_get_message_processing_logs: { detail: "published-options" },
   sap_cpi_manage_designtime_artifact: { packageId: "published-designtime-list" },
   sap_cpi_manage_data_store: {
     dataStoreName: "published-data-stores",
@@ -465,6 +478,8 @@ export const EXPECTED_RECORD_CHANGES: Readonly<Record<string, string>> = {
   "sap_cpi_manage_partner_directory[category=parameters,action=*]#*": "published-partner-directory",
   "sap_cpi_manage_partner_directory[category=authorized_users,action=get]#*": "published-partner-directory",
   "sap_cpi_get_message_processing_logs[detail=error_info]#full": "message-error-text",
+  "sap_cpi_get_message_processing_logs[detail=runs]#full": "published-options",
+  "sap://cpi/packages": "published-options",
   "cpi-troubleshoot-failed-messages": "troubleshoot-prompt",
   "sap_cpi_manage_partner_directory[category=alternative_partners,action=get]#*": "published-partner-directory",
   "sap_apim_query_entities[entity=Subscriptions]#*": "not-available-apim",
@@ -516,13 +531,15 @@ export function withoutDialect(schema: unknown): Record<string, unknown> {
  * tools/list entry without the fields added or dropped after Phase 0 ("tool-annotations",
  * "tool-execution-field"), without the dialect declaration ("json-schema-dialect"), without the
  * parameter changed by "event-mesh-consume-default", without ADDED_PARAMETERS, the values of
- * EXTENDED_ENUMS, the descriptions of REWORDED_PARAMETERS, the values of DROPPED_DEFAULTS and the ADDED_LIMITS.
+ * EXTENDED_ENUMS, the descriptions of REWORDED_TOOLS and REWORDED_PARAMETERS, the values of DROPPED_DEFAULTS and the
+ * ADDED_LIMITS.
  */
 export function normalizeTool(tool: Record<string, unknown>): Record<string, unknown> {
   const rest = structuredClone(tool);
   delete rest["annotations"];
   delete rest["execution"];
   const name = String(rest["name"]);
+  if (name in REWORDED_TOOLS) delete rest["description"];
   rest["inputSchema"] = comparableSchema(name, rest["inputSchema"]);
   if (name === "sap_em_consume_message") {
     const schema = rest["inputSchema"] as { properties: Record<string, unknown> };
