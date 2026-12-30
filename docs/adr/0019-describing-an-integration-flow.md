@@ -124,3 +124,6 @@ A format that others compute can't be corrected quietly. A change of the rules g
 - Not confirmed on a tenant: that two downloads of one saved version have the same hash. The tenant check
   ([CONTRIBUTING.md](../../CONTRIBUTING.md)) downloads flows twice and compares. If they differ, the rules have to change,
   as `content-hash/v2` when a release with `v1` is out.
+- **SAP blocks the download at present** ([ADR 0022](0022-reading-the-content-of-artifacts.md#what-a-tenant-has-shown)).
+  The description then lacks the hash, the channels, the start events and the exception subprocesses, and a note says
+  why. The rest is there: package, versions, endpoints, parameters, custom headers and messages.

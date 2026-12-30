@@ -65,11 +65,15 @@ const COMMON_WORDS = new Set(
   "http access log trace default gz zip tar txt json HTTP GET HEAD POST PUT PATCH MERGE DELETE OPTIONS".split(" "),
 );
 
-/** The pattern of a text: `9` for each digit of a number, `x` for a hexadecimal word, `a` for any other word. */
+/**
+ * The pattern of a text: `9` for each digit of a number, also before a unit of time, `x` for a hexadecimal word, `a` for
+ * any other word.
+ */
 export function patternOf(text: string): string {
   return text.replace(/[\p{L}\p{N}]+/gu, (word) => {
     if (COMMON_WORDS.has(word)) return word;
-    if (/^\d+$/.test(word)) return "9".repeat(Math.min(word.length, 8));
+    const [, digits, unit = ""] = /^(\d+)(ms|us|s)?$/.exec(word) ?? [];
+    if (digits) return "9".repeat(Math.min(digits.length, 8)) + unit;
     return /^[\da-f]+$/i.test(word) ? "x" : "a";
   });
 }

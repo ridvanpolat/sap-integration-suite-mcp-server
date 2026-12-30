@@ -26,9 +26,9 @@ export const REQUEST_EXCEPTIONS: readonly RequestException[] = [
     method: "GET",
     server: "/api/v1",
     template: "/MessageProcessingLogs('{MessageGuid}')/Runs",
-    query: ["$expand"],
+    query: [],
     reason:
-      "Runs and RunSteps are part of the data model in SAP's definition, and its example answers link to this path, but it is not listed as an operation. The steps of a message are offered nowhere else.",
+      "Runs are part of the data model in SAP's definition, and its example answers link to this path, but it is not listed as an operation. The runs of a message are offered nowhere else.",
     documentation: "https://api.sap.com/api/MessageProcessingLogs/overview",
   },
   {
@@ -64,17 +64,3 @@ export const OPTION_EXCEPTIONS: readonly RequestException[] = [
     documentation: `${DOCS}/query-options-99f4b70.md`,
   },
 ];
-
-/**
- * Query options SAP documents for a whole API instead of per operation. `except` names the entities
- * for which the same page excludes them.
- */
-export const GENERAL_QUERY_OPTIONS: Readonly<
-  Record<string, { readonly options: readonly string[]; readonly except: RegExp; readonly documentation: string }>
-> = {
-  CloudIntegration: {
-    options: ["$expand", "$filter", "$inlinecount", "$orderby", "$select", "$skip", "$top"],
-    except: /^\/(DataStores|DataStoreEntries|Variables)\b/,
-    documentation: `${DOCS}/query-options-99f4b70.md`,
-  },
-};

@@ -13,17 +13,13 @@ import { gunzip } from "node:zlib";
 import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { SapApiError, type BinaryPayload } from "../../../core/apiClient.js";
+import { environmentAt } from "../../../core/domains.js";
 import { odataEq, odataKey } from "../../../core/odata.js";
 import { readCollection, type Collection } from "../../../core/odata-pages.js";
 import { truncateText } from "../../../core/redaction.js";
 import { TENANT_KEYSTORE } from "../shared.js";
-import {
-  accessLogEntries,
-  accessLogFiles,
-  accessLogOutput,
-  expiryList,
-  expiryListOutput,
-} from "./diagnostics-output.js";
+import { accessLogEntries, accessLogFiles, accessLogOutput } from "./access-log-output.js";
+import { expiryList, expiryListOutput } from "./diagnostics-output.js";
 import { compact, epochMs, isMissing, iso, shorten } from "./diagnostics-support.js";
 import { DAY_MS } from "./time-window.js";
 
@@ -41,6 +37,7 @@ const gunzipAsync = promisify(gunzip);
 export interface AccessLogEntry {
   time?: string;
   client?: string;
+  forwardedFor?: string;
   user?: string;
   method?: string;
   path?: string;
@@ -49,16 +46,27 @@ export interface AccessLogEntry {
   raw?: string;
 }
 
-const ACCESS_LINE = /^(\S+) (\S+) (\S+) \[([^\]]+)\] "([A-Z]+) (\S+)(?: [^"]*)?" (\d{3}) (\S+)/;
+/**
+ * Common log format, as on Neo. The lines of Cloud Foundry have another address in parentheses, the month as a number,
+ * and no size after the status:
+ *   10.0.0.1 (203.0.113.7) - - [31/12/2026:23:10:00 +0000] "GET /http/orders HTTP/1.1" 401 …
+ * SAP documents neither. The second is what a tenant wrote.
+ */
+const ACCESS_LINE =
+  /^(\S+)(?: \(([^)]*)\))? (\S+) ([^[\]]+) \[([^\]]+)\] "([A-Z]+) (\S+)(?: [^"]*)?" (\d{3})(?: (\S+))?/;
 
-/** Parses one line in common log format; a line in another format is returned shortened as `raw`. */
+/** Whether a line is about one call. A header that the caller sends can hold what looks like a line of its own. */
+const hasOneCall = (line: string) => line.split('] "').length === 2;
+
+/** Parses one line; one in another format is returned shortened as `raw`. */
 export function parseAccessLogLine(line: string): AccessLogEntry {
-  const match = ACCESS_LINE.exec(line);
+  const match = hasOneCall(line) ? ACCESS_LINE.exec(line) : null;
   if (!match) return { raw: shorten(line, LOG_LINE_CHARS) };
-  const [, client, , user, time, method, target, status, bytes] = match;
+  const [, client, forwardedFor, , user, time, method, target, status, bytes] = match;
   return compact({
     time,
     client,
+    forwardedFor: forwardedFor === "-" ? undefined : forwardedFor,
     user: user === "-" ? undefined : user,
     method,
     path: shorten(target ?? "", 300),
@@ -66,6 +74,24 @@ export function parseAccessLogLine(line: string): AccessLogEntry {
     bytes: bytes && /^\d+$/.test(bytes) ? Number(bytes) : undefined,
   });
 }
+
+/** SAP writes the type in small letters on Neo and in capitals on Cloud Foundry. */
+const isAccessLog = (file: Record<string, unknown>) => String(file["LogFileType"]).toLowerCase() === "http";
+
+/**
+ * How long a log file is. On Neo, `Size` is its size. On Cloud Foundry SAP gives the number of its entries there, as the
+ * monitor lists it:
+ *   https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/monitoring-system-log-files-4002376.md
+ */
+function lengthOf(file: Record<string, unknown>, url: string | undefined) {
+  const { Size: size, LogFileType: type } = file;
+  if (size === undefined || size === null) return {};
+  const environment = (url && environmentAt(new URL(url).hostname)) || (type === "HTTP" ? "Cloud Foundry" : "Neo");
+  return environment === "Neo" ? { sizeBytes: Number(size) } : { entries: Number(size) };
+}
+
+const unreadNote = (count: number) =>
+  `${count} ${count > 1 ? "lines have" : "line has"} a format that this tool can't read a status from, so minStatus left ${count > 1 ? "them" : "it"} out. Call the tool without minStatus to see ${count > 1 ? "them" : "it"}.`;
 
 /**
  * What to look at when SAP gives no access log. SAP documents the API for Neo, and the page of the
@@ -215,7 +241,7 @@ export const tenantDiagnosticsTools = [
               fileName: file["Name"],
               application: file["Application"],
               lastModified: iso(modified || undefined),
-              sizeBytes: file["Size"] !== undefined && file["Size"] !== null ? Number(file["Size"]) : undefined,
+              ...lengthOf(file, ctx.config?.cpi.url),
             }),
           );
         const result = {
@@ -233,7 +259,7 @@ export const tenantDiagnosticsTools = [
       const key = odataKey({ Name: args.fileName, Application: args.application });
       const meta = (await client.get<Record<string, unknown>>(`/api/v1/LogFiles${key}`)).data ?? {};
       // Trace logs contain message payloads; this tool reads HTTP access logs only.
-      if (meta["LogFileType"] !== "http") {
+      if (!isAccessLog(meta)) {
         return ctx.fail(
           "INVALID_REQUEST",
           "Only HTTP access log files (LogFileType 'http') can be read with this tool",
@@ -262,12 +288,10 @@ export const tenantDiagnosticsTools = [
 
       const all = text.split(/\r?\n/).filter((line) => line.trim().length > 0);
       const needle = args.contains?.toLowerCase();
-      const matched = all
-        .filter((line) => !needle || line.toLowerCase().includes(needle))
-        .map(parseAccessLogLine)
-        .filter(
-          (entry) => args.minStatus === undefined || (entry.status !== undefined && entry.status >= args.minStatus),
-        );
+      const { minStatus } = args;
+      const found = all.filter((line) => !needle || line.toLowerCase().includes(needle)).map(parseAccessLogLine);
+      const matched = found.filter(({ status = 0 }) => minStatus === undefined || status >= minStatus);
+      const unread = minStatus === undefined ? 0 : found.filter(({ status }) => status === undefined).length;
       const result = compact({
         fileName: args.fileName,
         application: args.application,
@@ -276,6 +300,7 @@ export const tenantDiagnosticsTools = [
         matched: matched.length,
         // The latest entries, oldest first.
         entries: matched.slice(-args.lines),
+        basis: unread > 0 ? { notes: [unreadNote(unread)] } : undefined,
       });
       return ctx.ok(result, { structured: accessLogEntries(result) });
     },

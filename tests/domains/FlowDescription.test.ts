@@ -120,7 +120,7 @@ const TENANT = {
   count: () => new Response("3", { headers: { "content-type": "text/plain" } }),
   messages: () => list({ MessageGuid: "AG1", LogLevel: "INFO" }, { MessageGuid: "AG2", LogLevel: "INFO" }),
   headers: () => list({ Name: "OrderNumber" }, { Name: "Country" }),
-  logging: () => refused(404),
+  logging: () => refused(501),
 } satisfies Record<string, () => Response>;
 type Answers = Partial<Record<keyof typeof TENANT, () => Response>>;
 

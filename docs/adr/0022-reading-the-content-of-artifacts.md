@@ -1,7 +1,8 @@
 # ADR 0022 — Reading the content of artifacts
 
 - Status: Accepted. Sections 1, 4 and 5 and the consequences changed on 2026-12-27 after reviews of the code: fewer
-  places in a script are masked, and `compare` doesn't call two versions equal when it can't know
+  places in a script are masked, and `compare` doesn't call two versions equal when it can't know. *What a tenant has
+  shown* added on 2026-12-30
 - Related: ADR 0008 (redaction), ADR 0013 (payload access), ADR 0015 (published requests), ADR 0016 (structured
   results), ADR 0019 (content hash), ADR 0023 (changing content)
 
@@ -52,8 +53,9 @@ It takes `artifactType` (`integration_flow`, `script_collection`, `message_mappi
 and `version` (`active` by default). `compare` also takes `otherVersion`. To compare two tenants, a caller asks both
 servers for the list: equal files have equal hashes.
 
-SAP's description leaves open what it sends for the number of an older version. If it sent the current one, `compare`
-would find no difference and be wrong. So a result also has the version that the manifest in the archive names, which is
+SAP's description leaves open what it sends for the number of an older version ([a tenant has none of
+them](#what-a-tenant-has-shown)). If it sent the current one, `compare` would find no difference and be wrong. So a
+result also has the version that the manifest in the archive names, which is
 the one of the package in all 166 artifacts of the recipes that have a manifest. If that is another number than the one
 asked for, or two versions have the same archive, a note says so, and `compare` doesn't call them equal.
 
@@ -139,6 +141,21 @@ in `untrusted` (ADR 0016). The tool only reads, so what a text says has no effec
   backup and no help to a model. It is off by default as well.
 - **A comparison line by line.** The caller has both texts after two calls of `read`. This can be added later.
 
+## What a tenant has shown
+
+On 2026-12-30 the tool ran against a test tenant on Cloud Foundry.
+
+- **SAP refused every download with 403**, for all flows and script collections, also for new ones of our own: "The
+  integration content cannot be downloaded due to security restrictions. For more information and instructions on how
+  to request temporary access, see SAP Note 3869706." The service key had the role for viewing packages. The note needs
+  an SAP user; it says whom the block concerns and why. The tool answers `NOT_AVAILABLE` with SAP's reason, so that
+  nobody looks for a missing role. It takes no other way to the same content.
+- **The tool stays** (owner decision of 2026-12-30), for tenants with temporary access and for the time after the block.
+- **SAP has the current version of an artifact only.** As soon as version 1.0.1 was saved, it answered 404 for 1.0.0.
+  That fits the words of its definition, "for retrieving the current version". So on such a tenant `compare` can't show
+  what has changed since an earlier version. The tool answers `NOT_AVAILABLE` and names the current version. Whoever
+  wants to see later what has changed keeps the result of `list`: equal files have equal hashes.
+
 ## Consequences
 
 - One tool more in `tools/list`, for deployments that switch it on. The role for viewing packages
@@ -146,6 +163,5 @@ in `untrusted` (ADR 0016). The tool only reads, so what a text says has no effec
 - To read a file means to download the whole artifact each time. Half of the archives in the recipes have between 6 and
   44 KB.
 - A client that hands both forms of a result to its model pays twice for a file (ADR 0016).
-- **Not confirmed on a tenant**: that an older version can be downloaded by its number (section 1), and that two
-  downloads of one version are equal (ADR 0019), without which `compare` would show too much. `scripts/verify-tenant.ts`
-  finds out.
+- **Not confirmed on a tenant**: that two downloads of one version are equal (ADR 0019), without which `compare` would
+  show too much. `scripts/verify-tenant.ts` finds out where SAP allows downloads.

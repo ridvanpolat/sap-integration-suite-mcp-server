@@ -1,6 +1,6 @@
 # ADR 0015 — Published requests only
 
-- Status: Accepted
+- Status: Accepted. The rule for query options in section 1 changed on 2026-12-30, after the first run against a tenant
 - Related: ADR 0001 (domain manifest), ADR 0007 (error model), ADR 0010 (`specs/` as the reference), ADR 0013 (diagnostic tools)
 
 ## Context
@@ -44,9 +44,15 @@ that leaves the server must match an operation in `specs/`:
 | Service | The path starts at a service root the definition names for a tenant. The public sandbox has other roots and doesn't count. |
 | Path and method | Equal, segment by segment. |
 | Keys | The same key names in any order; a single key may be sent without its name. Text keys are quoted, others are not. Keys that SAP names `Hex…` hold hex digits. |
-| Query options | Every option SAP requires is present. Every option the server adds itself is offered for that operation, or documented for the whole API. |
+| Query options | Every option SAP requires is present. Every option the server adds itself is offered for that operation, and so is its value where SAP lists them, as for fields and orders. |
 | Batch | Each request inside a `$batch` matches one that SAP shows for that batch. |
 | CSRF handshake | A `GET` of the service root the write goes to, where SAP publishes the token. |
+
+Until 4.1.0 an option also passed if SAP documents it for the whole API. That isn't enough: SAP's
+[page about query options](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/query-options-99f4b70.md) says itself that not every resource takes
+each of them. The first run against a tenant found three requests with such an option, and SAP answered
+each with 501: `$expand` for a list of messages and for the runs of a message, and `$select` for the
+packages. The server doesn't send them any more.
 
 Three checks keep the test honest. Every line in `src/domains/` that sends a request must be reached,
 so a new tool without a case fails the test. The test proves on planted wrong requests that it notices
@@ -63,7 +69,7 @@ sent and links to SAP's documentation. An entry that no request uses fails the t
 
 | Request | Reason |
 |---|---|
-| `GET /MessageProcessingLogs('{MessageGuid}')/Runs` | Part of the data model and of the example answers in SAP's definition, but not listed as an operation. |
+| `GET /MessageProcessingLogs('{MessageGuid}')/Runs` | Part of the data model and of the example answers in SAP's definition, but not listed as an operation. Sent without an option. |
 | `GET /MessageProcessingLogCustomHeaderProperties` with `$expand=Log` | Documented by SAP as the way to search logs by a custom header. |
 | `GET /apiportal/api/1.0/Management.svc/VirtualHosts` | Documented by SAP as the way to read a virtual host's ID. |
 
@@ -99,11 +105,15 @@ in Cloud Foundry. When the host name shows the other environment, the request is
 answer is `NOT_AVAILABLE` too. Behind a gateway or a custom domain the host doesn't show it; then SAP
 answers.
 
-One tool gives `NOT_AVAILABLE` after asking SAP. SAP documents the Log Files API, which
-`sap_cpi_get_inbound_access_log` reads,
-[for Neo only](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ci/Development/log-files-neo-environment-93bc372.md),
-while its definition names no environment. The tool therefore asks every tenant. When SAP answers that
-there is no such resource, it says where to look instead.
+Some tools give `NOT_AVAILABLE` after asking SAP:
+
+- SAP documents the Log Files API, which `sap_cpi_get_inbound_access_log` reads,
+  [for Neo only](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ci/Development/log-files-neo-environment-93bc372.md),
+  while its definition names no environment. The tool therefore asks every tenant. When SAP answers that
+  there is no such resource, it says where to look instead.
+- SAP blocks the download of integration content at present, and has no earlier versions of an
+  artifact. The tools that read content say which of the two it is
+  ([ADR 0022](0022-reading-the-content-of-artifacts.md)).
 
 Some lists can't be filtered at SAP: data stores, their entries, variables and partners. The server
 reads such a list, at most five pages of SAP's 1,000 entries, filters it itself, and says so when
@@ -152,12 +162,16 @@ SAP's definitions. Four things follow from the manifest:
 - Publishing an API product reads the product first, because the published `PUT` replaces the whole
   entity.
 
-## Not verified
+## What a tenant has shown, and what is open
 
-No request in this decision has run against an SAP tenant. `scripts/verify-tenant.ts` answers the
-questions about reads once it has run. Open until then:
+On 2026-12-30 `scripts/verify-tenant.ts` ran the read actions of version 4.1.0 for Cloud Integration against
+a test tenant on Cloud Foundry. Nearly all of them worked, the search by a custom header among them. The
+three requests above failed. The Log Files API answered as well, with lines in another format than on Neo
+([ADR 0013](0013-tool-visibility-and-payload-access.md)). A second run on the same day, with the corrections,
+had no error: `Runs` answers without an option, and SAP gives custom headers for one message at a time.
 
-- whether `Runs`, the custom header search and the Log Files API answer on Cloud Foundry;
+No other service has run against a tenant. Still open:
+
 - whether API Management accepts a batch without a CSRF token inside the part;
 - whether Integration Assessment asks for a CSRF token at all;
 - whether the credentials of one service key serve both the local and the cloud access of an edge

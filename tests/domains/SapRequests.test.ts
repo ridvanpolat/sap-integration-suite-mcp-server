@@ -273,6 +273,9 @@ describe("sap_cpi_find_messages_by_business_key", () => {
   const BY_KEY =
     "In addition, with `customHeader` in `messageFilter`, for a search by a custom header property, for each message that has the key (up to 50)";
 
+  const RELATED =
+    "In addition, with `includeRelated` and `customHeader` in `messageFilter`, for each related message that fits the rest of it (up to 50)";
+
   it("sends the requests that docs/tools.md gives", async () => {
     expect(documentedRequests(TOOL)).toEqual({
       "By an ID": "1",
@@ -281,6 +284,7 @@ describe("sap_cpi_find_messages_by_business_key", () => {
       [BY_ID]: "1",
       [BY_KEY]: "1",
       "In addition, with `includeRelated`, for each correlation ID of the messages found (up to 10)": "1",
+      [RELATED]: "1",
       "In addition, with `includeRelated`, for each message with an error (up to 20)": "1",
       [LOGGING]: "1",
     });
@@ -322,14 +326,17 @@ describe("sap_cpi_find_messages_by_business_key", () => {
     expect(await requestsOf(TOOL, search, { runs: documents(1, 0) })).toBe(1 + 1);
     expect(await requestsOf(TOOL, search, { runs: documents(3, 2) })).toBe(1 + 3 + 6);
     expect(await requestsOf(TOOL, search, { runs: documents(12, 4) })).toBe(1 + 10 + 20);
-    // The custom headers of related messages come with them.
-    expect(await requestsOf(TOOL, { ...search, ...BY_HEADER }, sharing(documents(3, 2)))).toBe(1 + 1 + 3 + 6);
+    // The custom headers of each related message, also of those of the other interface.
+    expect(await requestsOf(TOOL, { ...search, ...BY_HEADER }, sharing(documents(3, 2)))).toBe(1 + 1 + 3 + 15 + 6);
+    const both = { messageFilter: { ...BY_PROPERTIES.messageFilter, ...BY_HEADER.messageFilter } };
+    expect(await requestsOf(TOOL, { ...search, ...both }, sharing(documents(3, 2)))).toBe(1 + 1 + 3 + 6 + 6);
   });
 });
 
 describe("sap_cpi_list_ended_messages", () => {
   const TOOL = "sap_cpi_list_ended_messages";
   const PAGE = "A page, whatever its length";
+  const HEADERS = "In addition, with `headerNames`, for each message of the page (up to 100)";
   const ERROR = "In addition, for each message whose error text is read (up to `errorTexts`)";
   const DENSE =
     "In addition, for a page that starts with a second of more messages than it takes, for each 1,000 of them (up to 5,000)";
@@ -343,6 +350,7 @@ describe("sap_cpi_list_ended_messages", () => {
   it("sends the requests that docs/tools.md gives", async () => {
     expect(documentedRequests(TOOL)).toEqual({
       [PAGE]: "1",
+      [HEADERS]: "1",
       [ERROR]: "1",
       [DENSE]: "1",
       [FURTHER]: "1",
@@ -351,7 +359,13 @@ describe("sap_cpi_list_ended_messages", () => {
     expect(await count({}, { runs: [] })).toBe(1);
     expect(await count({ top: 1000 }, { runs: runs(900) })).toBe(1);
     expect(await count({ top: 1000 }, { runs: runs(3000) })).toBe(1);
-    expect(await count({ headerNames: ["order"] }, { runs: runs(900, { headers: { order: "4711" } }) })).toBe(1);
+    for (const [top, messages] of [
+      [40, 40],
+      [1000, 100],
+    ] as const) {
+      expect(await count({ headerNames: ["order"], top }, { runs: runs(900) })).toBe(1 + messages);
+    }
+    expect(await count({ headerNames: ["order"], top: 1000 }, { runs: runs(7) })).toBe(1 + 7);
 
     const failed = { runs: runs(60, { status: "FAILED", error: "Refused" }) };
     expect(await count({ top: 60 }, failed)).toBe(1);

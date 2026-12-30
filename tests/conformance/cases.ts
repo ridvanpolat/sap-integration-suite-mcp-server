@@ -82,6 +82,12 @@ const byHeader = { sender: "acme_shop", customHeader: { name: "interface", value
 
 const FLOW_ARCHIVE = zipOf([{ path: "META-INF/MANIFEST.MF", content: "Bundle-Version: 1.0.7" }]);
 
+/** Knows an artifact in its current version only, and answers for another number as if there were none. */
+const currentVersionOnly: StubResponder = ({ url }) =>
+  decodeURIComponent(url.pathname).includes("Version='active'")
+    ? entity({ Version: "1.0.7" })
+    : Response.json({ error: { message: { value: "Not found" } } }, { status: 404 });
+
 /** The predicate a caller writes for an entity, with hex digits where SAP asks for them. */
 const predicate = (keys: readonly string[]) =>
   keys.map((name) => `${name}='${name.startsWith("Hex") ? "41636D65" : "acme"}'`).join(",");
@@ -183,14 +189,20 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
     return failingTenant({ method: "GET", url });
   }),
 
-  // The kind of artifact decides about the address.
-  ...["integration_flow", "script_collection", "message_mapping", "value_mapping"].map((artifactType) =>
+  // The kind of artifact decides about the address, also when the tools ask which version SAP has instead.
+  ...["integration_flow", "script_collection", "message_mapping", "value_mapping"].flatMap((artifactType) => [
     call(
       "sap_cpi_read_artifact_content",
       { action: "compare", artifactType, artifactId: "acme_orders", otherVersion: "1.0.4" },
       () => new Response(Uint8Array.from(FLOW_ARCHIVE)),
     ),
-  ),
+    call(
+      "sap_cpi_read_artifact_content",
+      { action: "list", artifactType, artifactId: "acme_orders", version: "1.0.4" },
+      currentVersionOnly,
+    ),
+  ]),
+  call("sap_cpi_describe_integration_flow", { integrationFlowId: "acme_orders", version: "1.0.4" }, currentVersionOnly),
 
   call("sap_plan_change", {
     tool: "sap_cpi_manage_package",

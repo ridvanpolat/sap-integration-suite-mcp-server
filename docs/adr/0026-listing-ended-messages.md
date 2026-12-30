@@ -1,6 +1,7 @@
 # ADR 0026 — A list of the messages that ended
 
-- Status: Accepted (owner decision of 2026-12-27)
+- Status: Accepted (owner decision of 2026-12-27). How custom headers are read (section 6) changed on 2026-12-30, after
+  the first run against a tenant
 - Related: ADR 0005 (limits towards SAP), ADR 0013 (diagnostic tools, offered tools), ADR 0015 (published requests), ADR 0016 (structured results)
 
 ## Context
@@ -24,7 +25,7 @@ What SAP documents for the list of messages:
 | Times in a filter are UTC. SAP's examples have whole seconds | [query options](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/query-options-99f4b70.md) |
 | One call returns up to 1,000 entries, and a link to the next ones | the same page |
 | IDs can only be compared with `eq`, so SAP can't be asked for the messages after an ID | definition |
-| `$expand` returns related entities in line. The definition names it for a single message only | the same page, definition |
+| `$expand` returns related entities in line. The definition names it for a single message only, and a tenant answered 501 to a list with it | the same page, definition |
 
 ## Decision
 
@@ -62,7 +63,8 @@ it can rely on:
 The cursor holds the time span and the place where the next page starts. It names no position in SAP's list, so messages
 that come or go between two pages move nothing. The server keeps nothing between two calls.
 
-A page costs one request, whatever its length. Only a second that doesn't fit into a page takes more.
+The messages of a page cost one request, however many they are. Only a second that doesn't fit into a page takes more.
+Custom headers and error texts come on top (section 6).
 
 ### 4. Every result says which span it covered
 
@@ -83,19 +85,25 @@ note.
 A message can also get an end that lies back: SAP marks one as `ABANDONED` later, when it finds that the processing was
 interrupted. Which end it writes isn't documented. So the documentation advises to read the last day again once a day.
 
-### 6. Custom headers come with the list, error texts one by one
+### 6. Custom headers and error texts cost one request each
 
-- **Custom header properties** are returned by name, up to 20 names. They come with the list (`$expand`), so they cost no
-  request. SAP documents `$expand` in general, and in its definition for a single message only. If a tenant leaves them out
-  of a list, the call fails and says so, instead of returning messages that seem to have none. A value whose name is one
-  of a credential is masked, as in every other result (ADR 0008).
+- **Custom header properties** are returned by name, up to 20 names. SAP offers them for one message at a time, so they
+  cost one request for each message of the page, whether or not it has any. With `headerNames` a page therefore has 100
+  messages at most, so that a call ends within its time at the default rate. `custom_headers_read` says for each
+  message whether SAP gave them, because a message without the header would look the same. A value whose name is one of
+  a credential is masked, as in every other result (ADR 0008).
 - **Sender, receiver and application message type** come with every message, as SAP's log holds them. With them, a
   program that keeps the messages of an integration flow can tell the interfaces on it apart, and this tool needs no
   filter for that ([ADR 0027](0027-messages-of-one-interface.md)).
 - **Error texts** cost one request each, so the caller says for how many messages it wants them (0 to 50, 0 by default).
   They are shortened and get a fingerprint as in `sap_cpi_summarize_failures`. `error_read` says for each message with an
-  error whether its text was asked for. If SAP can't give one of them, the list isn't lost: the message is marked, and a
+  error whether its text was asked for.
+- **If SAP can't give the headers or the error text of one message**, the list isn't lost: the message is marked, and a
   note says it. An error that can pass, such as a rate limit, fails the call, because the same call can be sent again.
+
+Until 4.1.0 the tool asked for the custom headers together with the list (`$expand=CustomHeaderProperties`). SAP documents
+the option in general, so this had seemed to be allowed. A tenant answered 501, and every call with `headerNames` failed.
+Asked for one message at a time, the same tenant gave them.
 
 ### 7. No receiver for External Logging
 
@@ -110,6 +118,9 @@ get them for this.
 - **`$orderby=LogEnd,MessageGuid`.** SAP's definition names no such order.
 - **By the start.** A message that takes hours would have to be looked for again and again, or be missed.
 - **A fingerprint without the text.** It is made of the text, so it costs the same request.
+- **SAP's list of custom header properties** (`/MessageProcessingLogCustomHeaderProperties`), which the search by a
+  business key uses. One request brings the values of many messages. But SAP documents no way to limit this list to a
+  time, so every page would have to read those of the last 30 days.
 - **On by default, because it only reads headers.** Every other tool answers a question with a limited list. This one is
   made to go on to the end.
 - **The export tool with a second format.** Its caller names a path. Here the server has to know what it reads, to put it
@@ -121,6 +132,7 @@ get them for this.
 - `page.next` of a structured result can hold a `cursor` in place of `skip`. The
   [schema](../../schemas/tool-result/v1.json) of all results is wider by that.
 - A caller that asks for 1,000 messages gets 999 at most when there are more, and fewer if the last second had many.
-- What a tenant has to show, because nothing here has run against one: that it sorts and filters by the end as
-  documented, that `$expand` works for a list, how soon a message appears, and which end an abandoned one has.
-  `scripts/verify-tenant.ts` asks for the first two.
+- A test tenant on Cloud Foundry sorted and filtered by the end as documented on 2026-12-30. All 83 messages that were
+  looked at had an end, in the statuses `COMPLETED`, `FAILED`, `RETRY`, `CANCELLED` and `DISCARDED`. So the list has a
+  message that is being retried, and has it again once it has ended again.
+- Still open: how soon a message appears, and which end an abandoned one has.

@@ -58,7 +58,6 @@ interface Flow {
   readonly model: string;
   readonly parameters: Settings;
   readonly endpoint?: string;
-  readonly headers?: readonly string[];
 }
 
 /** Somebody externalized it. No example shows it. */
@@ -70,7 +69,6 @@ const FLOWS: Readonly<Record<string, Flow>> = {
     version: "1.0.5",
     deployed: true,
     endpoint: "/acme/orders",
-    headers: ["Country", "OrderNumber"],
     parameters: { ERP_Host: "erp.acme.example", ERP_Credential: "ERP_LOGON", Shop_Password: PASSWORD },
     model: modelOf({
       systems: { S1: "Shop", R1: "ERP" },
@@ -225,7 +223,11 @@ function tenant(): StubResponder {
   const log = sapMessageLog({
     runs: RUNS.map((run) => ({
       ...run,
-      headers: { ...run.headers, ...(run.orderNumber && { OrderNumber: run.orderNumber }) },
+      headers: {
+        ...run.headers,
+        ...(run.guid.startsWith("AGOrders") && { Country: "DE", OrderNumber: "PO-1000" }),
+        ...(run.orderNumber && { OrderNumber: run.orderNumber }),
+      },
     })),
   });
   return (request) => {
@@ -239,10 +241,6 @@ function tenant(): StubResponder {
       return list(
         name ? [{ Name: name, Id: name, Title: name, Protocol: "REST", EntryPoints: { results: [{ Url: url }] } }] : [],
       );
-    }
-    if (path.endsWith("/CustomHeaderProperties")) {
-      const names = path.includes("('AGOrders") ? (FLOWS["acme_orders"]?.headers ?? []) : [];
-      return list(names.map((Name) => ({ Name })));
     }
     if (!id) return log(request);
     if (!flow) return sapError(404, "Not found");

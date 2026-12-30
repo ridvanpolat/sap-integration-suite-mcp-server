@@ -30,6 +30,7 @@
         "started_at": "2025-12-31T23:41:00.000Z",
         "ended_at": "2025-12-31T23:41:01.000Z",
         "error_read": true,
+        "custom_headers_read": true,
         "fingerprint": "e14fa50c08cd",
         "fingerprint_format": "error-fingerprint/v1",
         "untrusted": {
@@ -53,6 +54,7 @@
         "started_at": "2025-12-31T23:44:00.000Z",
         "ended_at": "2025-12-31T23:44:01.000Z",
         "error_read": true,
+        "custom_headers_read": true,
         "fingerprint": "e14fa50c08cd",
         "fingerprint_format": "error-fingerprint/v1",
         "untrusted": {
@@ -75,6 +77,7 @@
         "status": "COMPLETED",
         "started_at": "2025-12-31T23:45:00.000Z",
         "ended_at": "2025-12-31T23:45:04.200Z",
+        "custom_headers_read": true,
         "untrusted": {
           "integration_flow_id": "acme_invoices"
         }
@@ -85,6 +88,7 @@
         "started_at": "2025-12-31T23:47:00.000Z",
         "ended_at": "2025-12-31T23:47:01.000Z",
         "error_read": false,
+        "custom_headers_read": true,
         "untrusted": {
           "integration_flow_id": "acme_orders",
           "application_message_id": "PO-4707",

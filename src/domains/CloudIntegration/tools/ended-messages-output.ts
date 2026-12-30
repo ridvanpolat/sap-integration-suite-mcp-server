@@ -29,7 +29,8 @@ export interface CustomHeader {
 }
 
 export interface MessageDetails {
-  readonly headers: readonly CustomHeader[];
+  /** Only if some were named: whether SAP gave the properties of this message, and those with the names. */
+  readonly headers?: { readonly read: boolean; readonly found?: readonly CustomHeader[] };
   /** Only for a message with an error: whether SAP was asked for the text, and what it had. */
   readonly error?: { readonly read: boolean; readonly found?: MessageError };
 }
@@ -45,6 +46,12 @@ const endedListSchema = cursorListSchema(
       .optional()
       .describe(
         "Only for a message with an error. False: its text wasn't asked for, or SAP couldn't give it. True without a text: SAP has none",
+      ),
+    custom_headers_read: z
+      .boolean()
+      .optional()
+      .describe(
+        "Only with headerNames. False: SAP couldn't give the custom header properties of this message. True without custom_headers: it has none of these names",
       ),
     fingerprint: z.string().optional().describe("The same for the same error, also in other messages"),
     fingerprint_format: fingerprintFormatSchema.optional(),
@@ -105,7 +112,8 @@ function factsOf({ record, guid, end }: EndedMessage, { headers, error }: Messag
     correlationId: record.CorrelationId,
     sender: record.Sender,
     receiver: record.Receiver,
-    headers: headers.length > 0 ? headers : undefined,
+    customHeadersRead: headers?.read,
+    headers: headers?.found?.length ? headers.found : undefined,
     errorRead: error?.read,
     error: error?.found?.text,
     fingerprint: error?.found?.fingerprint,
@@ -138,6 +146,7 @@ export function describePage(page: Page): { data: object; structured: DataFor<ty
         started_at: message.start,
         ended_at: message.end,
         error_read: message.errorRead,
+        custom_headers_read: message.customHeadersRead,
         fingerprint: message.fingerprint,
         fingerprint_format: message.fingerprint === undefined ? undefined : ERROR_FINGERPRINT,
         untrusted: {

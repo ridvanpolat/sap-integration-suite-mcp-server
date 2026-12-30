@@ -8,7 +8,7 @@
  * service roots of a domain, `gatewayBase` removes that path from the base URL.
  */
 
-import { ENVIRONMENT_HOSTS, type BtpEnvironment, type SapService } from "../domains.js";
+import { environmentAt, type SapService } from "../domains.js";
 import { SapApiError } from "../errors.js";
 import { redactUrl } from "../redaction.js";
 
@@ -68,8 +68,7 @@ export function whyNotOffered(url: string, published: ServiceMap): string | unde
     const offered = published.services.map((service) => service.root).join(", ");
     return `SAP publishes no API at ${redactUrl(url)}, so nothing was sent. Published at this address: ${offered}.`;
   }
-  const host = new URL(url).hostname;
-  const here = (Object.keys(ENVIRONMENT_HOSTS) as BtpEnvironment[]).find((name) => ENVIRONMENT_HOSTS[name].test(host));
+  const here = environmentAt(new URL(url).hostname);
   const elsewhere = Object.entries(found.service.onlyIn ?? {}).find(
     ([environment, resources]) => environment !== here && resources.includes(found.resource),
   );

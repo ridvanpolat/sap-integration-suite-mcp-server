@@ -82,8 +82,10 @@ that number, the call fails and says so.
   `messageFilter` the server reads the properties of each message with the key: one request each, for the latest 50. If
   there are more, the result is marked as incomplete and says so.
 - With `includeRelated`, SAP recommends to ask for a correlation ID without other filters. So the server applies the
-  filter to what SAP returns, up to 50 messages for an ID, and a note says how many don't fit. The custom headers come
-  with these messages (`$expand`). If a tenant leaves them out, the call fails.
+  filter to what SAP returns, up to 50 messages for an ID, and a note says how many don't fit. For a custom header it
+  reads the properties of each message that fits the other parts: one request each, for the first 50. If there are more,
+  the result is marked as incomplete and says so. Until 4.1.0 it asked for them together with the messages (`$expand`),
+  which SAP doesn't offer for a list ([ADR 0026](0026-listing-ended-messages.md)).
 
 ### 6. A note says what such numbers can't show
 
@@ -102,7 +104,7 @@ custom headers that the caller names. A program that keeps them can sort them it
 - **SAP's list of custom header properties** (`/MessageProcessingLogCustomHeaderProperties`), which the search by a
   business key uses. An order number has a few messages. An interface can have thousands every day, and SAP documents no
   way to limit this list by time or flow.
-- **A check with `$expand=CustomHeaderProperties`** in place of the second list. It would show the messages of a list to
+- **A check of the custom headers of each message** in place of the second list. It would show the messages of a list to
   be right, but not the number that comes with it.
 - **The option for custom headers in `/$count`, with a check of its own.** It may work, but SAP doesn't document it.
 - **More than one value for a part, or a comparison by the start of a text.** SAP's page has no example of
@@ -114,6 +116,6 @@ custom headers that the caller names. A program that keeps them can sort them it
 - The descriptions of three tools get longer, and `tools/list` with them.
 - For a flow that writes none of the four values, there is nothing to filter by. The values have to be set early in the
   flow, before the steps that can fail.
-- None of this has run against an SAP tenant. A tenant has to show that it filters by the four values as documented,
-  that a list by a custom header comes with the right number, and that `$skip` works with it. `scripts/verify-tenant.ts`
-  asks for that.
+- On 2026-12-30 a test tenant on Cloud Foundry confirmed what the filter takes from SAP's documentation: it filters by
+  the four values, a list by a custom header comes with the number of all matches, a value that no message has finds
+  nothing, and `$skip` works with it. `scripts/verify-tenant.ts` asks another tenant the same.

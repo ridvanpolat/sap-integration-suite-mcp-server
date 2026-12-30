@@ -308,11 +308,34 @@ describe("the check notices requests that SAP does not publish", () => {
     expect(check("CloudIntegration", "GET /api/v1/IntegrationPackages('a')")).toBeUndefined();
   });
 
+  it("a value that SAP does not list for an option, unless it comes from the caller", () => {
+    const list = (options: string, args?: unknown) =>
+      check("CloudIntegration", `GET /api/v1/MessageProcessingLogs?${options}`, args);
+    expect(list("$orderby=LogEnd%20asc")).toBe("LogEnd asc is no value that SAP lists for $orderby");
+    expect(list("$select=MessageGuid,Duration,LogEnd")).toBe("Duration is no value that SAP lists for $select");
+    expect(list("$select=MessageGuid,LogEnd&$orderby=Status,LogEnd%20desc")).toBeUndefined();
+    expect(list("$select=MessageGuid,Duration", { fields: ["MessageGuid", "Duration"] })).toBeUndefined();
+    // OpenAPI 3 has the list in another place.
+    const vendors = (field: string) => check("IntegrationAssessment", `GET /intas/entities/v1/Vendor?$select=${field}`);
+    expect([vendors("Name"), vendors("Owner")]).toEqual([undefined, "Owner is no value that SAP lists for $select"]);
+  });
+
   it("a required query option that is missing, and an option the server adds although SAP does not offer it", () => {
     expect(check("CloudIntegration", "GET /api/v1/KeystoreEntries")).toBe("required option keystoreName is missing");
     expect(check("CloudIntegration", "GET /api/v1/Variables?$filter=IntegrationFlow%20eq%20'a'")).toBe(
       "option $filter is not offered",
     );
+    // What a tenant answered with 501, although SAP has a page that lists these options for the whole API.
+    for (const [line, option] of [
+      ["GET /api/v1/IntegrationPackages?$top=50&$select=Id", "$select"],
+      ["GET /api/v1/MessageProcessingLogs?$top=1&$expand=CustomHeaderProperties", "$expand"],
+      ["GET /api/v1/MessageProcessingLogs('a')/Runs?$expand=RunSteps", "$expand"],
+    ] as const) {
+      expect(check("CloudIntegration", line)).toBe(`option ${option} is not offered`);
+    }
+    expect(
+      check("CloudIntegration", "GET /api/v1/MessageProcessingLogs('a')?$expand=AdapterAttributes"),
+    ).toBeUndefined();
     // SAP documents this one for the list of messages, and not for their number.
     const byHeader = "filterCustomHeaderProperties='po_number'%20eq%20'12345'";
     expect(check("CloudIntegration", `GET /api/v1/MessageProcessingLogs?${byHeader}`)).toBeUndefined();

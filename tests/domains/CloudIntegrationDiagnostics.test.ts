@@ -694,6 +694,11 @@ describe("sap_cpi_get_inbound_access_log", () => {
           bytes: 87,
         },
       ],
+      basis: {
+        notes: [
+          "1 line has a format that this tool can't read a status from, so minStatus left it out. Call the tool without minStatus to see it.",
+        ],
+      },
     });
   });
 

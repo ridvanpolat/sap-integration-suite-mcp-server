@@ -320,12 +320,9 @@ describe("compare", () => {
     expect(JSON.parse(text)).toMatchObject({ equal: true, changes: [] });
   });
 
-  it("needs a second version, and passes on that SAP doesn't have it", async () => {
+  it("needs a second version", async () => {
     expect((await call({ action: "compare" })).text).toContain("otherVersion is required");
     expect(requests()).toEqual([]);
-    const { result, text } = await call({ action: "compare", otherVersion: "0.0.1" });
-    expect(result).toMatchObject({ error_code: "UPSTREAM_NOT_FOUND" });
-    expect(text).toContain("No such version");
   });
 });
 
@@ -440,7 +437,14 @@ describe("the number of requests", () => {
       sent[args.action] = requests().length;
     }
     expect(sent).toEqual({ list: 1, read: 1, compare: 2 });
-    expect(documentedRequests(TOOL)).toEqual({ "`list` or `read`": "1", "`compare`": "2" });
+    h.recorder.calls.length = 0;
+    expect((await call({ action: "list", version: "0.0.1" })).isError).toBe(true);
+    expect(requests()).toHaveLength(1 + 1);
+    expect(documentedRequests(TOOL)).toEqual({
+      "`list` or `read`": "1",
+      "`compare`": "2",
+      "In addition, if SAP doesn't have the version that was asked for": "1",
+    });
   });
 });
 

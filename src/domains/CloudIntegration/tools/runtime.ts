@@ -87,13 +87,15 @@ export const runtimeTools = [
   defineTool({
     name: "sap_cpi_get_message_processing_logs",
     description:
-      "Query and inspect Message Processing Logs (MPL) to monitor message runs, diagnose failed messages, view error details, trace steps, and inspect attachments.",
+      "Query and inspect Message Processing Logs (MPL) to monitor messages and their runs, diagnose failed messages, view error details, and inspect attachments.",
     access: { level: "read" },
     inputSchema: {
       detail: z
         .enum(["list", "summary", "error_info", "runs", "attachments", "custom_headers"])
         .default("list")
-        .describe("Detail level to retrieve"),
+        .describe(
+          "Detail level to retrieve. runs: when each run of a message started and stopped, and its state; SAP publishes no request for the steps of a run",
+        ),
       messageGuid: z
         .string()
         .optional()
@@ -168,7 +170,8 @@ export const runtimeTools = [
           return ctx.ok({ ...res.data, errorText });
         }
         case "runs": {
-          const res = await client.get(`/api/v1/MessageProcessingLogs${guidKey}/Runs?$expand=RunSteps`);
+          // As in the links of SAP's answers. With $expand=RunSteps, a tenant answered 501.
+          const res = await client.get(`/api/v1/MessageProcessingLogs${guidKey}/Runs`);
           return ctx.ok(res.data, res.hasMore);
         }
         case "attachments": {

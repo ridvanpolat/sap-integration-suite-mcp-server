@@ -17,6 +17,11 @@ import { sapMessageLog } from "../support/sap-message-log.js";
 import { closed, problemsOf } from "../support/structured-results.js";
 import type { StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 import { structuredResult, type StructuredData } from "../../src/core/results.js";
+import {
+  accessLogEntries,
+  accessLogFiles,
+  accessLogOutput,
+} from "../../src/domains/CloudIntegration/tools/access-log-output.js";
 import * as output from "../../src/domains/CloudIntegration/tools/diagnostics-output.js";
 import { DEFAULT_TOOL_POLICY, defineTool, runToolCall } from "../../src/core/tools.js";
 import { Bulkhead } from "../../src/core/http/resilience.js";
@@ -244,8 +249,8 @@ describe("the longest answers that the diagnostic tools can give", () => {
     daysLeft: 730,
     ...{ alias: text, type: text, owner: text, keyType: text, subject: text, id: text, user: text },
   };
-  const file = { fileName: text, application: text, lastModified: time, sizeBytes: count };
-  const line = { client: text, user: text, method: text, path: text, raw: text };
+  const file = { fileName: text, application: text, lastModified: time, sizeBytes: count, entries: count };
+  const line = { client: text, forwardedFor: text, user: text, method: text, path: text, raw: text };
 
   const answers: ReadonlyArray<[string, StandardSchemaWithJSON, StructuredData]> = [
     [
@@ -305,15 +310,16 @@ describe("the longest answers that the diagnostic tools can give", () => {
     ],
     [
       "log files",
-      output.accessLogOutput,
-      output.accessLogFiles({ logFiles: count, files: [file, file], complete: false, basis: { notes: [text] } }),
+      accessLogOutput,
+      accessLogFiles({ logFiles: count, files: [file, file], complete: false, basis: { notes: [text] } }),
     ],
     [
       "entries of a log file",
-      output.accessLogOutput,
-      output.accessLogEntries({
+      accessLogOutput,
+      accessLogEntries({
         ...{ fileName: text, application: text, lastModified: time, linesInFile: count, matched: count },
         entries: [1, 2].map(() => ({ time: "24/Dec/2026:08:00:00 +0000", status: 500, bytes: count, ...line })),
+        basis: { notes: [text] },
       }),
     ],
   ];

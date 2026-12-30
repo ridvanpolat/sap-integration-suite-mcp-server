@@ -12,7 +12,7 @@ import { odataAnd, odataDateCompare, odataEq, odataKey } from "../../../core/oda
 import { readCollection } from "../../../core/odata-pages.js";
 import { sapCode } from "../../../core/results.js";
 import { compact, countMessages, epochMs, iso } from "./diagnostics-support.js";
-import { artifactPath, downloadArchive } from "./artifact-files.js";
+import { artifactPath, downloadArchive, DownloadBlockedError } from "./artifact-files.js";
 import { readFlowContent } from "./flow-content.js";
 import { endpointsOf, type Row } from "./flow-endpoints.js";
 import { DAY_MS } from "./time-window.js";
@@ -26,14 +26,15 @@ const textOf = (args: Arguments, name: string) => {
 // Integration flows and packages
 // ---------------------------------------------------------------------------
 
-const NO_CONTENT =
-  "SAP doesn't hand out the content of this integration flow, which is so for packages that can only be configured. Nobody could tell what gets deployed, so this deployment can't be planned or approved here. Deploy it in SAP's web interface.";
+const NOT_HERE =
+  "Nobody could tell what gets deployed, so this deployment can't be planned or approved here. Deploy it in SAP's web interface.";
+const NO_CONTENT = `SAP doesn't hand out the content of this integration flow, which is so for packages that can only be configured. ${NOT_HERE}`;
 
 /** The hash of what is saved, with its parameters: a flow can be changed without a new version. */
 async function hashOf(client: SapClient, saved: string): Promise<string | undefined> {
   const archive = await ifThere(downloadArchive(client, saved).then((data) => ({ data }))).catch((error: unknown) => {
     if (error instanceof SapApiError && error.status === 400) throw new ToolInputError(NO_CONTENT, "NOT_AVAILABLE");
-    throw error;
+    throw error instanceof DownloadBlockedError ? new DownloadBlockedError(NOT_HERE) : error;
   });
   if (!archive) return undefined;
   const { hash, notes } = await readFlowContent(archive.data, new Map());

@@ -14,7 +14,7 @@ import type { EnvConfig } from "../../src/config/env.js";
 import { contentHash } from "../../src/core/content-hash.js";
 import type { FetchLike } from "../../src/core/http/transport.js";
 import type { BinaryPayload, SapClient } from "../../src/core/http/types.js";
-import { SapApiError } from "../../src/core/errors.js";
+import { SapApiError, ToolInputError } from "../../src/core/errors.js";
 import { odataAnd, odataEq, odataKey } from "../../src/core/odata.js";
 import { readCollection } from "../../src/core/odata-pages.js";
 import { readZip, type ZipFile } from "../../src/core/zip.js";
@@ -22,8 +22,10 @@ import {
   ARCHIVE_LIMITS,
   artifactPath,
   downloadArchive,
+  DownloadBlockedError,
 } from "../../src/domains/CloudIntegration/tools/artifact-files.js";
-import { countMessages, epochMs } from "../../src/domains/CloudIntegration/tools/diagnostics-support.js";
+import { readHeaders } from "../../src/domains/CloudIntegration/tools/custom-headers.js";
+import { countMessages, epochMs, fewAtOnce } from "../../src/domains/CloudIntegration/tools/diagnostics-support.js";
 import { parseAccessLogLine } from "../../src/domains/CloudIntegration/tools/diagnostics-tenant.js";
 import type { Entry } from "./examples.js";
 import { patternsOf } from "./names.js";
@@ -46,14 +48,19 @@ interface Timed<T> {
   readonly said: string;
 }
 
+function failureOf(error: unknown): string {
+  if (error instanceof DownloadBlockedError) return "blocked by SAP (SAP Note 3869706)";
+  if (error instanceof SapApiError) return `${error.status || ""} ${error.code}`.trim();
+  return error instanceof ToolInputError ? error.code : "no answer";
+}
+
 async function timed<T>(read: () => Promise<T>): Promise<Timed<T>> {
   const start = performance.now();
   const seconds = () => `in ${((performance.now() - start) / 1000).toFixed(1)} s`;
   try {
     return { data: await read(), said: `200 ${seconds()}` };
   } catch (error) {
-    const said = error instanceof SapApiError ? `${error.status || ""} ${error.code}`.trim() : "no answer";
-    return { said: `${said} ${seconds()}` };
+    return { said: `${failureOf(error)} ${seconds()}` };
   }
 }
 
@@ -69,7 +76,19 @@ function countBy(values: readonly string[]): string {
   return [...counts].map(([value, count]) => `\`${value}\` (${count})`).join(", ") || "none";
 }
 
-/** SAP documents the Log Files API for Neo only (docs/sap-api-policy.md). */
+/** Cloud Foundry writes the month as a number, and SAP doesn't say in which place. */
+function dateOrder(lines: readonly string[]): string {
+  const dates = lines.flatMap((line) => {
+    const [, first, second] = /\[(\d\d)\/(\d\d)\/\d{4}:/.exec(line) ?? [];
+    return first && second ? [{ first: Number(first), second: Number(second) }] : [];
+  });
+  if (dates.length === 0) return "the month is a word";
+  if (dates.some(({ first }) => first > 12)) return "the day comes first";
+  if (dates.some(({ second }) => second > 12)) return "the month comes first";
+  return "no day after the 12th, so nobody can tell the day from the month";
+}
+
+/** SAP documents requests to the Log Files API for Neo only (docs/sap-api-policy.md). */
 async function logFiles(client: SapClient): Promise<string[]> {
   const all = await list(client, "/api/v1/LogFiles");
   const facts = [`List of all files: ${all.said}, files: ${all.data?.length ?? 0}.`];
@@ -107,26 +126,31 @@ async function logFiles(client: SapClient): Promise<string[]> {
   const packed =
     bytes[0] === 0x1f && bytes[1] === 0x8b ? "gzip" : bytes.subarray(0, 2).toString() === "PK" ? "zip" : "";
   const text = packed === "gzip" ? gunzipSync(bytes, { maxOutputLength: MAX_LOG_BYTES }) : bytes;
+  const lines =
+    packed === "zip"
+      ? []
+      : text
+          .toString("utf8")
+          .split(/\r?\n/)
+          .filter((line) => line.trim());
   const size = Number(newest["Size"]);
   const times = (length: number) => `${(size / length).toFixed(2)} ×`;
-  const counts =
-    size === bytes.length
-      ? "the bytes sent"
-      : size === text.length
-        ? "the bytes unpacked"
-        : `something else: ${times(bytes.length)} the bytes sent, ${times(text.length)} the bytes unpacked`;
+  const [, counts] = [
+    [bytes.length, "the bytes sent"] as const,
+    [text.length, "the bytes unpacked"] as const,
+    [lines.length, "the lines"] as const,
+  ].find(([length]) => length === size) ?? [
+    size,
+    `something else: ${times(bytes.length)} the bytes sent, ${times(text.length)} the bytes unpacked, ${times(lines.length)} the lines`,
+  ];
   facts.push(
     `Download of the newest access log: ${download.said}, ${(bytes.length / 1024).toFixed(0)} KiB, ${packed || "not packed"}, media type \`${mediaTypeOf(download.data.contentType)}\`.`,
     `\`Size\` counts ${counts}.`,
   );
-  if (packed !== "zip") {
-    const lines = text
-      .toString("utf8")
-      .split(/\r?\n/)
-      .filter((line) => line.trim());
+  if (lines.length > 0) {
     const read = lines.filter((line) => parseAccessLogLine(line).status !== undefined).length;
     facts.push(
-      `The access log tool reads ${read} of ${lines.length} lines.`,
+      `The access log tool reads ${read} of ${lines.length} lines. In their times, ${dateOrder(lines)}.`,
       `Lines: ${patternsOf(lines, 3).join(", ")}.`,
     );
   }
@@ -263,6 +287,8 @@ const orderOf = (ends: readonly number[]) => {
   return rises(1) ? "in order" : rises(1000) ? "in order of their seconds only" : "not in order";
 };
 
+const MESSAGES_WITH_HEADERS = 20;
+
 /** What sap_cpi_list_ended_messages takes from SAP's documentation (docs/adr/0026). */
 async function messagesByEnd(client: SapClient): Promise<string[]> {
   const read = (query: Record<string, string | number>) =>
@@ -278,13 +304,11 @@ async function messagesByEnd(client: SapClient): Promise<string[]> {
     `Up to 1,000 messages of a week by their end: ${listed.said}, messages: ${messages.length}, without an end: ${messages.length - ends.length}, ${orderOf(ends)}, at most ${Math.max(0, ...inSecond.values())} in one second.`,
   ];
 
-  const properties = { $select: "MessageGuid,LogEnd,CustomHeaderProperties", $expand: "CustomHeaderProperties" };
-  const expanded = await read({ ...week, ...properties, $top: 1000 });
-  const linked = (expanded.data?.items ?? []).map(({ CustomHeaderProperties: value }) => value);
-  const inline = linked.map((value) => (value as { results?: unknown } | null | undefined)?.results ?? value);
-  const lists = inline.filter((value) => Array.isArray(value));
+  // SAP offers them for one message at a time, so this is what a page of the tool costs with `headerNames`.
+  const guids = textsOf(messages, "MessageGuid").slice(0, MESSAGES_WITH_HEADERS);
+  const headers = await timed(() => fewAtOnce(guids, (guid) => readHeaders(client, guid)));
   facts.push(
-    `The same with \`$expand=CustomHeaderProperties\`: ${expanded.said}, messages: ${linked.length}, with a list of their properties: ${lists.length}, properties: ${lists.flat().length}.`,
+    `Custom header properties of ${guids.length} of them, one request each and a few at a time: ${headers.said}, properties: ${headers.data?.flat().length ?? 0}.`,
   );
 
   const newest = await read({ $orderby: "LogEnd desc", $top: 1 });
@@ -301,7 +325,7 @@ async function messagesByEnd(client: SapClient): Promise<string[]> {
   return [...facts, `Messages that have an end, of up to 50 with each status: ${byStatus.join(", ")}.`];
 }
 
-/** The tool asks with the first part of the host name and assumes that SAP ignores the key. */
+/** The tool asks with the first part of the host name. If SAP answers to any name, it doesn't have to fit. */
 async function externalLogging(client: SapClient, host: string): Promise<string[]> {
   const ask = (key: string) =>
     timed(async () => (await client.get<Entry>(`/api/v1/ExternalLoggingActivationStatus${odataKey(key)}`)).data);
@@ -344,11 +368,15 @@ async function contentHashes(client: SapClient): Promise<string[]> {
   const facts: string[] = [];
   for (const [index, { Id: id }] of flows.slice(0, HASHED_FLOWS).entries()) {
     const first = await download(client, id, "active");
+    if (!first.data) {
+      facts.push(`Flow ${index + 1}: ${first.said}.`);
+      continue;
+    }
     // The date line that Java writes has seconds.
     await pause(1_100);
     const second = await download(client, id, "active");
     const what = `Flow ${index + 1}: ${first.said}, then ${second.said}`;
-    if (!first.data || !second.data) {
+    if (!second.data) {
       facts.push(`${what}.`);
       continue;
     }
@@ -370,7 +398,7 @@ const versionName = (version: unknown) =>
 
 /**
  * SAP documents a number for "retrieving the current version" and drafts for its editor only. To compare two versions
- * takes the files of an earlier one (docs/adr/0022).
+ * takes the files of an earlier one (docs/adr/0022). SAP can have a version and still block its download.
  */
 async function versions(client: SapClient): Promise<string[]> {
   const { flows, none } = await deployedFlows(client);
@@ -387,15 +415,18 @@ async function versions(client: SapClient): Promise<string[]> {
     return [...facts, "No flow runs another version than the current one, so none was asked for by its number."];
   }
   const { Id: id, Version: number } = earlier;
+  const one = await timed(async () => (await client.get<Entry>(pathOf(id, number))).data);
+  facts.push(`A version that runs, by its number: ${one.said}.`);
+  if (!one.data) return facts;
   const [current, other] = [await download(client, id, "active"), await download(client, id, number)];
-  if (!current.data || !other.data) return [...facts, `A version that runs, by its number: ${other.said}.`];
+  if (!current.data || !other.data) return [...facts, `Its files: ${other.said}.`];
   const manifest = other.data.files.find(({ path }) => path === "META-INF/MANIFEST.MF")?.content.toString("utf8");
   const named = /^Bundle-Version:\s*(\S+)/m.exec(manifest ?? "")?.[1];
   const files =
-    contentHash(current.data.files) === contentHash(other.data.files) ? "the same files as" : "other files than";
+    contentHash(current.data.files) === contentHash(other.data.files) ? "the same as" : "other files than those of";
   return [
     ...facts,
-    `A version that runs, by its number: ${other.said}, with ${files} the current one. Its manifest names ${named === number ? "this" : named ? "another" : "no"} number.`,
+    `Its files: ${other.said}, ${files} the current one. Its manifest names ${named === number ? "this" : named ? "another" : "no"} number.`,
   ];
 }
 
@@ -432,8 +463,8 @@ const QUESTIONS: ReadonlyArray<readonly [string, (client: SapClient, host: strin
   ["Does the Log Files API answer, and how do its files look?", logFiles],
   ["Is the search by an ID slower together with other filters?", idFilters],
   ["Does the number in a list of messages cover all matches?", numberInList],
-  ["Is a list of messages by their end in order, and does it bring their custom headers?", messagesByEnd],
-  ["Does SAP ignore the key of the External Logging status?", externalLogging],
+  ["Is a list of messages by their end in order, and how long do their custom headers take?", messagesByEnd],
+  ["Does the External Logging status need the name of the tenant?", externalLogging],
   ["Has a flow the same content hash when it is downloaded twice?", contentHashes],
   ["How does SAP name versions, and does it hand out an earlier one?", versions],
 ];

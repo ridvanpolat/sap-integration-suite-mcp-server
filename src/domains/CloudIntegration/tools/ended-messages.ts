@@ -10,9 +10,9 @@ import { z } from "zod";
 import { SapApiError } from "../../../core/apiClient.js";
 import { canPass } from "../../../core/errors.js";
 import { REDACTED, isSensitiveKey } from "../../../core/redaction.js";
-import { defineTool, type ToolContext } from "../../../core/tools.js";
-import { headersWith, type RecordWithHeaders } from "./custom-headers.js";
-import { MPL_ERROR_STATUSES, fewAtOnce, unusable } from "./diagnostics-support.js";
+import { defineTool } from "../../../core/tools.js";
+import { readHeaders, type HeaderProperty } from "./custom-headers.js";
+import { MPL_ERROR_STATUSES, fewAtOnce } from "./diagnostics-support.js";
 import { describePage, endedListOutput, type CustomHeader } from "./ended-messages-output.js";
 import {
   SETTLING_MS,
@@ -25,11 +25,13 @@ import {
   type EndedMessage,
 } from "./ended-messages-page.js";
 import { STATE_REQUEST, describeBasis, externalLogging, logLevelsOf, withNotes } from "./message-basis.js";
-import { messageError, type MessageError } from "./message-errors.js";
+import { messageError } from "./message-errors.js";
 import { fromSchema, sinceHoursSchema, toSchema } from "./time-window.js";
 
 const MAX_HEADERS = 20;
-/** Error texts cost a request each. */
+/** Messages on a page with custom headers. SAP has them for one message at a time, and a call has to end in time. */
+const PAGE_WITH_HEADERS = 100;
+/** Error texts cost a request each as well. */
 const MAX_ERRORS = 50;
 /** Room for one message and what stands around it, however long its texts are. */
 const LEAST_RESULT_BYTES = 8 * 1024;
@@ -43,15 +45,8 @@ const NOT_SETTLED =
 const NO_ROOM =
   "More messages were read than MCP_MAX_RESULT_BYTES leaves room for. The next page reads them again, which a smaller `top` avoids.";
 
-/** The properties with these names. A program would take a message without them for one that has none. */
-function headersOf(record: RecordWithHeaders, names: readonly string[], mask: boolean): CustomHeader[] {
-  if (names.length === 0) return [];
-  const properties = headersWith(record);
-  if (!properties) {
-    throw unusable(
-      "SAP's list came without the custom header properties that were asked for. Call the tool without headerNames, and read them message by message with sap_cpi_get_message_processing_logs.",
-    );
-  }
+/** The properties with these names. */
+function headersOf(properties: readonly HeaderProperty[], names: readonly string[], mask: boolean): CustomHeader[] {
   return names.flatMap((name) =>
     properties.flatMap((property) => {
       const value = property?.Name === name ? property.Value : undefined;
@@ -62,33 +57,38 @@ function headersOf(record: RecordWithHeaders, names: readonly string[], mask: bo
   );
 }
 
-interface ErrorTexts {
-  /** The messages whose text SAP was asked for, with what it had. */
-  readonly read: ReadonlyMap<EndedMessage, MessageError | undefined>;
+interface Answers<T> {
+  /** The messages that SAP answered for, with what it had. */
+  readonly read: ReadonlyMap<EndedMessage, T>;
   /** The codes with which SAP refused others. */
   readonly refused: readonly string[];
 }
 
-/** The error texts of the first messages with an error. One that SAP can't give doesn't fail the whole list. */
-async function readErrors(ctx: ToolContext, messages: readonly EndedMessage[], most: number): Promise<ErrorTexts> {
-  const asked = messages.filter(({ record }) => WITH_ERROR.has(record.Status)).slice(0, most);
-  const read = new Map<EndedMessage, MessageError | undefined>();
+/** Asks SAP about one message after the other. One that it can't answer for doesn't fail the whole list. */
+async function readEach<T>(
+  messages: readonly EndedMessage[],
+  ask: (message: EndedMessage) => Promise<T>,
+): Promise<Answers<T>> {
+  const read = new Map<EndedMessage, T>();
   const refused: string[] = [];
-  const readOne = async (message: EndedMessage) => {
+  await fewAtOnce(messages, async (message) => {
     try {
-      read.set(message, await messageError(ctx.client, message.record));
+      read.set(message, await ask(message));
     } catch (error) {
-      // What can pass fails the call: sent again, it brings the text.
+      // What can pass fails the call: sent again, it brings the answer.
       if (!(error instanceof SapApiError) || canPass(error)) throw error;
       refused.push(error.code);
     }
-  };
-  await fewAtOnce(asked, readOne);
+  });
   return { read, refused };
 }
 
-const refusalNote = (codes: readonly string[]) =>
-  `SAP didn't give the error text of ${codes.length} message${codes.length > 1 ? "s" : ""} (${[...new Set(codes)].sort().join(", ")}). They are marked as not read.`;
+const refusalNotes = (what: string, codes: readonly string[]) =>
+  codes.length > 0
+    ? [
+        `SAP didn't give the ${what} of ${codes.length} message${codes.length > 1 ? "s" : ""} (${[...new Set(codes)].sort().join(", ")}). They are marked as not read.`,
+      ]
+    : [];
 
 export const endedMessagesTools = [
   defineTool({
@@ -118,13 +118,17 @@ export const endedMessagesTools = [
         .max(1000)
         .optional()
         .default(50)
-        .describe("Maximum messages to return (1-1000). A page can be shorter although there are more"),
+        .describe(
+          `Maximum messages to return (1-1000, with headerNames ${PAGE_WITH_HEADERS} at most). A page can be shorter although there are more`,
+        ),
       headerNames: z
         .array(z.string().min(1).max(200))
         .max(MAX_HEADERS)
         .optional()
         .default([])
-        .describe(`Custom header properties to include, by their exact names (up to ${MAX_HEADERS})`),
+        .describe(
+          `Custom header properties to include, by their exact names (up to ${MAX_HEADERS}). They take one request to SAP for each message`,
+        ),
       errorTexts: z
         .number()
         .int()
@@ -143,12 +147,13 @@ export const endedMessagesTools = [
       "**When one second holds more messages than a page**, the tool reads that second whole and gives its messages out over several pages. `summary.covered.to` stays at the start of the second until the page that has the last of them. So a run that stops in between and starts again there gets some of these messages twice, and misses none. Each of these pages reads the whole second from SAP again, which a larger `top` saves. A second with more than 5,000 messages is refused with `PAYLOAD_TOO_LARGE`. The error names the second, and the `from` with which the list goes on after it, without its messages.",
       "**The next run** starts at `summary.covered.to` of the last page that you have kept, as `from`, whether or not the list was at its end. Keep messages by their GUID: one that ends again, for example after a retry, comes again with its new end. Without `to` the list ends five minutes before now, because SAP doesn't say how soon it logs a message. SAP also marks a message as `ABANDONED` some time after its processing was interrupted, and doesn't say which end it gets, so read the last day again once a day.",
       "**Messages with an error** have `error_read`. It is `false` if the text wasn't asked for, or if SAP didn't give it; `basis.notes` has the reason then. With `top` and `errorTexts` both 50, a page has every text there is. For one message, use `sap_cpi_get_message_processing_logs` with `detail: error_info`.",
-      "**Long pages.** The default `MCP_MAX_RESULT_BYTES` of 1 MiB holds about 1,000 messages with six short custom header properties each. A page that would be longer has fewer messages, and none is cut off. The setting has to be 8,192 at least.",
-      "**Custom header properties** whose name is one of a credential, such as `ApiToken`, show `[REDACTED]` (`MCP_REDACT_SECRETS`).",
-      "The tool hasn't run against an SAP tenant yet. [ADR 0026](adr/0026-listing-ended-messages.md) says what it takes from SAP's documentation, and what only a tenant can show. [Listing every message](operations.md#listing-every-message) has the settings and the calls for a program that keeps message headers.",
+      "**Custom header properties** take one request for each message, because SAP doesn't give them with a list. So a page with `headerNames` has 100 messages at most, whatever `top` is. `custom_headers_read` is `false` for a message that SAP didn't give them for, for example because its log has just been deleted; `basis.notes` has the reason then. If it is `true` and there are no `custom_headers`, the message has none of these names. A property whose name is one of a credential, such as `ApiToken`, shows `[REDACTED]` (`MCP_REDACT_SECRETS`).",
+      "**Long pages.** The default `MCP_MAX_RESULT_BYTES` of 1 MiB holds about 1,000 messages. A page that would be longer has fewer messages, and none is cut off. The setting has to be 8,192 at least.",
+      "[ADR 0026](adr/0026-listing-ended-messages.md) says what the tool takes from SAP's documentation, and what a tenant has shown. [Listing every message](operations.md#listing-every-message) has the settings and the calls for a program that keeps message headers.",
     ],
     sapRequests: {
       "A page, whatever its length": "1",
+      "In addition, with `headerNames`, for each message of the page (up to 100)": "1",
       "In addition, for each message whose error text is read (up to `errorTexts`)": "1",
       "In addition, for a page that starts with a second of more messages than it takes, for each 1,000 of them (up to 5,000)":
         "1",
@@ -164,19 +169,22 @@ export const endedMessagesTools = [
       const { span, at } = args.cursor === undefined ? startOf(spanOf(args, now)) : fromCursor(args.cursor, now);
       const isEmpty = span.from === span.to;
       const names = [...new Set(args.headerNames)];
-      const reading = { client: ctx.client, span, top: args.top, withHeaders: names.length > 0 };
+      const top = names.length > 0 ? Math.min(args.top, PAGE_WITH_HEADERS) : args.top;
       const [stretch, external] = await Promise.all([
-        isEmpty ? { messages: [], until: span.to } : readStretch(reading, at),
+        isEmpty ? { messages: [], until: span.to } : readStretch({ client: ctx.client, span, top }, at),
         externalLogging(ctx),
       ]);
 
-      const { messages: candidates } = cutPage(stretch, span, args.top);
+      const { messages: candidates } = cutPage(stretch, span, top);
       const mask = ctx.config?.redactSecrets !== false;
-      const headers = new Map(candidates.map((message) => [message, headersOf(message.record, names, mask)]));
-      const errors = await readErrors(ctx, candidates, args.errorTexts);
+      const headers = await readEach(names.length > 0 ? candidates : [], async ({ guid }) =>
+        headersOf(await readHeaders(ctx.client, guid), names, mask),
+      );
+      const withError = candidates.filter(({ record }) => WITH_ERROR.has(record.Status)).slice(0, args.errorTexts);
+      const errors = await readEach(withError, ({ record }) => messageError(ctx.client, record));
 
       return ctx.page((most) => {
-        const { messages, next } = cutPage(stretch, span, Math.min(args.top, most));
+        const { messages, next } = cutPage(stretch, span, Math.min(top, most));
         const basis = describeBasis({
           window: { from: new Date(span.from), to: new Date(span.to) },
           externalLogging: external,
@@ -186,7 +194,8 @@ export const endedMessagesTools = [
         const notes = [
           ...(isEmpty ? [EMPTY_SPAN] : []),
           ...(!isEmpty && span.to > now - SETTLING_MS ? [NOT_SETTLED] : []),
-          ...(errors.refused.length > 0 ? [refusalNote(errors.refused)] : []),
+          ...refusalNotes("custom header properties", headers.refused),
+          ...refusalNotes("error text", errors.refused),
           ...(messages.length < candidates.length ? [NO_ROOM] : []),
         ];
         return describePage({
@@ -197,7 +206,8 @@ export const endedMessagesTools = [
           },
           messages,
           details: (message) => ({
-            headers: headers.get(message) ?? [],
+            headers:
+              names.length > 0 ? { read: headers.read.has(message), found: headers.read.get(message) } : undefined,
             error: WITH_ERROR.has(message.record.Status)
               ? { read: errors.read.has(message), found: errors.read.get(message) }
               : undefined,

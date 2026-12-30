@@ -16,8 +16,7 @@ import type { QueryParams } from "../../../core/http/url.js";
 import { readCollection } from "../../../core/odata-pages.js";
 import { odataAnd, odataDateCompare } from "../../../core/odata.js";
 import { sapGuid } from "../../../core/results.js";
-import { HEADERS, type RecordWithHeaders } from "./custom-headers.js";
-import { MPL, epochMs, iso, unusable } from "./diagnostics-support.js";
+import { MPL, MPL_SELECT, epochMs, iso, unusable, type MplRecord } from "./diagnostics-support.js";
 import { HOUR_MS, isPlainTime, pointInTime } from "./time-window.js";
 
 /** What SAP returns at once. */
@@ -27,22 +26,6 @@ const PAGES_PER_SECOND = 5;
 const SECOND_MS = 1000;
 /** How far back the list ends when the caller names no end. SAP doesn't say how soon it logs a message. */
 export const SETTLING_MS = 5 * 60 * SECOND_MS;
-
-const FIELDS = [
-  "MessageGuid",
-  "CorrelationId",
-  "ApplicationMessageId",
-  "ApplicationMessageType",
-  "IntegrationFlowName",
-  "IntegrationArtifact",
-  "Status",
-  "CustomStatus",
-  "LogLevel",
-  "LogStart",
-  "LogEnd",
-  "Sender",
-  "Receiver",
-];
 
 const startOfSecond = (ms: number) => Math.floor(ms / SECOND_MS) * SECOND_MS;
 
@@ -61,7 +44,7 @@ export interface Position {
 export interface EndedMessage {
   readonly end: number;
   readonly guid: string;
-  readonly record: RecordWithHeaders;
+  readonly record: MplRecord;
 }
 
 /** Messages in their order, and the time up to which these are all. */
@@ -134,11 +117,10 @@ export function fromCursor(cursor: string, now: number): Place {
 // Reading
 // ---------------------------------------------------------------------------
 
-const queryFor = (from: number, to: number, withHeaders: boolean): QueryParams => ({
+const queryFor = (from: number, to: number): QueryParams => ({
   $filter: odataAnd(odataDateCompare("LogEnd", "ge", new Date(from)), odataDateCompare("LogEnd", "lt", new Date(to))),
   $orderby: "LogEnd",
-  $select: [...FIELDS, ...(withHeaders ? [HEADERS] : [])].join(","),
-  ...(withHeaders && { $expand: HEADERS }),
+  $select: MPL_SELECT,
 });
 
 /** By the end, then by the GUID, whatever the language of the machine. */
@@ -148,7 +130,7 @@ function byEndAndGuid(a: Pick<EndedMessage, "end" | "guid">, b: Pick<EndedMessag
 }
 
 /** The entries with an end, each message once. One without an end is still in process, and comes when it has ended. */
-function endedMessages(records: ReadonlyArray<RecordWithHeaders | null>): EndedMessage[] {
+function endedMessages(records: ReadonlyArray<MplRecord | null>): EndedMessage[] {
   const byGuid = new Map<string, EndedMessage>();
   for (const record of records) {
     const end = epochMs(record?.LogEnd);
@@ -161,7 +143,7 @@ function endedMessages(records: ReadonlyArray<RecordWithHeaders | null>): EndedM
 }
 
 /** The second of the last entry of a list that starts at `first`. Whatever ended before that second is in the list. */
-function lastSecondOf(records: ReadonlyArray<RecordWithHeaders | null>, first: number): number {
+function lastSecondOf(records: ReadonlyArray<MplRecord | null>, first: number): number {
   let last: number | undefined;
   for (const record of records) {
     const end = epochMs(record?.LogEnd);
@@ -181,18 +163,13 @@ export interface Reading {
   readonly span: Span;
   /** Messages that a page takes. */
   readonly top: number;
-  readonly withHeaders: boolean;
 }
 
 /** One second, whole: it has more messages than a page takes, and nothing says in which order SAP lists them. */
-async function readSecond({ client, withHeaders }: Reading, second: number): Promise<EndedMessage[]> {
+async function readSecond(client: SapClient, second: number): Promise<EndedMessage[]> {
   const next = second + SECOND_MS;
-  const query = { ...queryFor(second, next, withHeaders), $inlinecount: "allpages" };
-  const {
-    items,
-    total = 0,
-    complete,
-  } = await readCollection<RecordWithHeaders | null>(client, MPL, query, PAGES_PER_SECOND);
+  const query = { ...queryFor(second, next), $inlinecount: "allpages" };
+  const { items, total = 0, complete } = await readCollection<MplRecord | null>(client, MPL, query, PAGES_PER_SECOND);
   if (!complete) {
     throw new ToolInputError(
       `More than ${items.length} messages ended in the second from ${iso(second)}, and this tool reads no more of one second. To go on without them, start again with from=${iso(next)}`,
@@ -214,7 +191,7 @@ async function readSecond({ client, withHeaders }: Reading, second: number): Pro
  * left for the next page, or read whole when nothing comes before it.
  */
 export async function readStretch(reading: Reading, { second, after }: Position): Promise<Stretch> {
-  const { client, span, top, withHeaders } = reading;
+  const { client, span, top } = reading;
   const start = Math.max(second, span.from);
   const inOrder = (messages: readonly EndedMessage[], until: number): Stretch => ({
     messages: messages
@@ -228,14 +205,14 @@ export async function readStretch(reading: Reading, { second, after }: Position)
     // One more than the page takes shows whether there are more.
     const wanted = Math.min(top + 1, SAP_PAGE);
     const limit = Math.ceil(span.to / SECOND_MS) * SECOND_MS;
-    const query = { ...queryFor(second, limit, withHeaders), $top: wanted };
-    const { items, complete } = await readCollection<RecordWithHeaders | null>(client, MPL, query, 1);
+    const query = { ...queryFor(second, limit), $top: wanted };
+    const { items, complete } = await readCollection<MplRecord | null>(client, MPL, query, 1);
     if (complete && items.length < wanted) return inOrder(endedMessages(items), span.to);
     alone = lastSecondOf(items, second);
     const before = inOrder(endedMessages(items), Math.min(alone, span.to));
     if (before.messages.length > 0) return before;
   }
-  return inOrder(await readSecond(reading, alone), Math.min(alone + SECOND_MS, span.to));
+  return inOrder(await readSecond(client, alone), Math.min(alone + SECOND_MS, span.to));
 }
 
 /** The first messages of a stretch, up to `most`, and where the next page starts; undefined at the end of the span. */

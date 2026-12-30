@@ -292,4 +292,9 @@ are `DEPLOYING`, `SUCCESS`, `FAIL` and `FAIL_ON_LICENSE_ERROR`.
   same goes for replicas with `confirm` while a new version rolls out: one can ask, and another make the change.
 - **Not tried on a tenant**: whether SAP exports a saved flow twice with the same hash (ADR 0019). If it doesn't, every
   deployment with an approval ends with `PLAN_STALE`. That is safe, and useless. `scripts/verify-tenant.ts` finds out.
+- **As long as SAP blocks the download of content, a deployment can't be planned or approved**
+  ([ADR 0022](0022-reading-the-content-of-artifacts.md#what-a-tenant-has-shown)). The plan would have no hash of what gets
+  deployed, so the server refuses it with `NOT_AVAILABLE` and the reason. Undeploying and all other changes work.
+  Whether something else can stand for the content, such as the time of the last change, is open. It would be a
+  weaker proof, so it needs a decision of its own.
 - **Not known**: whether gateways pass on what a client puts into `_meta`. Without it, `grant` answers `APPROVAL_REQUIRED`.
