@@ -8,15 +8,6 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
-- **The files of integration artifacts**: with `MCP_ALLOW_CONTENT_READS=true`, `sap_cpi_read_artifact_content` lists the
-  files of a saved integration flow, script collection, message mapping or value mapping with their hashes, shows the
-  text of a script, mapping or schema, and names the files that differ between two versions. Secrets that somebody
-  wrote into a script are masked in the usual forms, not in all. If SAP sends another version than the one asked for,
-  a note says so. The model of a flow and its parameters aren't shown
-  ([ADR 0022](docs/adr/0022-reading-the-content-of-artifacts.md),
-  [runbook](docs/operations.md#reading-the-content-of-artifacts)). It has not run against a tenant.
-  *Migrate*: nothing. It is off by default, and `tools/list` is then as before. The first audit record of a process has
-  the new setting `content_reads`.
 - **Changes of scripts, mappings and schemas**, for a deployment that serves a development agent:
   `sap_cpi_change_artifact_content` creates an empty integration flow or script collection, adds, replaces or deletes a
   file, sets an externalized parameter, or saves a version, one change per call. It is refused with the new error code
@@ -64,6 +55,24 @@ All notable changes to this project are documented in this file. The format foll
   *Migrate*: the argument is optional. A client that uses it can get `CONTENT_CHANGED` or `NOT_AVAILABLE` from this
   tool. After a change by this server, `CONTENT_CHANGED` also comes without it. With an approval, `PLAN_STALE` also
   comes when SAP has changed after the server has checked the approval.
+
+## [4.1.0] - 2026-12-28
+
+For reviewing what is inside an integration flow without opening SAP's editor: one new tool that reads scripts, mappings
+and schemas, and compares two saved versions. It is off unless a setting turns it on, and it changes nothing in SAP. It
+has not run against an SAP tenant.
+
+### Added
+
+- **The files of integration artifacts**: with `MCP_ALLOW_CONTENT_READS=true`, `sap_cpi_read_artifact_content` lists the
+  files of a saved integration flow, script collection, message mapping or value mapping with their hashes, shows the
+  text of a script, mapping or schema, and names the files that differ between two versions. Secrets that somebody
+  wrote into a script are masked in the usual forms, not in all. If SAP sends another version than the one asked for,
+  a note says so. The model of a flow and its parameters aren't shown
+  ([ADR 0022](docs/adr/0022-reading-the-content-of-artifacts.md),
+  [runbook](docs/operations.md#reading-the-content-of-artifacts)).
+  *Migrate*: nothing. It is off by default, and `tools/list` is then as before. The first audit record of a process has
+  the new setting `content_reads`.
 
 ## [4.0.0] - 2026-12-28
 

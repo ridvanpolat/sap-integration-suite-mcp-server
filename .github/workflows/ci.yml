@@ -58,6 +58,9 @@ jobs:
   # The test suite on the other platforms that Node.js runs on. The image is Linux only.
   portability:
     name: Tests on ${{ matrix.label }}
+    # Not repeated for a release: the ruleset of main requires both before a merge, and a release waited
+    # for hours when GitHub had no macOS machine.
+    if: github.event_name != 'release'
     strategy:
       fail-fast: false
       matrix:
