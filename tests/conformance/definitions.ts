@@ -2,7 +2,7 @@
  * tests/conformance/definitions.ts
  *
  * SAP's API definitions in specs/ as an index of published operations, and the match of a request
- * against that index (ADR 0015): service, path, key names, method and query options.
+ * against that index (ADR 0015): service, path, key names, method, and query options with their values.
  */
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -34,8 +34,7 @@ export interface Operation {
   readonly template: string;
   /** Path of every tenant server the definition names. */
   readonly servers: readonly string[];
-  /** Query options, with whether SAP requires them. */
-  readonly query: ReadonlyMap<string, boolean>;
+  readonly query: ReadonlyMap<string, QueryOption>;
   readonly segments: readonly Segment[];
   /** True when the definition tells callers to fetch a CSRF token for writes. */
   readonly csrf: boolean;
@@ -45,17 +44,30 @@ export interface Operation {
   readonly onlyIn?: "Cloud Foundry" | "Neo";
 }
 
+export interface QueryOption {
+  readonly required: boolean;
+  /** The values that SAP offers, when its definition lists them. */
+  readonly values?: ReadonlySet<string>;
+}
+
 export interface BatchPart {
   readonly method: string;
   readonly segments: readonly Segment[];
 }
 
-interface RawParameter {
+interface RawSchema {
+  example?: unknown;
+  enum?: unknown[];
+  items?: { enum?: unknown[] };
+}
+
+/** Swagger 2.0 has the type of a query option in the parameter itself, OpenAPI 3 in its schema. */
+interface RawParameter extends RawSchema {
   $ref?: string;
   name?: string;
   in?: string;
   required?: boolean;
-  schema?: { example?: unknown };
+  schema?: RawSchema;
 }
 
 interface RawDefinition {
@@ -140,6 +152,12 @@ function resolveParameter(definition: RawDefinition, parameter: RawParameter): R
   return node as RawParameter;
 }
 
+function queryOption({ required, schema, ...own }: RawParameter): QueryOption {
+  const { items, enum: single } = schema ?? own;
+  const values = items?.enum ?? single;
+  return { required: required === true, ...(values && { values: new Set(values.map(String)) }) };
+}
+
 const REQUEST_LINE = /^(GET|POST|PUT|PATCH|MERGE|DELETE) (\S+) HTTP\/1\.1\s*$/gm;
 
 /** Request lines inside a multipart batch body. */
@@ -184,7 +202,7 @@ function readDefinition(domain: string, name: string): Operation[] {
         method: method.toUpperCase(),
         template,
         servers,
-        query: new Map(parameters.filter((p) => p.in === "query").map((p) => [p.name ?? "", p.required === true])),
+        query: new Map(parameters.filter((p) => p.in === "query").map((p) => [p.name ?? "", queryOption(p)])),
         segments: parsePath(template),
         csrf,
         batch: template === "/$batch" ? examplesOf(parameters) : [],

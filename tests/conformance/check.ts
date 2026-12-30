@@ -30,7 +30,7 @@ const exceptionOperations = new Map<Operation, RequestException>(
       method: exception.method,
       template: exception.template,
       servers: [exception.server],
-      query: new Map(exception.query.map((name) => [name, false])),
+      query: new Map(exception.query.map((name) => [name, { required: false }])),
       segments: parsePath(exception.template),
       csrf: false,
       batch: [],
@@ -66,16 +66,25 @@ const optionException = (operation: Operation, name: string) =>
  * SAP's page about query options lists them for the whole API and sends its readers to the definition of each resource
  * for those that it takes. A tenant answers 501 to the others, so the page doesn't count here:
  *   https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/query-options-99f4b70.md
+ * For fields and orders a definition often lists the values too.
  */
 function queryProblems(operation: Operation, url: URL, passedOn: ReadonlySet<string>): string[] {
   const sent = [...url.searchParams];
   const names = new Set(sent.map(([name]) => name));
-  const missing = [...operation.query].filter(([name, required]) => required && !names.has(name));
+  const missing = [...operation.query].filter(([name, { required }]) => required && !names.has(name));
   const offered = (name: string) => operation.query.has(name) || optionException(operation, name) !== undefined;
-  const composed = sent.filter(([name, value]) => !offered(name) && !passedOn.has(value));
+  const composed = sent.filter(([, value]) => !passedOn.has(value));
+  const unlisted = ([name, value]: readonly [string, string]) => {
+    const { values } = operation.query.get(name) ?? {};
+    // One option can hold several values, and "Status,LogEnd desc" is a single one of SAP's list.
+    return !values || values.has(value) ? [] : value.split(",").filter((one) => !values.has(one) && !passedOn.has(one));
+  };
   return [
     ...missing.map(([name]) => `required option ${name} is missing`),
-    ...composed.map(([name]) => `option ${name} is not offered`),
+    ...composed.filter(([name]) => !offered(name)).map(([name]) => `option ${name} is not offered`),
+    ...composed.flatMap((option) =>
+      unlisted(option).map((one) => `${one} is no value that SAP lists for ${option[0]}`),
+    ),
   ];
 }
 

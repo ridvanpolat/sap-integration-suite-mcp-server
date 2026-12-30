@@ -44,7 +44,7 @@ that leaves the server must match an operation in `specs/`:
 | Service | The path starts at a service root the definition names for a tenant. The public sandbox has other roots and doesn't count. |
 | Path and method | Equal, segment by segment. |
 | Keys | The same key names in any order; a single key may be sent without its name. Text keys are quoted, others are not. Keys that SAP names `Hex…` hold hex digits. |
-| Query options | Every option SAP requires is present. Every option the server adds itself is offered for that operation. |
+| Query options | Every option SAP requires is present. Every option the server adds itself is offered for that operation, and so is its value where SAP lists them, as for fields and orders. |
 | Batch | Each request inside a `$batch` matches one that SAP shows for that batch. |
 | CSRF handshake | A `GET` of the service root the write goes to, where SAP publishes the token. |
 

@@ -57,7 +57,8 @@ optional fields.
 
 - **The conformance test** accepts a query option only if SAP's definition offers it for that very request, or if an
   exception names SAP's documentation. Before, SAP's general list of options was enough, and three requests that failed
-  on the tenant had passed ([ADR 0015](docs/adr/0015-published-requests-only.md)).
+  on the tenant had passed. It also compares the values with SAP's list where there is one, as for fields and orders
+  ([ADR 0015](docs/adr/0015-published-requests-only.md)).
 - `scripts/verify-tenant.ts` asks what the first run left open.
 
 ## [4.1.0] - 2026-12-28
