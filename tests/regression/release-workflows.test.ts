@@ -140,11 +140,12 @@ describe("publish-ghcr.yml", () => {
 });
 
 describe("ci.yml as the release gate", () => {
-  it("is callable, and skips only what cannot run on a release", () => {
+  it("is callable, and skips only what can't run on a release or has passed before the merge", () => {
     const { workflow } = load("ci.yml");
     expect(workflow.on).toHaveProperty("workflow_call");
     const conditional = Object.entries(workflow.jobs).filter(([, job]) => job.if !== undefined);
     expect(Object.fromEntries(conditional.map(([name, job]) => [name, job.if]))).toEqual({
+      portability: "github.event_name != 'release'",
       "secret-scan": "github.event_name != 'release'",
       "dependency-review": "github.event_name == 'pull_request'",
     });
