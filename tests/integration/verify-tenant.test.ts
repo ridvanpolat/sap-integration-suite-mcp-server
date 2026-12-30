@@ -203,7 +203,7 @@ describe("a run on a tenant that has everything", () => {
     expect(report).toContain("- Values of `LogFileType`: `http` (1).");
     expect(report).toContain("- Names: `http_access_x_9999-99-99.log.gz` (1).");
     expect(report).toContain("- `Size` counts the bytes unpacked.");
-    expect(report).toContain("- The access log tool reads 1 of 1 lines.");
+    expect(report).toContain("- The access log tool reads 1 of 1 lines. In their times, the month is a word.");
     expect(report).toContain('`99.9.9.9 - a-a [99/x/9999:99:99:99 +9999] "GET /http/a/a?a=9999 HTTP/9.9" 999 99` (1)');
   });
 });
@@ -302,8 +302,8 @@ describe("the filters for the messages of one interface", () => {
 
 describe("a list of messages by their end", () => {
   const second = Math.floor((Date.now() - 3_600_000) / 1000) * 1000;
-  const answersOf = async (ends: readonly (number | null)[], more: object = {}) => {
-    const results = ends.map((end) => ({ ...ENTRY, LogEnd: end === null ? null : `/Date(${end})/`, ...more }));
+  const answersOf = async (ends: readonly (number | null)[]) => {
+    const results = ends.map((end) => ({ ...ENTRY, LogEnd: end === null ? null : `/Date(${end})/` }));
     const { fetch } = tenant((at) =>
       at.endsWith("/api/v1/MessageProcessingLogs") ? Response.json({ d: { results } }) : undefined,
     );
@@ -311,7 +311,7 @@ describe("a list of messages by their end", () => {
     expect(report).not.toMatch(VALUES);
     return report
       .split("\n")
-      .filter((line) => /^- (?:Up to 1,000 messages|The same with|Messages that have)/.test(line));
+      .filter((line) => /^- (?:Up to 1,000 messages|Custom header properties of|Messages that have)/.test(line));
   };
 
   it.each([
@@ -323,13 +323,13 @@ describe("a list of messages by their end", () => {
     expect(listed).toContain(` s, messages: 4, without an end: 0, ${order}, at most 3 in one second.`);
   });
 
-  it("shows messages without an end, and whether their custom headers came with it", async () => {
-    const [listed, expanded, statuses] = await answersOf([second, null]);
+  it("shows messages without an end, and how long their custom headers take", async () => {
+    const [listed, headers, statuses] = await answersOf([second, null]);
     expect(listed).toContain("messages: 2, without an end: 1, in order, at most 1 in one second.");
-    expect(expanded).toMatch(/messages: 2, with a list of their properties: 2, properties: 2\.$/);
+    expect(headers).toMatch(/of 2 of them, one request each and a few at a time: 200 in \S+ s, properties: 2\.$/);
     expect(statuses).toContain("`COMPLETED` 1 of 2, `FAILED` 1 of 2");
-    const deferred = { CustomHeaderProperties: { __deferred: { uri: "https://acme.example/x" } } };
-    expect((await answersOf([second], deferred))[1]).toContain("with a list of their properties: 0, properties: 0.");
+    const [, many] = await answersOf(Array.from({ length: 30 }, () => second));
+    expect(many).toMatch(/of 20 of them, .* properties: 20\.$/);
   });
 });
 
@@ -359,7 +359,7 @@ describe("the content hash of a flow", () => {
 
 describe("the versions of a flow", () => {
   /** Two flows: one runs its current version, the other an earlier one. */
-  const versions = (earlier: (number: string) => Response, running = "1.0.4") =>
+  const versions = (earlier: (number: string) => Response, { running = "1.0.4", known = true } = {}) =>
     tenant((at) => {
       if (at.endsWith("/IntegrationRuntimeArtifacts")) {
         const flows = { "acme-1": "1.0.5", "acme-2": running };
@@ -368,6 +368,7 @@ describe("the versions of a flow", () => {
       }
       const [, version, content] = /DesigntimeArtifacts\(Id='acme-\d',Version='(.+)'\)(\/\$value)?$/.exec(at) ?? [];
       if (!version) return undefined;
+      if (version !== "active" && !known) return new Response("acme says no", { status: 404 });
       if (content) return version === "active" ? archive("1.0.5") : earlier(version);
       return Response.json({
         d: { ...ENTRY, Version: at.includes("acme-2") && running !== "1.0.5" ? "Active" : "1.0.5" },
@@ -379,27 +380,57 @@ describe("the versions of a flow", () => {
         zipOf([{ path: "META-INF/MANIFEST.MF", content: `Bundle-Name: acme\nBundle-Version: ${number}\n` }]),
       ),
     );
-  const BY_NUMBER = "- A version that runs, by its number: ";
+  const blocked = () => new Response("acme cannot be downloaded, see SAP Note 3869706", { status: 403 });
+  const answersTo = async (sap: ReturnType<typeof versions>) => {
+    const report = await verifyTenant(CPI, { fetch: sap.fetch });
+    expect(report).not.toMatch(VALUES);
+    return report.split("\n").filter((line) => /^- (?:The current version|A version|Its files|No flow)/.test(line));
+  };
+  const NAMED = "- The current version of a saved flow, as SAP names it: ";
 
   it.each([
-    ["hands out", archive, "with other files than the current one. Its manifest names this number."],
-    [
-      "doesn't know",
-      () => archive("1.0.5"),
-      "with the same files as the current one. Its manifest names another number.",
-    ],
-    ["refuses", () => new Response("acme says no", { status: 404 }), /404 UPSTREAM_NOT_FOUND in \S+ s\.$/m],
-  ])("are named as SAP names them, and SAP %s an earlier one", async (_what, earlier, said) => {
-    const report = await verifyTenant(CPI, { fetch: versions(earlier).fetch });
-    expect(report).toContain("- The current version of a saved flow, as SAP names it: `1.2.3` (1), `Active` (1).");
-    expect(report.slice(report.indexOf(BY_NUMBER)).split("\n")[0]).toEqual(expect.stringMatching(said));
-    expect(report).not.toMatch(VALUES);
+    ["hands out", archive, "other files than those of the current one. Its manifest names this number."],
+    ["doesn't know", () => archive("1.0.5"), "the same as the current one. Its manifest names another number."],
+    ["blocks", blocked, "blocked by SAP (SAP Note 3869706) in "],
+  ])("are named as SAP names them, and SAP %s the files of an earlier one", async (_what, earlier, said) => {
+    const [named, asked, files] = await answersTo(versions(earlier));
+    expect(named).toBe(`${NAMED}\`1.2.3\` (1), \`Active\` (1).`);
+    expect(asked).toMatch(/^- A version that runs, by its number: 200 in \S+ s\.$/);
+    expect(files).toContain(said);
+  });
+
+  it("can be the current ones only", async () => {
+    expect((await answersTo(versions(archive, { known: false }))).slice(1)).toEqual([
+      expect.stringMatching(/^- A version that runs, by its number: 404 UPSTREAM_NOT_FOUND in \S+ s\.$/),
+    ]);
   });
 
   it("need a flow that runs an earlier one", async () => {
-    const report = await verifyTenant(CPI, { fetch: versions(archive, "1.0.5").fetch });
-    expect(report).toContain("as SAP names it: `1.2.3` (2).\n- No flow runs another version than the current one");
-    expect(report).not.toContain(BY_NUMBER);
+    expect(await answersTo(versions(archive, { running: "1.0.5" }))).toEqual([
+      `${NAMED}\`1.2.3\` (2).`,
+      expect.stringMatching(/^- No flow runs another version than the current one/),
+    ]);
+  });
+});
+
+describe("the access log of Cloud Foundry", () => {
+  const LINE = (date: string) =>
+    `10.0.0.1 (203.0.113.7) - acme-user [${date}:08:00:00 +0000] "GET /http/acme/orders?id=4711 HTTP/1.1" 401 12ms - -`;
+  it.each([
+    ["the day comes first", ["05/12/2026", "19/12/2026"]],
+    ["the month comes first", ["12/05/2026", "12/19/2026"]],
+    ["no day after the 12th, so nobody can tell the day from the month", ["12/05/2026", "05/12/2026"]],
+  ])("counts its lines, and shows the order in a date: %s", async (order, dates) => {
+    const file = { ...LOG_FILE, LogFileType: "HTTP", Size: "2" };
+    const { fetch } = tenant((at) => {
+      if (/LogFiles\(.*\/\$value$/.test(at)) return new Response(gzipSync(dates.map(LINE).join("\n")));
+      return at.endsWith("/LogFiles") ? Response.json({ d: { results: [file] } }) : undefined;
+    });
+    const report = await verifyTenant(CPI, { fetch });
+    expect(report).toContain("- `Size` counts the lines.");
+    expect(report).toContain(`- The access log tool reads 2 of 2 lines. In their times, ${order}.`);
+    expect(report).toContain('"GET /http/a/a?a=9999 HTTP/9.9" 999 99ms - -` (2)');
+    expect(report).not.toMatch(VALUES);
   });
 });
 
