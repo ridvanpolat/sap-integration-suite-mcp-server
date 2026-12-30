@@ -10,13 +10,17 @@
 
 import type { EnvConfig } from "../../../config/env.js";
 import { SapApiError } from "../../../core/apiClient.js";
+import { environmentAt } from "../../../core/domains.js";
 import { odataKey } from "../../../core/odata.js";
 import type { ToolContext } from "../../../core/tools.js";
 import { compact, isMissing, type MplRecord } from "./diagnostics-support.js";
 import { filteredBy, type MessageFilter } from "./message-filter.js";
 import { DAY_MS, type TimeWindow } from "./time-window.js";
 
-/** `not_available`: the tenant has no such feature. `unknown`: SAP didn't say, for example for lack of a role. */
+/**
+ * `not_available`: the tenant has no such feature. `unknown`: SAP didn't say, for example for lack of a role, or
+ * because the server calls it by a host that isn't the tenant's own.
+ */
 export type ExternalLoggingState = "active" | "inactive" | "not_available" | "unknown";
 
 const STATE_TTL_MS = 10 * 60_000;
@@ -32,11 +36,11 @@ function stateOf(data: unknown): ExternalLoggingState {
   return active === "true" ? "active" : active === "false" ? "inactive" : "unknown";
 }
 
-/** SAP takes the tenant from the token and ignores the name in the key. */
-export function externalLoggingPath(config: EnvConfig | undefined): string {
-  const host = config?.cpi.url && new URL(config.cpi.url).hostname;
-  return `/api/v1/ExternalLoggingActivationStatus${odataKey(host?.split(".")[0] || "tenant")}`;
-}
+const hostOf = (config: EnvConfig | undefined) => (config?.cpi.url ? new URL(config.cpi.url).hostname : "");
+
+/** The key is the name of the tenant, with which SAP's own hosts begin. To another name, a tenant answered 404. */
+export const externalLoggingPath = (config: EnvConfig | undefined): string =>
+  `/api/v1/ExternalLoggingActivationStatus${odataKey(hostOf(config).split(".")[0] || "tenant")}`;
 
 /** Asks SAP whether messages are logged outside SAP, unless it said so in the last ten minutes. Never fails a diagnosis. */
 export async function externalLogging(ctx: ToolContext): Promise<ExternalLoggingState> {
@@ -49,9 +53,12 @@ export async function externalLogging(ctx: ToolContext): Promise<ExternalLogging
     state = stateOf(res.data);
   } catch (err) {
     if (ctx.signal.aborted) throw err;
-    if (isMissing(err)) state = "not_available";
-    // Without the role ExternalLoggingActivationRead SAP keeps refusing; anything else can pass.
-    else if (err instanceof SapApiError && err.status === 403) state = "unknown";
+    const status = err instanceof SapApiError ? err.status : undefined;
+    // Behind a gateway the host doesn't name the tenant, so SAP may just not know the name in the key.
+    const isNameInDoubt = status === 404 && !environmentAt(hostOf(ctx.config));
+    if (isMissing(err) && !isNameInDoubt) state = "not_available";
+    // Without the role ExternalLoggingActivationRead SAP keeps refusing. Anything else can pass.
+    else if (isNameInDoubt || status === 403) state = "unknown";
     else return "unknown";
   }
   if (ctx.config) states.set(ctx.config, { until: Date.now() + STATE_TTL_MS, state });

@@ -243,15 +243,19 @@ describe("External Logging", () => {
     expect(requests(STATUS)).toHaveLength(2);
   });
 
+  const TENANT_HOST = "https://acme-test.it-cpi001.cfapps.eu10.hana.ondemand.com";
+  const GATEWAY = "https://sap.acme.example";
   it.each([
-    ["not_available", 404, 1],
-    ["not_available", 501, 1],
+    ["not_available", 404, TENANT_HOST, 1],
+    // A tenant knows only its own name, and this is the name of a gateway.
+    ["unknown", 404, GATEWAY, 1],
+    ["not_available", 501, GATEWAY, 1],
     // The role is missing: SAP refuses until somebody grants it.
-    ["unknown", 403, 1],
+    ["unknown", 403, TENANT_HOST, 1],
     // A request that failed says nothing about the next one.
-    ["unknown", 400, 2],
-  ])("is %s when SAP answers %i, and the diagnosis goes on", async (state, status, asked) => {
-    await tenant({ runs: MOSTLY_FINE, externalLogging: () => sapError(status) });
+    ["unknown", 400, TENANT_HOST, 2],
+  ])("is %s when SAP answers %i at %s, and the diagnosis goes on", async (state, status, host, asked) => {
+    await tenant({ runs: MOSTLY_FINE, externalLogging: () => sapError(status) }, { SAP_CPI_URL: host });
     for (const report of [await health(), await health()]) {
       expect(report).toMatchObject({ verdict: "degraded", basis: { externalLogging: state } });
     }
