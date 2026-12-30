@@ -8,7 +8,7 @@
 
 import type { BinaryPayload, SapClient } from "../../../core/apiClient.js";
 import { contentHash } from "../../../core/content-hash.js";
-import { ToolInputError } from "../../../core/errors.js";
+import { SapApiError, ToolInputError } from "../../../core/errors.js";
 import { odataKey } from "../../../core/odata.js";
 import { readZip, ZipError, type ZipFile } from "../../../core/zip.js";
 
@@ -20,6 +20,10 @@ const MAX_TEXT_BYTES = 1024 * 1024;
 
 export const ARTIFACT_TYPES = ["integration_flow", "script_collection", "message_mapping", "value_mapping"] as const;
 export type ArtifactType = (typeof ARTIFACT_TYPES)[number];
+
+/** SAP's name for the current version. */
+const CURRENT = "active";
+const NUMBER = /^\d{1,9}(?:\.\d{1,9}){0,3}$/;
 
 const COLLECTIONS: Readonly<Record<ArtifactType, string>> = {
   integration_flow: "IntegrationDesigntimeArtifacts",
@@ -38,15 +42,38 @@ export interface SavedArtifact {
 export const artifactPath = ({ type, id, version }: SavedArtifact): string =>
   `/api/v1/${COLLECTIONS[type]}${odataKey({ Id: id, Version: version })}`;
 
+/**
+ * SAP doesn't hand out the archive of any artifact on this tenant. It answers 403, as it does without a role, but the
+ * reason is another one: "The integration content cannot be downloaded due to security restrictions. For more
+ * information and instructions on how to request temporary access, see SAP Note 3869706."
+ *   https://me.sap.com/notes/3869706
+ */
+export class DownloadBlockedError extends ToolInputError {
+  constructor(consequence = "") {
+    const reason =
+      "SAP blocks the download of integration content on this tenant. It names security restrictions as the reason, not a missing role. SAP Note 3869706 says how to ask for temporary access.";
+    super(`${reason} ${consequence}`.trim(), "NOT_AVAILABLE");
+  }
+}
+
+const isBlocked = (error: unknown) =>
+  error instanceof SapApiError &&
+  error.status === 403 &&
+  `${error.message} ${JSON.stringify(error.responseBody ?? "")}`.includes("3869706");
+
 /** The archive as SAP sends it. Rejects with SAP's error when it doesn't hand it out. */
 export async function downloadArchive(client: SapClient, saved: string): Promise<Buffer> {
-  const { data } = await client.request<BinaryPayload>({
-    method: "GET",
-    path: `${saved}/$value`,
-    responseType: "binary",
-    maxResponseBytes: MAX_ARCHIVE_BYTES,
-  });
-  return Buffer.from(data.base64, "base64");
+  try {
+    const { data } = await client.request<BinaryPayload>({
+      method: "GET",
+      path: `${saved}/$value`,
+      responseType: "binary",
+      maxResponseBytes: MAX_ARCHIVE_BYTES,
+    });
+    return Buffer.from(data.base64, "base64");
+  } catch (error) {
+    throw isBlocked(error) ? new DownloadBlockedError() : error;
+  }
 }
 
 export interface ArtifactFiles {
@@ -55,8 +82,25 @@ export interface ArtifactFiles {
   readonly hash?: string | undefined;
 }
 
+/**
+ * What a 404 for the number of a version means: another version, or no such artifact. SAP's definition offers a number
+ * "for retrieving the current version", and a tenant has none of the earlier ones.
+ */
+export async function whyMissing(client: SapClient, asked: SavedArtifact, error: unknown): Promise<unknown> {
+  if (!(error instanceof SapApiError) || error.status !== 404 || asked.version === CURRENT) return error;
+  const path = artifactPath({ ...asked, version: CURRENT });
+  const current = await client.get<{ readonly Version?: unknown } | null>(path).catch(() => undefined);
+  if (!current) return error;
+  const number = String(current.data?.Version);
+  const which = NUMBER.test(number) ? `, which is ${number}` : "";
+  const text = `SAP has this artifact, but not in the version that was asked for: it hands out the current one only${which}. Leave the version out to get it.`;
+  return new ToolInputError(text, "NOT_AVAILABLE");
+}
+
 export async function readArtifact(client: SapClient, artifact: SavedArtifact): Promise<ArtifactFiles> {
-  const archive = await downloadArchive(client, artifactPath(artifact));
+  const archive = await downloadArchive(client, artifactPath(artifact)).catch(async (error: unknown) => {
+    throw await whyMissing(client, artifact, error);
+  });
   try {
     const files = await readZip(archive, ARCHIVE_LIMITS);
     return { files, hash: contentHash(files) };
@@ -73,7 +117,6 @@ export function versionIn(files: readonly ZipFile[]): string | undefined {
   return /^Bundle-Version:[ \t]*(\S{1,50})(?!\S)/im.exec(manifest ? (textOf(manifest.content) ?? "") : "")?.[1];
 }
 
-const NUMBER = /^\d{1,9}(?:\.\d{1,9}){0,3}$/;
 /** `1.0` and `1.0.0` are the same version. */
 const partsOf = (version: string) =>
   version

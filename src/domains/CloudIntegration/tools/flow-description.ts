@@ -13,7 +13,13 @@ import { odataAnd, odataDateCompare, odataEq, odataKey } from "../../../core/oda
 import { readCollection } from "../../../core/odata-pages.js";
 import { REDACTED } from "../../../core/redaction.js";
 import { defineTool, type ToolContext } from "../../../core/tools.js";
-import { artifactPath, downloadArchive } from "./artifact-files.js";
+import {
+  artifactPath,
+  downloadArchive,
+  DownloadBlockedError,
+  whyMissing,
+  type SavedArtifact,
+} from "./artifact-files.js";
 import { compact, countMessages, isMissing, latestMessages, MPL } from "./diagnostics-support.js";
 import { describeParameter, namesSecret, readFlowContent } from "./flow-content.js";
 import { endpointsOf, rowsOf, type Row } from "./flow-endpoints.js";
@@ -40,6 +46,7 @@ async function part<T>(what: string, role: string, read: () => Promise<T>): Prom
   try {
     return { value: await read() };
   } catch (err) {
+    if (err instanceof DownloadBlockedError) return { note: `${what}: ${err.message}` };
     if (isMissing(err)) return { note: `${what}: SAP has none, or this tenant doesn't offer them.` };
     if (!(err instanceof SapApiError)) throw err;
     if (err.status === 403)
@@ -133,16 +140,22 @@ export const flowDescriptionTools = [
         .max(50)
         .optional()
         .default("active")
-        .describe("Saved version to describe, e.g. 1.0.5; the current state when omitted"),
+        .describe(
+          "Number of the version to describe, e.g. 1.0.5; the current one when omitted. SAP has no earlier ones",
+        ),
     },
     outputSchema: flowOutput,
     identifiers: { integrationFlowId: sapObject.flow },
     handler: async (args, ctx) => {
       const { client } = ctx;
       const id = args.integrationFlowId;
-      const saved = artifactPath({ type: "integration_flow", id, version: args.version });
+      const asked: SavedArtifact = { type: "integration_flow", id, version: args.version };
+      const saved = artifactPath(asked);
       // Without the flow there is nothing to describe, so this answer decides about the others.
-      const artifact = (await client.get<Row | null>(saved)).data ?? {};
+      const found = await client.get<Row | null>(saved).catch(async (error: unknown) => {
+        throw await whyMissing(client, asked, error);
+      });
+      const artifact = found.data ?? {};
 
       const now = new Date();
       const since = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - (DAYS - 1) * DAY_MS;
