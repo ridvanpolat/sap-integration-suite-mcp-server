@@ -103,9 +103,9 @@ structured result ([`src/domains/CloudIntegration/tools`](../../src/domains/Clou
 
 They read metadata only. Error texts are cut to their first 300 and last 500 characters and access
 log lines to 500, and query strings in both are masked. The access log names client addresses and user names, which is
-what it is for; give the read scope only to callers who may see them. The access log tool reads a file only after SAP confirmed its type
-is `http`; trace logs, which contain message payloads, are refused. None of them needs payload
-access. They page through SAP's collections themselves, so `SAP_MAX_RESULTS` does not cut their
+what it is for; give the read scope only to callers who may see them. The access log tool reads a file only after SAP
+confirmed its type is `http` (`HTTP` on Cloud Foundry); trace logs, which contain message payloads, are refused. None of
+them needs payload access. They page through SAP's collections themselves, so `SAP_MAX_RESULTS` does not cut their
 input.
 
 SAP limits the requests per second, and a program that watches several integration flows makes many calls, so
@@ -169,7 +169,7 @@ its actions; an action is a value of the tool's `action` parameter.
   `NOT_OFFERED`.
 - **`tools/list` differs per caller.** A gateway or client that caches the list must not share it
   between callers with different scopes.
-- **Not verified against a real tenant.** The diagnostic tools follow SAP's published OData API
+- **What only a tenant can show.** The diagnostic tools follow SAP's published OData API
   definitions bundled in `specs/CloudIntegration`. Two points are outside those definitions: the
   custom header search uses the entity set `MessageProcessingLogCustomHeaderProperties`, which SAP
   documents for the message processing log API but which is not in the bundled definition, and the
@@ -178,4 +178,10 @@ its actions; an action is a value of the tool's `action` parameter.
   says [the records of the collection](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/query-options-99f4b70.md),
   its definition says "retrieved entries". So the number of a full list is only taken when it is larger than the
   list, or when the first list of the same call has shown that. Otherwise the server asks for a count.
-  `scripts/verify-tenant.ts` answers all three once it has run.
+  On 2026-12-30 a test tenant on Cloud Foundry answered all three with `scripts/verify-tenant.ts`: the search works, the
+  log files are there, and the number counts every match. Another tenant can differ, so these checks stay.
+- **The access log of Cloud Foundry has another format**, which SAP doesn't document. A line names a second address in
+  parentheses after the first, writes the month as a number and has no size of the answer. The number that SAP gives for
+  a file is that of its entries, and not its size. The tool reads both formats, and a line in a third one is
+  returned as it is. If `minStatus` leaves out such lines, a note says how many, because "no refused call" would
+  otherwise only mean that no line could be read.

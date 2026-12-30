@@ -76,4 +76,5 @@ and a retry that found nothing says that SAP retries failed messages only.
   `receiver`, which it dropped before, and refuses empty IDs and filters, and IDs together with filters. A call
   without any of them still applies to the whole queue. Asking for `allMessages` there would refuse calls that
   work today, so it is a decision for the owner.
-- None of this has run against an SAP tenant.
+- On 2026-12-30 a test tenant gave the broker status, the queues and a list of messages as documented. Moving, retrying
+  and deleting have not run against a tenant.

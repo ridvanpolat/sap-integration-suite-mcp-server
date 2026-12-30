@@ -22,7 +22,8 @@ in `untrusted`. See [Results for programs](operations.md#results-for-programs), 
 For some tools a table says how many requests one call sends to SAP, for setting a
 [request rate](sap-api-policy.md#2-saps-rate-limits). A test counts them against a simulated SAP. An access
 token, and a request that is sent again after an error, come on top. So do up to thirteen requests on a
-tenant whose lists don't say how many messages match, which `scripts/verify-tenant.ts` finds out.
+tenant whose lists don't say how many messages match. A test tenant on Cloud Foundry does say it, and
+`scripts/verify-tenant.ts` finds it out for yours.
 
 ## Cloud Integration
 

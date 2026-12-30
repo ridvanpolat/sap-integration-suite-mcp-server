@@ -15,7 +15,7 @@ agreement with SAP decides. Read on 2026-12-24:
 
 | SAP's rule | What the server does | What stays with you |
 |---|---|---|
-| **Published APIs only** (1.1, 1.2): listed on the SAP Business Accelerator Hub or named in SAP's product documentation. Blogs and forum posts don't make an API published (FAQ 23) | A test compares every request of every tool with SAP's API definitions before each release. Three requests and one query option that SAP documents elsewhere are listed with a link. A request to any other service is refused with `NOT_AVAILABLE` before it is sent ([ADR 0015](adr/0015-published-requests-only.md)) | SAP asks you to verify each endpoint you use. [`specs/`](../specs) and the [exceptions](../tests/conformance/exceptions.ts) are the evidence. Check again when SAP changes its APIs |
+| **Published APIs only** (1.1, 1.2): listed on the SAP Business Accelerator Hub or named in SAP's product documentation. Blogs and forum posts don't make an API published (FAQ 23) | A test compares every request of every tool with SAP's API definitions before each release. Three requests and one query option that SAP names elsewhere are listed with a link. A request to any other service is refused with `NOT_AVAILABLE` before it is sent ([ADR 0015](adr/0015-published-requests-only.md)) | SAP asks you to verify each endpoint you use. [`specs/`](../specs) and the [exceptions](../tests/conformance/exceptions.ts) are the evidence. Check again when SAP changes its APIs |
 | **Documented use only** (1.1, 2.2.1): nothing SAP's documentation doesn't describe, no competitive analysis | The tools read, monitor and manage integration content, which is what SAP documents these APIs for | The purpose of your deployment |
 | **SAP's limits for each API** (2.1): rates, quotas, conditions for bulk reads | Limits its request rate per SAP service, waits when SAP answers 429, and returns at most `SAP_MAX_RESULTS` entries per call | Set the rate from SAP's figures ([section 2](#2-saps-rate-limits)) |
 | **No risk to performance, stability or security** (2.2.1) | Caps parallel requests, response sizes and waiting times, stops calling a service that keeps failing, never repeats a change on its own, and masks secrets ([ADR 0005](adr/0005-upstream-resilience.md)) | Service keys with few roles, and the read-only profile for agents that only look |
@@ -28,8 +28,15 @@ The Hub lists it without naming an environment, and SAP's documentation describe
 [for Neo only](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ci/Development/log-files-neo-environment-93bc372.md).
 For Cloud Foundry SAP documents a page of the monitor instead, in the data centers where its Cloud
 Logging Service is enabled ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-logs-c1649cd.md)).
-Whether the API answers on Cloud Foundry has not been tested. If your agents use this tool there, put
-it into your question to SAP ([section 3](#3-agents-which-route)).
+On 2026-12-30 the API answered on a test tenant on Cloud Foundry. That it works there doesn't make it documented for
+Cloud Foundry, so if your agents use this tool there, put it into your question to SAP
+([section 3](#3-agents-which-route)).
+
+**SAP can block the download of integration content.** The same tenant refused every download of an artifact and named
+security restrictions as the reason
+([ADR 0022](adr/0022-reading-the-content-of-artifacts.md#what-a-tenant-has-shown)). That is one of the controls that the
+last rule of the table is about: the server says so and takes no other way to the same content. SAP Note 3869706 tells
+your SAP users how to ask for temporary access.
 
 SAP may monitor API use, and throttle or suspend it (3). To explain your use you need the audit and
 request records of this server ([operations.md, section 5](operations.md#5-logs)).
@@ -91,12 +98,15 @@ programs that use the same service key. How many requests a call sends is in the
 program may send up to 100 requests in a second as one user by SAP's table, and everything that calls the tenant 1,000
 together. It needs far fewer:
 
-- One request brings up to 1,000 messages, so a million messages take a little more than 1,000 requests. An error text
-  takes one more, and at most 50 on a page can be asked for.
-- The pages come one after the other, because each needs the cursor of the page before. The error texts of a page are
-  read five at a time.
-- The rate above is enough, and so is the default. SAP's page names no limit for a day, and none for the number of
-  messages.
+- **Without custom headers** one request brings up to 1,000 messages, so a million messages take a little more than 1,000
+  requests. The rate above is enough, and so is the default.
+- **With custom headers** (`headerNames`) each message takes one more request, because SAP gives them for one message at a
+  time. 100,000 messages take about 100,000 requests: nearly three hours at the default rate, and an hour and a half at
+  the rate above. So decide first whether the old messages need them. A program can load the last 30 days without
+  them, and ask for them from then on.
+- An error text takes one more request, and at most 50 on a page can be asked for.
+- The pages come one after the other, because each needs the cursor of the page before. Custom headers and error texts
+  of a page are read five at a time. SAP's page names no limit for a day, and none for the number of messages.
 
 ## 3. Agents: which route
 
