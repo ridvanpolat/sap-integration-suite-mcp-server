@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [4.2.0] - 2026-12-30
 
 Corrections after the first run against an SAP tenant: the tools that read from Cloud Integration, on a test tenant on
 Cloud Foundry. Nearly all of them worked as SAP documents it. Four calls failed there, and two tools gave a reason that
