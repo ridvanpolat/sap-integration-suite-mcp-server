@@ -6,7 +6,9 @@
  * stderr has one JSON object per line, whatever happens.
  */
 
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -109,6 +111,26 @@ it("reads its settings from a .env file, and prints nothing about it", async () 
   expect(proc.stdout()).toBe("");
   expectJsonLines(proc.stderr());
 });
+
+// Express 5 calls the callback of `listen` with the error as well, and that looked like success.
+it.each(["PORT", "MCP_METRICS_PORT"])(
+  "ends when another program has the port of %s, and names both",
+  async (setting) => {
+    const other = createServer().listen(0, "127.0.0.1");
+    await once(other, "listening");
+    const { port } = other.address() as AddressInfo;
+    try {
+      proc = await spawnEntry({ ...OPEN, SAP_CPI_URL: stub.url, [setting]: String(port) });
+      expect(await proc.exited).toBe(1);
+    } finally {
+      other.close();
+    }
+    const lines = expectJsonLines(proc.stderr());
+    expect(lines.at(-1)).toMatchObject({ level: "error", event: "server.fatal" });
+    expect(lines.at(-1)?.["message"]).toContain(`port ${port} of 127.0.0.1 (${setting})`);
+    expect(lines.filter(({ event }) => event === "server.listening")).toEqual([]);
+  },
+);
 
 describe("the log", () => {
   it("names a setting that reduces protection, and the end where there are signals", async () => {

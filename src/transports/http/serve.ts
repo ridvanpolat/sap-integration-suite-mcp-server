@@ -6,7 +6,7 @@
  * listen, and shut down gracefully on SIGINT/SIGTERM.
  */
 
-import type { Server } from "node:http";
+import { createServer, type Server } from "node:http";
 import { createServer as createMcpServer } from "../../app.js";
 import { loadEnvConfig, type EnvConfig } from "../../config/env.js";
 import { assertAuthenticationConfigured, parseHttpConfig, type HttpConfig } from "../../config/http.js";
@@ -14,6 +14,7 @@ import { assertFilesAnswer } from "../../core/credentials/service.js";
 import { watchCertificates } from "../../core/credentials/watch.js";
 import { createRuntime, startAudit } from "../../runtime.js";
 import { checkRequested, installShutdown, runEntry } from "../lifecycle.js";
+import { listen } from "../listen.js";
 import { readiness, startMetricsServer } from "../metrics-server.js";
 import { sleep } from "../../core/http/resilience.js";
 import { isLoopbackHostname } from "../../config/shared.js";
@@ -79,10 +80,9 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
   await startAudit(runtime, { issuer: http.auth?.issuer });
   watchCertificates(runtime.credentials, log);
 
-  const server = await new Promise<Server>((resolve, reject) => {
-    const s = created.app.listen(http.port, http.host, () => resolve(s));
-    s.once("error", reject);
-  }).catch(async (error: unknown) => {
+  const server = createServer(created.app);
+  const address = { host: http.host, port: http.port, setting: "PORT" };
+  const port = await listen(server, address).catch(async (error: unknown) => {
     await runtime.agentAudit?.stop();
     throw error;
   });
@@ -104,8 +104,6 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
   });
   ops.metricsServer = await startMetricsServer(runtime);
 
-  const address = server.address();
-  const port = typeof address === "object" && address ? address.port : http.port;
   const shownHost = http.host.includes(":") ? `[${http.host}]` : http.host;
   log.info("server.listening", {
     transport: HTTP_TRANSPORT,

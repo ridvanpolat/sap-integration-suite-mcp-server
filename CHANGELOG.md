@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **A port that another program has**: if something else already listened on `PORT`, the server logged
+  `server.listening` all the same. It served nobody then, and clients talked to the other program. Now it ends with exit
+  code 1, and the error names the port and the setting. An error about `MCP_METRICS_PORT` names both as well.
+  *Migrate*: nothing, unless such a start has gone unnoticed so far.
+
 ## [4.2.0] - 2026-12-30
 
 Corrections after the first run against an SAP tenant: the tools that read from Cloud Integration, on a test tenant on
