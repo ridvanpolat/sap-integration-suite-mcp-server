@@ -23,7 +23,7 @@ npm run format:check                 # Prettier
 npx vitest run --coverage            # coverage thresholds are a ratchet: raise, never lower
 npm run build
 npm audit --omit=dev --audit-level=high
-npm pack --dry-run                   # only dist/**/*.js and the listed documents
+npm pack --dry-run                   # only dist/**/*.js, one .d.ts and the listed documents
 ```
 
 Never skip, delete or weaken a test, lower a coverage threshold or disable a lint rule to get

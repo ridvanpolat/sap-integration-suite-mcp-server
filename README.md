@@ -46,6 +46,7 @@ What the server does to make that safe to run is described in [Security & Compli
   - [VS Code](#vs-code)
   - [Zed Editor](#zed-editor)
   - [Your own agent](#your-own-agent)
+- [Reading an Integration Flow from a File](#reading-an-integration-flow-from-a-file)
 - [Security & Compliance](#security--compliance)
 - [Further Documentation](#further-documentation)
 - [License](#license)
@@ -488,7 +489,7 @@ Without a clone, run the published package with `npx -y sap-integration-suite-mc
 | `npm run typecheck:test` | Lint | Type-checks tests and scripts (`tsconfig.test.json`) |
 | `npm run format` / `format:check` | Formatting | Prettier |
 | `npm run verify` | Gate | Lint, type checks, formatting, tests with coverage, build |
-| `npm run build` | Build | Cleans `dist/` and compiles `src/` |
+| `npm run build` | Build | Cleans `dist/` and compiles `src/`; then `build:types` writes the types for [programs](#reading-an-integration-flow-from-a-file) |
 | `npm run docs:tools` | Docs | Regenerates [`docs/tools.md`](docs/tools.md) and the role tables of the [runbook](docs/operations.md#roles-at-sap) |
 | `npm run perf` | Performance | Load test against a local stub ([docs/performance.md](docs/performance.md)) |
 
@@ -660,6 +661,26 @@ In the Cline extension, the entry goes under `mcpServers` in `cline_mcp_settings
 ### Your own agent
 
 Use an MCP SDK with its transport for Streamable HTTP. [`tests/python/client.py`](tests/python/client.py) shows it in Python, with a bearer token. What programs can rely on in the answers is in [Results for programs](docs/operations.md#results-for-programs).
+
+---
+
+## Reading an Integration Flow from a File
+
+A program that has the ZIP archive of an integration flow, for example from a version control system, can read it with the code that `sap_cpi_describe_integration_flow` uses. It needs neither the server nor a connection to SAP:
+
+```ts
+import { readFile } from "node:fs/promises";
+import { readFlowContent } from "sap-integration-suite-mcp-server/flow-content";
+
+const { hash, startedBy, channels, exceptionSubprocesses, notes } = await readFlowContent(
+  await readFile("orders.zip"),
+  new Map([["ERP_Host", "erp.acme.example"]]), // the value for {{ERP_Host}} in a channel
+);
+```
+
+`notes` says what couldn't be read. The same entry point has `readZip`, which returns the files of an archive within limits that you set, and `namesSecret`, which says whether a parameter with this name may hold a secret. Types are included.
+
+The version of the package covers these three functions. It doesn't cover the other files below `dist`, although a program can import them ([ADR 0028](docs/adr/0028-reading-an-integration-flow-from-a-file.md)).
 
 ---
 

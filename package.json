@@ -17,12 +17,22 @@
     "node": ">=24.0.0"
   },
   "main": "dist/streamable-http.js",
+  "exports": {
+    ".": "./dist/streamable-http.js",
+    "./flow-content": {
+      "types": "./dist/flow-content.d.ts",
+      "default": "./dist/flow-content.js"
+    },
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
   "bin": {
     "sap-integration-suite-mcp-server": "dist/streamable-http.js",
     "sap-integration-suite-mcp-server-http": "dist/streamable-http.js"
   },
   "files": [
     "dist/**/*.js",
+    "dist/flow-content.d.ts",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
@@ -30,7 +40,8 @@
     ".env.example"
   ],
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc && npm run -s build:types",
+    "build:types": "tsc src/flow-content.ts --ignoreConfig --declaration --emitDeclarationOnly --noCheck --noResolve --outDir dist",
     "start": "node dist/streamable-http.js",
     "start:streamable-http": "node dist/streamable-http.js",
     "dev": "tsx src/streamable-http.ts",

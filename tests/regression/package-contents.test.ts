@@ -16,6 +16,8 @@ const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
 const ALLOWED = [
   /^dist\/(?!generated\/)[^]+\.js$/,
+  // The types of the one module that programs import (docs/adr/0028).
+  /^dist\/flow-content\.d\.ts$/,
   /^(README|CHANGELOG|SECURITY)\.md$/,
   /^LICENSE$/,
   /^\.env\.example$/,

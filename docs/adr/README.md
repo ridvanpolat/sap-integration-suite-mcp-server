@@ -34,3 +34,4 @@ fixes are described in the [CHANGELOG](../../CHANGELOG.md).
 | [0025](0025-streamable-http-only.md) | Streamable HTTP is the only transport | Accepted: STDIO removed in 4.0.0 |
 | [0026](0026-listing-ended-messages.md) | A list of the messages that ended | Accepted: off by default |
 | [0027](0027-messages-of-one-interface.md) | The messages of one interface | Accepted |
+| [0028](0028-reading-an-integration-flow-from-a-file.md) | Reading an integration flow from a file | Accepted |

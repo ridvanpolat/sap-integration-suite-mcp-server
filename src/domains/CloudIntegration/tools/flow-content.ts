@@ -189,7 +189,7 @@ export async function readFlowContent(archive: Buffer, parameters: ReadonlyMap<s
     files = await readZip(archive, ARCHIVE_LIMITS);
   } catch (err) {
     if (!(err instanceof ZipError)) throw err;
-    return { notes: [`No content hash, ${OF_MODEL}: the archive that SAP sent can't be read (${err.message}).`] };
+    return { notes: [`No content hash, ${OF_MODEL}: the archive can't be read (${err.message}).`] };
   }
   const hash = contentHash(files);
   const notes = hash ? [] : ["No content hash: a file name in the archive has a control character."];
