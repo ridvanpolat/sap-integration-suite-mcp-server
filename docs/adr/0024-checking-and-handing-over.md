@@ -43,8 +43,8 @@ it, in words that nobody has seen yet. Everything else is `failed` or `unknown`,
 `untrusted` (ADR 0016), with secrets masked, also in a line of a script that SAP quotes, and in an error.
 
 A result of the guidelines is of one version. If the call names none, `guideline_results` compares it with the version
-that is saved now, and says so if they differ. SAP can keep the number when the content changes, so the same number is
-no proof.
+that is saved now, and says so if they differ. The call can do without that read (ADR 0005), and a note says if it
+failed. SAP can keep the number when the content changes, so the same number is no proof.
 
 **The server offers no way to skip a guideline.** SAP asks for a reason and a consent there, which is for a person to
 give.

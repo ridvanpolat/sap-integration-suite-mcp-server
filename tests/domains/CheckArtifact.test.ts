@@ -524,6 +524,20 @@ describe("guideline_results", () => {
     expect(item.notes).toEqual(note && [expect.stringContaining(note)]);
   });
 
+  it("asks only once for the version that is saved, because only a note needs it", async () => {
+    const own = await connectAudited({ env: { SAP_RETRY_MAX_ATTEMPTS: "3", SAP_RETRY_BASE_DELAY_MS: "1" } });
+    try {
+      own.recorder.respondWith(withChecks([guideline("MET_1")], "schema", [run(LATEST, 0)], () => sapError(503)));
+      const { structuredContent } = await own.call(TOOL, { ...FLOW, action: "guideline_results" });
+      const notes = [expect.stringContaining(UNKNOWN)];
+      expect(structuredContent).toMatchObject({ item: { outcome: "found", notes } });
+      const saved = own.recorder.calls.filter(({ url }) => decodeURIComponent(url).endsWith("Version='active')"));
+      expect(saved).toHaveLength(1);
+    } finally {
+      await own.close();
+    }
+  });
+
   it("counts a guideline that SAP gives no ID", async () => {
     const [name, compliance] = [{ GuidelineName: "Keep it readable" }, { Compliance: "Non-Compliant" }];
     sapAnswers(withChecks([name, compliance]));

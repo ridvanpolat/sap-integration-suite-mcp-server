@@ -7,7 +7,7 @@
 
 import { z } from "zod";
 import { usedBy } from "../../../core/agent-audit/identifiers.js";
-import type { RequestOptions, SapClient } from "../../../core/apiClient.js";
+import { OptionalReads, type RequestOptions, type SapClient } from "../../../core/apiClient.js";
 import { SapApiError, ToolInputError } from "../../../core/errors.js";
 import { odataString } from "../../../core/odata.js";
 import { idIn } from "../../../core/results.js";
@@ -151,7 +151,8 @@ async function guidelineResults(client: SapClient, artifact: CheckedArtifact, wa
   const isCurrent = artifact.version === "active";
   const [checks, version] = await Promise.all([
     guidelineChecks(client, saved),
-    isCurrent ? currentVersion(client, saved) : artifact.version,
+    // Only a note depends on it.
+    isCurrent ? currentVersion(new OptionalReads(client), saved) : artifact.version,
   ]);
   const check = checks.find(({ id }) => id !== undefined && (wanted === undefined || id === wanted));
   if (check?.id === undefined) {
