@@ -4,7 +4,8 @@
   reviews. Both checks are stricter with SAP's words, and a result of the guidelines says when it is of another version
   than the saved one (section 1). There are three paths instead of two (section 2). A deployment can be compared with
   what the caller has read, goes on without what SAP doesn't show, and names no version of the check (section 3). *What a
-  tenant has shown* added on 2026-12-30
+  tenant has shown* added on 2026-12-30. Changed after release 4.4.0: a deployment of a version that SAP doesn't have
+  isn't sent (section 3)
 - Related: ADR 0003 (access levels), ADR 0005 (resilience), ADR 0015 (published requests), ADR 0016 (structured
   results), ADR 0019 (content hash), ADR 0021 (approvals), ADR 0022 (reading content), ADR 0023 (changing content)
 
@@ -80,7 +81,8 @@ it today, and gets a note after it with the same facts, because some clients pas
 it worked. `SUCCESS` doesn't mean that the flow has started, so there is a note then that says where to see that.
 
 The version and the hash are read right before the request to SAP. The check is read afterwards. So a deployment sends
-three requests more, or up to four besides if SAP sends a long list of checks in parts.
+three requests more, or up to four besides if SAP sends a long list of checks in parts. One more asks for the current
+version if SAP doesn't show the one that the call names.
 
 **With an approval, the version and the hash are those that were compared for it** (ADR 0021, section 6, step 5).
 Another look would be no safer: it leaves more time for somebody to save the artifact, and if SAP fails at that point,
@@ -109,6 +111,22 @@ and the hash is `null` then, for example for configure-only packages or while SA
 things remain: if SAP answers one of them with 429, the pause that it asks for holds the deployment back
 as well, and they count for this server's own limit of requests to SAP. The plan of a deployment reads the latest check
 in the same way, and has a note if that isn't known.
+
+**A version that SAP doesn't have isn't sent.** SAP deploys the current version only: its definition takes a number "for
+retrieving the current version", and an earlier one is restored in the
+[version history](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/versioning-of-artifacts-cb536a3.md)
+of its editor. A test tenant answered another number with 500 and no reason, and the error had to leave open whether the
+deployment had started. So if SAP's list answers 404 to the number, the current version is read as well. If that has a
+number, the call ends with `NOT_AVAILABLE` and names it. By SAP's definition there is no such deployment, so the rule
+above still holds.
+
+Everything that proves less goes to SAP as before: an artifact that the list doesn't have at all, a read that is refused
+or fails, a version of which SAP has the entry in the list and not the archive, or the archive and not the entry, and a
+current version without a number, as a draft can be. Nobody has tried what SAP does then with the number of the last
+saved version.
+
+A plan needs more. While SAP doesn't say which version it has in place of the one that isn't there, nobody knows whether
+there is such an integration flow. So there is no plan then (ADR 0021).
 
 **With `expectedContentHash`, the content is needed.** The version and the content are read like everything else then:
 again after a failure, and for as long as `SAP_TIMEOUT_MS` allows. If SAP can't show them just now, the call ends with
@@ -140,10 +158,12 @@ collections that were made for it and deleted afterwards.
 - **The number of a version isn't its content**: after a script had been replaced through SAP's API, SAP still named the
   last saved version, and only the time of the change was another one. So without a hash the number doesn't say for sure
   what was deployed.
-- **SAP has the current version of an artifact only** (ADR 0022). So the plan of a deployment that names another number
-  is refused with `NOT_AVAILABLE`, and the error has the number that SAP has. SAP refuses such a deployment with
-  status 500 and "No message available.", and nothing ran afterwards. That answer doesn't give the reason, so the
-  error of the tool says that the deployment may have started all the same.
+- **SAP has the current version of an artifact only** (ADR 0022). It refused the deployment of a number that the flow
+  had never had with status 500 and "No message available.", and nothing ran afterwards. That answer doesn't give the
+  reason, so the error of the tool said that the deployment may have started all the same. The plan of that deployment
+  named the block of the download and not the version. That is why such a number isn't sent any more (section 3). In a
+  trial of that, the deployment and its plan ended after three requests each, which only read. The error named the
+  current version, and nothing ran. Whether SAP would deploy an earlier version that was once saved hasn't been tried.
 
 ## Decisions for the owner
 

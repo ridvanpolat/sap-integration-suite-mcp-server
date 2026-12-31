@@ -8,6 +8,7 @@
 
 import { sapObject, type Identifier } from "../../../core/agent-audit/identifiers.js";
 import type { BinaryPayload, SapClient } from "../../../core/apiClient.js";
+import { ifThere } from "../../../core/change-plan/state.js";
 import { contentHash } from "../../../core/content-hash.js";
 import { SapApiError, ToolInputError } from "../../../core/errors.js";
 import { odataKey } from "../../../core/odata.js";
@@ -87,25 +88,49 @@ export interface ArtifactFiles {
   readonly hash?: string | undefined;
 }
 
+/** SAP has the artifact, but not in the version that was asked for. */
+export class OtherVersionError extends ToolInputError {
+  /** @param current SAP's number of the version that it has. Missing when SAP names it with something else. */
+  constructor(readonly current: string | undefined) {
+    const which = current === undefined ? "" : `, which is ${current}`;
+    const text = `SAP has this artifact, but not in the version that was asked for: it hands out the current one only${which}. Leave the version out to get it.`;
+    super(text, "NOT_AVAILABLE");
+  }
+}
+
+export const isNotThere = (error: unknown): boolean => error instanceof SapApiError && error.status === 404;
+
 /**
- * What a 404 for the number of a version means: another version, or no such artifact. SAP's definition offers a number
- * "for retrieving the current version", and a tenant has none of the earlier ones.
+ * What SAP has in place of a version that isn't there. SAP's definition offers a number "for retrieving the current
+ * version", and a tenant has none of the earlier ones. Undefined when SAP has no such artifact, or has this version by
+ * now. Rejects when SAP doesn't say which one it has: whether there is such an artifact isn't known then.
  */
-export async function whyMissing(client: SapClient, asked: SavedArtifact, error: unknown): Promise<unknown> {
-  if (!(error instanceof SapApiError) || error.status !== 404 || asked.version === CURRENT) return error;
+export async function otherVersion(client: SapClient, asked: SavedArtifact): Promise<OtherVersionError | undefined> {
+  if (asked.version === CURRENT) return undefined;
   const path = artifactPath({ ...asked, version: CURRENT });
-  const current = await client.get<{ readonly Version?: unknown } | null>(path).catch(() => undefined);
-  if (!current) return error;
-  const number = String(current.data?.Version);
-  const which = NUMBER.test(number) ? `, which is ${number}` : "";
-  const text = `SAP has this artifact, but not in the version that was asked for: it hands out the current one only${which}. Leave the version out to get it.`;
-  return new ToolInputError(text, "NOT_AVAILABLE");
+  const current = await ifThere(client.get<{ readonly Version?: unknown } | null>(path));
+  const number = String(current?.data?.Version);
+  if (!current || number === asked.version) return undefined;
+  return new OtherVersionError(NUMBER.test(number) ? number : undefined);
+}
+
+/** What to tell somebody who reads a version that isn't there. SAP's own answer stays when nobody knows more. */
+export async function whyMissing(client: SapClient, asked: SavedArtifact, error: unknown): Promise<unknown> {
+  if (!isNotThere(error)) return error;
+  return (await otherVersion(client, asked).catch(() => undefined)) ?? error;
 }
 
 export async function readArtifact(client: SapClient, artifact: SavedArtifact): Promise<ArtifactFiles> {
-  const archive = await downloadArchive(client, artifactPath(artifact)).catch(async (error: unknown) => {
+  try {
+    return await readFiles(client, artifact);
+  } catch (error) {
     throw await whyMissing(client, artifact, error);
-  });
+  }
+}
+
+/** Rejects with SAP's own answer when this version isn't there. */
+export async function readFiles(client: SapClient, artifact: SavedArtifact): Promise<ArtifactFiles> {
+  const archive = await downloadArchive(client, artifactPath(artifact));
   try {
     const files = await readZip(archive, ARCHIVE_LIMITS);
     return { files, hash: contentHash(files) };

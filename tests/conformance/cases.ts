@@ -87,10 +87,11 @@ const olderOnly = sapMessageLog({
 const FLOW_ARCHIVE = zipOf([{ path: "META-INF/MANIFEST.MF", content: "Bundle-Version: 1.0.7" }]);
 
 /** Knows an artifact in its current version only, and answers for another number as if there were none. */
-const currentVersionOnly: StubResponder = ({ url }) =>
-  decodeURIComponent(url.pathname).includes("Version='active'")
+const notFound: StubResponder = () => Response.json({ error: { message: { value: "Not found" } } }, { status: 404 });
+const currentVersionOnly: StubResponder = (request) =>
+  decodeURIComponent(request.url.pathname).includes("Version='active'")
     ? entity({ Version: "1.0.7" })
-    : Response.json({ error: { message: { value: "Not found" } } }, { status: 404 });
+    : notFound(request);
 
 /** The predicate a caller writes for an entity, with hex digits where SAP asks for them. */
 const predicate = (keys: readonly string[]) =>
@@ -208,6 +209,15 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
     ),
   ]),
   call("sap_cpi_describe_integration_flow", { integrationFlowId: "acme_orders", version: "1.0.4" }, currentVersionOnly),
+  // A deployment asks for the current version too, and so does its plan when SAP has no such integration flow.
+  ...(
+    [
+      ["1.0.4", currentVersionOnly],
+      ["1.0.3", notFound],
+    ] as const
+  ).map(([version, answer]) =>
+    call("sap_cpi_manage_designtime_artifact", { action: "deploy", artifactId: "acme_orders", version }, answer),
+  ),
 
   ...["integration_flow", "script_collection"].flatMap((artifactType) => [
     call("sap_cpi_check_artifact", { action: "check_guidelines", artifactType, artifactId: "acme_orders" }),

@@ -42,6 +42,8 @@ const check = (version: string, hoursAgo: number, status: string) => ({
 });
 
 interface Sap {
+  /** The number of the version that SAP has. It answers 404 to any other then, as a tenant does. */
+  readonly has?: string;
   readonly saved?: () => Response;
   readonly archive?: () => Response;
   readonly checks?: () => Response;
@@ -63,9 +65,15 @@ const sapWith =
   ({ method, url }) => {
     const path = decodeURIComponent(url.pathname);
     if (method !== "GET") return (sap.deploy ?? (() => text(TASK)))();
-    if (path.endsWith("/$value")) return (sap.archive ?? (() => new Response(Uint8Array.from(zipOf(FILES)))))();
+    const { has: number = "1.0.7" } = sap;
+    const isOther = sap.has !== undefined && !path.includes("Version='active'") && !path.includes(`='${number}'`);
+    // SAP blocks the download whatever the version is.
+    if (path.endsWith("/$value") && (sap.archive || !isOther)) {
+      return (sap.archive ?? (() => new Response(Uint8Array.from(zipOf(FILES)))))();
+    }
+    if (isOther) return sapError(404, "Integration design time artifact not found");
     if (path.endsWith("/DesignGuidelineExecutionResults")) return (sap.checks ?? (() => rows()))();
-    return (sap.saved ?? (() => Response.json({ d: { Id: "acme_orders", Version: "1.0.7", PackageId: "acme" } })))();
+    return (sap.saved ?? (() => Response.json({ d: { Id: "acme_orders", Version: number, PackageId: "acme" } })))();
   };
 
 interface Deployed {
@@ -149,6 +157,7 @@ describe("a deployment", () => {
     ]);
     expect(documentedRequests(TOOL)).toEqual({
       "`deploy`": "4: the version and its content before the deployment, and the latest guideline check after it",
+      "In addition, if SAP doesn't show the version that was asked for": "1",
       "Every other action": "1",
     });
   });
@@ -329,6 +338,106 @@ describe("a deployment", () => {
     const [, executed] = s.output.records();
     expect(executed).toMatchObject({ targets: { saved_version: "1.0.7", content_hash: HASH }, outcome: "error" });
     expect(executed?.["targets"]).not.toHaveProperty("task");
+  });
+
+  it.each<[string, Sap, Fields]>([
+    ["", {}, {}],
+    [", also while it blocks the download", { archive: blocked }, {}],
+    [", also when the content has to be compared", {}, { expectedContentHash: HASH }],
+  ])(
+    "isn't sent for a version that SAP doesn't have%s, and the error names the current one",
+    async (_when, sap, more) => {
+      const args = { ...DEPLOY, version: "1.0.5", ...more };
+      s.recorder.respondWith(sapWith({ has: "1.0.7", ...sap }));
+      for (const [tool, given] of [
+        [TOOL, args],
+        ["sap_plan_change", { tool: TOOL, arguments: args }],
+      ] as const) {
+        s.recorder.calls.length = 0;
+        const { isError, content, structuredContent } = await s.call(tool, given);
+        expect([isError, content.length]).toEqual([true, 1]);
+        expect(structuredContent).toMatchObject({ error_code: "NOT_AVAILABLE", retryable: false });
+        expect(problemsOf(STRICT_ENVELOPE, structuredContent)).toBeUndefined();
+        expect(content[0]?.text).toBe(
+          "[NOT_AVAILABLE] SAP doesn't have this integration flow in the version that was asked for, so nothing was deployed. The current one is 1.0.7. Leave the version out to deploy it. An earlier one has to be restored in SAP's version history first.",
+        );
+        // What SAP has instead is asked for once, although both of the others can have got a 404.
+        const saved = (version: string) => `GET IntegrationDesigntimeArtifacts(Id='acme_orders',Version='${version}')`;
+        expect(requests().sort()).toEqual([saved("1.0.5"), `${saved("1.0.5")}/$value`, saved("active")].sort());
+      }
+      const [requested, executed] = s.output.records();
+      expect(requested).toMatchObject({ type: "change_requested", targets: { version: "1.0.5" } });
+      expect(executed).toMatchObject({ type: "change_completed", targets: { version: "1.0.5" }, outcome: "error" });
+      expect(executed?.["targets"]).not.toHaveProperty("saved_version");
+    },
+  );
+
+  it.each<[string, () => Response]>([
+    ["SAP has no such integration flow", () => sapError(404)],
+    ["SAP doesn't say which version it has", () => sapError(403)],
+    ["SAP can't say just now which version it has", () => sapError(503)],
+    ["the current version has no number, as a draft", () => Response.json({ d: { Version: "Active" } })],
+    ["somebody has saved it since then", () => Response.json({ d: { Version: "1.0.5" } })],
+  ])("goes to SAP as before when the version isn't there and %s", async (_what, saved) => {
+    for (const archive of [blocked, undefined]) {
+      s.recorder.calls.length = 0;
+      const { item, basis } = await deploy({ has: "1.0.7", saved, ...(archive && { archive }) }, { version: "1.0.5" });
+      expect(posts(s.recorder.calls)).toHaveLength(1);
+      expect(item.task_id).toBe(TASK);
+      expect(item.untrusted).not.toHaveProperty("version");
+      expect(basis?.notes).toContainEqual("The number of the version isn't known: UPSTREAM_NOT_FOUND.");
+      // What SAP has instead is asked for once, whatever the answer is, and although both of the others can have got a 404.
+      expect(requests().filter((request) => request.endsWith("Version='active')"))).toHaveLength(1);
+      expect(requests()).toHaveLength(5);
+    }
+  });
+
+  it("goes to SAP as before when SAP hands out the archive of the version, which only its list doesn't have", async () => {
+    const named = (number: string) =>
+      archiveOf([{ path: "META-INF/MANIFEST.MF", content: `Bundle-Version: ${number}` }]);
+    const { item } = await deploy({ has: "1.0.7", archive: named("1.0.5") }, { version: "1.0.5" });
+    expect([item.task_id, item.content_hash]).toEqual([TASK, expect.stringMatching(/^[\da-f]{64}$/)]);
+    // With the archive of the current version in its place, nothing says that SAP has the other one.
+    s.recorder.respondWith(sapWith({ has: "1.0.7", archive: named("1.0.7") }));
+    const { structuredContent } = await s.call(TOOL, { ...DEPLOY, version: "1.0.5" });
+    expect(structuredContent).toMatchObject({ error_code: "NOT_AVAILABLE" });
+  });
+
+  it("goes to SAP as before when only the archive of the version isn't there, and the list doesn't answer", async () => {
+    const sap = sapWith({ has: "1.0.7" });
+    const inList = "/IntegrationDesigntimeArtifacts(Id='acme_orders',Version='1.0.5')";
+    const { structured } = await call({ ...DEPLOY, version: "1.0.5" }, (request) =>
+      decodeURIComponent(request.url.pathname).endsWith(inList) ? sapError(503) : sap(request),
+    );
+    expect(posts(s.recorder.calls)).toHaveLength(1);
+    expect(structured).toMatchObject({ item: { task_id: TASK } });
+    const { notes } = structured["basis"] as { notes: string[] };
+    expect(notes).toContainEqual(
+      expect.stringMatching(/^No content hash: .* the current one only, which is 1\.0\.7\./),
+    );
+  });
+
+  it("goes to SAP as before when SAP has the version and only its archive isn't there", async () => {
+    const archive = () => sapError(404);
+    const { item, basis } = await deploy({ has: "1.0.7", archive }, { version: "1.0.7" });
+    expect(item).toMatchObject({ task_id: TASK, content_hash: null, untrusted: { version: "1.0.7" } });
+    expect(basis?.notes).toEqual(["No content hash: UPSTREAM_NOT_FOUND."]);
+    expect(requests().filter((request) => request.includes("Version='active'"))).toEqual([]);
+    // Nor does the plan say that SAP has another version, which would be this one.
+    const plan = await s.call("sap_plan_change", { tool: TOOL, arguments: { ...DEPLOY, version: "1.0.7" } });
+    expect(plan.content[0]?.text).toMatch(
+      /^\[NOT_AVAILABLE\] SAP doesn't hand out the content of this integration flow/,
+    );
+  });
+
+  it("isn't sent while SAP can't say which version it has, if the content has to be compared", async () => {
+    const saved = () => sapError(503);
+    s.recorder.respondWith(sapWith({ has: "1.0.7", saved }));
+    const { structuredContent } = await s.call(TOOL, { ...DEPLOY, version: "1.0.5", expectedContentHash: HASH });
+    expect(structuredContent).toMatchObject({ error_code: "UPSTREAM_UNAVAILABLE", retryable: true });
+    expect(requests()).toHaveLength(3);
+    // An answer, so that the circuit breaker doesn't open for the other tests.
+    await deploy();
   });
 
   it.each<[string, () => Response, string]>([
@@ -543,19 +652,6 @@ describe("a deployment of what the caller has read", () => {
     await deploy({}, { expectedContentHash: HASH });
   });
 
-  it("doesn't start for a number that SAP doesn't have, and the error names the one that there is", async () => {
-    // SAP keeps the current version only, and answers 404 to any other number.
-    const sap = sapWith();
-    s.recorder.respondWith((request) =>
-      decodeURIComponent(request.url.pathname).includes("Version='1.0.5'") ? sapError(404) : sap(request),
-    );
-    const args = { ...DEPLOY, version: "1.0.5", expectedContentHash: HASH };
-    const { content, structuredContent } = await s.call(TOOL, args);
-    expect(structuredContent).toMatchObject({ error_code: "NOT_AVAILABLE" });
-    expect(content[0]?.text).toContain("it hands out the current one only, which is 1.0.7");
-    expect(posts(s.recorder.calls)).toEqual([]);
-  });
-
   it("takes nothing but a hash for one", async () => {
     const { isError, content } = await s.call(TOOL, { ...DEPLOY, expectedContentHash: "A".repeat(64) });
     expect([isError, content[0]?.text]).toEqual([true, expect.stringContaining("64 hexadecimal digits")]);
@@ -607,6 +703,7 @@ describe("a deployment that a person has approved", () => {
     expect(record).toMatchObject({ outcome: "success", targets });
   });
 
+  const NAMED = { version: "1.0.7" };
   const NOWHERE: Sap = { saved: () => sapError(404), archive: () => sapError(404) };
   const OTHER_NUMBER: Sap = { saved: () => Response.json({ d: { Version: "1.0.8", PackageId: "acme" } }) };
   it.each<[string, Sap, Sap]>([
@@ -623,13 +720,41 @@ describe("a deployment that a person has approved", () => {
     expect(await deployed(later, before)).toMatchObject({ code: "PLAN_STALE", retryable: false, sent: 0 });
   });
 
-  it.each<[string, Sap, string, boolean]>([
+  it.each<[string, Sap, string, boolean, Fields?]>([
+    ["has another version by now than the one that was named", { has: "1.0.8" }, "NOT_AVAILABLE", false, NAMED],
     ["refuses to show the version", { saved: () => sapError(403) }, "UPSTREAM_FORBIDDEN", false],
     ["blocks the download", { archive: blocked }, "NOT_AVAILABLE", false],
     ["can't show the version just now", { saved: () => sapError(503) }, "UPSTREAM_UNAVAILABLE", true],
     ["can't show the content just now", { archive: () => sapError(503) }, "UPSTREAM_UNAVAILABLE", true],
-  ])("isn't sent when SAP %s, and the approval isn't used up", async (_what, later, code, retryable) => {
-    expect(await deployed(later)).toMatchObject({ code, retryable, sent: 0 });
+  ])("isn't sent when SAP %s, and the approval isn't used up", async (_what, later, code, retryable, args) => {
+    expect(await deployed(later, {}, args)).toMatchObject({ code, retryable, sent: 0 });
+  });
+
+  it("isn't asked for when the call names a version that SAP doesn't have", async () => {
+    const only: Sap = { has: "1.0.7" };
+    const found = await deployed(only, only, { version: "1.0.5" });
+    // There are no requests from before a question, because there was none.
+    expect(found).toMatchObject({ code: "NOT_AVAILABLE", retryable: false, before: undefined, sent: 0 });
+  });
+
+  it.each<[string, number, string]>([
+    ["refuses", 403, "UPSTREAM_FORBIDDEN"],
+    ["fails", 503, "UPSTREAM_UNAVAILABLE"],
+  ])("isn't asked for when the version isn't there and SAP %s to say which one is", async (_what, status, code) => {
+    const sap: Sap = { has: "1.0.7", saved: () => sapError(status) };
+    const args = { version: "1.0.5" };
+    expect(await deployed(sap, sap, args)).toMatchObject({ code, before: undefined, sent: 0 });
+    // Without a word that there is no such integration flow, which nobody knows.
+    s.recorder.respondWith(sapWith(sap));
+    const plan = await s.call("sap_plan_change", { tool: TOOL, arguments: { ...DEPLOY, ...args } });
+    expect([plan.isError, plan.structuredContent]).toMatchObject([true, { error_code: code }]);
+    // An answer, so that the circuit breaker doesn't open for the other tests.
+    await deploy();
+  });
+
+  it("isn't asked for when SAP has a draft in place of the version, whose number nobody knows", async () => {
+    const sap: Sap = { has: "1.0.7", saved: () => Response.json({ d: { Version: "Active" } }) };
+    expect(await deployed(sap, sap, { version: "1.0.5" })).toMatchObject({ code: "NOT_AVAILABLE", sent: 0 });
   });
 
   it("has no hash when SAP's archive names another version, although that archive was approved", async () => {

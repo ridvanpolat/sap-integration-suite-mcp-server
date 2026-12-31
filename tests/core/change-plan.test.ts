@@ -351,7 +351,7 @@ describe("the plan of a deployment of nothing", () => {
     const earlier = { ...DEPLOY, version: "1.0.6" };
     const without = (changed: Flow) => ({ ...flow({ archive: nothing, ...changed }), "Version='1.0.6')": nothing });
     const text = await refusal("sap_cpi_manage_designtime_artifact", earlier, without({}));
-    expect(text).toMatch(/^\[NOT_AVAILABLE\] SAP has this artifact, but not in the version .*, which is 1\.0\.7\./);
+    expect(text).toMatch(/^\[NOT_AVAILABLE\] SAP doesn't have this .* in the version .* The current one is 1\.0\.7\./);
     // If SAP has no version at all, there is nothing to deploy, and the plan says so.
     const { state } = await plan("sap_cpi_manage_designtime_artifact", earlier, without({ saved: nothing }));
     expect(state).toMatchObject({ checked: true, exists: false });
