@@ -40,6 +40,9 @@ Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-over.md#wh
   package and every file under its path are on it, so each `import` works as before; only a `require` of a file below
   `dist` now needs its ending, `.js`. The version doesn't cover the files below `dist`, and a later major version can
   take them off the list.
+- **Container image for `linux/arm64`** in addition to `linux/amd64`. CI builds, starts and scans each platform on a runner
+  of that architecture, and the weekly scan covers both.
+  *Migrate*: nothing. The tags stay the same, and Docker picks the platform.
 - **SAP's checks of an artifact**: `sap_cpi_check_artifact` says whether SAP can build a saved integration flow
   (`validate`), starts a check of an integration flow or a script collection against SAP's design guidelines
   (`check_guidelines`), and shows what it has found, by severity (`guideline_results`). None of that changes the
@@ -83,14 +86,14 @@ Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-over.md#wh
 
 ### Fixed
 
-- **An error after an approval is used up isn't `retryable`**: if SAP can't be reached when an approved change starts, the
-  error said that the same call can work later. It can't, because an approval counts once.
-  *Migrate*: get a new plan and a new approval after such an error.
 - **A port that another program has**: if something else already listened on `PORT`, the server logged
   `server.listening` all the same. Then it ended with exit code 0, or with a metrics port ran on without serving
   anybody, while clients talked to the other program. Now it ends with exit code 1, and the error names the port, the
   reason and the settings. An error about `MCP_METRICS_PORT` does so as well.
   *Migrate*: nothing, unless such a start has gone unnoticed so far.
+- **An error after an approval is used up isn't `retryable`**: if SAP can't be reached when an approved change starts, the
+  error said that the same call can work later. It can't, because an approval counts once.
+  *Migrate*: get a new plan and a new approval after such an error.
 
 ## [4.2.0] - 2026-12-30
 
