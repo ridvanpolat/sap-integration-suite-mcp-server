@@ -62,10 +62,11 @@ Words of the caller and of SAP stand in `untrusted`, as in every structured resu
 - It shows the arguments that the action uses, as the tool would get them, with defaults, and names those that the
   tool doesn't know and would drop. Secrets are masked in the plan, and the digest covers their real values. Whoever has
   the plan can therefore guess a short secret from the digest, so a plan with masked arguments says that it is
-  confidential. Masking goes by the name of a field, and under more names than in results, such as `secretKey` or
-  `signature`. Where SAP has the name in another field, as for a string parameter of a partner, it goes by that one
+  confidential. Masking goes by names, and by more of them than in results, such as `secretKey` or `signature`. Where SAP
+  has the name in another field, as for a string parameter of a partner, that one counts
   ([ADR 0008](0008-output-redaction.md#values-with-their-name-in-another-field)). A secret under another name, in an
-  address or inside a text is shown.
+  address or inside a text is shown. For a change that has a mask as a value there is no plan
+  ([ADR 0008](0008-output-redaction.md#no-mask-is-written-back)).
 - **It shows the request that would go to SAP**, with all that the tool adds by itself: a default, a header, or the rest
   of an object that SAP only replaces as a whole. Of a batch it shows the change inside. The arguments alone wouldn't
   tell a person that a tool sends more than was asked for. For every change of every tool, a test checks that the

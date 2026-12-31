@@ -330,7 +330,7 @@ describe("a page that goes on with a cursor", () => {
 
   it("has as many entries as there is room for, and the cursor of the last of them", () => {
     const asked: number[] = [];
-    const { structured } = longestPage(definition, policy, (most) => {
+    const { structured } = longestPage(definition, {}, policy, (most) => {
       asked.push(most);
       return pageOf(Math.min(most, 300));
     });
@@ -341,7 +341,7 @@ describe("a page that goes on with a cursor", () => {
   });
 
   it("is an error if it doesn't get shorter, and no loop without an end", () => {
-    expect(() => longestPage(definition, policy, () => pageOf(300))).toThrow("A page with 300 entries was made");
+    expect(() => longestPage(definition, {}, policy, () => pageOf(300))).toThrow("A page with 300 entries was made");
   });
 });
 

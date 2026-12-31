@@ -19,25 +19,36 @@ All notable changes to this project are documented in this file. The format foll
     `sap_eic_get_message_processing_logs` (`custom_header_properties`), and there the attributes of adapters
     (`adapter_attributes`)
   - headers of stored messages and properties of their attachments in `sap_eic_manage_message_store`
-  - runtime parameters in `sap_eic_manage_component`, properties of endpoints in `sap_apim_query_entities`, and the
-    values of a formula's step in `sap_oc_manage_formula`
+  - runtime parameters in `sap_eic_manage_component`, parameters of a job in `sap_eic_manage_job`, properties of endpoints
+    in `sap_apim_query_entities`, and what the steps of a formula sent and got in `sap_oc_manage_formula`
   - all of them in the other general queries and in the export tool (`sap_export_get`) in JSON, there also the headers of
     traced messages. A plan for an approval masks them as well.
 
   `sap_cpi_list_ended_messages` has always masked headers by their names. It goes by the same names now, and there a word
   such as `token` or `password` counts wherever it stands in the name. So `Ocp-Apim-Subscription-Key`,
-  `Proxy-Authorization` and also `Token-Id` are masked there too. An empty value is shown there now.
+  `Proxy-Authorization` and also `Token-Id` are masked there too. An empty value is shown there now. Next to a name, a
+  number and a boolean are always shown, also in the settings of connectors and the parameters of integration flows,
+  where SAP documents only texts.
 
   *Migrate*: a program that reads such a value gets `[REDACTED]`. The name stays, and so do an empty value, a number and a
   boolean. A name that ends with `alias`, `name`, `url`, `uri`, `endpoint`, `type`, `expiry`, `expiration`, `lifetime` or
   `validity` doesn't count as one of a secret. A value that comes without its name is masked as well, so read these rows
-  without `$select=Value`. The digest of a plan still covers a secret that would be written, but not the present one any
-  more: if somebody changes that one between the plan and the change, nobody notices, and the plan says so.
-  `MCP_REDACT_SECRETS=false` brings the values back in results, together with everything else that this setting masks. It
-  doesn't change plans. Binary parameters are shown as before.
+  without `$select=Value`. `MCP_REDACT_SECRETS=false` brings the values back in results, together with everything else
+  that this setting masks. It doesn't change plans. The bodies of messages and binary parameters are shown as before.
+
+  The digest of a plan still covers a secret that would be written, but not the present one any more: if somebody changes
+  that one between the plan and the change, nobody notices, and the plan says so. If SAP has such a value in the object,
+  a plan from before the update doesn't fit any more, and the change ends with `PLAN_STALE`. So make a new plan after the
+  update, and use the same version where you plan and where you change.
 
 ### Fixed
 
+- **A masked value isn't written back to SAP any more**: whoever read a value as `[REDACTED]` and sent it back, for example
+  to copy a parameter from one partner to another, saved these characters in place of the secret, and SAP reported a
+  success. Now such a change ends with `INVALID_REQUEST` before anything is sent, and so does the plan for it. The error
+  names the argument ([ADR 0008](docs/adr/0008-output-redaction.md#no-mask-is-written-back)).
+  *Migrate*: pass the real value, or leave it out if the change works without it. A text that only mentions the mark is
+  sent as before. `MCP_REDACT_SECRETS=false` changes nothing here.
 - **A list that was cut says so**: a result has at most `SAP_MAX_RESULTS` entries of a list, 50 by default. 19 lists left
   out the rest without a word, and in the structured form `page.truncated` was `false`. They are:
   - `list`, `list_pods`, `pod_events`, `pod_metrics` and `runtime_parameters` of `sap_eic_manage_component`
@@ -48,9 +59,9 @@ All notable changes to this project are documented in this file. The format foll
   - `list_queues` of `sap_eic_manage_messaging_queues` and `list_partners` of `sap_eic_manage_partner_directory`
   - `get_config` of `sap_oc_manage_instance` and `list_disabled_polling` of `sap_oc_manage_job`
 
-  *Migrate*: the entries are the same as before. When some are missing, a note follows the JSON in the text, as it always
-  has in every other list, and `page` says it in the structured form. A program that reads the whole text of these lists
-  as JSON has to expect it.
+  *Migrate*: the entries are the same as before. When some are missing, a note follows the JSON in the text, as in every
+  other list, and `page` says it in the structured form. A program that reads the whole text of these lists as JSON has
+  to expect it.
 
 ## [4.5.0] - 2026-12-31
 

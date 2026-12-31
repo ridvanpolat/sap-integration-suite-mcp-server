@@ -17,8 +17,8 @@ import {
 } from "../../src/core/access.js";
 import { authorizeCall, DEFAULT_TOOL_POLICY, runToolCall, defineTool } from "../../src/core/tools.js";
 import {
-  isOfValuesAlone,
   isSensitiveKey,
+  markedArguments,
   maskCredentials,
   namesSecret,
   REDACTED,
@@ -207,23 +207,125 @@ describe("redaction", () => {
     expect(redactSensitive({ rows: [row] }, { namesInOtherFields: false })).toEqual({ rows: [row] });
   });
 
+  describe("a value that says nothing about itself", () => {
+    const alone = { d: { Value: "tiger" } };
+    const typed = (type: string, more: object = {}) => ({ __metadata: { type }, ...more, Value: "tiger" });
+
+    it.each<[address: string, answer: object, masked: boolean]>([
+      ["/api/v1/StringParameters(Pid='acme',Id='db_password')/Value", alone, true],
+      ["/api/v1/StringParameters(Pid='acme',Id='db_password')/%56alue?x=1", alone, true],
+      ["/api/v1/%53tringParameters(Pid='acme',Id='db_password')/Value/", alone, true],
+      ["https://cpi.example.test/api/v1/MessageProcessingLogAdapterAttributes('1')/Value", alone, true],
+      ["/api/v1/BusinessDocumentProtocolHeaders('1')/Value", alone, true],
+      ["/api/v1/CustomTags(Name='x')/Value", alone, true],
+      ["/apiportal/api/1.0/Management.svc/EndPointProperties('1')/value", { d: { value: "tiger" } }, true],
+      ["/local/api/eic/v1/Components/WORKER/RuntimeParameters/PROXY_PASSWORD/Value", { value: "tiger" }, true],
+      ["/local/api/eic/v1/Components/WORKER/RuntimeParameters", { value: [{ Value: "tiger" }] }, true],
+      ["/apiportal/api/1.0/Management.svc/KeyMapEntryValues", { d: { results: [{ value: "tiger" }] } }, true],
+      ["/api/v1/Partners('acme')/StringParameters?$select=Value", { d: { results: [{ Value: "tiger" }] } }, true],
+      // A file, and something else.
+      ["/api/v1/BinaryParameters(Pid='acme',Id='token_mapping')/Value", alone, false],
+      ["/api/v1/NumberRanges('Orders')/MaxValue", { d: { MaxValue: "tiger" } }, false],
+      ["/api/v1/ValMaps('1')/Value", alone, false],
+      // What a caller looks for isn't what SAP answers with.
+      ["/api/v1/ValMaps?$filter=contains(Id,'/Properties')", { d: { results: [{ Value: "tiger" }] } }, false],
+      ["/api/v1/ValMaps(Id='a/Properties')", alone, false],
+      ["", alone, false],
+    ])("is masked if the address is one of such values: %s", (address, answer, masked) => {
+      const shown = JSON.stringify(redactSensitive(answer, { address }));
+      expect(shown).toBe(JSON.stringify(answer).replace("tiger", masked ? REDACTED : "tiger"));
+    });
+
+    it.each([
+      [{ value: 512 }, "/local/api/eic/v1/Components/WORKER/RuntimeParameters/MEMORY_LIMIT/Value"],
+      [{ value: true }, "/local/api/eic/v1/Components/WORKER/RuntimeParameters/DEBUG/Value"],
+      [{ d: { Value: "" } }, "/api/v1/StringParameters(Pid='acme',Id='db_password')/Value"],
+      // The names are there, and the frame of OData 4 has the list in `value`.
+      [
+        { "@odata.count": 1, value: [{ ID: "CPU_LIMIT", Value: "2" }] },
+        "/local/api/eic/v1/Components/WORKER/RuntimeParameters",
+      ],
+      [{ d: { Pid: "acme", Id: "ADDRESS", Value: "4711" } }, "/api/v1/StringParameters(Pid='acme',Id='ADDRESS')"],
+    ])("stays if it can't be a secret, or comes with its name: %j", (answer, address) => {
+      expect(redactSensitive(answer, { address })).toEqual(answer);
+    });
+
+    it("is known by its address if a row has too little of its own, and by its type if it has one", () => {
+      const text = { Id: "db_password", Value: "tiger" };
+      const file = { Pid: "acme", Id: "token_mapping", Value: "PHhzbD4=" };
+      const read = (row: object, address: string) =>
+        redactSensitive({ d: { results: [row] } }, { address }).d.results[0];
+      expect(read(text, "/api/v1/StringParameters")).toEqual({ ...text, Value: REDACTED });
+      expect(read({ ...text, Id: "ADDRESS" }, "/api/v1/StringParameters")).toEqual({ ...text, Id: "ADDRESS" });
+      expect(read(file, "/api/v1/BinaryParameters")).toEqual(file);
+      const typedFile = { __metadata: { type: "com.sap.hci.api.BinaryParameter" }, ...file };
+      expect(read(typedFile, "/api/v1/StringParameters")).toEqual(typedFile);
+      // The last list in an address is the one that the rows are from.
+      expect(read(file, "/api/v1/CustomTags('x')/BinaryParameters")).toEqual(file);
+    });
+
+    it.each([
+      "com.sap.hci.api.StringParameter",
+      "com.sap.hci.api.MessageStoreEntryProperty",
+      "com.sap.hci.api.MessageProcessingLogAdapterAttribute",
+      "com.sap.hci.api.BusinessDocumentProtocolHeader",
+      "com.sap.hci.api.OAuth2ClientCredentialCustomParameters",
+      "com.sap.hci.api.CustomTag",
+      "developer.AttributeType",
+    ])("is masked if SAP's type is one of such values: %s", (type) => {
+      expect(redactSensitive(typed(type))).toEqual({ ...typed(type), Value: REDACTED });
+      // An empty name says as little as none.
+      const unnamed = typed(type, { Name: "" });
+      expect(redactSensitive(unnamed)).toEqual({ ...unnamed, Value: REDACTED });
+    });
+
+    it("has its type in a field in OData 4, where one that can't be a secret has a type of its own", () => {
+      const row = (type: string) => ({ "@odata.type": `#com.sap.eic.api.${type}`, Value: "tiger" });
+      for (const type of ["RuntimeParameterString", "JobParameterString"]) {
+        expect(redactSensitive(row(type)), type).toEqual({ ...row(type), Value: REDACTED });
+      }
+      for (const type of ["RuntimeParameterLogLevel", "JobParameterDate"]) {
+        expect(redactSensitive(row(type)), type).toEqual(row(type));
+      }
+    });
+  });
+
+  it("goes by the next name if the first one is empty", () => {
+    const row = { Key: "", Name: "db_password", Value: "tiger" };
+    expect(redactSensitive(row)).toEqual({ ...row, Value: REDACTED });
+    expect(redactSensitive({ ...row, Name: "order" })).toEqual({ ...row, Name: "order" });
+  });
+
+  it("shows how a step of a formula went, whatever the step is called, and not what it sent and got", () => {
+    const row = (name: string) => ({ key: name, value: "tiger" });
+    const course = ["response.code", "upload.response.code", "request.method", "request.path", "error", "continue"];
+    for (const name of course) expect(redactSensitive(row(`getToken.${name}`)), name).toEqual(row(`getToken.${name}`));
+    for (const name of ["response.body", "response.headers", "request.headers", "request.query", "request.body"]) {
+      expect(redactSensitive(row(`getToken.${name}`)), name).toEqual({ ...row(`getToken.${name}`), value: REDACTED });
+    }
+    // Without a dot in front, it is a part of the name.
+    expect(redactSensitive(row("token_error"))).toEqual({ ...row("token_error"), value: REDACTED });
+  });
+
   it.each([
-    ["/api/v1/StringParameters(Pid='acme',Id='db_password')/Value", true],
-    ["/api/v1/StringParameters(Pid='acme',Id='db_password')/%56alue?x=1", true],
-    ["https://cpi.example.test/api/v1/MessageProcessingLogAdapterAttributes('1')/Value", true],
-    ["/api/v1/BusinessDocumentProtocolHeaders('1')/Value", true],
-    ["/apiportal/api/1.0/Management.svc/EndPointProperties('1')/value", true],
-    ["/local/api/eic/v1/Components/WORKER/RuntimeParameters/PROXY_PASSWORD/Value", true],
-    ["/apiportal/api/1.0/Management.svc/KeyMapEntryValues", true],
-    // Names come with these.
-    ["/api/v1/StringParameters(Pid='acme',Id='db_password')", false],
-    ["/api/v1/StringParameters", false],
-    // A file, and something else.
-    ["/api/v1/BinaryParameters(Pid='acme',Id='token_mapping')/Value", false],
-    ["/api/v1/NumberRanges('Orders')/MaxValue", false],
-    ["/api/v1/ValMaps('1')/Value", false],
-  ])("knows an address of values that come without a name: %s", (address, expected) => {
-    expect(isOfValuesAlone(address)).toBe(expected);
+    [{ value: REDACTED }, ["value"]],
+    [
+      {
+        pid: "acme",
+        parameters: [
+          { Name: "a", Value: "b" },
+          { Name: "db_password", Value: REDACTED },
+        ],
+      },
+      ["parameters"],
+    ],
+    [{ payload: JSON.stringify({ user: "anna", password: REDACTED }) }, ["payload"]],
+    [{ payload: JSON.stringify({ body: JSON.stringify({ password: REDACTED }) }) }, ["payload"]],
+    [{ a: REDACTED, b: "x", c: { d: REDACTED } }, ["a", "c"]],
+    // Somebody's text about such a mark, and no value.
+    [{ text: `The password is ${REDACTED} here`, note: `${REDACTED} was left out`, other: undefined, none: null }, []],
+  ])("finds the arguments with its own mark in place of a value: %j", (args, names) => {
+    expect(markedArguments(args)).toEqual(names);
   });
 
   it("goes by the technical name of a setting, not by its label", () => {
@@ -297,6 +399,20 @@ describe("redaction", () => {
       plain,
       lists: { tokens: REDACTED, secrets: REDACTED },
     });
+    // The same names count where they stand in another field.
+    for (const name of [...secrets, ...others]) {
+      for (const row of [
+        { Name: name, Value: "s3cret" },
+        { ParameterKey: name, ParameterValue: "s3cret" },
+        { Pid: "acme", Id: name, Value: "s3cret" },
+      ]) {
+        const field = Object.keys(row).at(-1)!;
+        expect(redactSensitive(row, { strict: true })).toEqual({ ...row, [field]: REDACTED });
+      }
+    }
+    const named = ["keyName", "bypass", "signatureType", "compass"].map((Name) => ({ Name, Value: "north" }));
+    expect(redactSensitive(named, { strict: true })).toEqual(named);
+    expect(redactSensitive({ Name: "signing_key", Value: "s3cret" })).toEqual({ Name: "signing_key", Value: "s3cret" });
     // The default for results stays as it was (docs/adr/0008).
     expect(redactSensitive({ input, plain, lists })).toEqual({ input, plain, lists });
   });

@@ -357,6 +357,7 @@ describe("S6: secrets are masked in tool output by default", () => {
           ["sap_eic_manage_message_store", { action: "list_entry_properties", entryId: "e1" }, asList],
           ["sap_eic_manage_message_store", { action: "list_attachment_properties", attachmentId: "a1" }, asList],
           ["sap_eic_get_message_processing_logs", { action: "adapter_attributes", messageGuid: "AG1" }, asList],
+          ["sap_eic_manage_job", { action: "get", jobId: "42" }, (rows) => ({ JobId: "42", Parameters: rows })],
           exported("MessageStoreEntries('e1')/Properties"),
           exported("MessageStoreEntryAttachments('a1')/Properties"),
           exported("TraceMessages(1L)/Properties"),
@@ -390,8 +391,8 @@ describe("S6: secrets are masked in tool output by default", () => {
       },
       {
         kind: "values of a step in Open Connectors",
-        secret: ["getToken.response.body", "trigger.args.password"],
-        shown: ["trigger.args.order", "step.request.url"],
+        secret: ["getToken.response.body", "getToken.request.headers", "trigger.args.password"],
+        shown: ["trigger.args.order", "getToken.request.url", "getToken.response.code", "getToken.error"],
         row: (name: string, value: string | null) => ({ id: 1, key: name, value }),
         ways: [
           [
@@ -447,12 +448,50 @@ describe("S6: secrets are masked in tool output by default", () => {
       const [parameters, headers] = ["StringParameters", "MessageProcessingLogs('AG1')/CustomHeaderProperties"];
       const property = "MessageProcessingLogCustomHeaderProperty";
       const alone = { Value: "tiger" };
+      /** The name stands in a field that is one for SAP's string parameters only. */
+      const unnamed = { Id: "db_password", ...alone };
       it.each<[...Way, row: unknown]>([
         ["sap_eic_query_entities", { entity: "StringParameters", select: "Value" }, asList, [typed("StringParameter")]],
         [...exported(parameters, asList, { $select: "Value" }), [typed("StringParameter")]],
         [...exported(parameters, asList, { $select: "Pid,Value" }), [typed("StringParameter", { Pid: "acme" })]],
         [...exported("StringParameters(Pid='acme',Id='db_password')/Value"), alone],
         [...exported("StringParameters(Pid='acme',Id='db_password')/%56alue"), alone],
+        [...exported("StringParameters(Pid='acme',Id='db_password')/Value/"), alone],
+        [...exported("CustomTags('x')/Value"), alone],
+        [
+          ...exported("OAuth2ClientCredentials('x')", (rows) => ({ Name: "x", CustomParameters: { results: rows } }), {
+            $expand: "CustomParameters",
+          }),
+          [typed("OAuth2ClientCredentialCustomParameters")],
+        ],
+        // SAP's own examples have no type, so the request is all that says what these are.
+        ["sap_eic_query_entities", { entity: "StringParameters", select: "Value" }, asList, [alone]],
+        ["sap_eic_query_entities", { entity: "StringParameters", select: "Id,Value" }, asList, [unnamed]],
+        [
+          "sap_eic_manage_partner_directory",
+          { action: "list_string_parameters", select: "Id,Value" },
+          asList,
+          [unnamed],
+        ],
+        [...exported("Partners('acme')/StringParameters", asList, { $select: "Id,Value" }), [unnamed]],
+        [
+          "sap_eic_manage_component",
+          { action: "runtime_parameters", componentId: "WORKER", parameterName: "PROXY_PASSWORD", select: "Value" },
+          asList,
+          { "@odata.type": "#com.sap.eic.api.RuntimeParameterString", ...alone },
+        ],
+        [
+          "sap_eic_manage_component",
+          { action: "runtime_parameters", componentId: "WORKER", select: "Value" },
+          asList,
+          [alone],
+        ],
+        [
+          "sap_eic_query_entities",
+          { entity: "Components", expand: "RuntimeParameters($select=Value)" },
+          (rows) => [{ ID: "WORKER", RuntimeParameters: rows }],
+          [{ "@odata.type": "#com.sap.eic.api.RuntimeParameterString", ...alone }],
+        ],
         [...exported(headers, asList, { $select: "Value" }), [typed(property)]],
         [...exported(headers, asList, { $select: "Id,Value" }), [typed(property, { Id: "166" })]],
         [...exported("MessageProcessingLogCustomHeaderProperties('166')/Value"), alone],
@@ -485,14 +524,41 @@ describe("S6: secrets are masked in tool output by default", () => {
     it("are shown if they are a file, also one that comes without its name", async () => {
       const file = { Value: "PHhzbDpzdHlsZXNoZWV0Lz4=" };
       const typedFile = { __metadata: { type: "com.sap.hci.api.BinaryParameter" }, ...file };
+      const untyped = { Pid: "acme", Id: "token_mapping", ...file };
       for (const [[tool, args, answer], row] of [
         [exported("BinaryParameters(Pid='acme',Id='token_mapping')/Value"), file],
         [exported("BinaryParameters", asList, { $select: "Value" }), [typedFile]],
         [exported("BinaryParameters"), [{ Pid: "acme", Id: "token_mapping", ContentType: "xsl", ...file }]],
+        // Without a type and without its content type, the request says that it is one.
+        [exported("BinaryParameters", asList, { $select: "Pid,Id,Value" }), [untyped]],
+        [
+          ["sap_eic_manage_partner_directory", { action: "list_binary_parameters", select: "Pid,Id,Value" }, asList],
+          [untyped],
+        ],
       ] as Array<[Way, unknown]>) {
         const { text } = await callWith(CHARACTERIZATION_ENV, () => odata(answer(row)), tool, args);
         expect(text).toContain(file.Value);
       }
+    });
+
+    it("are masked in a resource and in the answer of an error as well", async () => {
+      const rows = [
+        { Name: "db_password", Value: "tiger" },
+        { Name: "Days", Value: "30" },
+      ];
+      h = await connectHarness(CHARACTERIZATION_ENV);
+      h.recorder.respondWith(() => Response.json({ value: [{ ID: "1", Parameters: rows }] }));
+      const { contents } = await h.client.readResource({ uri: "sap://eic/jobs" });
+      const masked = [{ Name: "db_password", Value: "[REDACTED]" }, rows[1]];
+      expect(JSON.parse((contents[0] as { text: string }).text)).toEqual([{ ID: "1", Parameters: masked }]);
+      await h.close();
+
+      const refused = () => Response.json({ error: { code: "x", message: "Refused", rows } }, { status: 400 });
+      const args = { messageGuid: "AG1", detail: "custom_headers" };
+      const answer = await callWith(CHARACTERIZATION_ENV, refused, "sap_cpi_get_message_processing_logs", args);
+      expect(answer.isError).toBe(true);
+      expect(answer.text).toContain(JSON.stringify(masked));
+      expect(answer.text + answer.structured).not.toContain("tiger");
     });
 
     describe.each(KINDS)("$kind", ({ secret, shown, row, ways }) => {

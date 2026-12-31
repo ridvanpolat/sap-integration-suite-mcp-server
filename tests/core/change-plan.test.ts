@@ -639,6 +639,8 @@ describe("the request in a plan", () => {
 
   it.each([
     ["db_password", false],
+    // A result shows it, and a plan is made to be passed on.
+    ["signing_key", false],
     ["ADDRESS", true],
     ["DB_PASSWORD_ALIAS", true],
   ])("masks a string parameter of a partner if its name is one of a secret: %s", async (id, isShown) => {
@@ -665,6 +667,18 @@ describe("the request in a plan", () => {
     for (const { notes } of [updated, deleted]) {
       expect(Boolean(notes?.some((note) => note.startsWith("Secrets in the state are masked")))).toBe(!isShown);
     }
+  });
+
+  it("masks the parameters of a job by their names, among them those that a result would show", async () => {
+    const row = (name: string, value: string) => ({ Name: name, Value: value });
+    const rows = (value: string) => [row("db_password", value), row("jwt", value), row("Days", "30")];
+    const saved = { "/Jobs/42": () => Response.json({ ID: "42", Parameters: rows("old-tiger") }) };
+    const update = { action: "update", jobId: "42", parameters: rows("new-tiger"), schedule: { Hour: "1" } };
+    const { untrusted, state } = await plan("sap_eic_manage_job", update, saved);
+    const masked = rows("[REDACTED]");
+    expect(untrusted.arguments["parameters"]).toEqual(masked);
+    expect(untrusted.request.body?.["Parameters"]).toEqual(masked);
+    expect(state.untrusted).toMatchObject({ Parameters: masked });
   });
 
   it("isn't made for more values than anybody reads, and a large message can go as one text", async () => {

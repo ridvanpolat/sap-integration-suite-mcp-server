@@ -84,7 +84,7 @@ export const partnerDirectoryTools = [
     inputSchema: PartnerDirectorySchema,
     fileArguments: { create_binary_parameter: ["value"], update_binary_parameter: ["value"] },
     secretArguments: ({ action, id }) =>
-      String(action).endsWith("_string_parameter") && isSecretParameterName(String(id)) ? ["value"] : [],
+      String(action).endsWith("_string_parameter") && isSecretParameterName(String(id), true) ? ["value"] : [],
     identifiers: {
       pid: usedBy(
         {

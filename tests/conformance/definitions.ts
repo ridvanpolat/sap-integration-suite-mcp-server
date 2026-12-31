@@ -230,6 +230,8 @@ export const loadOperations = (): Operation[] => fromEachFile(readDefinition);
 /** An object that SAP describes: an entry of a list, or something inside one. */
 export interface RowType {
   readonly domain: string;
+  /** Its name in the definition, or that of the field that holds it. */
+  readonly type: string;
   readonly fields: readonly string[];
 }
 
@@ -251,13 +253,13 @@ export const loadRowTypes = (): RowType[] =>
   fromEachFile((domain, name) => {
     const file = parse(readFileSync(path.join(SPECS_ROOT, domain, name), "utf8")) as Node;
     const seen = new Set<unknown>();
-    const walk = (node: unknown): RowType[] => {
+    const walk = (node: unknown, type = ""): RowType[] => {
       if (!isNode(node) || seen.has(node)) return [];
       seen.add(node);
       // Many objects only refer to others.
       const isObject = isNode(node["properties"]) || Array.isArray(node["allOf"]);
-      const own = isObject ? [{ domain, fields: [...new Set(fieldsOf(file, node))] }] : [];
-      return [...own, ...Object.values(node).flatMap(walk)];
+      const own = isObject ? [{ domain, type, fields: [...new Set(fieldsOf(file, node))] }] : [];
+      return [...own, ...Object.entries(node).flatMap(([field, child]) => walk(child, field))];
     };
     return walk(file);
   });

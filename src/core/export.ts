@@ -30,7 +30,7 @@ import {
   type SapApiClient,
 } from "./apiClient.js";
 import { DEFAULT_TOOL_POLICY, registerTool, type ToolPolicy, type ToolTelemetry } from "./tools.js";
-import { isOfValuesAlone, redactSensitive } from "./redaction.js";
+import { redactSensitive } from "./redaction.js";
 import { mapOf } from "./schema.js";
 import { unwrapODataResponse } from "./http/codec.js";
 import { buildRequestUrl, isPublished, locateServices } from "./http/url.js";
@@ -412,8 +412,11 @@ export function registerExportTool(
           });
           ctx.found(unwrapODataResponse(res.raw, Infinity).data);
           const nextLink = extractNextLink(res.raw, res.url) ?? null;
-          const extraKeys = isOfValuesAlone(target) ? ["value"] : [];
-          const data = redactSensitive(res.data, { enabled: policy.redactSecrets, extraKeys });
+          const data = redactSensitive(res.data, {
+            enabled: policy.redactSecrets,
+            address: target,
+            isBody: isPayloadPath(target),
+          });
           const text = JSON.stringify({ status: res.status, data, nextLink });
           const size = Buffer.byteLength(text, "utf8");
           if (size > limit) {

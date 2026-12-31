@@ -40,7 +40,7 @@ import {
   type ContentAccess,
   type ScopeNames,
 } from "./access.js";
-import { authorizeCall, authorizePayload, authorizeTool } from "./authorize.js";
+import { authorizeCall, authorizePayload, authorizeTool, refuseMask } from "./authorize.js";
 import { addToCatalogue, recordRefusal } from "./refused-calls.js";
 import { removedNote, restrictTool, type ToolShape, type ToolView } from "./visibility.js";
 import {
@@ -188,6 +188,8 @@ export interface ResultOptions {
   readonly hasMore?: boolean;
   /** Number of matches, when SAP counted them. */
   readonly totalCount?: number;
+  /** The request that `data` answers, for rows that don't say what they are. SAP's answer as `more` has all three. */
+  readonly url?: string;
   /** The same result under the names of the tool's output schema. */
   readonly structured?: StructuredData;
   /** What this server adds to SAP's answer, as a second text. Programs that read the first find it as it was. */
@@ -330,6 +332,8 @@ async function execute<S extends ToolShape>(
     return { answer: toErrorResult(err) };
   }
   try {
+    const refused = context.readOnly ? undefined : refuseMask(args);
+    if (refused) return { answer: refused };
     if (policy.approval && !context.readOnly) {
       const { domain: service = "unknown", config } = deps;
       const client = deps.resolveClient();
@@ -363,7 +367,7 @@ async function execute<S extends ToolShape>(
       },
       answer: (response) => ctx.ok(response.data, response),
       page: (build) => {
-        const { data, structured } = longestPage(definition, policy, build);
+        const { data, structured } = longestPage(definition, args, policy, build);
         return ctx.ok(data, { structured });
       },
       found: (data) => audited?.found(data),

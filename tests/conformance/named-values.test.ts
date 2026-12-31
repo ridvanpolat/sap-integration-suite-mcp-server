@@ -15,7 +15,7 @@ const isName = (field: string) => /(?:name|key)$|^p?id$/i.test(field);
 /** Every field with a value in a row that has a name as well. */
 const VALUES = loadRowTypes()
   .filter(({ fields }) => fields.some(isName))
-  .flatMap(({ domain, fields }) => fields.filter(isValue).map((value) => ({ domain, fields, value })));
+  .flatMap((row) => row.fields.filter(isValue).map((value) => ({ ...row, value })));
 
 /** The value of a row in a result, if the field `name` has the name of a secret, and if none has. */
 function shown({ fields, value }: RowType & { readonly value: string }, name?: string): unknown {
@@ -50,10 +50,44 @@ const OTHERS: Readonly<Record<string, readonly string[]>> = {
   "an example": ["OpenConnectors: id, name, displayName, primaryKey, sampleValue"],
 };
 
+/** Rows whose value is shown if it comes without its name. Open Connectors sends no types, and always the name. */
+const SHOWN_ALONE: Readonly<Record<string, readonly string[]>> = {
+  // The list around it says so, or the address (tests/security/output-redaction.test.ts).
+  "an entry of a Key-Value Map": ["apiportal.GenericKeyMapEntryValue", "apiportal.KeyMapEntryValue"],
+  "a number, a date, a switch or one of a few words": [
+    "com.sap.eic.api.JobParameterDate",
+    "com.sap.eic.api.JobParameterDuration",
+    "com.sap.eic.api.JobParameterInteger",
+    "com.sap.eic.api.RuntimeParameterBoolean",
+    "com.sap.eic.api.RuntimeParameterCarriageReturnHandling",
+    "com.sap.eic.api.RuntimeParameterInt",
+    "com.sap.eic.api.RuntimeParameterInvalidCharHandling",
+    "com.sap.eic.api.RuntimeParameterLogLevel",
+    "com.sap.eic.api.RuntimeParameterSiValue",
+    "com.sap.eic.api.RuntimeParameterSolaceTier",
+  ],
+};
+
 describe("values with their name in another field", () => {
   it("are masked by it in every row of SAP's definitions", () => {
     const others = VALUES.filter((one) => one.fields.filter(isName).every((name) => shown(one, name) !== REDACTED));
     expect([...new Set(others.map(signs))].sort()).toEqual(Object.values(OTHERS).flat().sort());
+  });
+
+  it("are masked without it as well, if SAP's type says what they are", () => {
+    // The others are what a caller sends to SAP.
+    const isAnswer = ({ type }: RowType) => type.includes(".") && !/(?:-create|-update|-createsep|Post)$/i.test(type);
+    const named = VALUES.filter(
+      (one) => isAnswer(one) && one.fields.filter(isName).some((name) => shown(one, name) === REDACTED),
+    );
+    expect(named.length).toBeGreaterThan(30);
+    const alone = named.filter(({ type, value }) => {
+      // OData 4 has the type in a field.
+      const sign = type.startsWith("com.sap.eic.") ? { "@odata.type": `#${type}` } : { __metadata: { type } };
+      const row: Record<string, unknown> = { ...sign, [value]: "tiger" };
+      return redactSensitive(row)[value] !== REDACTED;
+    });
+    expect([...new Set(alone.map(({ type }) => type))].sort()).toEqual(Object.values(SHOWN_ALONE).flat().sort());
   });
 
   it("stay as they are next to a harmless name", () => {

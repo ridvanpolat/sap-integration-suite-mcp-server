@@ -6,6 +6,7 @@
  */
 
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import { returnsPayload } from "./access.js";
 import { createMcpSuccessResult, DEFAULT_MAX_RESULT_BYTES } from "./apiClient.js";
 import { errorResult, type McpToolResult } from "./errors.js";
 import { redactSensitive } from "./redaction.js";
@@ -14,10 +15,13 @@ import type { InvalidArguments } from "./schema.js";
 import type { ResultOptions, ToolDefinition, ToolPolicy } from "./tools.js";
 import type { ToolShape } from "./visibility.js";
 
-const redactionOf = (definition: ToolDefinition<ToolShape>, policy: ToolPolicy) => ({
+type Arguments = Readonly<Record<string, unknown>>;
+
+const redactionOf = (definition: ToolDefinition<ToolShape>, args: Arguments, policy: ToolPolicy) => ({
   enabled: policy.redactSecrets,
   extraKeys: definition.redactKeys,
   namesInOtherFields: !definition.masksValues,
+  isBody: returnsPayload(definition.access, args),
 });
 
 /** A page of a list that goes on with a cursor, in both forms. */
@@ -33,11 +37,12 @@ export interface CursorPage {
  */
 export function longestPage(
   definition: ToolDefinition<ToolShape>,
+  args: Arguments,
   policy: ToolPolicy,
   build: (most: number) => CursorPage,
 ): CursorPage {
   const { structuredResults: mode, source = {}, maxResultBytes: maxBytes = DEFAULT_MAX_RESULT_BYTES } = policy;
-  const options = redactionOf(definition, policy);
+  const options = redactionOf(definition, args, policy);
   const bytesOf = ({ data, structured }: CursorPage) =>
     Math.max(
       Buffer.byteLength(JSON.stringify(redactSensitive(data, options), null, 2), "utf8"),
@@ -58,18 +63,18 @@ export function longestPage(
 /** A success in both forms: the text, and `structuredContent` where the policy asks for it. */
 export function success(
   definition: ToolDefinition<ToolShape>,
-  args: Readonly<Record<string, unknown>>,
+  args: Arguments,
   policy: ToolPolicy,
   data: unknown,
-  { hasMore, totalCount, structured, added }: ResultOptions,
+  { hasMore, totalCount, url, structured, added }: ResultOptions,
 ): McpToolResult {
   const {
     structuredResults: mode = "declared",
     source = {},
     maxResultBytes: maxBytes = DEFAULT_MAX_RESULT_BYTES,
   } = policy;
-  const options = redactionOf(definition, policy);
-  const shown = redactSensitive(data, options);
+  const options = redactionOf(definition, args, policy);
+  const shown = redactSensitive(data, { ...options, address: url });
   // What the server adds is short. An answer that is too long gives way to it.
   const second = added ? createMcpSuccessResult(redactSensitive(added, options)).content : [];
   const room = second.reduce((left, { text }) => left - Buffer.byteLength(text), maxBytes);

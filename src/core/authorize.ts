@@ -3,11 +3,13 @@
  *
  * Decides whether a classified tool call may proceed: the deployment's list of tools
  * (MCP_ALLOWED_TOOLS), the read-only profile, the caller's scopes and payload access
- * (docs/adr/0002, 0003 and 0013). Each check returns the error result of a refused call.
+ * (docs/adr/0002, 0003 and 0013), and for a change that it doesn't save a mask in place of a
+ * secret (docs/adr/0008). Each check returns the error result of a refused call.
  */
 
 import { isAllowed, returnsPayload, scopeSatisfied, type AccessLevel, type AccessSpec } from "./access.js";
 import { errorResult, type McpToolResult } from "./errors.js";
+import { markedArguments, REDACTED } from "./redaction.js";
 import type { ToolPolicy } from "./tools.js";
 
 const subjectOf = (tool: string, action: string | undefined) =>
@@ -67,5 +69,18 @@ export function authorizePayload(
   return errorResult(
     "PAYLOAD_ACCESS_DISABLED",
     `${subject} returns message or stored payloads; payload access is off on this server (MCP_ALLOW_PAYLOAD_ACCESS=true turns it on).`,
+  );
+}
+
+/**
+ * Rejects a change that has `[REDACTED]` as a value. Whoever sends it has it from a result or a plan of this server, and
+ * a plan masks secrets whatever MCP_REDACT_SECRETS says.
+ */
+export function refuseMask(args: Readonly<Record<string, unknown>>): McpToolResult | undefined {
+  const names = markedArguments(args);
+  if (names.length === 0) return undefined;
+  return errorResult(
+    "INVALID_REQUEST",
+    `${names.join(", ")}: "${REDACTED}" stands for a secret that this server has masked. SAP would save these characters in place of the secret, so nothing was sent. Pass the real value, or leave it out if the change works without it.`,
   );
 }
