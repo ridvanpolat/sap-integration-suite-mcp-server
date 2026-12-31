@@ -147,6 +147,9 @@ export function summarizeMessage(m: MplRecord) {
 /** When a message ended; for one without an end, when it started. */
 export const endOf = (m: MplRecord | undefined) => epochMs(m?.LogEnd) ?? epochMs(m?.LogStart);
 export const newestFirst = (a: MplRecord, b: MplRecord) => (endOf(b) ?? 0) - (endOf(a) ?? 0);
+const startOf = (m: MplRecord) => epochMs(m.LogStart) ?? Number.MAX_SAFE_INTEGER;
+/** By their start; one without it comes last. */
+export const earliestFirst = (a: MplRecord, b: MplRecord) => startOf(a) - startOf(b);
 
 const AT_ONCE = 5;
 

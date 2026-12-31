@@ -81,11 +81,13 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
   watchCertificates(runtime.credentials, log);
 
   const server = createServer(created.app);
-  const address = { host: http.host, port: http.port, setting: "PORT" };
-  const port = await listen(server, address).catch(async (error: unknown) => {
+  const address = { host: http.host, port: http.port, settings: "PORT or MCP_PORT, and HOST" };
+  // A start that fails is no crash: the audit file gets its end.
+  const failed = async (error: unknown): Promise<never> => {
     await runtime.agentAudit?.stop();
     throw error;
-  });
+  };
+  const port = await listen(server, address).catch(failed);
   // Shutdown handling is in place before readiness is announced (no SIGTERM race).
   const ops: { metricsServer?: Server } = {};
   installShutdown(LABEL, { graceMs: http.shutdownGraceMs, auditOutput: config.auditOutput }, async () => {
@@ -102,7 +104,7 @@ async function runHttpServer(env: Record<string, string | undefined> = process.e
     ops.metricsServer?.close();
     ops.metricsServer?.closeAllConnections();
   });
-  ops.metricsServer = await startMetricsServer(runtime);
+  ops.metricsServer = await startMetricsServer(runtime).catch(failed);
 
   const shownHost = http.host.includes(":") ? `[${http.host}]` : http.host;
   log.info("server.listening", {

@@ -11,7 +11,6 @@ import { SapApiError, type SapClient } from "../../../core/apiClient.js";
 import { CONTENT_HASH } from "../../../core/content-hash.js";
 import { odataAnd, odataDateCompare, odataEq, odataKey } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
-import { REDACTED } from "../../../core/redaction.js";
 import { defineTool, type ToolContext } from "../../../core/tools.js";
 import {
   artifactPath,
@@ -21,7 +20,7 @@ import {
   type SavedArtifact,
 } from "./artifact-files.js";
 import { compact, countMessages, isMissing, latestMessages, MPL } from "./diagnostics-support.js";
-import { describeParameter, namesSecret, readFlowContent } from "./flow-content.js";
+import { describeParameter, readFlowContent } from "./flow-content.js";
 import { endpointsOf, rowsOf, type Row } from "./flow-endpoints.js";
 import { flow, flowOutput, type FlowDescription } from "./flow-output.js";
 import { describeBasis, externalLogging, logLevelsOf, withNotes } from "./message-basis.js";
@@ -174,7 +173,7 @@ export const flowDescriptionTools = [
       const values = new Map(
         rows?.map(({ ParameterKey: name, ParameterValue: value }) => [
           String(name),
-          typeof value !== "string" || !value ? "" : namesSecret(String(name)) ? REDACTED : value,
+          typeof value === "string" ? value : "",
         ]),
       );
       const content = archive.value && (await readFlowContent(archive.value, values));

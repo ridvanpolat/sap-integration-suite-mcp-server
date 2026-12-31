@@ -81,12 +81,14 @@ const waiting = (guid: string, daysAgo: number): Run =>
   ended(daysAgo * DAY, { guid, status: "PROCESSING", ranMs: null });
 
 it("shows messages that SAP has been trying again for days, in a flow without one in the window", async () => {
-  const { item, text } = await health({ runs: [retried("AGsecond", 6), retried("AGthird", 4), retried("AGfirst")] });
+  const log = { runs: [retried("AGsecond", 6), retried("AGthird", 4), retried("AGfirst")] };
+  const { item, basis, text } = await health(log);
   expect(item).toMatchObject({
     verdict: "no_messages",
     messages: { completed: 0, failed: 0, retry: 0, escalated: 0, processing: 0, total: 0 },
     failure_rate: null,
   });
+  expect(basis.notes).toEqual([expect.stringMatching(/^SAP's log holds no message .* that started in the window\./)]);
   const [startedAt, endedAt] = [iso(NOW - 9 * DAY), iso(NOW - DAY / 2)];
   expect(item.older_unfinished).toEqual({
     retry: { messages: 3, oldest: { message_guid: "AGfirst", started_at: startedAt, ended_at: endedAt } },
@@ -134,7 +136,7 @@ it("leaves out what is finished, and the messages of other flows", async () => {
   expect(item.older_unfinished).toEqual({ retry: NONE, processing: NONE });
 });
 
-it("changes no other number, no rate and no verdict, and takes two requests", async () => {
+it("changes no other number, no rate and no verdict, and takes two requests at the end", async () => {
   const history = runs(230, { hoursAgo: 20 }, "old");
   const failed = ended(HOUR, { guid: "AGfailed", status: "FAILED", error: "Refused" });
   const logs: ReadonlyArray<readonly Run[]> = [
@@ -158,6 +160,7 @@ it("changes no other number, no rate and no verdict, and takes two requests", as
     expect(item.older_unfinished).toMatchObject({ retry: { messages: 1 }, processing: { messages: 2 } });
     expect(text).toEqual({ ...textBefore, olderUnfinished: text["olderUnfinished"] });
     expect(lists()).toHaveLength(usual);
+    expect(lists().slice(-2)).toEqual(lists(OLDER));
   }
 });
 
@@ -211,6 +214,17 @@ describe("the number of older messages", () => {
       expect(url).toContain(" and LogStart lt datetime'2025-12-31T00:00:00'&$orderby=LogStart&$top=20&");
     }
   });
+
+  it("comes with the earliest of those read, in whatever order SAP lists them", async () => {
+    const at = (daysAgo: number) => `/Date(${NOW - daysAgo * DAY})/`;
+    const results = [3, 9, 5].map((daysAgo) => ({ MessageGuid: `AG${daysAgo}`, LogStart: at(daysAgo) }));
+    withOlder({ runs: [] }, () =>
+      Response.json({ d: { results: [{ MessageGuid: "AGnone" }, ...results], __count: "4" } }),
+    );
+    const { item } = await health(undefined);
+    const oldest = { message_guid: "AG9", started_at: iso(NOW - 9 * DAY) };
+    expect(item.older_unfinished).toMatchObject({ retry: { oldest }, processing: { oldest } });
+  });
 });
 
 describe("a tenant that doesn't answer for older messages", () => {
@@ -241,16 +255,58 @@ describe("a tenant that doesn't answer for older messages", () => {
     expect(basis.notes).toEqual([unknown("RETRY", "UPSTREAM_ERROR")]);
   });
 
-  it("isn't an excuse for anything else, such as a cancelled call", async () => {
-    const cancelled = new RequestCancelledError();
-    const client = { request: () => Promise.reject(cancelled) } as unknown as SapClient;
-    const nothing = Promise.resolve({ items: [], total: 0, complete: true });
-    await expect(olderUnfinished(client, {}, new Date(NOW), nothing)).rejects.toBe(cancelled);
+  it("keeps nothing else from the report when it asks for a pause", async () => {
+    const failed = ended(HOUR, { guid: "AGfailed", status: "FAILED", error: "Refused by the receiver" });
+    const pause = { status: 429, headers: { "retry-after": "60" } };
+    withOlder({ runs: [...runs(3), failed] }, () => new Response("Too many requests", pause));
+    const { item, basis } = await health(undefined);
+    expect(item).toMatchObject({
+      verdict: "degraded",
+      last_failure: { untrusted: { error: "Refused by the receiver" } },
+      older_unfinished: { retry: null, processing: null },
+    });
+    const code = "UPSTREAM_RATE_LIMITED";
+    expect(basis.notes).toEqual([unknown("RETRY", code), unknown("PROCESSING", code)]);
   });
 
-  it("holds the report up for ten seconds at most", async () => {
-    // The stub passes this on like an answer.
-    withOlder(log, () => new Promise(() => undefined) as unknown as Response);
+  it("keeps no other report waiting for a place, or from getting one", async () => {
+    await h.close();
+    // Three reports of two requests each fill all places from the start.
+    h = await connectHarness({ ...CHARACTERIZATION_ENV, SAP_MAX_CONCURRENCY: "2", SAP_MAX_QUEUE: "4" });
+    freezeNondeterminism();
+    await health({ runs: [] });
+    const three = ["acme_orders", "acme_invoices", "acme_returns"].map((integrationFlowId) =>
+      health(undefined, { integrationFlowId }),
+    );
+    for (const { item } of await Promise.all(three)) expect(item).toMatchObject({ messages: { total: 0 } });
+  });
+
+  it.each([
+    ["entries that are no messages", { results: [null, null], __count: "2" }, "INTERNAL_ERROR"],
+    ["an odd number, and none when asked for it", { results: [{}], __count: "2.5" }, "UPSTREAM_INVALID_RESPONSE"],
+  ])("can answer with %s", async (_what, d, code) => {
+    withOlder({ runs: runs(3) }, () => Response.json({ d }));
+    const { item, basis } = await health(undefined);
+    expect(item).toMatchObject({ messages: { total: 3 }, older_unfinished: { retry: null, processing: null } });
+    expect(basis.notes).toEqual([unknown("RETRY", code), unknown("PROCESSING", code)]);
+  });
+
+  it("isn't an excuse for a cancelled call", async () => {
+    const cancelled = new RequestCancelledError();
+    const client = { request: () => Promise.reject(cancelled) } as unknown as SapClient;
+    await expect(olderUnfinished(client, {}, new Date(NOW), true)).rejects.toBe(cancelled);
+  });
+
+  it("holds the report up for ten seconds at most, however many requests it takes", async () => {
+    const twenty = Array.from({ length: 20 }, (_, n) => retried(`AG${n}`));
+    const answer = sapMessageLog({ runs: [...runs(3), ...twenty] });
+    // The list comes after six seconds, and would need a count. The stub passes this on like an answer.
+    const late = (url: URL) =>
+      new Promise((resolve) => {
+        const request = { url, method: "GET", body: undefined };
+        setTimeout(() => resolve(answer(request)), 6_000);
+      }) as unknown as Response;
+    withOlder({ runs: runs(3) }, late);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"], now: NOW });
     try {
       let done: Awaited<ReturnType<typeof health>> | undefined;
@@ -259,8 +315,8 @@ describe("a tenant that doesn't answer for older messages", () => {
       expect(done).toBeUndefined();
       await vi.advanceTimersByTimeAsync(200);
       const { item, basis } = await asked;
-      expect(item).toMatchObject({ messages: { total: 3 }, older_unfinished: { retry: null, processing: null } });
-      expect(basis.notes?.[0]).toBe(unknown("RETRY", "UPSTREAM_TIMEOUT"));
+      expect(item).toMatchObject({ messages: { total: 3 }, older_unfinished: { retry: null, processing: NONE } });
+      expect(basis.notes).toEqual([unknown("RETRY", "UPSTREAM_TIMEOUT")]);
     } finally {
       vi.useRealTimers();
       freezeNondeterminism();

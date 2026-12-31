@@ -23,8 +23,7 @@
       "types": "./dist/flow-content.d.ts",
       "default": "./dist/flow-content.js"
     },
-    "./dist/*": "./dist/*",
-    "./package.json": "./package.json"
+    "./*": "./*"
   },
   "bin": {
     "sap-integration-suite-mcp-server": "dist/streamable-http.js",
