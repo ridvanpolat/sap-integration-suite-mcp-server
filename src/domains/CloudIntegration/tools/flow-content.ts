@@ -44,10 +44,11 @@ const NAMES_NO_SECRET = /(?:alias|name|url|uri|endpoint|type)$/;
 
 /** Everybody names parameters as they like, so this errs on the side of masking. */
 export function namesSecret(name: string): boolean {
+  // After the first step there are never two "_" in a row, so one is all there can be at the end.
   const plain = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
-    .replace(/_+$/, "");
+    .replace(/_$/, "");
   return SECRET_NAME.test(plain) && !NAMES_NO_SECRET.test(plain);
 }
 

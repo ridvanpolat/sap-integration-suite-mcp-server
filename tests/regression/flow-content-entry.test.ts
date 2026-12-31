@@ -59,7 +59,8 @@ describe("the functions for a program", () => {
   it("read an integration flow, and say what they can't read", async () => {
     expect((await readZip(ARCHIVE, LIMITS)).map(({ path: name }) => name)).toEqual(FILES.map((file) => file.path));
     expect(await readFlowContent(ARCHIVE, PARAMETERS)).toEqual(CONTENT);
-    expect(["ERP_Password", "ERP_Host"].map(namesSecret)).toEqual([true, false]);
+    // An alias names something next to the secret, whatever stands behind the word.
+    expect(["ERP_Password", "ERP_Host", "Secret alias (--)"].map(namesSecret)).toEqual([true, false, false]);
 
     const damaged = ARCHIVE.subarray(0, 100);
     await expect(readZip(damaged, LIMITS)).rejects.toThrow();
