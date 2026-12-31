@@ -122,6 +122,7 @@ export const designTools = [
     outputSchema: artifactOutput,
     sapRequests: {
       "`deploy`": "4: the version and its content before the deployment, and the latest guideline check after it",
+      "In addition, if SAP doesn't show the version that was asked for": "1",
       "Every other action": "1",
     },
     handler: async (args, ctx) => {

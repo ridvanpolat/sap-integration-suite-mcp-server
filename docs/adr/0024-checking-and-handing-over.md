@@ -81,7 +81,8 @@ it today, and gets a note after it with the same facts, because some clients pas
 it worked. `SUCCESS` doesn't mean that the flow has started, so there is a note then that says where to see that.
 
 The version and the hash are read right before the request to SAP. The check is read afterwards. So a deployment sends
-three requests more, or up to four besides if SAP sends a long list of checks in parts.
+three requests more, or up to four besides if SAP sends a long list of checks in parts. One more asks for the current
+version if SAP doesn't show the one that the call names.
 
 **With an approval, the version and the hash are those that were compared for it** (ADR 0021, section 6, step 5).
 Another look would be no safer: it leaves more time for somebody to save the artifact, and if SAP fails at that point,
@@ -120,8 +121,12 @@ number, the call ends with `NOT_AVAILABLE` and names it. By SAP's definition the
 above still holds.
 
 Everything that proves less goes to SAP as before: an artifact that the list doesn't have at all, a read that is refused
-or fails, an archive that isn't there although the list has the version, and a current version without a number, as a
-draft can be. Nobody has tried what SAP does then with the number of the last saved version.
+or fails, a version of which SAP has the entry in the list and not the archive, or the archive and not the entry, and a
+current version without a number, as a draft can be. Nobody has tried what SAP does then with the number of the last
+saved version.
+
+A plan needs more. While SAP doesn't say which version it has in place of the one that isn't there, nobody knows whether
+there is such an integration flow. So there is no plan then (ADR 0021).
 
 **With `expectedContentHash`, the content is needed.** The version and the content are read like everything else then:
 again after a failure, and for as long as `SAP_TIMEOUT_MS` allows. If SAP can't show them just now, the call ends with

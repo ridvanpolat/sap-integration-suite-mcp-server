@@ -12,7 +12,14 @@ import { odataAnd, odataDateCompare, odataEq, odataKey } from "../../../core/oda
 import { readCollection } from "../../../core/odata-pages.js";
 import { sapCode } from "../../../core/results.js";
 import { compact, countMessages, epochMs, iso } from "./diagnostics-support.js";
-import { artifactPath, DownloadBlockedError, readArtifact, versionIn, type SavedArtifact } from "./artifact-files.js";
+import {
+  artifactPath,
+  DownloadBlockedError,
+  otherVersion,
+  readFiles,
+  versionIn,
+  type SavedArtifact,
+} from "./artifact-files.js";
 import { doubtsAbout, shownCheck } from "./deployment.js";
 import { endpointsOf, type Row } from "./flow-endpoints.js";
 import { asText, guidelineChecks, latestOf } from "./guidelines.js";
@@ -41,11 +48,16 @@ interface SavedContent {
 
 /** What is saved, with its parameters: a flow can be changed without a new version. */
 async function readSaved(client: SapClient, flow: SavedArtifact): Promise<SavedContent | undefined> {
-  const found = await ifThere(readArtifact(client, flow).then((data) => ({ data }))).catch((error: unknown) => {
+  const found = await ifThere(readFiles(client, flow).then((data) => ({ data }))).catch((error: unknown) => {
     if (error instanceof SapApiError && error.status === 400) throw new ToolInputError(NO_CONTENT, "NOT_AVAILABLE");
     throw error instanceof DownloadBlockedError ? new DownloadBlockedError(NOT_HERE) : error;
   });
-  if (!found) return undefined;
+  if (!found) {
+    // If SAP doesn't say what it has instead, nobody knows whether there is such a flow, so there is no plan.
+    const other = await otherVersion(client, flow);
+    if (other) throw other;
+    return undefined;
+  }
   const { hash, files } = found.data;
   if (hash === undefined) throw new ToolInputError(NO_HASH, "UPSTREAM_INVALID_RESPONSE");
   return { hash, version: versionIn(files) };

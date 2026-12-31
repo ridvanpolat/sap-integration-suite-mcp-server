@@ -336,6 +336,14 @@ describe("SAP hands out the current version of an artifact only", () => {
     expect(text).toMatch(/^\[UPSTREAM_NOT_FOUND\] /);
   });
 
+  it("and isn't named in place of itself when only its content isn't there", async () => {
+    await start(({ url }) =>
+      url.pathname.endsWith("/$value") ? sapError(404, "Not found") : entity({ Id: "orders", Version: "1.0.1" }),
+    );
+    const { text } = await call(READ, { ...FLOW, action: "list", version: "1.0.1" });
+    expect(text).toMatch(/^\[UPSTREAM_NOT_FOUND\] /);
+  });
+
   it("whose number is only repeated if it is one", async () => {
     await start(({ url }) =>
       decodeURIComponent(url.pathname).includes("Version='active'")

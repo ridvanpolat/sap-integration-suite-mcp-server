@@ -29,6 +29,15 @@ All notable changes to this project are documented in this file. The format foll
   have started. If SAP doesn't show whether it has the version, the call goes to SAP as before. This has not run against
   a tenant yet.
 
+### Fixed
+
+- **What is said about a version that SAP doesn't show**: two answers were wrong if a call named the number of a version.
+  If SAP didn't have it, and then refused or failed to say which one it has, the plan of a deployment said that there is
+  no such integration flow, and a person could approve that. Now there is no plan, and the error is that of SAP's answer
+  ([ADR 0021](docs/adr/0021-changes-with-approval.md)). And if SAP had the version, but not its content, the error or the
+  note said that SAP has another version, with the number of the same one. Now it says that the content isn't there.
+  *Migrate*: `sap_cpi_read_artifact_content` answers `UPSTREAM_NOT_FOUND` in the second case, and not `NOT_AVAILABLE`.
+
 ## [4.4.0] - 2026-12-31
 
 For whoever checks an integration flow before it is deployed, or registers what was deployed: one new tool for SAP's
