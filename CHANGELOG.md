@@ -9,8 +9,9 @@ All notable changes to this project are documented in this file. The format foll
 ### Fixed
 
 - **A port that another program has**: if something else already listened on `PORT`, the server logged
-  `server.listening` all the same. It served nobody then, and clients talked to the other program. Now it ends with exit
-  code 1, and the error names the port and the setting. An error about `MCP_METRICS_PORT` names both as well.
+  `server.listening` all the same. Then it ended with exit code 0, or with a metrics port ran on without serving
+  anybody, while clients talked to the other program. Now it ends with exit code 1, and the error names the port, the
+  reason and the settings. An error about `MCP_METRICS_PORT` does so as well.
   *Migrate*: nothing, unless such a start has gone unnoticed so far.
 
 ## [4.2.0] - 2026-12-30
