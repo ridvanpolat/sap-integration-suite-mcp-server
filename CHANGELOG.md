@@ -30,9 +30,9 @@ All notable changes to this project are documented in this file. The format foll
 - **Parameters of an integration flow that are named like a secret are masked in every result**: nobody should
   externalize a password, and some do. `sap_cpi_describe_integration_flow` has always shown `[REDACTED]` in place of the
   value of a parameter such as `db_password`. Now the results that have the parameters in SAP's own form do the same:
-  those of `sap_cpi_manage_designtime_artifact` with `configurations`, of the export tool (`sap_export_get`) in JSON,
-  and of `sap_cpi_get_entity` and `sap_cpi_query_entities` if SAP sends parameters with `expand`
-  ([ADR 0008](docs/adr/0008-output-redaction.md)).
+  those of `sap_cpi_manage_designtime_artifact` with `configurations` and of the export tool (`sap_export_get`) in JSON
+  ([ADR 0008](docs/adr/0008-output-redaction.md)). `sap_cpi_get_entity` and `sap_cpi_query_entities` would do so too, if
+  SAP sent parameters with `expand`. A test tenant refused that with status 501.
   *Migrate*: a program that reads such values there gets `[REDACTED]`. The name, the type and the description of the
   parameter stay, and so does an empty value. A name that ends with `alias`, `name`, `url`, `uri`, `endpoint`, `type`,
   `expiry`, `expiration`, `lifetime` or `validity` doesn't count as one of a secret, and a password inside another value
