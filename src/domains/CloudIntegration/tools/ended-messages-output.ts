@@ -15,8 +15,8 @@ import {
   untrustedTexts,
   type DataFor,
 } from "../../../core/results.js";
-import { compact, epochMs, flowOf, iso } from "./diagnostics-support.js";
-import { basisOf, basisSchema, fingerprintFormatSchema, flowName, windowSchema } from "./diagnostics-output.js";
+import { compact, epochMs, flowName, flowOf, iso } from "./diagnostics-support.js";
+import { basisOf, basisSchema, fingerprintFormatSchema, windowSchema } from "./diagnostics-output.js";
 import type { EndedMessage, Span } from "./ended-messages-page.js";
 import { ERROR_FINGERPRINT } from "./error-fingerprint.js";
 import type { describeBasis } from "./message-basis.js";

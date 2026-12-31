@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Messages from before the window in a summary of failures**: `sap_cpi_summarize_failures` counts a message by its
+  start. So one that SAP has been trying again for days was in no summary but that of its first day, and nothing said so.
+  The new field `older_unfinished` of `summary` (in the text `olderUnfinished`) says how many messages that started before
+  the window are in `RETRY` now, and which of them started first, with its integration flow. The health report has had
+  such a field since 4.3.0 ([runbook](docs/operations.md#what-the-message-diagnostics-rest-on)).
+  *Migrate*: every other number is the same as before. Each summary takes one more request to SAP, after the others. If
+  SAP refuses it, or takes too long, `retry` is `null` and the summary comes all the same. A snapshot of `tools/list`
+  differs in the description and the output schema of this tool.
+
 ## [4.4.0] - 2026-12-31
 
 For whoever checks an integration flow before it is deployed, or registers what was deployed: one new tool for SAP's

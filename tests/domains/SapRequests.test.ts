@@ -236,40 +236,53 @@ describe("sap_cpi_summarize_failures", () => {
 
   it("sends the requests that docs/tools.md gives", async () => {
     expect(documentedRequests(TOOL)).toEqual({
-      "One integration flow with at most 200 messages in the window": "1",
-      "One with more messages, or all integration flows": "4",
+      "One integration flow with at most 200 messages in the window": "2",
+      "One with more messages, or all integration flows": "5",
       "All integration flows with a `messageFilter`": "as for one flow",
+      "In addition, with exactly 20 messages in RETRY from before the window": "1",
       "In addition, with `customHeader` in `messageFilter`, if any message fits": "1",
       "In addition, for all integration flows, for each status with exactly `maxMessages` messages": "1",
       "In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default)":
         "1 to 3",
       [LOGGING]: "1",
     });
-    expect(await requestsOf(TOOL, ONE, { runs: runs(200) })).toBe(1);
-    expect(await requestsOf(TOOL, ONE, { runs: MANY })).toBe(4);
-    expect(await requestsOf(TOOL, {}, { runs: FEW })).toBe(4);
+    expect(await requestsOf(TOOL, ONE, { runs: runs(200) })).toBe(2);
+    expect(await requestsOf(TOOL, ONE, { runs: MANY })).toBe(5);
+    expect(await requestsOf(TOOL, {}, { runs: FEW })).toBe(5);
     // However many of them are read.
     const failed = runs(900, { status: "FAILED" });
-    expect(await requestsOf(TOOL, { maxMessages: 1000, errorSamples: 0 }, { runs: failed })).toBe(4);
+    expect(await requestsOf(TOOL, { maxMessages: 1000, errorSamples: 0 }, { runs: failed })).toBe(5);
     // A full list whose number is no larger doesn't show that this number covers all.
     for (const statuses of [["FAILED"], ["FAILED", "ESCALATED", "RETRY"]]) {
       const log = { runs: [...FEW, ...statuses.flatMap((status) => runs(5, { status }))] };
-      expect(await requestsOf(TOOL, { maxMessages: 5, errorSamples: 0 }, log)).toBe(4 + statuses.length);
+      expect(await requestsOf(TOOL, { maxMessages: 5, errorSamples: 0 }, log)).toBe(5 + statuses.length);
+    }
+    for (const [older, more] of [
+      [19, 0],
+      [20, 1],
+      [21, 0],
+    ] as const) {
+      const log = { runs: [...FEW, ...runs(older, { status: "RETRY", hoursAgo: 90 }, "older")] };
+      expect(await requestsOf(TOOL, {}, log)).toBe(5 + more);
+      expect(await requestsOf(TOOL, ONE, log)).toBe(2 + more);
     }
   });
 
   it("asks for the messages of an interface as for those of a flow, and once more by a custom header", async () => {
     for (const args of [{}, ONE]) {
       for (const [log, requests] of [
-        [runs(200), 1],
-        [MANY, 4],
-        [[...FEW, ...runs(5, { status: "FAILED" })], 4],
+        [runs(200), 2],
+        [MANY, 5],
+        [[...FEW, ...runs(5, { status: "FAILED" })], 5],
       ] as const) {
         const own = { ...args, maxMessages: 5, errorSamples: 0 };
         expect(await requestsOf(TOOL, { ...own, ...BY_PROPERTIES }, sharing(log))).toBe(requests);
         expect(await requestsOf(TOOL, { ...own, ...BY_HEADER }, sharing(log))).toBe(requests + 1);
       }
-      expect(await requestsOf(TOOL, { ...args, ...BY_HEADER }, { runs: MANY })).toBe(1);
+      expect(await requestsOf(TOOL, { ...args, ...BY_HEADER }, { runs: MANY })).toBe(2);
+      // Older messages alone are a reason to ask as well.
+      const older = sharing(runs(2, { status: "RETRY", hoursAgo: 90 }));
+      expect(await requestsOf(TOOL, { ...args, ...BY_HEADER }, older)).toBe(2 + 1);
     }
   });
 
@@ -282,11 +295,11 @@ describe("sap_cpi_summarize_failures", () => {
       [3, 3],
       [60, 3],
     ] as const) {
-      expect(await requestsOf(TOOL, ONE, { runs: [...FEW.slice(60), ...failed(messages)] })).toBe(1 + texts);
+      expect(await requestsOf(TOOL, ONE, { runs: [...FEW.slice(60), ...failed(messages)] })).toBe(2 + texts);
     }
     const flows = Array.from({ length: 7 }, (_, n) => failed(4, `acme_${n}`));
     // The five most affected flows, unless the caller asks for others.
-    expect(await requestsOf(TOOL, {}, { runs: flows.flat() })).toBe(4 + 5 * 3);
+    expect(await requestsOf(TOOL, {}, { runs: flows.flat() })).toBe(5 + 5 * 3);
   });
 });
 

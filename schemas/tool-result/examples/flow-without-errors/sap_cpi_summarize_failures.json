@@ -23,7 +23,12 @@
       "analysed": 0,
       "complete": true,
       "integration_flows_with_failures": 0,
-      "integration_flows_affected": 0
+      "integration_flows_affected": 0,
+      "older_unfinished": {
+        "retry": {
+          "messages": 0
+        }
+      }
     },
     "items": [],
     "page": {

@@ -426,16 +426,17 @@ Structured result:
 
 ### `sap_cpi_summarize_failures`
 
-Summarize the messages with errors in a time window: how many failed, were escalated or are being retried, the failure rate, and per integration flow the counts, first and last failure and the distinct errors of the latest messages, each with a fingerprint that stays the same for the same error. Use it to answer 'what is failing and why' in one call. `basis` says when SAP's log can't carry the numbers.
+Summarize the messages with errors in a time window: how many failed, were escalated or are being retried, the failure rate, and per integration flow the counts, first and last failure and the distinct errors of the latest messages, each with a fingerprint that stays the same for the same error. Use it to answer 'what is failing and why' in one call. All of this goes by the messages that started in the window; how many older ones SAP still tries again comes with it. `basis` says when SAP's log can't carry the numbers.
 
 - **Annotations**: read-only
 - **Access**: read
 
 | One call | Requests to SAP |
 |---|---|
-| One integration flow with at most 200 messages in the window | 1 |
-| One with more messages, or all integration flows | 4 |
+| One integration flow with at most 200 messages in the window | 2 |
+| One with more messages, or all integration flows | 5 |
 | All integration flows with a `messageFilter` | as for one flow |
+| In addition, with exactly 20 messages in RETRY from before the window | 1 |
 | In addition, with `customHeader` in `messageFilter`, if any message fits | 1 |
 | In addition, for all integration flows, for each status with exactly `maxMessages` messages | 1 |
 | In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default) | 1 to 3 |
@@ -476,6 +477,19 @@ Structured result:
     complete: boolean; // False when SAP has more messages with errors than were analysed
     integration_flows_with_failures: number;
     integration_flows_affected: number;
+    older_unfinished: { // Messages with an error that started before the window and aren't finished at the time of the call. No other field counts them. Null if SAP doesn't answer; basis.notes says why
+      retry: { // SAP tries these again. A message that was removed from an external broker stays in RETRY as well, SAP says
+        messages: number;
+        oldest?: { // The one that started first
+          message_guid?: string;
+          started_at: string; // date-time
+          ended_at?: string; // date-time. In RETRY: when the latest attempt ended
+          untrusted: {
+            integration_flow_id?: string;
+          };
+        };
+      } | null;
+    };
   };
   basis: { // What the result rests on, and what SAP's log can't show
     log_levels?: string[];

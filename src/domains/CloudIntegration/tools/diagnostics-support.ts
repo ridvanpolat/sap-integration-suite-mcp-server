@@ -125,6 +125,9 @@ export function flowOf(m: MplRecord): string {
   return m.IntegrationArtifact?.Id ?? m.IntegrationFlowName ?? UNKNOWN_FLOW;
 }
 
+/** For the structured form, which leaves out what SAP doesn't name. */
+export const flowName = (flow: unknown) => (flow === UNKNOWN_FLOW ? undefined : flow);
+
 export function summarizeMessage(m: MplRecord) {
   const start = epochMs(m.LogStart);
   const end = epochMs(m.LogEnd);

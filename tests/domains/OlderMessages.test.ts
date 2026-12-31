@@ -1,9 +1,9 @@
 /**
  * tests/domains/OlderMessages.test.ts
  *
- * Messages that started before the window of a health report and aren't finished. The report counts by the start, so
- * one that SAP has been trying again for days is in none of its numbers. ProcessHealth.test.ts compares the numbers here
- * with any log.
+ * Messages that started before the window of a report and aren't finished. A report counts by the start, so one that SAP
+ * has been trying again for days is in none of its numbers. ProcessHealth.test.ts compares the numbers of a health
+ * report with any log.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,17 +30,20 @@ import {
 } from "../support/sap-message-log.js";
 
 const TOOL = "sap_cpi_get_process_health";
+const SUMMARY = "sap_cpi_summarize_failures";
 const DAY = 24 * HOUR;
 const NONE = { messages: 0 };
 
 let h: ConnectedHarness;
 let schema: Record<string, unknown>;
+let summarySchema: Record<string, unknown>;
 
 beforeEach(async () => {
   h = await connectHarness({ ...CHARACTERIZATION_ENV, SAP_RETRY_BASE_DELAY_MS: "1" });
   freezeNondeterminism();
   const { tools } = await h.client.listTools();
-  schema = closed(tools.find(({ name }) => name === TOOL)?.outputSchema ?? {});
+  const schemaOf = (tool: string) => closed(tools.find(({ name }) => name === tool)?.outputSchema ?? {});
+  [schema, summarySchema] = [schemaOf(TOOL), schemaOf(SUMMARY)];
 });
 afterEach(() => h.close());
 
@@ -347,6 +350,137 @@ describe("with a messageFilter", () => {
   it("says nothing about them if the tenant ignores the filter", async () => {
     const { item, basis } = await health({ runs: older, ignoresHeaderFilter: "in lists" }, byHeader);
     expect(item).toMatchObject({ messages: { total: 0 }, older_unfinished: { retry: null, processing: NONE } });
+    expect(basis.notes?.[0]).toMatch(/still in RETRY isn't known: NOT_AVAILABLE\.$/);
+  });
+});
+
+describe("a summary of failures", () => {
+  type Counts = Record<string, unknown> & { older_unfinished: { retry: unknown } };
+
+  async function summary(log: MessageLogOptions | undefined, args: Record<string, unknown> = {}) {
+    if (log) h.recorder.respondWith(sapMessageLog(log));
+    h.recorder.calls.length = 0;
+    const result = await h.client.callTool({ name: SUMMARY, arguments: args });
+    expect(result.isError, textOf(result)).toBeFalsy();
+    const structured = JSON.parse(JSON.stringify(result.structuredContent)) as {
+      summary: Counts;
+      items: unknown[];
+      basis: { notes?: string[] };
+    };
+    expect(problemsOf(summarySchema, result.structuredContent)).toBeUndefined();
+    return { ...structured, text: JSON.parse(textOf(result)) as Record<string, unknown> };
+  }
+  const startedAt = iso(NOW - 9 * DAY);
+  const endedAt = iso(NOW - DAY / 2);
+
+  it("shows those that SAP still tries again, of all integration flows, and the flow of the first", async () => {
+    const older = [
+      retried("AGsecond", 6),
+      retried("AGfirst", 9, { flow: "acme_returns" }),
+      waiting("AGwaiting", 30),
+      ended(DAY / 2, { guid: "AGfailed", status: "FAILED", ranMs: 20 * DAY, error: "Refused" }),
+    ];
+    const { summary: counts, items, basis, text } = await summary({ runs: [...older, ...runs(3)] });
+    expect(counts).toMatchObject({ failed: 0, retry: 0, all_messages: 3, integration_flows_affected: 0 });
+    expect(items).toEqual([]);
+    expect(counts.older_unfinished).toEqual({
+      retry: {
+        messages: 2,
+        oldest: {
+          message_guid: "AGfirst",
+          started_at: startedAt,
+          ended_at: endedAt,
+          untrusted: { integration_flow_id: "acme_returns" },
+        },
+      },
+    });
+    expect(text["olderUnfinished"]).toEqual({
+      retry: { messages: 2, oldest: { messageGuid: "AGfirst", integrationFlow: "acme_returns", startedAt, endedAt } },
+    });
+    expect(basis.notes).toBeUndefined();
+  });
+
+  it("has those of one integration flow if one is asked for", async () => {
+    const older = [retried("AGother", 9, { flow: "acme_returns" }), retried("AGown", 6)];
+    const { summary: counts } = await summary({ runs: older }, { integrationFlowId: "acme_orders" });
+    expect(counts).toMatchObject({
+      all_messages: 0,
+      older_unfinished: { retry: { messages: 1, oldest: { message_guid: "AGown" } } },
+    });
+    const { summary: none } = await summary({ runs: older }, { integrationFlowId: "acme_invoices" });
+    expect(none.older_unfinished).toEqual({ retry: NONE });
+  });
+
+  it("changes no other number, and takes one request at the end", async () => {
+    const failed = runs(3, { status: "FAILED", error: "Refused" });
+    const inRetry = runs(2, { status: "RETRY", error: "Refused" });
+    const older = [retried("AGold"), waiting("AGolder", 20)];
+    const logs: ReadonlyArray<readonly Run[]> = [[], runs(3), [...runs(230, {}, "many"), ...failed, ...inRetry]];
+    for (const args of [{}, { integrationFlowId: "acme_orders" }]) {
+      for (const log of logs) {
+        const before = await summary({ runs: log }, args);
+        const usual = lists().length;
+        const after = await summary({ runs: [...log, ...older] }, args);
+        const { older_unfinished: found, ...others } = after.summary;
+        expect(found).toMatchObject({ retry: { messages: 1 } });
+        expect({ ...others, older_unfinished: { retry: NONE } }).toEqual(before.summary);
+        expect([after.items, after.basis]).toEqual([before.items, before.basis]);
+        expect(after.text).toEqual({ ...before.text, olderUnfinished: after.text["olderUnfinished"] });
+        expect(lists()).toHaveLength(usual);
+        expect(lists(OLDER)).toEqual([expect.stringContaining("Status eq 'RETRY'")]);
+        expect(lists().at(-1)).toBe(lists(OLDER)[0]);
+      }
+    }
+  });
+
+  it("says that one can have been delivered if SAP's log wouldn't show it", async () => {
+    const { basis, text } = await summary({ runs: [retried("AGold", 9, { level: "ERROR" }), ...runs(3)] });
+    expect(basis.notes).toEqual([expect.stringMatching(/a retry that succeeds\. So they may have been delivered\.$/)]);
+    expect(text["basis"]).toMatchObject({ notes: basis.notes });
+  });
+
+  it("comes without them if SAP doesn't answer, and has everything else", async () => {
+    const failed = ended(HOUR, { guid: "AGfailed", status: "FAILED", error: "Refused by the receiver" });
+    for (const [status, code] of [
+      [500, "UPSTREAM_ERROR"],
+      [429, "UPSTREAM_RATE_LIMITED"],
+    ] as const) {
+      withOlder({ runs: [...runs(3), failed, retried("AGold")] }, () => sapError(status));
+      const { summary: counts, items, basis, text } = await summary(undefined);
+      expect(counts).toMatchObject({ failed: 1, failure_rate: 0.25, older_unfinished: { retry: null } });
+      expect(items).toMatchObject([{ errors: [{ untrusted: { error: "Refused by the receiver" } }] }]);
+      expect(basis.notes).toEqual([
+        `How many messages from before the window are still in RETRY isn't known: ${code}.`,
+      ]);
+      expect(text).toMatchObject({ olderUnfinished: { retry: null } });
+      expect(lists(OLDER)).toHaveLength(1);
+    }
+  });
+
+  it("names no flow for a message of which SAP doesn't say it", async () => {
+    const started = `/Date(${NOW - 9 * DAY})/`;
+    withOlder({ runs: [] }, () =>
+      Response.json({ d: { results: [{ MessageGuid: "AGold", LogStart: started }], __count: "1" } }),
+    );
+    const { summary: counts } = await summary(undefined);
+    expect(counts.older_unfinished.retry).toEqual({
+      messages: 1,
+      oldest: { message_guid: "AGold", started_at: startedAt, untrusted: {} },
+    });
+  });
+
+  it("has only those of the interface with a messageFilter", async () => {
+    const older = [
+      retried("AGorder", 5, { sender: "SHOP", headers: { Interface: "ORDERS" } }),
+      retried("AGpayment", 9, { headers: { Interface: "PAYMENTS" } }),
+    ];
+    const byHeader = { messageFilter: { customHeader: { name: "Interface", value: "ORDERS" } } };
+    for (const args of [{ messageFilter: { sender: "SHOP" } }, byHeader]) {
+      const { summary: counts } = await summary({ runs: older }, args);
+      expect(counts.older_unfinished).toMatchObject({ retry: { messages: 1, oldest: { message_guid: "AGorder" } } });
+    }
+    const { summary: counts, basis } = await summary({ runs: older, ignoresHeaderFilter: "in lists" }, byHeader);
+    expect(counts.older_unfinished).toEqual({ retry: null });
     expect(basis.notes?.[0]).toMatch(/still in RETRY isn't known: NOT_AVAILABLE\.$/);
   });
 });

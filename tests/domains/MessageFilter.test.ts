@@ -369,7 +369,8 @@ describe("the requests of a call with messageFilter", () => {
   it("don't ask whether an empty list was filtered", async () => {
     await tenant({ runs: SHARED });
     await call(FAILURES, { messageFilter: byHeader("RETURNS") });
-    expect(sent("/MessageProcessingLogs")).toHaveLength(1);
+    // The messages of the window and those from before it, and no request with a value that no message has.
+    expect(optionOf("filterCustomHeaderProperties")).toEqual(Array(2).fill("'interface' eq 'RETURNS'"));
   });
 });
 
