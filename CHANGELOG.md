@@ -31,10 +31,10 @@ All notable changes to this project are documented in this file. The format foll
   says whether a parameter may hold a secret. Types are included, and the version of the package covers all three
   ([README](README.md#reading-an-integration-flow-from-a-file),
   [ADR 0028](docs/adr/0028-reading-an-integration-flow-from-a-file.md)).
-  *Migrate*: `package.json` has `exports` now, and a program can import only what is listed there. The server under the
-  name of the package, `package.json` and every file below `dist` are on the list, so each `import` works as before; only
-  a `require` of a file below `dist` now needs its ending, `.js`. The version doesn't cover the files below `dist`, and a
-  later major version can close them.
+  *Migrate*: `package.json` has `exports` now, the list of what a program can import. The server under the name of the
+  package and every file under its path are on it, so each `import` works as before; only a `require` of a file below
+  `dist` now needs its ending, `.js`. The version doesn't cover the files below `dist`, and a later major version can
+  take them off the list.
 
 ### Fixed
 

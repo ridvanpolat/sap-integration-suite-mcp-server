@@ -61,13 +61,17 @@ export function describeParameter(row: Readonly<Record<string, unknown>>): Param
 }
 
 /**
- * Puts in the values of `{{parameter}}`. One without a value, or that SAP didn't give, stays as it is. The rest of a
- * long text is left out, once there is more than anybody reads.
+ * Puts in the values of `{{parameter}}`, but none that may be a secret. One without a value, or that SAP didn't give,
+ * stays as it is. The rest of a long text is left out, once there is more than anybody reads.
  */
 function resolve(text: string, parameters: ReadonlyMap<string, string>): string {
+  const valueOf = (name: string) => {
+    const value = parameters.get(name);
+    return value && namesSecret(name) ? REDACTED : value?.slice(0, MAX_READ + 1);
+  };
   let out = "";
   for (const [part, name] of text.matchAll(/\{\{([^{}]{1,500})\}\}|[^{]{1,500}|\{/g)) {
-    out += (name && parameters.get(name)?.slice(0, MAX_READ + 1)) || part;
+    out += (name && valueOf(name)) || part;
     if (out.length > MAX_READ) break;
   }
   return out;

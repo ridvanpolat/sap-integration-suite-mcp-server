@@ -20,7 +20,7 @@ every release can move or change them.
 
    | Function | What it returns |
    |---|---|
-   | `readFlowContent(archive, parameters)` | `hash`, `startedBy`, `channels`, `exceptionSubprocesses`, and in `notes` what couldn't be read. As in the tool, a channel has known settings only, and what looks like a credential is masked |
+   | `readFlowContent(archive, parameters)` | `hash`, `startedBy`, `channels`, `exceptionSubprocesses`, and in `notes` what couldn't be read. As in the tool, a channel has known settings only, and what looks like a credential is masked. So is the value of a parameter whose name speaks of a secret |
    | `readZip(archive, limits)` | the files of a ZIP archive. It fails if the archive is damaged or goes beyond the limits of the caller |
    | `namesSecret(name)` | whether a parameter with this name may hold a secret |
 
@@ -30,8 +30,8 @@ every release can move or change them.
    version removes or renames something. Their types are written out in `src/flow-content.ts`. An inner change that
    doesn't fit them doesn't compile. No other types are published.
 
-3. **`package.json` gets `exports`**, the list of what a program can import. It has the server, the new entry point,
-   `package.json`, and every file below `dist`, so that no program breaks. The files below `dist` aren't covered by the
+3. **`package.json` gets `exports`**, the list of what a program can import. It has the server, the new entry point, and
+   every file of the package under its path, so that no program breaks. The files below `dist` aren't covered by the
    version, and the next major version can take them off the list.
 
 ## Alternatives considered
