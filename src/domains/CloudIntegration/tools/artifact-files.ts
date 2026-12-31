@@ -87,6 +87,16 @@ export interface ArtifactFiles {
   readonly hash?: string | undefined;
 }
 
+/** SAP has the artifact, but not in the version that was asked for. */
+export class OtherVersionError extends ToolInputError {
+  /** @param current SAP's number of the version that it has. Missing when SAP names it with something else. */
+  constructor(readonly current: string | undefined) {
+    const which = current === undefined ? "" : `, which is ${current}`;
+    const text = `SAP has this artifact, but not in the version that was asked for: it hands out the current one only${which}. Leave the version out to get it.`;
+    super(text, "NOT_AVAILABLE");
+  }
+}
+
 /**
  * What a 404 for the number of a version means: another version, or no such artifact. SAP's definition offers a number
  * "for retrieving the current version", and a tenant has none of the earlier ones.
@@ -97,9 +107,7 @@ export async function whyMissing(client: SapClient, asked: SavedArtifact, error:
   const current = await client.get<{ readonly Version?: unknown } | null>(path).catch(() => undefined);
   if (!current) return error;
   const number = String(current.data?.Version);
-  const which = NUMBER.test(number) ? `, which is ${number}` : "";
-  const text = `SAP has this artifact, but not in the version that was asked for: it hands out the current one only${which}. Leave the version out to get it.`;
-  return new ToolInputError(text, "NOT_AVAILABLE");
+  return new OtherVersionError(NUMBER.test(number) ? number : undefined);
 }
 
 export async function readArtifact(client: SapClient, artifact: SavedArtifact): Promise<ArtifactFiles> {

@@ -305,6 +305,10 @@ the registration of a change needs:
 - **To deploy what you have read**, name its `content_hash` as `expectedContentHash`. If the content is another one now,
   nothing is deployed: `[CONTENT_CHANGED]`. If SAP doesn't show the content, the answer is `[NOT_AVAILABLE]`, which it
   is at present for every flow, because [SAP blocks the download](#reading-the-content-of-artifacts).
+- **Only the current version can be deployed.** If the call names a number that SAP doesn't have, nothing is sent: the
+  answer is `[NOT_AVAILABLE]` with the number of the current version. To go back to an earlier one, restore it in the
+  [version history](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/versioning-of-artifacts-cb536a3.md)
+  of SAP's editor first. If SAP doesn't show whether it has the version, the call goes to SAP as it is.
 - The version and the content are read right before the deployment, and the check after it. SAP offers no way to rule
   out that somebody else saves the artifact in between.
 - **The number alone doesn't say what was deployed**, only the hash does. For an artifact with changes since its last
@@ -1012,7 +1016,7 @@ release does. A weekly workflow scans the published image for both platforms.
 | `sap_cpi_check_artifact` answers `[UPSTREAM_FORBIDDEN]` for `validate` | SAP asks for the role `WorkspaceArtifactsDeploy`, although a validation deploys nothing | add the role if the key may deploy. Otherwise leave out the action |
 | `guideline_results` answers `not_found`, or with an old `checked_at` | nobody has checked the artifact, or SAP isn't done yet | start `check_guidelines` and ask again a little later |
 | `content_hash` is `null` after a deployment | `basis.notes` says why: SAP blocks the download (SAP Note 3869706), SAP hands out no content of packages that can only be configured, the key lacks `WorkspacePackagesRead`, or the archive that SAP sent names another version | the deployment has started all the same; `deploy_status` says how it went |
-| `deploy` with a `version` answers `[UPSTREAM_ERROR]` with status 500 and "No message available." | SAP doesn't have that version. It has the current one only | leave out `version`, or name the one that `get` shows |
+| `deploy` with a `version` answers `[NOT_AVAILABLE]`, or `[UPSTREAM_ERROR]` with status 500 and "No message available." | SAP doesn't have that version. It has the current one only. The second answer is SAP's own: it comes when the server couldn't see that before the deployment, for example without the role `WorkspacePackagesRead` | leave out `version`. To deploy an earlier one, restore it in the version history of SAP's editor first |
 | `task_id` is missing after a deployment | SAP's answer was empty, or has nothing that looks like an ID | the deployment has started all the same. `sap_cpi_manage_runtime_artifact` with `get_status` shows which version runs, and since when. Please open an issue with the form of the answer, without the ID itself |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
 | Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier. The pause it asked for (`Retry-After`), alone or with the requests that waited before this one, takes longer than the deadline | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |

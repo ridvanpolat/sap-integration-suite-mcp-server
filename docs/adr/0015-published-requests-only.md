@@ -113,7 +113,8 @@ Some tools give `NOT_AVAILABLE` after asking SAP:
   there is no such resource, it says where to look instead.
 - SAP blocks the download of integration content at present, and has no earlier versions of an
   artifact. The tools that read content say which of the two it is
-  ([ADR 0022](0022-reading-the-content-of-artifacts.md)).
+  ([ADR 0022](0022-reading-the-content-of-artifacts.md)). A deployment of a version that SAP doesn't
+  have is refused as well ([ADR 0024](0024-checking-and-handing-over.md)).
 
 Some lists can't be filtered at SAP: data stores, their entries, variables and partners. The server
 reads such a list, at most five pages of SAP's 1,000 entries, filters it itself, and says so when

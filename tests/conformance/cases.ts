@@ -208,6 +208,13 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
     ),
   ]),
   call("sap_cpi_describe_integration_flow", { integrationFlowId: "acme_orders", version: "1.0.4" }, currentVersionOnly),
+  // With the download blocked as well, a deployment has to ask for itself.
+  call(
+    "sap_cpi_manage_designtime_artifact",
+    { action: "deploy", artifactId: "acme_orders", version: "1.0.4" },
+    (request) =>
+      request.url.pathname.endsWith("/$value") ? new Response(null, { status: 403 }) : currentVersionOnly(request),
+  ),
 
   ...["integration_flow", "script_collection"].flatMap((artifactType) => [
     call("sap_cpi_check_artifact", { action: "check_guidelines", artifactType, artifactId: "acme_orders" }),

@@ -33,7 +33,15 @@ import {
 } from "../../../core/results.js";
 import type { ToolContext } from "../../../core/tools.js";
 import { maybeDone } from "../../../core/unknown-outcome.js";
-import { areOtherVersions, artifactPath, readArtifact, versionIn, type SavedArtifact } from "./artifact-files.js";
+import {
+  areOtherVersions,
+  artifactPath,
+  OtherVersionError,
+  readArtifact,
+  versionIn,
+  whyMissing,
+  type SavedArtifact,
+} from "./artifact-files.js";
 import { compact, iso } from "./diagnostics-support.js";
 import type { Row } from "./flow-endpoints.js";
 import { asText, guidelineChecks, latestOf, type GuidelineCheck } from "./guidelines.js";
@@ -123,6 +131,45 @@ export function doubtsAbout(...versions: Parameters<typeof compareVersions>): st
 
 type Refusal = SapApiError | ToolInputError;
 
+/** What SAP has answered, or why it hasn't. */
+interface Answer<T> {
+  readonly value?: T;
+  readonly error?: Refusal;
+}
+
+/** Without the answer the call goes on, unless the read is `needed` and has met a failure that passes. */
+async function answerTo<T>(read: Promise<T>, needed: boolean): Promise<Answer<T>> {
+  try {
+    return { value: await read };
+  } catch (error) {
+    if (!(error instanceof SapApiError || error instanceof ToolInputError)) throw error;
+    if (needed && canPass(error)) throw error;
+    return { error };
+  }
+}
+
+const notThere = (current: string) =>
+  `SAP doesn't have this integration flow in the version that was asked for, so nothing was deployed. The current one is ${current}. Leave the version out to deploy it. An earlier one has to be restored in SAP's version history first.`;
+
+/**
+ * Refuses the number of a version that SAP doesn't have. SAP deploys the current one only, and its answer to another
+ * number is status 500 without a reason. That there is no answer, or no number, proves nothing: SAP shall decide then.
+ */
+async function refuseMissing(
+  client: SapClient,
+  artifact: SavedArtifact,
+  row: Answer<unknown>,
+  archive: Answer<unknown>,
+) {
+  if (!(row.error instanceof SapApiError) || row.error.status !== 404) return;
+  // The archive can have got a 404 as well, and what that means has been asked for then.
+  const why =
+    archive.error instanceof OtherVersionError ? archive.error : await whyMissing(client, artifact, row.error);
+  if (!(why instanceof OtherVersionError) || !why.current) return;
+  // Otherwise somebody has saved it between the two answers.
+  if (why.current !== artifact.version) throw new ToolInputError(notThere(why.current), why.code);
+}
+
 /** Only SAP's own errors can hold words of others. */
 function whyNoHash(error: Refusal): string {
   if (error instanceof ToolInputError) return `${NO_HASH} ${error.message}`;
@@ -134,23 +181,17 @@ function whyNoHash(error: Refusal): string {
  * `needed`, a failure that passes ends the call instead.
  */
 export async function readToDeploy(client: SapClient, artifact: SavedArtifact, needed: boolean): Promise<ToDeploy> {
-  const notes: string[] = [];
-  const orNote = async <T>(read: Promise<T>, note: (error: Refusal) => string): Promise<T | undefined> => {
-    try {
-      return await read;
-    } catch (error) {
-      if (!(error instanceof SapApiError || error instanceof ToolInputError)) throw error;
-      if (needed && canPass(error)) throw error;
-      notes.push(note(error));
-      return undefined;
-    }
-  };
-  const [row, content] = await Promise.all([
-    orNote(client.get<Row | null>(artifactPath(artifact)), (error) => `${NO_NUMBER} ${error.code}.`),
-    orNote(readArtifact(client, artifact), whyNoHash),
+  const [row, archive] = await Promise.all([
+    answerTo(client.get<Row | null>(artifactPath(artifact)), needed),
+    answerTo(readArtifact(client, artifact), needed),
   ]);
-  const version = asText(row?.data?.["Version"]);
-  if (row && version === undefined) notes.push(`${NO_NUMBER} SAP's answer doesn't have it.`);
+  await refuseMissing(client, artifact, row, archive);
+  const notes: string[] = [];
+  const version = asText(row.value?.data?.["Version"]);
+  if (row.error) notes.push(`${NO_NUMBER} ${row.error.code}.`);
+  else if (version === undefined) notes.push(`${NO_NUMBER} SAP's answer doesn't have it.`);
+  if (archive.error) notes.push(whyNoHash(archive.error));
+  const content = archive.value;
   const inArchive = content && versionIn(content.files);
   const { isOtherNumber, isOtherArchive } = compareVersions(artifact.version, version, inArchive);
   if (isOtherNumber) notes.push(OTHER_NUMBER);

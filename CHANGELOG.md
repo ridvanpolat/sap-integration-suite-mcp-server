@@ -17,6 +17,18 @@ All notable changes to this project are documented in this file. The format foll
   SAP refuses it, or takes too long, `retry` is `null` and the summary comes all the same. A snapshot of `tools/list`
   differs in the description and the output schema of this tool.
 
+### Changed
+
+- **A deployment of a version that SAP doesn't have isn't sent any more**: SAP deploys the current version only. A test
+  tenant answered another number with status 500 and "No message available.", which doesn't say why. Now
+  `sap_cpi_manage_designtime_artifact` with `deploy` ends before that with `NOT_AVAILABLE` and names the current version,
+  and so does the plan of such a deployment, also while SAP blocks the download of integration content
+  ([ADR 0024](docs/adr/0024-checking-and-handing-over.md),
+  [runbook](docs/operations.md#checks-before-a-deployment-and-what-to-register-after-it)).
+  *Migrate*: the code is `NOT_AVAILABLE` instead of `UPSTREAM_ERROR`, and the error no longer says that the deployment may
+  have started. If SAP doesn't show whether it has the version, the call goes to SAP as before. This has not run against
+  a tenant yet.
+
 ## [4.4.0] - 2026-12-31
 
 For whoever checks an integration flow before it is deployed, or registers what was deployed: one new tool for SAP's
