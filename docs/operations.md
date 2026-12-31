@@ -314,10 +314,10 @@ the registration of a change needs:
   of its editor. Save a version before you deploy, and the number stands for what was deployed.
 - What SAP doesn't show is `null` or missing, `basis.notes` says why, and the deployment goes on. It works without the
   role `WorkspacePackagesRead` too, and then the result names only the artifact and the task. None of these reads is
-  sent again after a failure. Those before the deployment get ten seconds together, and the check after it gets ten more.
-  If SAP answers one with 429, the deployment
-  waits as long as SAP asks for, or ends with `[UPSTREAM_RATE_LIMITED]` if that is longer than `SAP_TIMEOUT_MS`. With
-  `expectedContentHash`, the version and the content are read like everything else, because the comparison needs them.
+  sent again after a failure. Those before the deployment get ten seconds together, and the check after it gets ten
+  more. If SAP answers one with 429, the deployment waits as long as SAP asks for, or ends with
+  `[UPSTREAM_RATE_LIMITED]` if that is longer than `SAP_TIMEOUT_MS`. With `expectedContentHash`, the version and the
+  content are read like everything else, because the comparison needs them.
 - If SAP's answer leaves open whether the deployment has started, the error says so, with the version and the hash. Look
   at what runs before you deploy again.
 - **`SUCCESS` from `deploy_status` doesn't say that the flow has started.** On a test tenant it still had the status
