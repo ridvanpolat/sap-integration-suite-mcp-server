@@ -836,6 +836,8 @@ List the headers of all messages that ended in a time window, the earliest end f
 
 **Custom header properties** take one request for each message, because SAP doesn't give them with a list. So a page with `headerNames` has 100 messages at most, whatever `top` is. `custom_headers_read` is `false` for a message that SAP didn't give them for, for example because its log has just been deleted; `basis.notes` has the reason then. If it is `true` and there are no `custom_headers`, the message has none of these names. A property whose name is one of a credential, such as `ApiToken`, shows `[REDACTED]` (`MCP_REDACT_SECRETS`).
 
+**Flows that call each other.** `untrusted.predecessor_message_guid` names the message whose flow called this one, so the messages of a chain can be put in order ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/using-ids-to-filter-messages-a820752.md)). It is missing after an aggregator, with AS2 and AS4, and if the calling adapter doesn't send the header `SAP_MessageProcessingLogId`. A caller outside SAP can send that header as well, so the ID is a claim, and the message that it names can be missing.
+
 **Long pages.** The default `MCP_MAX_RESULT_BYTES` of 1 MiB holds about 1,000 messages. A page that would be longer has fewer messages, and none is cut off. The setting has to be 8,192 at least.
 
 [ADR 0026](adr/0026-listing-ended-messages.md) says what the tool takes from SAP's documentation, and what a tenant has shown. [Listing every message](operations.md#listing-every-message) has the settings and the calls for a program that keeps message headers.
@@ -897,6 +899,7 @@ Structured result:
       sender?: string;
       receiver?: string;
       error?: string;
+      predecessor_message_guid?: string; // The message whose integration flow called this one, as the call said in its header SAP_MessageProcessingLogId. Left out when SAP has none, for example after an aggregator, or because the calling adapter doesn't send it
       custom_headers?: { // The properties named in headerNames that the message has. One can be there more than once
         name: string;
         value: string;

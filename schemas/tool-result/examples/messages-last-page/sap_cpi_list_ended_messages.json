@@ -49,6 +49,17 @@
         }
       },
       {
+        "message_guid": "AGShop----------------000002",
+        "status": "COMPLETED",
+        "started_at": "2025-12-31T23:52:59.400Z",
+        "ended_at": "2025-12-31T23:53:00.800Z",
+        "custom_headers_read": true,
+        "untrusted": {
+          "integration_flow_id": "acme_shop",
+          "correlation_id": "AGacme-correlation-000000002"
+        }
+      },
+      {
         "message_guid": "AGOrdersFailed--------000018",
         "status": "FAILED",
         "started_at": "2025-12-31T23:53:00.000Z",
@@ -61,6 +72,8 @@
           "integration_flow_id": "acme_orders",
           "application_message_id": "PO-4709",
           "application_message_type": "Orders",
+          "correlation_id": "AGacme-correlation-000000002",
+          "predecessor_message_guid": "AGShop----------------000002",
           "sender": "SHOP",
           "receiver": "ERP",
           "error": "org.apache.camel.component.ahc.AhcOperationFailedException: HTTP operation failed invoking https://erp.acme.example/orders with statusCode: 503, The MPL ID for the failed message is : AGOrdersFailed--------000018",
@@ -75,7 +88,7 @@
     ],
     "page": {
       "truncated": false,
-      "returned": 2
+      "returned": 3
     },
     "basis": {
       "log_levels": ["INFO"],

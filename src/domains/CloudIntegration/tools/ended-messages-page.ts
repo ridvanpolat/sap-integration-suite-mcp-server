@@ -117,10 +117,13 @@ export function fromCursor(cursor: string, now: number): Place {
 // Reading
 // ---------------------------------------------------------------------------
 
+/** SAP's name for the message whose flow called this one. A caller sets it in a header, so it is a claim. */
+const FIELDS = `${MPL_SELECT},PredecessorMessageGuid`;
+
 const queryFor = (from: number, to: number): QueryParams => ({
   $filter: odataAnd(odataDateCompare("LogEnd", "ge", new Date(from)), odataDateCompare("LogEnd", "lt", new Date(to))),
   $orderby: "LogEnd",
-  $select: MPL_SELECT,
+  $select: FIELDS,
 });
 
 /** By the end, then by the GUID, whatever the language of the machine. */

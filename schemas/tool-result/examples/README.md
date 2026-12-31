@@ -13,7 +13,7 @@ the answer.
 | `document-not-found` | No message has this number. The notes say why that is no proof that none ran |
 | `one-of-two-interfaces` | Orders and payments share a flow. With a `messageFilter` the results are about the orders alone: 30 got through, then 6 failed. `basis.filtered_by` names the parts of the filter that were used |
 | `messages-first-page` | The messages that ended from 23:40 on, four on a page. The error texts of two were asked for, so the third failed message has `error_read: false`. `headerNames` names a header, so every message has `custom_headers_read`: one without `custom_headers` didn't set it. `page.next` has the cursor for the rest |
-| `messages-last-page` | The rest, read with that cursor. There is no `page.next`, and the next run starts at `summary.covered.to` |
+| `messages-last-page` | The rest, read with that cursor. There is no `page.next`, and the next run starts at `summary.covered.to`. The flow of the shop called the one of the last order, so `predecessor_message_guid` of that order names the message before it on the page |
 
 The last two are of `sap_cpi_list_ended_messages`, which is there only with `MCP_ENABLE_MESSAGE_LIST=true`
 ([Listing every message](../../../docs/operations.md#listing-every-message)).

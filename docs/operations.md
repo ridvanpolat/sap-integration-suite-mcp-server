@@ -374,6 +374,11 @@ comes late, it only has more to read, as long as SAP still has the messages.
   others, and `basis` says what the page [rests on](#what-the-message-diagnostics-rest-on).
 - **Interfaces that share a flow** can be told apart by `sender`, `receiver`, `application_message_type` and the custom
   headers of each message, as far as the flow [writes them](#one-interface-of-a-shared-flow).
+- **Flows that call each other** can be told in their order: `predecessor_message_guid` names the message whose flow
+  called this one. SAP takes it from the header `SAP_MessageProcessingLogId` of the call, so it is
+  [missing](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/using-ids-to-filter-messages-a820752.md)
+  after an aggregator, with AS2 and AS4, and for adapters that don't send this header. A caller outside SAP can send any
+  ID in it. So look whether you have the message that it names, and grant nothing because of it.
 - **Header values and names are data of other people.** They are in `untrusted`, and can be personal data. Decide how
   long you may keep them.
 - **Results are long.** A page of 1,000 messages is up to 1 MiB in each of its two forms, so this is for a program and

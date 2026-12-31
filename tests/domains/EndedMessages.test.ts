@@ -250,7 +250,7 @@ describe("a page", () => {
     const pages = await readAll({ from: at(T), to: at(T + 10_000), top: 2 });
     expect(pages.map(({ items }) => items.length)).toEqual([2, 2, 1]);
     const fields =
-      "MessageGuid,CorrelationId,ApplicationMessageId,ApplicationMessageType,IntegrationFlowName,IntegrationArtifact,Status,CustomStatus,LogLevel,LogStart,LogEnd,Sender,Receiver";
+      "MessageGuid,CorrelationId,ApplicationMessageId,ApplicationMessageType,IntegrationFlowName,IntegrationArtifact,Status,CustomStatus,LogLevel,LogStart,LogEnd,Sender,Receiver,PredecessorMessageGuid";
     const from = (second: string) =>
       `/api/v1/MessageProcessingLogs?$filter=LogEnd ge datetime'2025-12-31T23:00:0${second}' and LogEnd lt datetime'2025-12-31T23:00:10'&$orderby=LogEnd&$select=${fields}&$top=3`;
     expect(lists()).toEqual([from("0"), from("2"), from("4")]);
@@ -585,6 +585,7 @@ describe("what a message has", () => {
     customStatus: "Order rejected",
     flow: "acme_orders",
     correlationId: "AGcorrelation0000000000000001",
+    predecessor: "AGtestmessage0000000000000000",
     orderNumber: "4711",
     messageType: "Orders",
     sender: "SHOP",
@@ -616,6 +617,7 @@ describe("what a message has", () => {
           application_message_id: "4711",
           application_message_type: "Orders",
           correlation_id: order.correlationId,
+          predecessor_message_guid: order.predecessor,
           sender: "SHOP",
           receiver: "ERP,CRM",
           error,
@@ -637,6 +639,7 @@ describe("what a message has", () => {
           applicationMessageId: "4711",
           applicationMessageType: "Orders",
           correlationId: order.correlationId,
+          predecessorMessageGuid: order.predecessor,
           sender: "SHOP",
           receiver: "ERP,CRM",
           errorRead: true,
@@ -658,7 +661,16 @@ describe("what a message has", () => {
   it("is without its custom status if that repeats the status, and without what SAP doesn't have", async () => {
     await connect();
     tenant({
-      runs: [endedAt(T, { guid: "a", customStatus: "COMPLETED", sender: null, receiver: "", messageType: null })],
+      runs: [
+        endedAt(T, {
+          guid: "a",
+          customStatus: "COMPLETED",
+          sender: null,
+          receiver: "",
+          messageType: null,
+          predecessor: null,
+        }),
+      ],
     });
     const page = await read({ from: at(T), to: at(T + 1000), headerNames: ["OrderNo"], errorTexts: 50 });
     expect(page.items).toEqual([
@@ -704,7 +716,7 @@ describe("custom header properties", () => {
     ]);
     expect(readOf(page)).toEqual([true, true, true]);
     expect(lists()).toHaveLength(1);
-    expect(lists()[0]).toMatch(/Sender,Receiver&\$top=51$/);
+    expect(lists()[0]).toMatch(/Sender,Receiver,PredecessorMessageGuid&\$top=51$/);
     expect(headerRequests()).toEqual(["a", "b", "c"]);
   });
 

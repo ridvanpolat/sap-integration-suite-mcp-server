@@ -177,20 +177,18 @@ const RUNS: readonly Run[] = [
       status: "FAILED",
       hoursAgo: (58 - n * 3) / 60,
       orderNumber: `PO-${4711 - 19 + n}`,
-      correlationId: n === 19 ? "AGacme-correlation-000000001" : undefined,
+      ...(n === 17 && { correlationId: "AGacme-correlation-000000002", predecessor: guid("Shop", 2) }),
+      ...(n === 19 && { correlationId: "AGacme-correlation-000000001", predecessor: guid("Shop", 1) }),
       error: n === 18 ? "java.net.SocketTimeoutException: Read timed out" : UNAVAILABLE + guid("OrdersFailed", n + 1),
     })),
   ),
   ...numbered("OrdersWaiting", runs(5, { status: "PROCESSING", hoursAgo: 20.5, ranMs: null })),
   ...numbered("OrdersBefore", daysBefore([118, 31, 0, 124, 131])),
-  // What the shop sent, one integration flow earlier.
-  {
-    guid: guid("Shop", 1),
-    flow: "acme_shop",
-    correlationId: "AGacme-correlation-000000001",
-    hoursAgo: 2 / 60,
-    ranMs: 850,
-  },
+  // What the shop sent, one integration flow earlier: it called the one of the orders.
+  ...numbered("Shop", [
+    { guid: "", flow: "acme_shop", correlationId: "AGacme-correlation-000000001", hoursAgo: 2 / 60, ranMs: 850 },
+    { guid: "", flow: "acme_shop", correlationId: "AGacme-correlation-000000002", hoursAgo: 7.01 / 60, ranMs: 1400 },
+  ]),
   ...numbered(
     "Invoices",
     Array.from({ length: 48 }, (_, n) => ({ guid: "", flow: "acme_invoices", hoursAgo: 23.75 - n / 2, ranMs: 4_200 })),
