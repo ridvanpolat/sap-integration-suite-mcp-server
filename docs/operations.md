@@ -908,7 +908,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | Start-up fails: `Credentials can't be read from their files` | the listed files are missing, empty, unreadable for this user or on a drive that doesn't answer; a certificate is damaged or cut off, or a private key doesn't belong to it | fix them; see [Credentials from files](#credentials-from-files) |
 | Start-up fails: `MCP_ALLOWED_TOOLS names what this server doesn't have` | a typing error, or a tool of a newer version | compare the names with [tools.md](tools.md) |
 | Start-up fails: `The audit records can't be written to MCP_AUDIT_OUTPUT` | the directory is missing, this user may not write there, or the path is a link or a directory | fix it, or turn the records off on purpose |
-| Start-up fails: `Can't listen on port …` | another program has the port, this user may not open it, or `HOST` is no address of this computer. The message names the setting and the reason | stop the other program, or set another port |
+| Start-up fails: `Can't listen on port …` | another program has the port, this user may not open it, or the host is no address of this computer. The message names the settings and the reason | stop the other program or set another port; or correct the host |
 | `No SAP domains are configured` warning, no tools | no `SAP_*_URL` set | set at least one domain URL |
 | 401 with `WWW-Authenticate: Bearer …` | missing, expired or invalid token; wrong `aud` or `iss`; algorithm not in `MCP_AUTH_ALGORITHMS` | check the token claims against the configuration |
 | 403 `insufficient_scope` on connect | token lacks the read scope | grant `sap.read` (or the configured name) |
