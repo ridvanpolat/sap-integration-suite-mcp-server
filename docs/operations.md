@@ -863,8 +863,8 @@ the same way, with exit code 1. With `MCP_AUDIT_OUTPUT=stderr` it goes on instea
 
 ## 9. Container hardening
 
-The image (published for `linux/amd64`) runs as the `node` user under `tini`, pins its base image by
-digest and applies Alpine security updates while building. It contains Node.js, the compiled server
+The image (published for `linux/amd64` and `linux/arm64`) runs as the `node` user under `tini`, pins
+its base image by digest and applies Alpine security updates while building. It contains Node.js, the compiled server
 and its production dependencies. npm, npx, Corepack and Yarn are not in the image (since 2.0.1): the
 server never runs them, and the copies bundled with the base image bring their own advisories.
 An image of your own needs an init such as `tini` as well. While a drive with credentials hangs, the server can only
@@ -895,7 +895,9 @@ CMD ["node", "--import", "/app/otel/preload.mjs", "dist/streamable-http.js"]
 Images published by the current release workflow carry a build provenance attestation (images up to
 1.0.8 do not); verify it with
 `gh attestation verify oci://ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:<version> --owner ridvanpolat`.
-The CI container job scans the image with Trivy and produces a CycloneDX SBOM artefact.
+The CI container job builds the image for each platform on a runner of that architecture, starts it,
+scans it with Trivy and produces a CycloneDX SBOM artefact. Another job builds both platforms at once, as a
+release does. A weekly workflow scans the published image for both platforms.
 
 ## 10. Troubleshooting
 

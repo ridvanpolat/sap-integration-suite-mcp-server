@@ -36,6 +36,9 @@ All notable changes to this project are documented in this file. The format foll
   package and every file under its path are on it, so each `import` works as before; only a `require` of a file below
   `dist` now needs its ending, `.js`. The version doesn't cover the files below `dist`, and a later major version can
   take them off the list.
+- **Container image for `linux/arm64`** in addition to `linux/amd64`. CI builds, starts and scans each platform on a runner
+  of that architecture, and the weekly scan covers both.
+  *Migrate*: nothing. The tags stay the same, and Docker picks the platform.
 
 ### Fixed
 

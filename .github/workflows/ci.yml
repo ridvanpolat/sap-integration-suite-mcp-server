@@ -161,10 +161,23 @@ jobs:
           fail-on-severity: high
           deny-licenses: GPL-3.0-only, AGPL-3.0-only
 
+  # One job per published platform, each on a runner of that architecture.
   container:
-    name: Container build, scan and SBOM
+    name: Container (${{ matrix.architecture }})
     needs: verify
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            architecture: amd64
+            runner: ubuntu-latest
+            artifact: sbom
+          - platform: linux/arm64
+            architecture: arm64
+            runner: ubuntu-24.04-arm
+            artifact: sbom-arm64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -177,13 +190,17 @@ jobs:
           context: .
           load: true
           push: false
+          platforms: ${{ matrix.platform }}
           tags: sap-integration-suite-mcp-server:ci
           build-args: |
             VERSION=ci
             REVISION=${{ github.sha }}
-      - name: Image size and layers
+      - name: Image size, layers and platform
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
-          docker image inspect sap-integration-suite-mcp-server:ci --format 'size={{.Size}} layers={{len .RootFS.Layers}}' | tee -a "$GITHUB_STEP_SUMMARY"
+          docker image inspect sap-integration-suite-mcp-server:ci --format 'size={{.Size}} layers={{len .RootFS.Layers}} platform={{.Os}}/{{.Architecture}}' | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$(docker image inspect sap-integration-suite-mcp-server:ci --format '{{.Os}}/{{.Architecture}}')" = "$PLATFORM"
       # npm, npx, Corepack and Yarn of the base image must not be in the image; searched as root so
       # that no directory is skipped. The default user must be the unprivileged one.
       - name: Image contents (no npm, Corepack or Yarn; unprivileged user)
@@ -242,9 +259,58 @@ jobs:
           output: sbom.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sbom
+          name: ${{ matrix.artifact }}
           path: sbom.cdx.json
           retention-days: 30
+
+  # Builds every platform in one go with an emulator, as publish-ghcr.yml does it, and pushes nothing.
+  # Otherwise a release would be the first to do so, with the npm package already out.
+  container-release:
+    name: Container as in a release
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The same as in publish-ghcr.yml, which has the reasons.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: arm64
+          cache-image: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build image for every platform
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            VERSION=ci
+            REVISION=${{ github.sha }}
+          sbom: true
+          provenance: mode=max
+
+  # The branch ruleset requires this name. It stands for all container jobs, so a failure on one platform
+  # keeps a pull request open. It always runs, because GitHub lets a required job that was skipped pass.
+  container-result:
+    name: Container build, scan and SBOM
+    needs: [container, container-release]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every container job has succeeded
+        env:
+          EACH_PLATFORM: ${{ needs.container.result }}
+          AS_IN_A_RELEASE: ${{ needs.container-release.result }}
+        run: |
+          echo "each platform: $EACH_PLATFORM, as in a release: $AS_IN_A_RELEASE"
+          test "$EACH_PLATFORM" = success
+          test "$AS_IN_A_RELEASE" = success
 
   # Deploys the Kubernetes example (deploy/kubernetes, through the overlay in tests/kubernetes) to a
   # kind cluster, with kind and kubectl of the runner image.
