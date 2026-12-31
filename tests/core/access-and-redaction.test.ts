@@ -20,6 +20,7 @@ import {
   REDACTED,
   isSensitiveKey,
   maskCredentials,
+  namesSecret,
   redactSensitive,
   redactUrl,
   sanitizeHeaders,
@@ -173,6 +174,47 @@ describe("redaction", () => {
     expect(out).toEqual({ a: { password: REDACTED, list: [{ value: REDACTED, name: "n" }] }, empty: { secret: "" } });
     expect(input.a.password).toBe("p");
     expect(redactSensitive(input, { enabled: false })).toBe(input);
+  });
+
+  it("masks the value of a parameter by the name in the field next to it", () => {
+    const row = (name: unknown, value: unknown) => ({ ParameterKey: name, ParameterValue: value });
+    const plain = [row("Receiver_Address", "https://erp.acme.example"), row("db_password", ""), row("API Key", null)];
+    const rows = [row("db_password", "s3cret"), ...plain];
+    expect(redactSensitive({ d: { results: rows } })).toEqual({
+      d: { results: [row("db_password", REDACTED), ...plain] },
+    });
+    expect(redactSensitive(rows, { enabled: false })).toBe(rows);
+  });
+
+  it("masks the value of a parameter without its name, and leaves other things with such a field alone", () => {
+    const value = { ParameterValue: "s3cret" };
+    // What SAP sends when a call asks for other fields of a parameter than its name.
+    for (const more of [
+      {},
+      { ParameterKey: null },
+      { DataType: "xsd:string", Description: "" },
+      { __metadata: { type: "com.sap.hci.api.Configuration" } },
+      { "@odata.etag": "1", "ParameterValue@odata.type": "#String" },
+    ]) {
+      expect(redactSensitive({ ...more, ...value })).toEqual({ ...more, ParameterValue: REDACTED });
+    }
+    // A message of somebody's business can have the field as well.
+    const plant = { ParameterName: "Plant", ParameterValue: "1000" };
+    expect(redactSensitive({ order: [plant] })).toEqual({ order: [plant] });
+  });
+
+  it("knows the names of credentials that people give to parameters, and what only stands next to one", () => {
+    const secret = ["Cookie", "Consumer Key", "consumerKey", "app_key", "Application Key", "ERP-API-Key", "Token"];
+    expect(secret.filter((name) => !namesSecret(name))).toEqual([]);
+    const harmless = ["Token Lifetime", "token_expiry", "Token Expiration", "Token Validity", "Token URL"];
+    // In an integration flow these are aliases, of a user with its password and of an entry in the keystore.
+    expect([...harmless, "Credential", "Private Key"].filter(namesSecret)).toEqual([]);
+    // What the description of a flow finds by its form is masked as a whole where SAP's rows are shown as they are.
+    const row = (name: string, value: string) => ({ ParameterKey: name, ParameterValue: value });
+    for (const name of ["Authorization", "Proxy-Authorization", "ERP_authorization"]) {
+      expect(redactSensitive(row(name, "Basic YWNtZTphY21l"))).toEqual(row(name, REDACTED));
+    }
+    expect(redactSensitive(row("Authorization Group", "ORDERS"))).toEqual(row("Authorization Group", "ORDERS"));
   });
 
   it("masks more names where something is made to be passed on, and no number or switch", () => {

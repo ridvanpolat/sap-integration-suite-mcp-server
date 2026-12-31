@@ -5,7 +5,8 @@
  * (policy: docs/adr/0008-output-redaction.md):
  *   - request/response headers carrying credentials
  *   - URLs: query values are masked, credentials in the authority removed
- *   - objects: values of credential-like keys at any depth
+ *   - objects: values of credential-like keys at any depth, also where SAP sends the name and the value in two fields,
+ *     and values of Key-Value Maps
  */
 
 export const REDACTED = "[REDACTED]";
@@ -105,10 +106,60 @@ export function isSensitiveKey(key: string): boolean {
   return SENSITIVE_SUFFIXES.some((suffix) => k.endsWith(suffix));
 }
 
+/** Not "private key" or "credential": in an integration flow these are aliases of what SAP keeps in its own store. */
+const SECRET_NAME =
+  /passw|passphrase|pwd|secret|token|cookie|(?:api|app|application|access|account|auth|consumer|shared|subscription)_?key/;
+/** What ends like this stands next to a secret: the alias of a credential, the address of a token service, a lifetime. */
+const NAMES_NO_SECRET = /(?:alias|name|url|uri|endpoint|type|expiry|expiration|lifetime|validity)$/;
+
+/** For names that people choose, such as those of parameters. They have no rules, so this errs on the side of masking. */
+export function namesSecret(name: string): boolean {
+  // After the first step there are never two "_" in a row, so one is all there can be at the end.
+  const plain = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/_$/, "");
+  return SECRET_NAME.test(plain) && !NAMES_NO_SECRET.test(plain);
+}
+
+type Fields = Readonly<Record<string, unknown>>;
+
+/** What SAP's rows have for a parameter of an integration flow. */
+const PARAMETER_FIELDS = new Set(["ParameterKey", "ParameterValue", "DataType", "Description", "__metadata"]);
+
+/**
+ * Without the name of the parameter nobody can tell what the value is. Next to a field that SAP's rows don't have it is
+ * something else, such as a part of a message.
+ */
+function isSecretParameter(fields: Fields): boolean {
+  const { ParameterKey: name } = fields;
+  // The description of a flow finds these credentials by their form. Here they are shown as a whole, or not at all.
+  if (typeof name === "string") return namesSecret(name) || /authorization$/i.test(name);
+  return Object.keys(fields).every((field) => PARAMETER_FIELDS.has(field) || field.includes("@odata."));
+}
+
+/** The setting of a connector (Open Connectors). Its name is the one that it has as a field in other answers. */
+const isSecretSetting = ({ key: name }: Fields): boolean =>
+  typeof name === "string" && (isSensitiveKey(name) || namesSecret(name));
+
+/** SAP sends some things as two fields, so the name of the field with the value says nothing about it. */
+function isNamedLikeSecret(key: string, fields: Fields): boolean {
+  if (key === "ParameterValue") return isSecretParameter(fields);
+  // The second is what a setting is if nobody sets it.
+  return (key === "propertyValue" || key === "defaultValue") && isSecretSetting(fields);
+}
+
+/** SAP's names for the entries of a Key-Value Map. People keep secrets there, and the field with each is just `value`. */
+const MAP_ENTRIES = /keymapentryvalues/i;
+
+/** Whether an address is one of entries of a Key-Value Map, also in percent-encoding. */
+export const isOfMapEntries = (url: string): boolean =>
+  MAP_ENTRIES.test(url.replace(/%([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))));
+
 export interface RedactOptions {
   /** When false the value is returned unchanged (explicit operator opt-out). */
   enabled?: boolean;
-  /** Additional property names (exact, case-insensitive) to mask, e.g. KVM `value`. */
+  /** Additional property names (exact, case-insensitive) to mask, e.g. `value` where all rows are of a Key-Value Map. */
   extraKeys?: readonly string[];
   /** Mask more names, for something that is made to be passed on. A number or a boolean is no secret. */
   strict?: boolean;
@@ -125,19 +176,24 @@ export function redactSensitive<T>(value: T, options: RedactOptions = {}): T {
     typeof child !== "number" &&
     typeof child !== "boolean" &&
     STRICT_KEYS.test(normalizeKey(key));
-  const walk = (node: unknown, depth: number): unknown => {
+  const walk = (node: unknown, depth: number, isMap: boolean): unknown => {
     if (depth > MAX_DEPTH || node === null || typeof node !== "object") return node;
-    if (Array.isArray(node)) return node.map((item) => walk(item, depth + 1));
+    if (Array.isArray(node)) return node.map((item) => walk(item, depth + 1, isMap));
     // `fromEntries` keeps a field with the name `__proto__`; an assignment would drop it without a trace.
     return Object.fromEntries(
       Object.entries(node).map(([key, child]: [string, unknown]) => {
-        const sensitive = isSensitiveKey(key) || extra.has(normalizeKey(key)) || isStrict(key, child);
+        const sensitive =
+          isSensitiveKey(key) ||
+          extra.has(normalizeKey(key)) ||
+          isStrict(key, child) ||
+          isNamedLikeSecret(key, node as Fields) ||
+          (isMap && key === "value");
         const masked = sensitive && child !== null && child !== undefined && child !== "";
-        return [key, masked ? REDACTED : walk(child, depth + 1)];
+        return [key, masked ? REDACTED : walk(child, depth + 1, isMap || MAP_ENTRIES.test(key))];
       }),
     );
   };
-  return walk(value, 0) as T;
+  return walk(value, 0, false) as T;
 }
 
 const PAYLOAD_KEYS =

@@ -62,7 +62,8 @@ address. `${header.…}` and `${property.…}` stay: they get their value when a
 ### 3. Secrets are masked by name and by form
 
 Nobody should externalize a password, and some do. The value of a parameter whose name speaks of a password, a
-secret, a token or an API key is masked, and so is the setting of a channel that uses it. In every other value the
+secret, a token, a cookie or an API key is masked, and so is the setting of a channel that uses it. A name that ends
+with `alias`, `url` or `lifetime`, for example, stands next to a secret and doesn't count. In every other value the
 server masks what looks like a credential: the user part and the query of a URL, `password=…` in a connection
 string, what follows `Basic` or `Bearer`, JSON web tokens and private keys.
 
@@ -71,6 +72,9 @@ by a part of it, so values are masked before they are cut, and what stands close
 
 That finds the usual cases, not all: a password in a parameter named `Login` is shown. Whoever may call this tool
 sees what the service key can read at SAP. `MCP_REDACT_SECRETS=false` doesn't turn this masking off.
+Other results have the same parameters in SAP's own form, such as that of `sap_cpi_manage_designtime_artifact` with
+`configurations`. There they are masked by name only, and not at all with `MCP_REDACT_SECRETS=false`
+([ADR 0008](0008-output-redaction.md)).
 
 ### 4. The server reads the archive and the model with code of its own
 

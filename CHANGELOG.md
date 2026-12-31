@@ -27,6 +27,23 @@ All notable changes to this project are documented in this file. The format foll
   [runbook](docs/operations.md#checks-before-a-deployment-and-what-to-register-after-it)).
   *Migrate*: the code is `NOT_AVAILABLE` instead of `UPSTREAM_ERROR`, and the error no longer says that the deployment may
   have started. If SAP doesn't show whether it has the version, the call goes to SAP as before.
+- **Parameters of an integration flow that are named like a secret are masked in every result**: nobody should
+  externalize a password, and some do. `sap_cpi_describe_integration_flow` has always shown `[REDACTED]` in place of the
+  value of a parameter such as `db_password`. Now the results that have the parameters in SAP's own form do the same:
+  those of `sap_cpi_manage_designtime_artifact` with `configurations` and of the export tool (`sap_export_get`) in JSON
+  ([ADR 0008](docs/adr/0008-output-redaction.md)). `sap_cpi_get_entity` and `sap_cpi_query_entities` would do so too, if
+  SAP sent parameters with `expand`. A test tenant refused that with status 501.
+  *Migrate*: a program that reads such values there gets `[REDACTED]`. The name, the type and the description of the
+  parameter stay, and so does an empty value. A name that ends with `alias`, `name`, `url`, `uri`, `endpoint`, `type`,
+  `expiry`, `expiration`, `lifetime` or `validity` doesn't count as one of a secret, and a password inside another value
+  is shown as before. A value that comes without its name is masked as well, so an export with `$select` has to ask for
+  `ParameterKey` too. `MCP_REDACT_SECRETS=false` brings the values back, together with everything else that this setting
+  masks. Archives, which the export tool returns with `format: binary`, are the same as before.
+- **The description of an integration flow masks a few more parameters, and shows a few others**: names such as `Cookie`,
+  `Consumer Key` and `App Key` count as those of a secret now, and one that ends with `expiry`, `expiration`, `lifetime`
+  or `validity`, such as `Token Lifetime`, doesn't any more. The same goes for `readFlowContent` and `namesSecret` of
+  `sap-integration-suite-mcp-server/flow-content`.
+  *Migrate*: nothing, unless a program reads the value of such a parameter.
 
 ### Fixed
 
@@ -36,6 +53,11 @@ All notable changes to this project are documented in this file. The format foll
   ([ADR 0021](docs/adr/0021-changes-with-approval.md)). And if SAP had the version, but not its content, the error or the
   note said that SAP has another version, with the number of the same one. Now it says that the content isn't there.
   *Migrate*: `sap_cpi_read_artifact_content` answers `UPSTREAM_NOT_FOUND` in the second case, and not `NOT_AVAILABLE`.
+- **Two more kinds of values are masked wherever they come up**, as [ADR 0008](docs/adr/0008-output-redaction.md) says:
+  the values of a Key-Value Map, also in `sap_apim_query_entities` with `expand` and in the export tool, and the settings
+  of a connector that are named like a secret, also in the form that `sap_oc_manage_instance` returns with `get_config`.
+  *Migrate*: a program that reads such values there gets `[REDACTED]`. `MCP_REDACT_SECRETS=false` brings them back,
+  together with everything else that this setting masks.
 
 ## [4.4.0] - 2026-12-31
 
