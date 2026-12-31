@@ -147,7 +147,7 @@ describe("a flow whose model can't be read", () => {
     [
       "the archive is damaged",
       Buffer.from("no archive"),
-      /^No content hash, channels, start events or exception subprocesses: the archive that SAP sent can't be read/,
+      /^No content hash, channels, start events or exception subprocesses: the archive can't be read/,
     ],
     [
       "the archive has no model",

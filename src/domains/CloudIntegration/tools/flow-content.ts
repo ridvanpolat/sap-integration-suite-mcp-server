@@ -44,10 +44,11 @@ const NAMES_NO_SECRET = /(?:alias|name|url|uri|endpoint|type)$/;
 
 /** Everybody names parameters as they like, so this errs on the side of masking. */
 export function namesSecret(name: string): boolean {
+  // After the first step there are never two "_" in a row, so one is all there can be at the end.
   const plain = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
-    .replace(/_+$/, "");
+    .replace(/_$/, "");
   return SECRET_NAME.test(plain) && !NAMES_NO_SECRET.test(plain);
 }
 
@@ -60,13 +61,17 @@ export function describeParameter(row: Readonly<Record<string, unknown>>): Param
 }
 
 /**
- * Puts in the values of `{{parameter}}`. One without a value, or that SAP didn't give, stays as it is. The rest of a
- * long text is left out, once there is more than anybody reads.
+ * Puts in the values of `{{parameter}}`, but none that may be a secret. One without a value, or that SAP didn't give,
+ * stays as it is. The rest of a long text is left out, once there is more than anybody reads.
  */
 function resolve(text: string, parameters: ReadonlyMap<string, string>): string {
+  const valueOf = (name: string) => {
+    const value = parameters.get(name);
+    return value && namesSecret(name) ? REDACTED : value?.slice(0, MAX_READ + 1);
+  };
   let out = "";
   for (const [part, name] of text.matchAll(/\{\{([^{}]{1,500})\}\}|[^{]{1,500}|\{/g)) {
-    out += (name && parameters.get(name)?.slice(0, MAX_READ + 1)) || part;
+    out += (name && valueOf(name)) || part;
     if (out.length > MAX_READ) break;
   }
   return out;
@@ -189,7 +194,7 @@ export async function readFlowContent(archive: Buffer, parameters: ReadonlyMap<s
     files = await readZip(archive, ARCHIVE_LIMITS);
   } catch (err) {
     if (!(err instanceof ZipError)) throw err;
-    return { notes: [`No content hash, ${OF_MODEL}: the archive that SAP sent can't be read (${err.message}).`] };
+    return { notes: [`No content hash, ${OF_MODEL}: the archive can't be read (${err.message}).`] };
   }
   const hash = contentHash(files);
   const notes = hash ? [] : ["No content hash: a file name in the archive has a control character."];

@@ -26,6 +26,16 @@ All notable changes to this project are documented in this file. The format foll
   SAP, after the others. If SAP refuses one of them, or takes too long, that part is `null` and the report comes all the
   same. For a window without messages, the note of this tool and of `sap_cpi_summarize_failures` now says that none
   *started* in it. A snapshot of `tools/list` differs in the description and the output schema of this tool.
+- **Reading an integration flow from a file**: a program that has the ZIP archive of an integration flow can import
+  `sap-integration-suite-mcp-server/flow-content`. `readFlowContent` returns what starts the flow, its channels, how its
+  exception subprocesses end and the hash of its content. `readZip` returns the files of an archive, and `namesSecret`
+  says whether a parameter may hold a secret. Types are included, and the version of the package covers all three
+  ([README](README.md#reading-an-integration-flow-from-a-file),
+  [ADR 0028](docs/adr/0028-reading-an-integration-flow-from-a-file.md)).
+  *Migrate*: `package.json` has `exports` now, the list of what a program can import. The server under the name of the
+  package and every file under its path are on it, so each `import` works as before; only a `require` of a file below
+  `dist` now needs its ending, `.js`. The version doesn't cover the files below `dist`, and a later major version can
+  take them off the list.
 
 ### Fixed
 
