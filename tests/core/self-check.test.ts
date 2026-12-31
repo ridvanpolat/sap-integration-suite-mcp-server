@@ -99,9 +99,12 @@ describe("a deployment that works", () => {
 
   it("is asked only for what it offers", async () => {
     const readOnly = (await run({ ...CPI, MCP_TOOL_PROFILE: "read-only" })).report;
-    // SAP names no role for the status of a deployment, so nobody can say that this one is needed.
-    expect(readOnly.notChecked.map(({ tools }) => tools)).toEqual([
-      { sap_cpi_manage_designtime_artifact: ["deploy_status"] },
+    // SAP names no role for the status of a deployment, so nobody can say that this one is needed. A validation needs it.
+    expect(readOnly.notChecked).toMatchObject([
+      {
+        permission: "WorkspaceArtifactsDeploy",
+        tools: { sap_cpi_manage_designtime_artifact: ["deploy_status"], sap_cpi_check_artifact: ["validate"] },
+      },
     ]);
     expect(names((await run(CPI)).report.notChecked)).toEqual([
       "WorkspacePackagesEdit",

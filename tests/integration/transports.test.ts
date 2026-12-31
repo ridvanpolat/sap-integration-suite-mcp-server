@@ -77,7 +77,7 @@ describe("a client", () => {
         version: string;
       };
       expect(client.getServerVersion()).toMatchObject({ name: "sap-integration-suite", version });
-      expect((await client.listTools()).tools).toHaveLength(18);
+      expect((await client.listTools()).tools).toHaveLength(19);
       expect(JSON.stringify((await client.callTool(PACKAGES)).content)).toContain("PKG_FROM_STUB");
       await client.close();
       await proc.stop();
@@ -102,7 +102,7 @@ it("reads its settings from a .env file, and prints nothing about it", async () 
     });
     const client = await connectClient(proc);
     // Cloud Integration is configured only in the file.
-    expect((await client.listTools()).tools).toHaveLength(18);
+    expect((await client.listTools()).tools).toHaveLength(19);
     await client.close();
   } finally {
     await proc?.stop();

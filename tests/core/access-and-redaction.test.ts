@@ -207,6 +207,10 @@ describe("redaction", () => {
     [`{"client_secret": "hunter2 and more`, `{"client_secret": ${REDACTED}`],
     ["password='hunter2 and more\\", `password=${REDACTED}`],
     ["pwd: hunter2", `pwd: ${REDACTED}`],
+    // Only the words of a compiler are left alone.
+    ["unexpected password: hunter2", `unexpected password: ${REDACTED}`],
+    ["The unexpected token=hunter2", `The unexpected token=${REDACTED}`],
+    ["access token: hunter2", `access token: ${REDACTED}`],
     ["Basic am86aHVudGVyMg==", `Basic ${REDACTED}`],
     ["Authorization: Bearer hunterTwoHunterTwo", `Authorization: Bearer ${REDACTED}`],
     ["x eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl y", `x ${REDACTED} y`],
@@ -226,6 +230,8 @@ describe("redaction", () => {
     "/orders",
     "ERP_LOGON",
     "tokenUrl=https://login.acme.example/oauth/token",
+    "enrich.groovy: 12: unexpected token: } @ line 12, column 3.",
+    "Unexpected token: return",
     "C:\\acme\\in",
     "",
   ])("leaves %s as it is", (text) => {

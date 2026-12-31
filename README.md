@@ -8,7 +8,7 @@
 [![CI](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache--2.0-yellow.svg?style=flat-square)](LICENSE)
 
-A **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. It gives AI clients (Claude, Cursor, VS Code, Zed, your own agent, or any MCP client) 55 tools, 21 resources and 17 prompts across six SAP services — Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell — over **Streamable HTTP**, with OAuth 2.0 sign-in. It is built on the official MCP TypeScript SDK 2 (`@modelcontextprotocol/server`).
+A **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. It gives AI clients (Claude, Cursor, VS Code, Zed, your own agent, or any MCP client) 56 tools, 21 resources and 17 prompts across six SAP services — Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell — over **Streamable HTTP**, with OAuth 2.0 sign-in. It is built on the official MCP TypeScript SDK 2 (`@modelcontextprotocol/server`).
 
 What the server does to make that safe to run is described in [Security & Compliance](#security--compliance) and the [architecture decision records](docs/adr/README.md); how to operate it is in the [operations runbook](docs/operations.md).
 
@@ -140,7 +140,7 @@ The server covers six components of SAP Integration Suite. A component is active
 
 - **Tool guardrails**: every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). `MCP_TOOL_PROFILE=read-only` rejects every write or destructive call before any SAP request. With authentication each call needs the scope for its level (`sap.read` ⊂ `sap.write` ⊂ `sap.destructive`, names configurable).
 - **Reads separated from writes**: a caller is offered only the tools and actions it may use. With a read token or the read-only profile, `delete`, `deploy`, `purge` and the other changing actions are not in the tool list at all, and tools that only change things are not listed. Every call is still checked. `MCP_TOOL_VISIBILITY=all` lists everything. See [ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md).
-- **Only the tools a deployment is for**: `MCP_ALLOWED_TOOLS` names the tools, or single actions of them, that a deployment offers. An agent that watches integration flows then sees four tools instead of 55 ([operations runbook](docs/operations.md#offering-only-some-tools)).
+- **Only the tools a deployment is for**: `MCP_ALLOWED_TOOLS` names the tools, or single actions of them, that a deployment offers. An agent that watches integration flows then sees four tools instead of 56 ([operations runbook](docs/operations.md#offering-only-some-tools)).
 - **Changes with a person's approval**: `sap_plan_change` shows what a change would do and changes nothing. With `MCP_APPROVAL=confirm` the client asks its user before every change; with `grant` a change needs an approval that your approval service signed for exactly this change in this state. It works once, and the records name who gave it ([operations runbook](docs/operations.md#changes-with-approval), [ADR 0021](docs/adr/0021-changes-with-approval.md)).
 - **Payloads off by default**: calls that return message bodies, attachments or stored entries are refused with `[PAYLOAD_ACCESS_DISABLED]` unless `MCP_ALLOW_PAYLOAD_ACCESS=true`. Metadata, headers and error texts stay available.
 - **Scripts off by default**: the files of integration artifacts are shown only with `MCP_ALLOW_CONTENT_READS=true`. Secrets that somebody wrote into a script are masked in the usual forms ([operations runbook](docs/operations.md#reading-the-content-of-artifacts), [ADR 0022](docs/adr/0022-reading-the-content-of-artifacts.md)).
@@ -298,6 +298,7 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 - `sap_cpi_get_entity`: Retrieve a single CPI entity by ID, or by key predicate where SAP uses several keys.
 - `sap_cpi_manage_package`: Inspect, create, update, or delete Integration Packages.
 - `sap_cpi_manage_designtime_artifact`: Manage iFlows, value mappings, and script collections (get details, list configurations, deploy artifact, see how a deployment went).
+- `sap_cpi_check_artifact`: Runs SAP's checks of a saved artifact, which change nothing in it: whether SAP can build an integration flow, and which of SAP's design guidelines an integration flow or a script collection doesn't meet ([ADR 0024](docs/adr/0024-checking-and-handing-over.md)).
 - `sap_cpi_manage_runtime_artifact`: Query worker node deployment status, inspect runtime errors, or undeploy artifacts.
 - `sap_cpi_get_message_processing_logs`: List message processing logs (MPL) by status, integration flow and time window, or read one message: summary, error with its text, its runs, attachments and custom header properties.
 - `sap_cpi_manage_data_store`: Query data stores, inspect and delete entries, and manage variables.

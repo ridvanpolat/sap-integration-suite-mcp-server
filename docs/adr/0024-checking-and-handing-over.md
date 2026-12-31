@@ -1,8 +1,11 @@
 # ADR 0024 — Checking an artifact, and what a deployment leaves behind
 
-- Status: Accepted. Critical for security
-- Related: ADR 0003 (access levels), ADR 0015 (published requests), ADR 0016 (structured results), ADR 0019 (content
-  hash), ADR 0021 (approvals), ADR 0023 (changing content)
+- Status: Accepted. Critical for security. Changed on 2026-12-27, while the code was written and after its review: there
+  are three paths instead of two (section 2). A deployment reads what it deploys also when a plan has read it, stops if
+  that isn't what was approved or named, and names no version of the check (section 3). *What a tenant has shown* added
+  on 2026-12-30
+- Related: ADR 0003 (access levels), ADR 0005 (resilience), ADR 0015 (published requests), ADR 0016 (structured
+  results), ADR 0019 (content hash), ADR 0021 (approvals), ADR 0022 (reading content), ADR 0023 (changing content)
 
 ## Context
 
@@ -31,11 +34,12 @@ What SAP offers, from `specs/CloudIntegration/IntegrationContent.yaml` and its d
 | Action | Returns |
 |---|---|
 | `validate` | `passed`, `failed` or `unknown`, and SAP's text. For integration flows |
-| `check_guidelines` | Starts the check, and says how to get the result. For integration flows and script collections |
+| `check_guidelines` | Starts the check, and says how to get the result, with the ID of the check if SAP's answer has one. For integration flows and script collections |
 | `guideline_results` | The latest result, or the one named by `executionId`: status, time and version, how many guidelines are met, not met or skipped, by severity, and the entries that aren't met |
 
-`validate` answers `passed` only if SAP's text says exactly that. Everything else is `failed` or `unknown`, never a
-guess. SAP's texts stand in `untrusted` (ADR 0016).
+`validate` answers `passed` only if SAP's text says exactly that and nothing in it speaks against it, such as an error
+in another line. Everything else is `failed` or `unknown`, never a guess. SAP's texts stand in `untrusted` (ADR 0016),
+with secrets masked, also in a line of a script that SAP quotes.
 
 **The server offers no way to skip a guideline.** SAP asks for a reason and a consent there, which is for a person to
 give.
@@ -43,9 +47,9 @@ give.
 ### 2. A check is no change
 
 None of the three changes an artifact, so they have the access level `read` and need no approval, although two of them
-are `POST` requests. The client that calls SAP lets a reading tool send `GET` only (ADR 0017, section 3). For these two
-paths it makes an exception, which the tool declares and a test compares with SAP's definitions. No other request gets
-through.
+are `POST` requests. The client that calls SAP lets a reading tool send `GET` only (ADR 0017, section 3). For the three
+paths behind them (one for the validation, and one for each kind of artifact with guidelines) it makes an exception. The
+tool declares them, and tests pin the list and compare it with SAP's definitions. No other request gets through.
 
 `check_guidelines` leaves its result with the artifact, as if somebody had pressed the button in SAP's editor. An
 operator who doesn't want that leaves the action out with `MCP_ALLOWED_TOOLS`.
@@ -61,7 +65,7 @@ get it wrong. Its result gets everything that the registration of a change needs
 | `item.untrusted.artifact_id`, `item.untrusted.version` | the artifact, and the number of the version that `active` stood for |
 | `item.content_hash` | `content-hash/v1` of what was saved when the deployment started |
 | `item.task_id` | the ID that `deploy_status` takes, if it has the form of one |
-| `item.guidelines` | status, time and version of the latest guideline check, if there is one for this version |
+| `item.guidelines` | status and time of the latest guideline check, if there is one for this version |
 
 `sap_cpi_manage_designtime_artifact` declares an output schema for that. Its text keeps SAP's answer, as programs read
 it today, and gets a note after it with the same facts, because some clients pass on only one of the two forms (ADR
@@ -70,9 +74,55 @@ it today, and gets a note after it with the same facts, because some clients pas
 `deploy_status` returns the same task ID with its status, so the two results together show what was deployed and whether
 it worked.
 
-The version and the hash are read right before the request to SAP. With an approval they have been read anyway (ADR
-0021). Without one, a deployment sends two requests more. If SAP doesn't hand out the content, as for configure-only
-packages, the hash is `null` and `basis` says why. The deployment goes on: it did so before, too.
+The version and the hash are read right before the request to SAP, also when a plan has read them before (ADR 0021),
+because the artifact can have changed since. The check is read afterwards. So a deployment sends three requests more,
+or up to four besides if SAP sends a long list of checks in parts.
+
+**What SAP shows right before the deployment is compared**, and if it is something else, nothing is deployed:
+
+| Compared with | Answer |
+|---|---|
+| the version and the content that a person or an issuer has approved (ADR 0021) | `PLAN_STALE` |
+| `expectedContentHash`, a new optional argument: the `content_hash` that the caller has read | `CONTENT_CHANGED`, or `NOT_AVAILABLE` if SAP doesn't show the content |
+
+That is a comparison and no guarantee. Between it and the deployment somebody else can still save the artifact, and SAP
+takes no condition with the request. If the manifest in SAP's archive names another version than SAP's list, the result
+has no hash, because it isn't known which of the two gets deployed. With an approval, that archive has to be the
+approved one all the same.
+
+This server changes no content yet. Once it does (ADR 0023), a deployment also has to wait for a change of the same flow
+that is being made, or that SAP doesn't show yet. That belongs to the code of ADR 0023.
+
+**None of the three reads may stop a deployment that worked without it before.** Each is sent once and gets ten seconds
+at most for an answer, and when it fails, the circuit breaker doesn't count that (ADR 0005). `basis` says what isn't
+known and why, and the hash is `null` then, for example for configure-only packages or while SAP blocks the download
+(ADR 0022). Two things remain: if SAP answers one of them with 429, the pause that it asks for holds the deployment back
+as well, and they count for this server's own limit of requests to SAP. With `expectedContentHash` the content is
+needed, so the version and the content are read like everything else then: again after a failure, and for as long as
+`SAP_TIMEOUT_MS` allows.
+
+If SAP's answer to the deployment is an error that leaves open whether it has started, the error says so, with the
+version and the hash.
+
+## What a tenant has shown
+
+On 2026-12-30 the tools ran against a test tenant on Cloud Foundry, with an integration flow and a script collection
+that were made for it and deleted afterwards.
+
+- **Validation**: SAP answered 202 with "Check execution result: Passed", so the outcome was `passed`.
+- **Design guidelines**: SAP accepted the check with 200 and a text of hexadecimal digits that looks like the ID of a
+  check. The result was there when the tool asked half a second later. Its status was `FAIL` for the flow and `PASS` for
+  the script collection, the tool knew the words of every guideline, and `ArtifactVersion` was the number of the saved
+  version. Whether that text is the ID of this result wasn't compared.
+- **Deployment**: SAP accepted it with 202, and the tool found no ID of a task in the answer. The report of the run
+  doesn't say what the answer was. The result now tells an empty answer from one in another form.
+- **Content hash**: SAP blocks the download (ADR 0022), so there was none, and the deployment went on. While the block
+  lasts, a deployment with `expectedContentHash` ends with `NOT_AVAILABLE`, and none can be approved (ADR 0021).
+- **The number of a version isn't its content**: after a script had been replaced through SAP's API, SAP still named the
+  last saved version, and only the time of the change was another one. So without a hash the number doesn't say for sure
+  what was deployed.
+- **SAP has the current version of an artifact only** (ADR 0022). So the plan of a deployment that names another number
+  is refused with `NOT_AVAILABLE`, and the error has the number that SAP has.
 
 ## Decisions for the owner
 
@@ -94,7 +144,11 @@ packages, the hash is `null` and `basis` says why. The deployment goes on: it di
 - One tool more in `tools/list`, and an output schema for `sap_cpi_manage_designtime_artifact`. Its other actions then
   have a structured form as well, with SAP's rows in `untrusted`. A client that gives its model only this form shows it
   in place of the text.
-- The service key needs `WorkspaceArtifactsDeploy` for `validate`. A deployment that only reads gets SAP's refusal, and
-  `--check` says so before.
-- **Not confirmed on a tenant**: the exact text of a validation, what `check_guidelines` answers and when its result can
-  be read, and which role the guideline operations need. SAP's list of permissions doesn't name one.
+- The service key needs `WorkspaceArtifactsDeploy` for `validate`, and without it SAP refuses. `--check` can't find that
+  out without a deployment, so it names the role under `notChecked`.
+- With an approval, a deployment and its plan together send 13 requests instead of 9 and download three archives instead
+  of two.
+- **Not confirmed on a tenant**: the text of a validation that fails, the form in which SAP returns the ID of a
+  deployment, whether SAP's answer to the start of a check is the ID of its result, and which role the guideline
+  operations need. SAP's list of permissions doesn't name one. `scripts/verify-tenant.ts` shows which words the results
+  have that are there already, and starts no check.

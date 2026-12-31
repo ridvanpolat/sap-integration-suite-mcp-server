@@ -7,7 +7,7 @@
 
 import { createHash } from "node:crypto";
 import { SapApiError } from "../errors.js";
-import { decodeBody, extractErrorMessage, unwrapODataResponse } from "./codec.js";
+import { decodeBody, extractErrorMessage, unwrapODataResponse, type BodyKind } from "./codec.js";
 import { parseRetryAfter } from "./resilience.js";
 import { BodyTooLargeError, DeadlineExceededError, NetworkError } from "./transport.js";
 import type { ApiResponse, BinaryPayload, RequestOptions } from "./types.js";
@@ -81,7 +81,8 @@ export function toApiResponse<T>(
 
   // OData's $value is the stored value itself. A messaging request says so in its options.
   const isContent = response.ok && (options.responseType === "content" || new URL(url).pathname.endsWith("/$value"));
-  const decoded = decodeBody(bytes, response.headers.get("content-type") || "", isContent);
+  const kind: BodyKind = isContent ? "content" : options.responseType === "text" ? "text" : "data";
+  const decoded = decodeBody(bytes, response.headers.get("content-type") || "", kind);
   if (!response.ok) {
     throw new SapApiError({
       message: extractErrorMessage(

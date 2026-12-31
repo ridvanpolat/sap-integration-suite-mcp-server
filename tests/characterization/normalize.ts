@@ -336,6 +336,13 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
       "ADR 0015: a tenant answered 501 to query options that SAP's definition doesn't offer for the operation, $expand=RunSteps for the runs of a message and $select for the packages. Neither is sent any more. The runs come without their steps, for which SAP publishes no request, and the descriptions say so.",
     assertedBy: "tests/regression/tenant-findings.test.ts, tests/conformance/published-requests.test.ts",
   },
+  {
+    id: "artifact-checks",
+    phase: 15,
+    justification:
+      "ADR 0024: sap_cpi_check_artifact runs SAP's checks of a saved artifact, which change nothing in it. Additive, read-only tool.",
+    assertedBy: "tests/domains/CheckArtifact.test.ts",
+  },
 ];
 
 /** Tools added after Phase 0: left out of the golden comparison and asserted by their own tests. */
@@ -352,6 +359,7 @@ export const ADDED_TOOLS: Readonly<Record<string, string>> = {
   sap_cpi_list_ended_messages: "message-list",
   sap_plan_change: "change-plan",
   sap_cpi_read_artifact_content: "artifact-content",
+  sap_cpi_check_artifact: "artifact-checks",
 };
 
 /** Optional parameters added after Phase 0, by tool: left out of schemas and generated arguments. */

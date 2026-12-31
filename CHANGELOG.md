@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+For whoever checks an integration flow before it is deployed: one new tool for SAP's own checks. It ran against a test
+tenant on Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-over.md#what-a-tenant-has-shown)).
+
 ### Added
 
 - **Which message called this one**: `sap_cpi_list_ended_messages` passes on SAP's `PredecessorMessageGuid` as
@@ -35,6 +38,14 @@ All notable changes to this project are documented in this file. The format foll
   name of the package, `package.json` and every file below `dist` are on the list, so each `import` works as before; only
   a `require` of a file below `dist` now needs its ending, `.js`. The version doesn't cover the files below `dist`, and a
   later major version can close them.
+- **SAP's checks of an artifact**: `sap_cpi_check_artifact` says whether SAP can build a saved integration flow
+  (`validate`), starts a check of an integration flow or a script collection against SAP's design guidelines
+  (`check_guidelines`), and shows what it has found, by severity (`guideline_results`). None of that changes the
+  artifact, so a deployment that only reads has the tool as well, and it needs no approval
+  ([ADR 0024](docs/adr/0024-checking-and-handing-over.md),
+  [runbook](docs/operations.md#checks-before-a-deployment-and-what-to-register-after-it)).
+  *Migrate*: `tools/list` has one tool more. For `validate`, SAP asks for the role `WorkspaceArtifactsDeploy`, and
+  `--check` says so.
 
 ### Fixed
 

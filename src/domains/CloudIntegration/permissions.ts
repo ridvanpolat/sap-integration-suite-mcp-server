@@ -75,6 +75,8 @@ export const permissions: readonly SapPermission[] = [
       sap_cpi_manage_package: ["get", "list_artifacts"],
       sap_cpi_manage_designtime_artifact: ["list", "get", "configurations"],
       sap_cpi_describe_integration_flow: "all",
+      // SAP names no role for its design guidelines.
+      sap_cpi_check_artifact: ["check_guidelines", "guideline_results"],
       sap_cpi_read_artifact_content: "all",
     },
     plans: {
@@ -141,7 +143,10 @@ export const permissions: readonly SapPermission[] = [
     // SAP names this role for deploying; for reading how a deployment went it names none.
     name: "WorkspaceArtifactsDeploy",
     opens: "deployment",
-    calls: { sap_cpi_manage_designtime_artifact: ["deploy", "deploy_status"] },
+    calls: {
+      sap_cpi_manage_designtime_artifact: ["deploy", "deploy_status"],
+      sap_cpi_check_artifact: ["validate"],
+    },
   },
   {
     name: "MonitoringArtifactsDeploy",

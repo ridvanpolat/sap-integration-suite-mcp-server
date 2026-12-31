@@ -23,6 +23,7 @@ import { longestPage } from "../../src/core/tool-results.js";
 import { DEFAULT_TOOL_POLICY, defineTool } from "../../src/core/tools.js";
 
 const DECLARED = [
+  "sap_cpi_check_artifact",
   "sap_cpi_check_expiring_security_material",
   "sap_cpi_describe_integration_flow",
   "sap_cpi_find_messages_by_business_key",

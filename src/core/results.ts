@@ -229,15 +229,28 @@ export function structuredResult(data: StructuredData, frame: ResultFrame): obje
   };
 }
 
-const asObject = (value: unknown): object =>
+/** What SAP returned, as text by others. */
+export const asReturned = (value: unknown): object =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? value : { value };
+
+/**
+ * The ID in an answer of which SAP says that it has one, and not in which form: the whole text, or a field of an object.
+ * A word alone, such as "Accepted", is none.
+ */
+export function idIn(answer: unknown, field: string): string | undefined {
+  const id =
+    typeof answer === "string"
+      ? answer.trim().replace(/^(["'])(.*)\1$/, "$2")
+      : (asReturned(answer) as Readonly<Record<string, unknown>>)[field];
+  return typeof id === "string" && /\d/.test(id) ? sapGuid(id) : undefined;
+}
 
 /** The common shape of tools without an output schema: what SAP returned, as text by others. */
 export function commonShape(data: unknown, more: { hasMore?: boolean; total?: number; skip?: number }): StructuredData {
-  if (!Array.isArray(data)) return { item: { untrusted: asObject(data) } };
+  if (!Array.isArray(data)) return { item: { untrusted: asReturned(data) } };
   const { total, skip = 0 } = more;
   return {
-    items: data.map((row) => ({ untrusted: asObject(row) })),
+    items: data.map((row) => ({ untrusted: asReturned(row) })),
     truncated: Boolean(more.hasMore) || (total !== undefined && skip + data.length < total),
     total,
   };

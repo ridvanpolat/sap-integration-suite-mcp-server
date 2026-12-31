@@ -5,6 +5,7 @@
  */
 
 import type { SapService } from "../domains.js";
+import type { SapApiError } from "../errors.js";
 import type { DomainAuthConfig } from "./auth.js";
 import type { CircuitState, RetryPolicy } from "./resilience.js";
 import type { FetchLike } from "./transport.js";
@@ -80,8 +81,9 @@ export interface RequestOptions {
    * "binary": successful bodies are returned as a base64 BinaryPayload.
    * "content": the body is something SAP passes on, such as a message. It is returned as it is: HTML is
    * no error page, and nothing is taken out of a JSON envelope. Paths ending in `$value` always work so.
+   * "text": SAP documents a text, and no form for it. What it calls JSON and isn't is a text then.
    */
-  responseType?: "auto" | "binary" | "content";
+  responseType?: "auto" | "binary" | "content" | "text";
   /** Per-request body limit (tightens the client limit). */
   maxResponseBytes?: number;
   /** Cancels the request (MCP cancellation, client disconnect). */
@@ -91,6 +93,10 @@ export interface RequestOptions {
   requests?: RequestCounter;
   /** The change inside this request, where SAP takes it only in an envelope. A plan shows it (ADR 0021). */
   carries?: { readonly method: HttpMethod; readonly path: string; readonly body: unknown };
+  /** An error that SAP documents as an answer. It still rejects, and is no sign that the service has failed. */
+  isAnswer?: (error: SapApiError) => boolean;
+  /** Not a GET, and changes nothing all the same. Set for what a tool declares as a check (ADR 0024). */
+  changesNothing?: boolean;
   /**
    * A read that the call can do without. It is sent once and waits for 10 seconds at most, and when it fails, that isn't
    * counted as a failure of the service. So it can't keep SAP from getting the request that matters (ADR 0005).
@@ -163,6 +169,8 @@ export interface RequestContext {
   readonly log?: Readonly<Record<string, unknown>>;
   /** Shared by all requests of the tool call. */
   readonly requests?: RequestCounter;
-  /** The call is classed as reading, so nothing but GET leaves the server. */
+  /** The call is classed as reading, so nothing but GET and the checks leaves the server. */
   readonly readOnly?: boolean;
+  /** Paths of the checks that its tool declares (ADR 0024). */
+  readonly checks?: readonly string[] | undefined;
 }

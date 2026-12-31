@@ -264,6 +264,32 @@ inside the saved integration flows, script collections, message mappings and val
 Because of the block the tool has not read the content of a tenant yet
 ([ADR 0022](adr/0022-reading-the-content-of-artifacts.md#what-a-tenant-has-shown)).
 
+### Checks before a deployment, and what to register after it
+
+`sap_cpi_check_artifact` runs the checks that SAP has for a saved artifact and changes nothing in it
+([ADR 0024](adr/0024-checking-and-handing-over.md) has the reasons):
+
+| Action | Returns |
+|---|---|
+| `validate` | whether SAP can build an integration flow: `passed`, `failed`, or `unknown` if SAP's text says neither clearly. That text is always in the result |
+| `check_guidelines` | `started`: SAP checks an integration flow or a script collection against its design guidelines, with an `execution_id` if SAP's answer has one. `not_activated` if none is active on the tenant |
+| `guideline_results` | what the latest check has found, or an earlier one named by `executionId`: how many guidelines are met and not met, by severity, and those that need a look |
+
+- An administrator decides [which guidelines
+  count](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/IntegrationSettings/design-guidelines-4d1c84f.md).
+- **None of these checks stops a deployment.** SAP also deploys a flow that doesn't meet a guideline.
+- `check_guidelines` leaves its result with the artifact, as if somebody had started the check in SAP's editor. If a
+  caller who only reads shouldn't do that, leave the action out with [`MCP_ALLOWED_TOOLS`](#offering-only-some-tools).
+- A guideline that isn't met can be skipped in SAP, with a reason. That is for a person to do, so this server can't. The
+  result says that somebody has and why, and not who.
+- For `validate`, SAP asks for the role `WorkspaceArtifactsDeploy`, and with that a key can deploy as well. If yours
+  must not, leave the action out.
+
+It has run against a test tenant on Cloud Foundry
+([ADR 0024](adr/0024-checking-and-handing-over.md#what-a-tenant-has-shown)): a validation that passed, and checks of a
+flow and of a script collection, whose results were there within a second. Still to be found out: the text of a
+validation that fails, and which role a check of the guidelines needs.
+
 ### Results for programs
 
 A result is text: JSON, and a note behind it when something is missing. Next to the text it can have a
@@ -477,7 +503,7 @@ How a service key gets its rights differs by service:
 The tables follow SAP's documentation and haven't been compared with a tenant. SAP names no role for
 reading application keys, for the status of a deployment, for moving JMS messages or for the log files as an
 API; the tables name the closest one. Don't give a key that only reads `WorkspaceArtifactsDeploy` for the sake of
-`deploy_status`: the role also deploys.
+`deploy_status` or `validate`: the role also deploys.
 
 *To plan* stands for the roles that read the state of a change, for `sap_plan_change`.
 
@@ -495,7 +521,7 @@ API; the tables name the closest one. Don't give a key that only reads `Workspac
 | Cloud Integration | `AuthGroup_TenantPartnerDirectoryConfigurator` | partner directory, reading and changing | yes |
 | Cloud Integration | `MessagePayloadsRead` | content of JMS messages | with `MCP_ALLOW_PAYLOAD_ACCESS=true` |
 | Cloud Integration | `WorkspacePackagesEdit` | changes to packages | no |
-| Cloud Integration | `WorkspaceArtifactsDeploy` | deployment | only for `deploy_status` |
+| Cloud Integration | `WorkspaceArtifactsDeploy` | deployment | only for `deploy_status`, `validate` |
 | Cloud Integration | `MonitoringArtifactsDeploy` | undeployment | no |
 | Cloud Integration | `QueuesRetry` | retrying and moving JMS messages | no |
 | Cloud Integration | `DataStoresAndQueuesDelete` | deletion of data store entries, variables, JMS queues and their messages | no |
@@ -537,6 +563,7 @@ API; the tables name the closest one. Don't give a key that only reads `Workspac
 | `sap_cpi_list_recent_changes` | `MonitoringDataRead` |
 | `sap_cpi_describe_integration_flow` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional); `WorkspacePackagesRead` |
 | `sap_cpi_list_ended_messages` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional) |
+| `sap_cpi_check_artifact` | `WorkspacePackagesRead`: `check_guidelines`, `guideline_results`; `WorkspaceArtifactsDeploy`: `validate` |
 | `sap_cpi_read_artifact_content` | `WorkspacePackagesRead` |
 | `sap_apim_query_entities` | `APIPortal.Guest` |
 | `sap_apim_manage_proxy` | `APIPortal.Guest`: `get`, `list_endpoints`, `list_policies`; `APIPortal.Administrator`: `create`, `delete` |
@@ -930,6 +957,9 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | `sap_cpi_read_artifact_content` isn't in the tool list | the tools for content are off | set `MCP_ALLOW_CONTENT_READS=true` if [scripts and mappings](#reading-the-content-of-artifacts) may reach the model |
 | `[NOT_AVAILABLE]` "SAP blocks the download of integration content", also for the plan of a deployment | a restriction that SAP has set. It names security as the reason, not a missing role | SAP Note 3869706 says how to ask for temporary access. Until then look at the content in SAP's editor. A deployment that needs an [approval](#changes-with-approval) has to be made in SAP's web interface |
 | `sap_cpi_read_artifact_content` answers with an error of SAP | SAP hands out no content of packages that can only be configured, or the key lacks `WorkspacePackagesRead` | look at the package in SAP's web interface, and check the [roles](#roles-at-sap) |
+| `sap_cpi_check_artifact` answers `unknown` for `validate` | SAP's text doesn't say clearly that the check has passed, or it also speaks of errors | read `untrusted.answer`, and please open an issue with its wording, without the names in it |
+| `sap_cpi_check_artifact` answers `[UPSTREAM_FORBIDDEN]` for `validate` | SAP asks for the role `WorkspaceArtifactsDeploy`, although a validation deploys nothing | add the role if the key may deploy. Otherwise leave out the action |
+| `guideline_results` answers `not_found`, or with an old `checked_at` | nobody has checked the artifact, or SAP isn't done yet | start `check_guidelines` and ask again a little later |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
 | Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier. The pause it asked for (`Retry-After`), alone or with the requests that waited before this one, takes longer than the deadline | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |
 | 401 `The token's client application is not allowed` | the token's `azp`/`appid`/`client_id` is not in `MCP_AUTH_ALLOWED_CLIENTS` | add the application, or use the intended client |

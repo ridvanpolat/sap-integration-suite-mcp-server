@@ -6,6 +6,7 @@
  * Reads specs/CloudIntegration/IntegrationContent.yaml.
  */
 
+import { sapObject, type Identifier } from "../../../core/agent-audit/identifiers.js";
 import type { BinaryPayload, SapClient } from "../../../core/apiClient.js";
 import { contentHash } from "../../../core/content-hash.js";
 import { SapApiError, ToolInputError } from "../../../core/errors.js";
@@ -31,6 +32,10 @@ const COLLECTIONS: Readonly<Record<ArtifactType, string>> = {
   message_mapping: "MessageMappingDesigntimeArtifacts",
   value_mapping: "ValueMappingDesigntimeArtifacts",
 };
+
+/** Where an audit record has the ID of an artifact. */
+export const artifactName: Identifier = (id, { artifactType }) =>
+  artifactType === "integration_flow" ? [sapObject.flow, id] : ["targets.artifact", id];
 
 export interface SavedArtifact {
   readonly type: ArtifactType;

@@ -21,9 +21,9 @@ in `untrusted`. See [Results for programs](operations.md#results-for-programs), 
 
 For some tools a table says how many requests one call sends to SAP, for setting a
 [request rate](sap-api-policy.md#2-saps-rate-limits). A test counts them against a simulated SAP. An access
-token, and a request that is sent again after an error, come on top. So do up to fifteen requests on a
-tenant whose lists don't say how many messages match. A test tenant on Cloud Foundry does say it, and
-`scripts/verify-tenant.ts` finds it out for yours.
+token, a CSRF token for what isn't a `GET`, and a request that is sent again after an error, come on top. So do up
+to fifteen requests on a tenant whose lists don't say how many messages match. A test tenant on Cloud Foundry does
+say it, and `scripts/verify-tenant.ts` finds it out for yours.
 
 ## Cloud Integration
 
@@ -925,6 +925,98 @@ Structured result:
       }[];
     };
   }[];
+}
+```
+
+### `sap_cpi_check_artifact`
+
+Checks a saved integration flow or script collection and changes nothing in it. validate: whether SAP can build the integration flow, with SAP's errors. check_guidelines: starts SAP's check against the design guidelines that an administrator has activated; the result stays with the artifact, as after a check in SAP's editor. guideline_results: what a check has found, by severity, with every guideline that isn't met. A check that passes doesn't say that the artifact does what it should. To accept a guideline that isn't met is up to a person, in SAP's editor.
+
+- **Annotations**: read-only
+- **Access**: read: `validate`, `check_guidelines`, `guideline_results`
+
+| One call | Requests to SAP |
+|---|---|
+| `validate` or `check_guidelines` | 1 |
+| `guideline_results` | 2, or 1 if there is no check |
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `action` | `validate` \| `check_guidelines` \| `guideline_results` | yes | What to check, or guideline_results for what a check has found |
+| `artifactType` | `integration_flow` \| `script_collection` | yes | Kind of the artifact; validate takes integration_flow only |
+| `artifactId` | string | yes | Technical ID of the artifact |
+| `version` | string | no | Saved version, e.g. 1.0.5; the current state when omitted (default `"active"`) |
+| `executionId` | string | no | One guideline check, by the execution_id that check_guidelines or an earlier result has; the latest when omitted (guideline_results) |
+
+Structured result:
+
+```ts
+{
+  item: {
+    action: "validate" | "check_guidelines" | "guideline_results";
+    artifact_type: "integration_flow" | "script_collection";
+    outcome: "passed" | "failed" | "unknown" | "started" | "not_activated" | "found" | "not_found"; // validate: passed or failed, or unknown when SAP's text says neither clearly. check_guidelines: started, or not_activated when no guideline is active on the tenant. guideline_results: found or not_found
+    status?: string; // Of the guideline check, in SAP's word, e.g. FAIL
+    checked_at?: string; // date-time. When the guidelines were checked
+    execution_id?: string; // Of the guideline check, for guideline_results
+    counts?: { // How many guidelines, by SAP's severity
+      not_met: {
+        total: number;
+        high: number;
+        medium: number;
+        low: number;
+        other: number;
+      };
+      unknown: { // What SAP says about them isn't clear
+        total: number;
+        high: number;
+        medium: number;
+        low: number;
+        other: number;
+      };
+      skipped: { // Not met, and a person has accepted that
+        total: number;
+        high: number;
+        medium: number;
+        low: number;
+        other: number;
+      };
+      met: {
+        total: number;
+        high: number;
+        medium: number;
+        low: number;
+        other: number;
+      };
+      not_applicable: {
+        total: number;
+        high: number;
+        medium: number;
+        low: number;
+        other: number;
+      };
+    };
+    guidelines?: { // Those that aren't met, aren't clear or are skipped, the most severe first
+      finding: "not_met" | "unknown" | "skipped" | "met" | "not_applicable";
+      severity: "high" | "medium" | "low" | "other";
+      guideline_id?: string;
+      untrusted: {
+        name?: string;
+        category?: string;
+        expected?: string;
+        actual?: string;
+        components?: string;
+        skip_reason?: string;
+      };
+    }[];
+    notes?: string[];
+    untrusted: {
+      artifact_id?: string;
+      version?: string;
+      checked_version?: string;
+      answer?: string;
+    };
+  };
 }
 ```
 
