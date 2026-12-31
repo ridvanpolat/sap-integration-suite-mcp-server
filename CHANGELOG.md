@@ -26,8 +26,7 @@ All notable changes to this project are documented in this file. The format foll
   ([ADR 0024](docs/adr/0024-checking-and-handing-over.md),
   [runbook](docs/operations.md#checks-before-a-deployment-and-what-to-register-after-it)).
   *Migrate*: the code is `NOT_AVAILABLE` instead of `UPSTREAM_ERROR`, and the error no longer says that the deployment may
-  have started. If SAP doesn't show whether it has the version, the call goes to SAP as before. This has not run against
-  a tenant yet.
+  have started. If SAP doesn't show whether it has the version, the call goes to SAP as before.
 - **Parameters of an integration flow that are named like a secret are masked in every result**: nobody should
   externalize a password, and some do. `sap_cpi_describe_integration_flow` has always shown `[REDACTED]` in place of the
   value of a parameter such as `db_password`. Now the results that have the parameters in SAP's own form do the same:

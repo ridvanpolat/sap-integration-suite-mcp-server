@@ -161,8 +161,9 @@ collections that were made for it and deleted afterwards.
 - **SAP has the current version of an artifact only** (ADR 0022). It refused the deployment of a number that the flow
   had never had with status 500 and "No message available.", and nothing ran afterwards. That answer doesn't give the
   reason, so the error of the tool said that the deployment may have started all the same. The plan of that deployment
-  named the block of the download and not the version. That is why such a number isn't sent any more (section 3), which
-  has not run against a tenant yet. Whether SAP would deploy an earlier version that was once saved hasn't been tried.
+  named the block of the download and not the version. That is why such a number isn't sent any more (section 3). In a
+  trial of that, the deployment and its plan ended after three requests each, which only read. The error named the
+  current version, and nothing ran. Whether SAP would deploy an earlier version that was once saved hasn't been tried.
 
 ## Decisions for the owner
 
