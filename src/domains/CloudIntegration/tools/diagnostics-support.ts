@@ -58,6 +58,8 @@ export const TEXT_ACCEPT = { Accept: "text/plain, application/json;q=0.9, */*;q=
 export interface MplRecord {
   MessageGuid?: string | null;
   CorrelationId?: string | null;
+  /** Only from a list that asks for it. */
+  PredecessorMessageGuid?: string | null;
   ApplicationMessageId?: string | null;
   ApplicationMessageType?: string | null;
   IntegrationFlowName?: string | null;

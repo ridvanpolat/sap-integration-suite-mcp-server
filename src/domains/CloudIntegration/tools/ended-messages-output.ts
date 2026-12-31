@@ -65,6 +65,12 @@ const endedListSchema = cursorListSchema(
       "receiver",
       "error",
     ).extend({
+      predecessor_message_guid: z
+        .string()
+        .optional()
+        .describe(
+          "The message whose integration flow called this one, as the call said in its header SAP_MessageProcessingLogId. Left out when SAP has none, for example after an aggregator, or because the calling adapter doesn't send it",
+        ),
       custom_headers: z
         .array(z.object({ name: z.string(), value: z.string() }))
         .optional()
@@ -110,6 +116,7 @@ function factsOf({ record, guid, end }: EndedMessage, { headers, error }: Messag
     applicationMessageId: record.ApplicationMessageId,
     applicationMessageType: record.ApplicationMessageType,
     correlationId: record.CorrelationId,
+    predecessorMessageGuid: record.PredecessorMessageGuid,
     sender: record.Sender,
     receiver: record.Receiver,
     customHeadersRead: headers?.read,
@@ -156,6 +163,7 @@ export function describePage(page: Page): { data: object; structured: DataFor<ty
             application_message_id: message.applicationMessageId,
             application_message_type: message.applicationMessageType,
             correlation_id: message.correlationId,
+            predecessor_message_guid: message.predecessorMessageGuid,
             sender: message.sender,
             receiver: message.receiver,
             error: message.error,

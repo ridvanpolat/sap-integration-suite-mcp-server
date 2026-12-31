@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- **Which message called this one**: `sap_cpi_list_ended_messages` passes on SAP's `PredecessorMessageGuid` as
+  `untrusted.predecessor_message_guid` (in the text `predecessorMessageGuid`). With it, a program that keeps message
+  headers can put the messages of integration flows that call each other in order, also if one flow calls two others. It
+  takes no further request. SAP
+  [doesn't have it](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/using-ids-to-filter-messages-a820752.md)
+  after an aggregator, with AS2 and AS4, and if the calling adapter doesn't send the header
+  `SAP_MessageProcessingLogId`; the field is left out then.
+  *Migrate*: the output schema of the tool has one optional field more. SAP takes the ID from a header that a caller sets,
+  so treat it as a claim.
+
 ### Fixed
 
 - **A port that another program has**: if something else already listened on `PORT`, the server logged

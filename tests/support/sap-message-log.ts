@@ -24,6 +24,8 @@ export interface Run {
   readonly flow?: string;
   readonly error?: string;
   readonly correlationId?: string;
+  /** The message whose flow called this one, or SAP's null. */
+  readonly predecessor?: string | null;
   readonly orderNumber?: string;
   /** Log level of this message; the level of the tenant when omitted. */
   readonly level?: string | null;
@@ -119,6 +121,7 @@ function propertiesOf(run: Run, logLevel: string | null) {
   return {
     MessageGuid: run.guid,
     ...(run.correlationId && { CorrelationId: run.correlationId }),
+    ...(run.predecessor !== undefined && { PredecessorMessageGuid: run.predecessor }),
     ...(run.orderNumber && { ApplicationMessageId: run.orderNumber }),
     ...(run.messageType !== undefined && { ApplicationMessageType: run.messageType }),
     ...(run.sender !== undefined && { Sender: run.sender }),

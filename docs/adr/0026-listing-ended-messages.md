@@ -1,7 +1,7 @@
 # ADR 0026 — A list of the messages that ended
 
 - Status: Accepted (owner decision of 2026-12-27). How custom headers are read (section 6) changed on 2026-12-30, after
-  the first run against a tenant
+  the first run against a tenant. The message that called this one was added to section 6 on 2026-12-31
 - Related: ADR 0005 (limits towards SAP), ADR 0013 (diagnostic tools, offered tools), ADR 0015 (published requests), ADR 0016 (structured results)
 
 ## Context
@@ -95,6 +95,12 @@ interrupted. Which end it writes isn't documented. So the documentation advises 
 - **Sender, receiver and application message type** come with every message, as SAP's log holds them. With them, a
   program that keeps the messages of an integration flow can tell the interfaces on it apart, and this tool needs no
   filter for that ([ADR 0027](0027-messages-of-one-interface.md)).
+- **The message that called this one** (`PredecessorMessageGuid`) comes with every message too. Messages with the same
+  correlation ID belong together, and this says in which order: without it, nobody can tell whether the first flow or
+  the second one called a third. SAP takes the ID from the header `SAP_MessageProcessingLogId` of the call and
+  [names the cases](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/using-ids-to-filter-messages-a820752.md)
+  in which there is none, such as an aggregator. A caller can write any ID into a header, so it stands in `untrusted`,
+  next to the correlation ID (ADR 0016).
 - **Error texts** cost one request each, so the caller says for how many messages it wants them (0 to 50, 0 by default).
   They are shortened and get a fingerprint as in `sap_cpi_summarize_failures`. `error_read` says for each message with an
   error whether its text was asked for.
@@ -135,4 +141,5 @@ get them for this.
 - A test tenant on Cloud Foundry sorted and filtered by the end as documented on 2026-12-30. All 83 messages that were
   looked at had an end, in the statuses `COMPLETED`, `FAILED`, `RETRY`, `CANCELLED` and `DISCARDED`. So the list has a
   message that is being retried, and has it again once it has ended again.
-- Still open: how soon a message appears, and which end an abandoned one has.
+- Still open: how soon a message appears, and which end an abandoned one has. This tool hasn't asked a tenant for the
+  message that called another one yet. SAP's definition has it among the properties that a list can be asked for.
