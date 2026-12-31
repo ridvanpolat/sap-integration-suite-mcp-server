@@ -31,10 +31,12 @@ import {
   failureRate,
   keepsSuccesses,
   logLevelsOf,
+  withNotes,
 } from "./message-basis.js";
 import { errorExcerpt, messageError } from "./message-errors.js";
 import { filterClauses, messageFilterSchema } from "./message-filter.js";
 import { selectMessages, type Found, type MessageSelection } from "./message-selection.js";
+import { olderUnfinished } from "./older-messages.js";
 import { describeWindow, fromSchema, sinceHoursSchema, timeWindow, toSchema } from "./time-window.js";
 
 /** Messages of each status with an error whose log level is looked at. */
@@ -159,7 +161,7 @@ export const processHealthTools = [
   defineTool({
     name: "sap_cpi_get_process_health",
     description:
-      "Health of one integration flow: deployment status, message counts by status for a time window, failure rate, the latest message with an error and its text, how many messages completed since the newest error, when one last completed, how many had an error since then, when the oldest one in process started, and a verdict (healthy, degraded, failing, no_messages, not_deployed). `basis` says what the verdict rests on, and why there is no failure rate when SAP's log can't carry one.",
+      "Health of one integration flow: deployment status, message counts by status for a time window, failure rate, the latest message with an error and its text, how many messages completed since the newest error, when one last completed, how many had an error since then, when the oldest one in process started, and a verdict (healthy, degraded, failing, no_messages, not_deployed). All of this goes by the messages that started in the window; how many older ones aren't finished comes with it. `basis` says what the verdict rests on, and why there is no failure rate when SAP's log can't carry one.",
     access: { level: "read" },
     inputSchema: {
       integrationFlowId: z.string().min(1).describe("Technical ID of the integration flow"),
@@ -171,11 +173,11 @@ export const processHealthTools = [
     outputSchema: healthOutput,
     identifiers: { integrationFlowId: sapObject.flow },
     sapRequests: {
-      "A flow with at most 200 messages in the window, none with an error": "2",
-      "A flow with at most 200 messages in the window, some with an error": "3",
-      "A flow with more messages, none with an error": "7",
-      "A flow with more messages, the newest error among the latest 200": "8",
-      "A flow with more messages, the newest error before the latest 200": "9",
+      "A flow with at most 200 messages in the window, none with an error": "4",
+      "A flow with at most 200 messages in the window, some with an error": "5",
+      "A flow with more messages, none with an error": "9",
+      "A flow with more messages, the newest error among the latest 200": "10",
+      "A flow with more messages, the newest error before the latest 200": "11",
       "In addition, if the flow is deployed and not started": "1",
       "In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones, or new ones may have arrived during the call":
         "3",
@@ -184,6 +186,7 @@ export const processHealthTools = [
         "1",
       "In addition, if SAP's log has no end for some messages, for each of FAILED, ESCALATED and RETRY with more than 100 of them, and for COMPLETED with more than 20":
         "1 or 2",
+      "In addition, for each of RETRY and PROCESSING with exactly 20 messages from before the window": "1",
       "In addition, with `customHeader` in `messageFilter`, if any message fits": "1",
       ...STATE_REQUEST,
     },
@@ -191,13 +194,14 @@ export const processHealthTools = [
       const { client } = ctx;
       const { messageFilter: only } = args;
       const window = timeWindow(args);
-      const ofFlow = odataEq("IntegrationFlowName", args.integrationFlowId);
-      const scope = { filter: odataAnd(ofFlow, filterClauses(only), window.filter), only };
+      const ofFlow = odataAnd(odataEq("IntegrationFlowName", args.integrationFlowId), filterClauses(only));
+      const inWindow = selectMessages(client, { filter: odataAnd(ofFlow, window.filter), only });
 
-      const [deployment, external, messages] = await Promise.all([
+      const [deployment, external, messages, { older, notes }] = await Promise.all([
         deploymentOf(client, args.integrationFlowId),
         externalLogging(ctx),
-        selectMessages(client, scope),
+        inWindow,
+        olderUnfinished(client, { filter: ofFlow, only }, window.from, inWindow),
       ]);
       const [completed, failed, escalated, retry, processing] = await Promise.all([
         messages.inStatus("COMPLETED", NEW_SAMPLE),
@@ -274,7 +278,8 @@ export const processHealthTools = [
         }),
         ...outcomes,
         ...(oldestProcessing && { oldestProcessing }),
-        basis: describeBasis({ window, externalLogging: external, logLevels, note, only }),
+        olderUnfinished: older,
+        basis: withNotes(describeBasis({ window, externalLogging: external, logLevels, note, only }), notes),
       };
       return ctx.ok(result, { structured: health(result) });
     },

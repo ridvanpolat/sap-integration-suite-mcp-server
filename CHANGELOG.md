@@ -17,6 +17,14 @@ All notable changes to this project are documented in this file. The format foll
   `SAP_MessageProcessingLogId`; the field is left out then.
   *Migrate*: the output schema of the tool has one optional field more. SAP takes the ID from a header that a caller sets,
   so treat it as a claim.
+- **Messages from before the window that aren't finished**: `sap_cpi_get_process_health` counts a message by its start, so
+  one that SAP has been trying again for days was in no report but that of its first day, and the flow could have
+  `no_messages`. The new field `older_unfinished` (in the text `olderUnfinished`) says how many messages that started
+  before the window are in `RETRY` and in `PROCESSING` now, and which of them started first
+  ([runbook](docs/operations.md#what-the-message-diagnostics-rest-on)).
+  *Migrate*: the counts, the failure rate and the verdict are the same as before. Each report takes two more requests to
+  SAP. If SAP doesn't answer one of them, that part is `null` and the report comes all the same. A snapshot of
+  `tools/list` differs in the description and the output schema of this tool.
 
 ### Fixed
 

@@ -12,11 +12,14 @@ import type { RequestOptions } from "../../src/core/apiClient.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-/** A request on a client, or a call that hands the client (or its context) to a helper that sends one. */
+/**
+ * A request on a client, or a call that hands the client (or its context) to a helper that sends one. `optional` is a
+ * client for what a call can do without. That `new` takes a client sends nothing.
+ */
 const CALLS = [
-  /\bclient\s*\.\s*(?<at>get|post|put|patch|delete|request)\b/dg,
+  /\b(?:client|optional)\s*\.\s*(?<at>get|post|put|patch|delete|request)\b/dg,
   // Type arguments hold no "=" and no "return", so a return type in the line before isn't taken for the name of the call.
-  /\b(?<at>\w+)(?:<(?:(?!\breturn\b)[^;()=])*>)?\(\s*(?:ctx\.)?client\b(?!\s*[.:?])/dg,
+  /(?<!\bnew\s)\b(?<at>\w+)(?:<(?:(?!\breturn\b)[^;()=])*>)?\(\s*(?:(?:ctx\.)?client|optional)\b(?!\s*[.:?])/dg,
   /\b(?<at>listLinked)\(\s*ctx\b(?!\s*[.:?])/dg,
 ];
 

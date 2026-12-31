@@ -384,7 +384,11 @@ describe("from and to", () => {
       to: "2025-12-31T12:00:00.000Z",
       hours: 4,
     });
-    expect(filters("/MessageProcessingLogs")).toEqual([`IntegrationFlowName eq 'acme_orders' and ${FROM_TO}`]);
+    const older = "IntegrationFlowName eq 'acme_orders' and LogStart lt datetime'2025-12-31T08:00:00'";
+    expect(filters("/MessageProcessingLogs")).toEqual([
+      `IntegrationFlowName eq 'acme_orders' and ${FROM_TO}`,
+      ...["RETRY", "PROCESSING"].map((status) => `Status eq '${status}' and ${older}`),
+    ]);
     expect((await summary(window)).window.hours).toBe(4);
     expect(filters("/$count")).toEqual([FROM_TO]);
   });

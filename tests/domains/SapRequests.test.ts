@@ -72,15 +72,15 @@ const BY_HEADER = { messageFilter: { customHeader: { name: "interface", value: "
 describe("sap_cpi_get_process_health", () => {
   const TOOL = "sap_cpi_get_process_health";
   const ALL: ReadonlyArray<[string, number, MessageLogOptions]> = [
-    ["A flow with at most 200 messages in the window, none with an error", 2, { runs: runs(200) }],
-    ["A flow with at most 200 messages in the window, some with an error", 3, { runs: [...FEW, ...withError(1)] }],
-    ["A flow with more messages, none with an error", 7, { runs: MANY }],
+    ["A flow with at most 200 messages in the window, none with an error", 4, { runs: runs(200) }],
+    ["A flow with at most 200 messages in the window, some with an error", 5, { runs: [...FEW, ...withError(1)] }],
+    ["A flow with more messages, none with an error", 9, { runs: MANY }],
     [
       "A flow with more messages, the newest error among the latest 200",
-      8,
+      10,
       { runs: [...MANY, ...withError(1), ...runs(5, { hoursAgo: 0.5 }, "later")] },
     ],
-    ["A flow with more messages, the newest error before the latest 200", 9, { runs: [...MANY, ...withError(20)] }],
+    ["A flow with more messages, the newest error before the latest 200", 11, { runs: [...MANY, ...withError(20)] }],
   ];
   const OTHERS =
     "In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones, or new ones may have arrived during the call";
@@ -116,10 +116,10 @@ describe("sap_cpi_get_process_health", () => {
 
   it(`${OUTAGE}: 1`, async () => {
     // The newest error is among the latest 200. With the last success among them as well, the lists say it all.
-    expect(await count(outage(190, "FAILED"))).toBe(8);
-    expect(await count(outage(250, "FAILED"))).toBe(8 + 1);
-    expect(await count(outage(100, "FAILED", "ESCALATED", "RETRY"))).toBe(8);
-    expect(await count(outage(101, "FAILED", "ESCALATED", "RETRY"))).toBe(8 + 3);
+    expect(await count(outage(190, "FAILED"))).toBe(10);
+    expect(await count(outage(250, "FAILED"))).toBe(10 + 1);
+    expect(await count(outage(100, "FAILED", "ESCALATED", "RETRY"))).toBe(10);
+    expect(await count(outage(101, "FAILED", "ESCALATED", "RETRY"))).toBe(10 + 3);
     // Fewer than 200 since the last success, but SAP's first list is full of others.
     const open = runs(150, { status: "FAILED", ranMs: null, hoursAgo: 5, error: "Refused" });
     const log = [
@@ -127,7 +127,7 @@ describe("sap_cpi_get_process_health", () => {
       ...open.slice(0, 100),
       ...runs(101, { status: "RETRY", hoursAgo: 5 }),
     ];
-    expect(await count({ runs: log })).toBe(8 + 1);
+    expect(await count({ runs: log })).toBe(10 + 1);
     expect(documentedRequests(TOOL)[OUTAGE]).toBe("1");
   });
 
@@ -136,21 +136,21 @@ describe("sap_cpi_get_process_health", () => {
       const open = (count: number, hoursAgo: number) => ({
         runs: [...MANY, ...runs(count, { status, ranMs: null, hoursAgo })],
       });
-      expect(await count(open(100, 5))).toBe(9);
-      expect(await count(open(101, 5))).toBe(9 + 1);
+      expect(await count(open(100, 5))).toBe(11);
+      expect(await count(open(101, 5))).toBe(11 + 1);
       // After the last success: how many?
-      expect(await count(open(100, 1))).toBe(8);
-      expect(await count(open(101, 1))).toBe(8 + 2);
+      expect(await count(open(100, 1))).toBe(10);
+      expect(await count(open(101, 1))).toBe(10 + 2);
       // The one list of a flow with few messages has them all.
-      expect(await count({ runs: [...runs(20, { hoursAgo: 2 }), ...runs(150, { status, ranMs: null })] })).toBe(3);
+      expect(await count({ runs: [...runs(20, { hoursAgo: 2 }), ...runs(150, { status, ranMs: null })] })).toBe(5);
     }
     const completed = (count: number) => [
       ...runs(count, { ranMs: null, hoursAgo: 8 }, "open"),
       ...runs(200, { hoursAgo: 6 }),
     ];
     for (const [hoursAgo, usual] of [
-      [1, 8],
-      [7, 9],
+      [1, 10],
+      [7, 11],
     ] as const) {
       const failure = runs(1, { status: "FAILED", error: "Refused", hoursAgo });
       const waiting = runs(1, { status: "PROCESSING", hoursAgo: 9 });
@@ -159,6 +159,22 @@ describe("sap_cpi_get_process_health", () => {
       expect(await count({ runs: [...completed(20), ...failure, ...waiting] })).toBeLessThanOrEqual(usual + 2);
     }
     expect(documentedRequests(TOOL)[NO_END]).toBe("1 or 2");
+  });
+
+  const OLDER = "In addition, for each of RETRY and PROCESSING with exactly 20 messages from before the window";
+  it(`${OLDER}: 1`, async () => {
+    const usual = await count({ runs: MANY });
+    const older = (count: number, status: string) => runs(count, { status, hoursAgo: 90 }, `older${status}`);
+    for (const [retry, processing, more] of [
+      [19, 19, 0],
+      [20, 300, 1],
+      [21, 20, 1],
+      [20, 20, 2],
+    ] as const) {
+      const log = [...MANY, ...older(retry, "RETRY"), ...older(processing, "PROCESSING")];
+      expect(await count({ runs: log })).toBe(usual + more);
+    }
+    expect(documentedRequests(TOOL)[OLDER]).toBe("1");
   });
 
   const HEADER = "In addition, with `customHeader` in `messageFilter`, if any message fits";
@@ -170,23 +186,30 @@ describe("sap_cpi_get_process_health", () => {
       expect(await requestsOf(TOOL, { ...args, ...BY_PROPERTIES }, sharing(log))).toBe(usual);
       expect(await requestsOf(TOOL, { ...args, ...BY_HEADER }, sharing(log))).toBe(usual + 1);
     }
-    expect(await requestsOf(TOOL, { integrationFlowId: "acme_orders", ...BY_HEADER }, { runs: MANY })).toBe(2);
+    expect(await requestsOf(TOOL, { integrationFlowId: "acme_orders", ...BY_HEADER }, { runs: MANY })).toBe(4);
+    // Older messages alone are a reason to ask as well.
+    const older = sharing(runs(2, { status: "RETRY", hoursAgo: 90 }));
+    expect(await requestsOf(TOOL, { integrationFlowId: "acme_orders", ...BY_HEADER }, older)).toBe(4 + 1);
     expect(documentedRequests(TOOL)[HEADER]).toBe("1");
   });
 
   it("docs/tools.md names no other number", () => {
     const calls = new Set([...ALL, ...MORE].map(([call]) => call));
-    expect(Object.keys(documentedRequests(TOOL))).toEqual([...calls, OUTAGE, NO_END, HEADER, LOGGING]);
+    expect(Object.keys(documentedRequests(TOOL))).toEqual([...calls, OUTAGE, NO_END, OLDER, HEADER, LOGGING]);
   });
 
   it.each([
     ["have no number", null],
     ["count their own entries only", String],
-  ])("up to thirteen more come on top if SAP's lists %s", async (_, inlineCount) => {
+  ])("up to fifteen more come on top if SAP's lists %s", async (_, inlineCount) => {
     expect(TOOL_REFERENCE.replace(/\s+/g, " ")).toContain(
-      "up to thirteen requests on a tenant whose lists don't say how many messages match",
+      "up to fifteen requests on a tenant whose lists don't say how many messages match",
     );
-    const rest = [...runs(2, { status: "DISCARDED" }), ...runs(1, { status: "PROCESSING", hoursAgo: 5 }, "waiting")];
+    const rest = [
+      ...runs(2, { status: "DISCARDED" }),
+      ...runs(1, { status: "PROCESSING", hoursAgo: 5 }, "waiting"),
+      ...["RETRY", "PROCESSING"].flatMap((status) => runs(30, { status, hoursAgo: 90 }, `older${status}`)),
+    ];
     const quiet = { runs: [...MANY, ...withError(20), ...rest], deployment: "ERROR" };
     const failures = (ranMs?: null) =>
       ["FAILED", "ESCALATED", "RETRY"].flatMap((status) => runs(150, { status, error: "Refused", ranMs }));
@@ -194,15 +217,15 @@ describe("sap_cpi_get_process_health", () => {
     const open = { runs: [...MANY, ...failures(null), ...rest], deployment: "ERROR" };
     const allOpen = { ...open, runs: open.runs.map((run) => (run.status ? run : { ...run, ranMs: null })) };
     for (const [log, usual] of [
-      [quiet, 9 + 1 + 3 + 1],
-      [down, 8 + 1 + 3 + 1 + 3],
-      [open, 8 + 1 + 3 + 1 + 3 + 3],
-      [allOpen, 8 + 1 + 3 + 1 + 3 + 3 + 2],
+      [quiet, 11 + 1 + 3 + 1],
+      [down, 10 + 1 + 3 + 1 + 3],
+      [open, 10 + 1 + 3 + 1 + 3 + 3],
+      [allOpen, 10 + 1 + 3 + 1 + 3 + 3 + 2],
     ] as const) {
       expect(await count(log)).toBe(usual);
       const more = await count({ ...log, inlineCount });
       expect(more).toBeGreaterThan(usual);
-      expect(more).toBeLessThanOrEqual(usual + 13);
+      expect(more).toBeLessThanOrEqual(usual + 15);
     }
   });
 });

@@ -56,6 +56,14 @@
         "message_guid": "AGOrdersWaiting-------000005",
         "started_at": "2025-12-31T03:29:45.600Z"
       },
+      "older_unfinished": {
+        "retry": {
+          "messages": 0
+        },
+        "processing": {
+          "messages": 0
+        }
+      },
       "untrusted": {
         "integration_flow_id": "acme_orders"
       }

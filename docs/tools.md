@@ -21,7 +21,7 @@ in `untrusted`. See [Results for programs](operations.md#results-for-programs), 
 
 For some tools a table says how many requests one call sends to SAP, for setting a
 [request rate](sap-api-policy.md#2-saps-rate-limits). A test counts them against a simulated SAP. An access
-token, and a request that is sent again after an error, come on top. So do up to thirteen requests on a
+token, and a request that is sent again after an error, come on top. So do up to fifteen requests on a
 tenant whose lists don't say how many messages match. A test tenant on Cloud Foundry does say it, and
 `scripts/verify-tenant.ts` finds it out for yours.
 
@@ -481,23 +481,24 @@ Structured result:
 
 ### `sap_cpi_get_process_health`
 
-Health of one integration flow: deployment status, message counts by status for a time window, failure rate, the latest message with an error and its text, how many messages completed since the newest error, when one last completed, how many had an error since then, when the oldest one in process started, and a verdict (healthy, degraded, failing, no_messages, not_deployed). `basis` says what the verdict rests on, and why there is no failure rate when SAP's log can't carry one.
+Health of one integration flow: deployment status, message counts by status for a time window, failure rate, the latest message with an error and its text, how many messages completed since the newest error, when one last completed, how many had an error since then, when the oldest one in process started, and a verdict (healthy, degraded, failing, no_messages, not_deployed). All of this goes by the messages that started in the window; how many older ones aren't finished comes with it. `basis` says what the verdict rests on, and why there is no failure rate when SAP's log can't carry one.
 
 - **Annotations**: read-only
 - **Access**: read
 
 | One call | Requests to SAP |
 |---|---|
-| A flow with at most 200 messages in the window, none with an error | 2 |
-| A flow with at most 200 messages in the window, some with an error | 3 |
-| A flow with more messages, none with an error | 7 |
-| A flow with more messages, the newest error among the latest 200 | 8 |
-| A flow with more messages, the newest error before the latest 200 | 9 |
+| A flow with at most 200 messages in the window, none with an error | 4 |
+| A flow with at most 200 messages in the window, some with an error | 5 |
+| A flow with more messages, none with an error | 9 |
+| A flow with more messages, the newest error among the latest 200 | 10 |
+| A flow with more messages, the newest error before the latest 200 | 11 |
 | In addition, if the flow is deployed and not started | 1 |
 | In addition, if one with more than 200 messages has cancelled, discarded or abandoned ones, or new ones may have arrived during the call | 3 |
 | In addition, if one with more than 200 messages has more than 20 in process | 1 |
 | In addition, if the messages read so far don't reach back to the last success, for each of FAILED, ESCALATED and RETRY with more than 100 messages | 1 |
 | In addition, if SAP's log has no end for some messages, for each of FAILED, ESCALATED and RETRY with more than 100 of them, and for COMPLETED with more than 20 | 1 or 2 |
+| In addition, for each of RETRY and PROCESSING with exactly 20 messages from before the window | 1 |
 | In addition, with `customHeader` in `messageFilter`, if any message fits | 1 |
 | In addition, if no call has read the state of External Logging in the last ten minutes | 1 |
 
@@ -574,9 +575,27 @@ Structured result:
     };
     last_completed_at?: string; // date-time. When the newest completed message of the window ended. Left out when an error came later and SAP's log keeps failures only
     errors_since_last_completed?: number | null; // Messages with an error that ended after the last completed one, or all of the window if none has completed. Left out if no message has an error. Null when SAP's log keeps failures only; basis.notes says why
-    oldest_processing?: { // The message in process that started first. One that started before the window isn't seen, so a longer window can show an older one. A flow that aggregates messages can keep one in process for days, SAP says
+    oldest_processing?: { // The message in process that started first, of those that started in the window. A flow that aggregates messages can keep one in process for days, SAP says
       message_guid?: string;
       started_at: string; // date-time
+    };
+    older_unfinished: { // Messages that started before the window and aren't finished at the time of the call. No other field counts them, nor does the verdict. Null where SAP doesn't answer; basis.notes says why
+      retry: { // SAP tries these again. A message that was removed from an external broker stays in RETRY as well, SAP says
+        messages: number;
+        oldest?: { // The one that started first
+          message_guid?: string;
+          started_at: string; // date-time
+          ended_at?: string; // date-time. In RETRY: when the latest attempt ended
+        };
+      } | null;
+      processing: {
+        messages: number;
+        oldest?: { // The one that started first
+          message_guid?: string;
+          started_at: string; // date-time
+          ended_at?: string; // date-time. In RETRY: when the latest attempt ended
+        };
+      } | null;
     };
     untrusted: {
       integration_flow_id?: string;

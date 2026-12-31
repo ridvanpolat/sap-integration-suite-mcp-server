@@ -1010,7 +1010,27 @@ A message in process has neither failed nor completed, so it doesn't change the 
 be `healthy`. `oldestProcessing` names the one that started first, with the time. How long is too long depends on the
 flow. SAP says that one which aggregates messages can keep a message in process
 [for days](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/message-status-733a57b.md).
-Only messages that started in the window are seen, so one that has been hanging for longer needs a larger `sinceHours`.
+
+All fields so far are about messages that started in the window. SAP can try a message again for days, and it belongs to
+the day on which it started. So a flow can have `no_messages` while old ones still don't get through.
+`olderUnfinished` shows these: how many messages that started before the window are in `RETRY` (`retry`) and in
+`PROCESSING` (`processing`), and which of them started first, and when. It shows the state at the time of the call, also
+if the window lies in the past, and the counts, the failure rate and the verdict leave it out.
+`sap_cpi_summarize_failures` has no such field.
+
+A message can keep the status `RETRY` although SAP doesn't try it any more:
+
+- It was removed from an external broker
+  ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/message-status-733a57b.md)).
+- It was logged at level `ERROR` and has been delivered since, which SAP's log doesn't show then
+  ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/setting-log-levels-4e6d3fc.md)).
+  `basis.notes` says so if one of the 20 oldest has this level.
+
+`endedAt` helps to tell: it is the end of the latest attempt. If that is longer ago than the flow waits between two
+attempts, look at the message, for example with `sap_cpi_get_message_processing_logs`.
+
+A health report comes without these numbers rather than not at all: if SAP refuses one of the two requests, or takes
+longer than ten seconds, that part is `null`, and `basis.notes` has the code of the error.
 
 `other` counts the messages that neither completed nor have an error and aren't in process. Three of these
 [statuses](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/message-status-733a57b.md)

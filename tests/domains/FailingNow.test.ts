@@ -70,6 +70,9 @@ const requests = (part: string) =>
     .map(({ url }) => decodeURIComponent(new URL(url).search).replaceAll("+", " "))
     .filter((query) => query.includes(part));
 
+/** What SAP was asked for the oldest message in process. For those from before the window see OlderMessages.test.ts. */
+const oldestAsked = () => requests("$orderby=LogStart&").filter((query) => !query.includes("LogStart lt "));
+
 const iso = (ms: number) => new Date(ms).toISOString();
 const every = (count: number, run: (n: number) => Run) => Array.from({ length: count }, (_, n) => run(n));
 /** Messages that ended one after the other, a second apart, the last one so long ago. */
@@ -385,15 +388,14 @@ describe.each(ways)("the oldest message in process, in a flow with %s", (_name, 
       messages: { processing: 61 },
       oldest_processing: { message_guid: "AGold", started_at: iso(NOW - 16 * HOUR) },
     });
-    const asked = requests("$orderby=LogStart&");
-    expect(asked).toEqual(history.length > 0 ? [expect.stringContaining("$top=1&")] : []);
+    expect(oldestAsked()).toEqual(history.length > 0 ? [expect.stringContaining("$top=1&")] : []);
   });
 
   it("isn't asked for without one", async () => {
     const { item, text } = await health({ runs: [...history, ...each(3, HOUR), ...failed(1, HOUR)] });
     expect(item).not.toHaveProperty("oldest_processing");
     expect(text).not.toHaveProperty("oldestProcessing");
-    expect(requests("$orderby=LogStart&")).toEqual([]);
+    expect(oldestAsked()).toEqual([]);
   });
 
   it("belongs to the window, like every number of the report", async () => {

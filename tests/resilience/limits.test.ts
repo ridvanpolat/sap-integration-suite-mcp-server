@@ -294,6 +294,10 @@ describe("the longest answers that the diagnostic tools can give", () => {
         lastCompleted: time,
         errorsSinceLastCompleted: count,
         oldestProcessing: { messageGuid: guid, startedAt: time },
+        olderUnfinished: {
+          retry: { messages: count, oldest: { messageGuid: guid, startedAt: time, endedAt: time } },
+          processing: { messages: count, oldest: { messageGuid: guid, startedAt: time } },
+        },
         basis,
       }),
     ],
