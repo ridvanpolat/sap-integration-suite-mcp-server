@@ -4,7 +4,15 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [4.5.0] - 2026-12-31
+
+For whoever watches integration flows and deploys them. A summary of failures says how many older messages SAP is still
+trying again, and a deployment of a version that SAP doesn't have ends before anything is sent. Values that are named
+like a secret are masked in more results. That closes two gaps in the tools for API Management and Open Connectors, which
+are under *Security* below. A test tenant on Cloud Foundry has confirmed the changes for Cloud Integration.
+
+No tool, parameter or field is removed or renamed. A snapshot of `tools/list` differs in the description and the output
+schema of `sap_cpi_summarize_failures`.
 
 ### Added
 
@@ -53,11 +61,23 @@ All notable changes to this project are documented in this file. The format foll
   ([ADR 0021](docs/adr/0021-changes-with-approval.md)). And if SAP had the version, but not its content, the error or the
   note said that SAP has another version, with the number of the same one. Now it says that the content isn't there.
   *Migrate*: `sap_cpi_read_artifact_content` answers `UPSTREAM_NOT_FOUND` in the second case, and not `NOT_AVAILABLE`.
-- **Two more kinds of values are masked wherever they come up**, as [ADR 0008](docs/adr/0008-output-redaction.md) says:
-  the values of a Key-Value Map, also in `sap_apim_query_entities` with `expand` and in the export tool, and the settings
-  of a connector that are named like a secret, also in the form that `sap_oc_manage_instance` returns with `get_config`.
+
+### Security
+
+- **Values of Key-Value Maps and secret settings of connectors are masked in every result.** Since 2.0.0, secrets in
+  results are masked unless `MCP_REDACT_SECRETS=false` is set ([ADR 0008](docs/adr/0008-output-redaction.md)). Two kinds
+  of values were shown all the same. The caller needed access to the server, and `sap.read` was enough:
+  - the values of a Key-Value Map of API Management, in `sap_apim_query_entities` with `expand: keyMapEntryValues`.
+    `sap_apim_manage_key_value_map` has always masked them.
+  - settings of a connector such as `oauth.api.secret`, in `sap_oc_manage_instance` with `get_config`. SAP's definition
+    has the name of a setting in `key` and its value in `propertyValue`, and the server looked at the names of the
+    fields only.
+
+  The export tool (`sap_export_get`), which is off by default, showed both as well. This rests on SAP's definitions: no
+  tenant with these two services has been tried.
   *Migrate*: a program that reads such values there gets `[REDACTED]`. `MCP_REDACT_SECRETS=false` brings them back,
-  together with everything else that this setting masks.
+  together with everything else that this setting masks. If such a value has been in a result that it shouldn't have
+  been in, for example in the context of an AI model, replace the secret.
 
 ## [4.4.0] - 2026-12-31
 
