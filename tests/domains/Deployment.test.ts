@@ -346,10 +346,11 @@ describe("a deployment", () => {
     const advice = `SAP may have started this deployment (version 1.0.7, content hash ${HASH}) all the same.`;
     expect(content[0]?.text).toContain(advice);
     expect(structuredContent).toMatchObject({ error_code: code, retryable: false });
-    // The advice is no part of SAP's words, and has its place in the published schema.
+    // The advice is no part of SAP's words, and has its place in both published schemas.
     expect(structuredContent?.["advice"]).toContain(advice);
     expect(JSON.stringify(structuredContent?.["untrusted"])).not.toContain("SAP may have started");
     expect(problemsOf(STRICT_ENVELOPE, structuredContent)).toBeUndefined();
+    expect(problemsOf(schema, structuredContent)).toBeUndefined();
     // It has been sent once, and nothing is read for a result that there isn't.
     expect(requests().slice(2)).toEqual([expect.stringMatching(/^POST /)]);
     expect(s.output.records().at(-1)).toMatchObject({ targets: { content_hash: HASH }, outcome: "unknown" });

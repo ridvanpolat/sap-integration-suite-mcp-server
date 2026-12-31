@@ -23,6 +23,7 @@ import {
 import { odataString } from "../../../core/odata.js";
 import {
   asReturned,
+  errorWithAdviceSchema,
   idIn,
   listOrItemSchema,
   sapCode,
@@ -72,6 +73,7 @@ export const artifactOutput = toolOutputSchema(
     }),
     { basis: z.object({ notes: z.array(z.string()) }).optional() },
   ),
+  errorWithAdviceSchema,
 );
 
 /** As results and plans show it. */

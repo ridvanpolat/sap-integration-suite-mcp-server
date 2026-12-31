@@ -50,6 +50,11 @@ const errorSchema = z.object({
   untrusted: z.object({ message: z.string() }).optional(),
 });
 
+/** The errors of a tool that uses `withAdvice`. */
+export const errorWithAdviceSchema = errorSchema.extend({
+  advice: z.string().optional().describe("With an error of SAP: what to do now, in the server's own words"),
+});
+
 export type ResultSource = z.infer<typeof sourceSchema>;
 
 export const timeSchema = () => z.string().meta({ format: "date-time" });
@@ -92,10 +97,10 @@ export const listOrItemSchema = <R extends z.ZodType, I extends z.ZodType, E ext
  * The published schema: the result or an error, because MCP makes no exception for errors. New fields
  * can be added to results, so none are forbidden.
  */
-function publishedResult(result: z.ZodObject, target: string): JsonSchema {
+function publishedResult(result: z.ZodObject, errors: z.ZodObject, target: string): JsonSchema {
   const options = { target, io: "output" } as const;
   const { properties, required, ...root } = publishedSchema(result, options);
-  const error = publishedSchema(errorSchema, options);
+  const error = publishedSchema(errors, options);
   return {
     ...root,
     properties: { ...(properties as object), ...(error["properties"] as object) },
@@ -105,11 +110,11 @@ function publishedResult(result: z.ZodObject, target: string): JsonSchema {
 }
 
 /** Wraps a result schema for registration. Made once per tool, so its JSON is converted once. */
-export function toolOutputSchema(result: z.ZodObject): StandardSchemaWithJSON {
+export function toolOutputSchema(result: z.ZodObject, errors: z.ZodObject = errorSchema): StandardSchemaWithJSON {
   const { version, vendor, validate } = result["~standard"];
   const cache = new Map<string, JsonSchema>();
   const published = ({ target }: { readonly target: string }): JsonSchema => {
-    const json = cache.get(target) ?? publishedResult(result, target);
+    const json = cache.get(target) ?? publishedResult(result, errors, target);
     cache.set(target, json);
     return json;
   };

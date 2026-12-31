@@ -118,6 +118,7 @@ Structured result:
     };
     untrusted: object;
   };
+  advice?: string; // With an error of SAP: what to do now, in the server's own words
 }
 ```
 
