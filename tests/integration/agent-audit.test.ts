@@ -90,6 +90,13 @@ describe("a file of records", () => {
     expect(proc.stdout() + proc.stderr()).not.toContain("agent-audit/v1");
   });
 
+  it.each(["PORT", "MCP_METRICS_PORT"])("has an end when another program has the port of %s", async (setting) => {
+    const { port } = new URL(stub.url);
+    proc = await spawnEntry(env({ ...OPEN, MCP_AUDIT_OUTPUT: file, [setting]: port }));
+    expect(await proc.exited).toBe(1);
+    expect(typesOf(readFileSync(file, "utf8"))).toEqual(["server_started", "server_stopped"]);
+  });
+
   it("still has the change when the process dies in the middle of it", async () => {
     stub.route("DELETE", ARTIFACT, { kind: "slowHeaders", delayMs: 60_000 });
     proc = await spawnEntry(env({ ...OPEN, MCP_AUDIT_OUTPUT: file }));

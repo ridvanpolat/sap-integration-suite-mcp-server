@@ -195,13 +195,11 @@ export const processHealthTools = [
       const { messageFilter: only } = args;
       const window = timeWindow(args);
       const ofFlow = odataAnd(odataEq("IntegrationFlowName", args.integrationFlowId), filterClauses(only));
-      const inWindow = selectMessages(client, { filter: odataAnd(ofFlow, window.filter), only });
 
-      const [deployment, external, messages, { older, notes }] = await Promise.all([
+      const [deployment, external, messages] = await Promise.all([
         deploymentOf(client, args.integrationFlowId),
         externalLogging(ctx),
-        inWindow,
-        olderUnfinished(client, { filter: ofFlow, only }, window.from, inWindow),
+        selectMessages(client, { filter: odataAnd(ofFlow, window.filter), only }),
       ]);
       const [completed, failed, escalated, retry, processing] = await Promise.all([
         messages.inStatus("COMPLETED", NEW_SAMPLE),
@@ -249,6 +247,8 @@ export const processHealthTools = [
         lastOutcomes(messages, { completed, lastCompleted, errors, newestOfEach, withError, rate }),
         oldestOf(messages, processing),
       ]);
+      // After everything that the report needs: these requests can't take a place or a pause from it.
+      const { older, notes } = await olderUnfinished(client, { filter: ofFlow, only }, window.from, messages.total > 0);
 
       const result = {
         integrationFlow: args.integrationFlowId,
