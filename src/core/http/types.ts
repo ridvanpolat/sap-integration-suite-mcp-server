@@ -91,6 +91,11 @@ export interface RequestOptions {
   requests?: RequestCounter;
   /** The change inside this request, where SAP takes it only in an envelope. A plan shows it (ADR 0021). */
   carries?: { readonly method: HttpMethod; readonly path: string; readonly body: unknown };
+  /**
+   * A read that the call can do without, for `OptionalReads`. It isn't sent again after a failure, any other request
+   * gets a slot first, and the circuit breaker doesn't see it (ADR 0005).
+   */
+  canFail?: boolean;
 }
 
 /** The requests of one tool call or resource read. Those for tokens are not among them. */

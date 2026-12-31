@@ -24,6 +24,7 @@ import { MPL_ERROR_STATUSES, UNKNOWN_FLOW } from "./diagnostics-support.js";
 import { ERROR_FINGERPRINT } from "./error-fingerprint.js";
 import { FILTERS } from "./message-filter.js";
 import type { describeBasis } from "./message-basis.js";
+import { olderUnfinishedOf, olderUnfinishedSchema, type OlderUnfinished } from "./older-messages.js";
 import type { FoundMessage } from "./related-messages.js";
 import type { describeWindow } from "./time-window.js";
 
@@ -337,8 +338,9 @@ const healthSchema = itemSchema(
       .object({ message_guid: z.string().optional(), started_at: timeSchema() })
       .optional()
       .describe(
-        "The message in process that started first. One that started before the window isn't seen, so a longer window can show an older one. A flow that aggregates messages can keep one in process for days, SAP says",
+        "The message in process that started first, of those that started in the window. A flow that aggregates messages can keep one in process for days, SAP says",
       ),
+    older_unfinished: olderUnfinishedSchema,
     untrusted: untrustedSchema("integration_flow_id"),
   }),
   { basis: filteredBasisSchema },
@@ -368,6 +370,7 @@ export function health(report: {
   lastCompleted?: string;
   errorsSinceLastCompleted?: number | null;
   oldestProcessing?: { messageGuid?: string; startedAt: string };
+  olderUnfinished: OlderUnfinished;
   basis: ReturnType<typeof describeBasis>;
 }): DataFor<typeof healthSchema> {
   const { deployment, lastFailure, newestError, oldestProcessing } = report;
@@ -410,6 +413,7 @@ export function health(report: {
         message_guid: sapGuid(oldestProcessing.messageGuid),
         started_at: oldestProcessing.startedAt,
       },
+      older_unfinished: olderUnfinishedOf(report.olderUnfinished),
       untrusted: untrustedTexts({ integration_flow_id: report.integrationFlow }),
     },
     basis: basisOf(report.basis),

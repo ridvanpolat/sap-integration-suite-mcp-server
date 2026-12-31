@@ -411,24 +411,27 @@ describe("sap_cpi_get_process_health", () => {
       messages: { completed: 120, failed: 0, retry: 0, escalated: 0, processing: 0, total: 120 },
       failureRate: 0,
       lastCompleted: "2025-12-31T23:00:01.000Z",
+      olderUnfinished: { retry: { messages: 0 }, processing: { messages: 0 } },
       basis: { externalLogging: "inactive" },
     });
+    const OLDER = "IntegrationFlowName eq 'Orders_Inbound' and LogStart lt datetime'2025-12-31T00:00:00'";
+    const older = ["RETRY", "PROCESSING"].map((status) => `Status eq '${status}' and ${OLDER}`);
     const FLOW = "IntegrationFlowName eq 'Orders_Inbound' and LogStart ge datetime'2025-12-31T00:00:00'";
     const lists = () => apiCalls().filter((c) => c.path.endsWith("/MessageProcessingLogs"));
-    expect(lists().map((c) => c.query.get("$filter"))).toEqual([FLOW]);
+    expect(lists().map((c) => c.query.get("$filter"))).toEqual([FLOW, ...older]);
 
-    // With more messages than one list holds, SAP is asked for each status.
+    // With more messages than one list holds, SAP is asked for each status. The older ones come last.
     await h!.close();
     await start(tenant({ deployed: started, counts: { COMPLETED: 1200 } }));
     const busy = await call("sap_cpi_get_process_health", { integrationFlowId: "Orders_Inbound" });
     expect(busy.json()).toMatchObject({ verdict: "healthy", messages: { completed: 1200, failed: 0, total: 1200 } });
-    expect(lists().map((c) => [c.query.get("$filter"), c.query.get("$inlinecount")])).toEqual([
-      [FLOW, "allpages"],
-      ...["COMPLETED", "FAILED", "ESCALATED", "RETRY", "PROCESSING"].map((status) => [
-        `Status eq '${status}' and ${FLOW}`,
+    const each = ["COMPLETED", "FAILED", "ESCALATED", "RETRY", "PROCESSING"];
+    expect(lists().map((c) => [c.query.get("$filter"), c.query.get("$inlinecount")])).toEqual(
+      [FLOW, ...each.map((status) => `Status eq '${status}' and ${FLOW}`), ...older].map((filter) => [
+        filter,
         "allpages",
       ]),
-    ]);
+    );
   });
 
   it("reports messages in other statuses and counts them in the total", async () => {

@@ -5,7 +5,7 @@
  * breaker, bulkhead and request rate limiter used by the SAP client (docs/adr/0005).
  */
 
-import { RequestCancelledError } from "./transport.js";
+import { abortError } from "./transport.js";
 
 export interface RetryPolicy {
   /** Total attempts for idempotent requests (1 disables retries). */
@@ -42,9 +42,9 @@ export function parseRetryAfter(value: string | null, now: number = Date.now()):
   return Math.max(0, date - now);
 }
 
-/** Resolves after `ms`, or rejects with RequestCancelledError when `signal` aborts. */
+/** Resolves after `ms`, or rejects when `signal` aborts. */
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.reject(new RequestCancelledError());
+  if (signal?.aborted) return Promise.reject(abortError(signal));
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
@@ -52,7 +52,7 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     }, ms);
     const onAbort = () => {
       clearTimeout(timer);
-      reject(new RequestCancelledError());
+      reject(abortError(signal));
     };
     signal?.addEventListener("abort", onAbort, { once: true });
   });
@@ -61,9 +61,9 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 /** Waits for `promise` but stops waiting when `signal` aborts (the promise itself keeps running). */
 export function raceSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(new RequestCancelledError());
+  if (signal.aborted) return Promise.reject(abortError(signal));
   return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new RequestCancelledError());
+    const onAbort = () => reject(abortError(signal));
     signal.addEventListener("abort", onAbort, { once: true });
     promise.then(
       (value) => {
@@ -170,9 +170,21 @@ export class BulkheadRejectedError extends Error {
   }
 }
 
+interface Waiting {
+  readonly admit: () => void;
+  readonly refuse: (error: Error) => void;
+  readonly givesWay: boolean;
+}
+
+/**
+ * So many requests at once, and so many more that wait. One that gives way lets every other request go first: it leaves
+ * its place in a full queue to another, and its kind never has more than half of the slots, or the only one there is.
+ */
 export class Bulkhead {
   private active = 0;
-  private readonly waiting: Array<{ resolve: () => void; reject: (e: Error) => void; signal?: AbortSignal }> = [];
+  /** Those of the active ones that give way. */
+  private givingWay = 0;
+  private readonly waiting: Waiting[] = [];
 
   constructor(
     private readonly maxConcurrent: number,
@@ -188,41 +200,50 @@ export class Bulkhead {
   }
 
   /** Waits for a slot; returns the release function. */
-  async acquire(signal?: AbortSignal): Promise<() => void> {
+  async acquire(signal?: AbortSignal, givesWay = false): Promise<() => void> {
     if (this.maxConcurrent <= 0) return () => undefined;
-    if (signal?.aborted) throw new RequestCancelledError();
-    if (this.active < this.maxConcurrent) {
-      this.active++;
-      return this.releaser();
+    if (signal?.aborted) throw abortError(signal);
+    if (this.hasSlot(givesWay)) return this.take(givesWay);
+    if (this.waiting.length >= this.maxQueue) {
+      const least = givesWay ? undefined : this.waiting.filter((entry) => entry.givesWay).at(-1);
+      if (!least) throw new BulkheadRejectedError();
+      this.waiting.splice(this.waiting.indexOf(least), 1);
+      least.refuse(new BulkheadRejectedError());
     }
-    if (this.waiting.length >= this.maxQueue) throw new BulkheadRejectedError();
-    await new Promise<void>((resolve, reject) => {
-      const entry = { resolve, reject, signal };
+    return new Promise((resolve, reject) => {
+      const entry: Waiting = { admit: () => resolve(this.take(givesWay)), refuse: reject, givesWay };
       this.waiting.push(entry);
-      signal?.addEventListener(
-        "abort",
-        () => {
-          const index = this.waiting.indexOf(entry);
-          if (index !== -1) {
-            this.waiting.splice(index, 1);
-            reject(new RequestCancelledError());
-          }
-        },
-        { once: true },
-      );
+      const onAbort = () => {
+        const index = this.waiting.indexOf(entry);
+        if (index === -1) return;
+        this.waiting.splice(index, 1);
+        reject(abortError(signal));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
     });
-    return this.releaser();
   }
 
-  private releaser(): () => void {
+  private hasSlot(givesWay: boolean): boolean {
+    if (this.active >= this.maxConcurrent) return false;
+    return !givesWay || this.givingWay < Math.max(1, Math.floor(this.maxConcurrent / 2));
+  }
+
+  private take(givesWay: boolean): () => void {
+    this.active++;
+    if (givesWay) this.givingWay++;
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      const next = this.waiting.shift();
-      if (next) next.resolve();
-      else this.active--;
+      this.active--;
+      if (givesWay) this.givingWay--;
+      this.admitNext();
     };
+  }
+
+  private admitNext(): void {
+    const other = this.waiting.findIndex((entry) => !entry.givesWay);
+    if (this.hasSlot(other === -1)) this.waiting.splice(Math.max(0, other), 1)[0]?.admit();
   }
 }
 
@@ -283,9 +304,9 @@ export class RateLimiter {
   }
 
   /** Waits for a request slot; throws RateLimitExceededError when the wait would be too long. */
-  async acquire(signal?: AbortSignal): Promise<void> {
+  async acquire(signal?: AbortSignal, maxWaitMs = this.options.maxWaitMs): Promise<void> {
     const now = this.now();
-    const latest = now + this.options.maxWaitMs;
+    const latest = now + Math.min(maxWaitMs, this.options.maxWaitMs);
     const pauseLeft = Math.max(0, this.pausedUntil - now);
     const slot = Math.max(this.nextSlot, now + pauseLeft - this.pausedMs);
     const dueWithoutPause = slot - this.toleranceMs + this.pausedMs - pauseLeft;

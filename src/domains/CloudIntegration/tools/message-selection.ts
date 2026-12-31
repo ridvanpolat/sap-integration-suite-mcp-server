@@ -13,6 +13,7 @@ import type { Collection } from "../../../core/odata-pages.js";
 import {
   assertHeaderApplies,
   countMessages,
+  earliestFirst,
   endOf,
   epochMs,
   latestMessages,
@@ -169,8 +170,7 @@ export async function selectMessages(client: SapClient, scope: MessageScope): Pr
         newest.complete || latest.complete
           ? { items: known }
           : await latestMessages(client, having(status), 1, "LogStart");
-      const startOf = (message: MplRecord) => epochMs(message.LogStart) ?? Number.MAX_SAFE_INTEGER;
-      return [...items].sort((a, b) => startOf(a) - startOf(b))[0];
+      return [...items].sort(earliestFirst)[0];
     },
     mayBeNew: (message) => {
       if (newest.complete) return false;

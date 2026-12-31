@@ -58,6 +58,7 @@ interface Report {
   readonly last_completed_at?: string;
   readonly errors_since_last_completed?: number | null;
   readonly oldest_processing?: { readonly message_guid?: string; readonly started_at: string };
+  readonly older_unfinished: Readonly<Record<string, { readonly messages: number; readonly oldest?: unknown } | null>>;
 }
 
 async function health() {
@@ -419,6 +420,10 @@ describe("a report on any log", () => {
     const completed = latest(inStatus("COMPLETED"));
     const processing = inStatus("PROCESSING").map(startOf);
     const count = (...statuses: string[]) => inStatus(...statuses).length;
+    const older = (status: string) => {
+      const found = all.filter((run) => startOf(run) < NOW - 24 * HOUR && run.status === status);
+      return { messages: found.length, since: found.length > 0 ? iso(Math.min(...found.map(startOf))) : undefined };
+    };
     const mostSerious = latest(inStatus(...ERRORS.filter((status) => count(status) > 0).slice(0, 1)));
     return {
       messages: {
@@ -444,6 +449,7 @@ describe("a report on any log", () => {
       errorsSince:
         newest === undefined ? undefined : inStatus(...ERRORS).filter((run) => endOf(run) > (completed ?? 0)).length,
       processingSince: processing.length > 0 ? iso(Math.min(...processing)) : undefined,
+      older: { retry: older("RETRY"), processing: older("PROCESSING") },
     };
   }
 
@@ -466,6 +472,10 @@ describe("a report on any log", () => {
     expect(item.last_completed_at).toEqual(facts.lastCompleted);
     expect(item.errors_since_last_completed).toEqual(facts.errorsSince);
     expect(item.oldest_processing?.started_at).toEqual(facts.processingSince);
+    for (const [status, { messages, since }] of Object.entries(facts.older)) {
+      const oldest = since === undefined ? {} : { oldest: expect.objectContaining({ started_at: since }) as unknown };
+      expect(item.older_unfinished[status]).toEqual({ messages, ...oldest });
+    }
     const { message_guid: guid, status, ...newest } = item.newest_error ?? {};
     expect(item.newest_error ? newest : false).toEqual(facts.newestError);
     if (!facts.newestError) return;

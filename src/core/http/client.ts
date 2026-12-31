@@ -14,7 +14,7 @@ import { SapApiError, ToolInputError } from "../errors.js";
 import { redactUrl, sanitizeHeaders } from "../redaction.js";
 import { createAuthProvider, OAuth2ClientCredentialsProvider, type AuthProvider } from "./auth.js";
 import { toApiResponse, transportError } from "./response.js";
-import { RequestVerbs, ScopedClient } from "./verbs.js";
+import { OPTIONAL_READS_MS, RequestVerbs, ScopedClient } from "./verbs.js";
 import { CsrfTokens, type ServiceCsrf } from "./csrf.js";
 import {
   Bulkhead,
@@ -70,7 +70,8 @@ const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 interface AttemptPlan {
   readonly method: HttpMethod;
   readonly url: string;
-  readonly idempotent: boolean;
+  /** Whether it may be sent again after a failure that could pass. */
+  readonly repeatable: boolean;
   /** CSRF token of the service a write goes to; undefined for reads and services without one. */
   readonly csrf?: ServiceCsrf;
   readonly isBinary: boolean;
@@ -206,9 +207,10 @@ export class SapApiClient extends RequestVerbs {
   async request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
     const method = (options.method ?? "GET").toUpperCase() as HttpMethod;
     const url = this.urlOf({ ...options, method });
+    const { canFail = false } = options;
     let release: () => void;
     try {
-      release = await this.bulkhead.acquire(options.signal);
+      release = await this.bulkhead.acquire(options.signal, canFail);
     } catch (err) {
       if (err instanceof BulkheadRejectedError) {
         throw new SapApiError({
@@ -223,7 +225,8 @@ export class SapApiClient extends RequestVerbs {
       throw err;
     }
     try {
-      if (!this.breaker.tryAcquire()) {
+      // After an outage a single request is the trial. That is for one that the call can't do without.
+      if (canFail ? this.breaker.state !== "closed" : !this.breaker.tryAcquire()) {
         throw new SapApiError({
           message: `SAP service unavailable: circuit open after repeated failures (retry in ${Math.ceil(this.breaker.retryInMs() / 1000)}s)`,
           status: 503,
@@ -234,6 +237,7 @@ export class SapApiClient extends RequestVerbs {
           retryAfterMs: this.breaker.retryInMs(),
         });
       }
+      if (canFail) return await this.execute<T>(options, method, url);
       let outcome: "success" | "failure" | "neutral" = "neutral";
       try {
         const response = await this.execute<T>(options, method, url);
@@ -299,7 +303,7 @@ export class SapApiClient extends RequestVerbs {
     const plan: AttemptPlan = {
       method,
       url,
-      idempotent: method === "GET" || method === "HEAD",
+      repeatable: (method === "GET" || method === "HEAD") && !options.canFail,
       csrf: MUTATING.has(method) && !options.skipCsrf ? this.csrf.forUrl(url) : undefined,
       isBinary: options.responseType === "binary",
       maxBytes: Math.min(options.maxResponseBytes ?? this.maxResponseBytes, this.maxResponseBytes),
@@ -315,7 +319,7 @@ export class SapApiClient extends RequestVerbs {
       this.log("debug", `HTTP ${method} ${redactUrl(url)} [Headers: ${JSON.stringify(sanitizeHeaders(headers))}]`);
 
       try {
-        await this.limiter.acquire(options.signal);
+        await this.limiter.acquire(options.signal, options.canFail ? OPTIONAL_READS_MS : undefined);
       } catch (err) {
         if (!(err instanceof RateLimitExceededError)) throw err;
         throw new SapApiError({
@@ -338,7 +342,7 @@ export class SapApiClient extends RequestVerbs {
       try {
         result = await this.attemptOnce(plan, headers, body, ++state.attempts, options);
       } catch (err) {
-        if (err instanceof NetworkError && plan.idempotent && state.retries + 1 < this.retry.maxAttempts) {
+        if (err instanceof NetworkError && plan.repeatable && state.retries + 1 < this.retry.maxAttempts) {
           state.retries++;
           this.telemetry.onRetry?.("network");
           await sleep(backoffDelay(state.retries, this.retry), options.signal);
@@ -439,7 +443,7 @@ export class SapApiClient extends RequestVerbs {
       );
       return 0;
     }
-    if (!RETRYABLE_STATUSES.has(response.status) || !plan.idempotent || state.retries + 1 >= this.retry.maxAttempts)
+    if (!RETRYABLE_STATUSES.has(response.status) || !plan.repeatable || state.retries + 1 >= this.retry.maxAttempts)
       return undefined;
     const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
     if (retryAfter !== undefined && retryAfter > this.retry.maxRetryAfterMs) return undefined;

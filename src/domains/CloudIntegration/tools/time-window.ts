@@ -60,8 +60,16 @@ export function pointInTime(name: string, value: string | undefined): Date | und
   return new Date(ms);
 }
 
-/** `from` takes the place of `sinceHours`; without it the hours count back from `to`. */
-export function timeWindow(args: { from?: string; to?: string; sinceHours?: number }): TimeWindow {
+interface WindowArgs {
+  readonly from?: string;
+  readonly to?: string;
+  readonly sinceHours?: number;
+}
+
+/** `from` takes the place of `sinceHours`; without it the hours, which are at least one, count back from `to`. */
+export function timeWindow(args: WindowArgs & { sinceHours: number }): TimeWindow & { readonly from: Date };
+export function timeWindow(args: WindowArgs): TimeWindow;
+export function timeWindow(args: WindowArgs): TimeWindow {
   const end = pointInTime("to", args.to);
   const to = end ?? new Date();
   const from =
