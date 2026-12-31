@@ -95,7 +95,8 @@ the approval is used up for nothing.
 
 That is a comparison and no guarantee. Between it and the deployment somebody else can still save the artifact, and SAP
 takes no condition with the request. If the manifest in SAP's archive names another version than SAP's list, the result
-has no hash, because it isn't known which of the two gets deployed. With an approval, that archive has to be the
+has no hash, because it isn't known which of the two gets deployed. If the list has another number than the call, a note
+says so. The plan and the question to a person name both doubts too. With an approval, that archive has to be the
 approved one all the same.
 
 This server changes no content yet. Once it does (ADR 0023), a deployment also has to wait for a change of the same flow

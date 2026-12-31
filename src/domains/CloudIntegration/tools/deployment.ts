@@ -100,13 +100,26 @@ const CONTROL_CHARACTER = `${NO_HASH} a file name in the archive has a control c
 const OTHER_ARCHIVE = `${NO_HASH} the archive that SAP sent names another version than the one that it deploys.`;
 const NOT_SHOWN = "SAP didn't show it for the approval.";
 /** In the plan of a deployment. */
-export const PERHAPS_OTHER_CONTENT =
+const PERHAPS_OTHER_CONTENT =
   "The archive that SAP sent for the version that gets deployed names another one. So the content hash is perhaps not that of what gets deployed.";
 const WHAT_RUNS = "sap_cpi_manage_runtime_artifact with get_status shows which version runs, and since when.";
 const NO_TASK = `SAP has accepted the deployment and sent no ID of a task. ${WHAT_RUNS}`;
 const OTHER_ANSWER = `SAP's answer, which is here as SAP sent it, has nothing that looks like the ID of a task. ${WHAT_RUNS}`;
 const NO_STATUS = "SAP's answer has no status as SAP documents them, such as SUCCESS.";
 const DEPLOYED = `SAP has deployed it, which doesn't say that it has started. ${WHAT_RUNS}`;
+
+/** Whether SAP's list has another number than the call, and the archive another one than what gets deployed. */
+const compareVersions = (named: string, number: string | undefined, inArchive: string | undefined) => ({
+  isOtherNumber: areOtherVersions(named, number),
+  isOtherArchive: areOtherVersions(number ?? named, inArchive),
+});
+
+/** What isn't certain about a deployment, for its plan and for the person who approves it. */
+export function doubtsAbout(...versions: Parameters<typeof compareVersions>): string | undefined {
+  const { isOtherNumber, isOtherArchive } = compareVersions(...versions);
+  const doubts = [...(isOtherNumber ? [OTHER_NUMBER] : []), ...(isOtherArchive ? [PERHAPS_OTHER_CONTENT] : [])];
+  return doubts.length > 0 ? doubts.join(" ") : undefined;
+}
 
 type Refusal = SapApiError | ToolInputError;
 
@@ -140,21 +153,24 @@ export async function readToDeploy(client: SapClient, artifact: SavedArtifact, n
   ]);
   const version = asText(row?.data?.["Version"]);
   if (row && version === undefined) notes.push(`${NO_NUMBER} SAP's answer doesn't have it.`);
-  if (areOtherVersions(artifact.version, version)) notes.push(OTHER_NUMBER);
-  const isOther = content !== undefined && areOtherVersions(version ?? artifact.version, versionIn(content.files));
-  if (isOther) notes.push(OTHER_ARCHIVE);
+  const inArchive = content && versionIn(content.files);
+  const { isOtherNumber, isOtherArchive } = compareVersions(artifact.version, version, inArchive);
+  if (isOtherNumber) notes.push(OTHER_NUMBER);
+  if (isOtherArchive) notes.push(OTHER_ARCHIVE);
   else if (content && content.hash === undefined) notes.push(CONTROL_CHARACTER);
-  return { artifact, version, hash: isOther ? undefined : content?.hash, notes: notes.sort() };
+  return { artifact, version, hash: isOtherArchive ? undefined : content?.hash, notes: notes.sort() };
 }
 
-function asApproved(artifact: SavedArtifact, { state, note }: Approved): ToDeploy {
+/** What the gate has compared, with the doubts that were in the question. */
+function asApproved(artifact: SavedArtifact, { state, note: doubts = "" }: Approved): ToDeploy {
   const version = asText(state.untrusted?.["saved_version"]);
-  const isOther = note === PERHAPS_OTHER_CONTENT;
+  const isOtherArchive = doubts.includes(PERHAPS_OTHER_CONTENT);
   const notes = [
-    ...(state.content_hash === undefined ? [`${NO_HASH} ${NOT_SHOWN}`] : isOther ? [OTHER_ARCHIVE] : []),
+    ...(state.content_hash === undefined ? [`${NO_HASH} ${NOT_SHOWN}`] : isOtherArchive ? [OTHER_ARCHIVE] : []),
+    ...(doubts.includes(OTHER_NUMBER) ? [OTHER_NUMBER] : []),
     ...(version === undefined ? [`${NO_NUMBER} ${NOT_SHOWN}`] : []),
   ];
-  return { artifact, version, hash: isOther ? undefined : state.content_hash, notes };
+  return { artifact, version, hash: isOtherArchive ? undefined : state.content_hash, notes };
 }
 
 const OTHER_CONTENT =

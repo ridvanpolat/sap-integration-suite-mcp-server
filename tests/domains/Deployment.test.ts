@@ -640,6 +640,35 @@ describe("a deployment that a person has approved", () => {
     expect(record?.["targets"]).not.toHaveProperty("content_hash");
   });
 
+  it.each<[string, Sap, boolean, string[]]>([
+    ["SAP's list has another number than the call", {}, true, ["SAP's answer for the version that the call names"]],
+    [
+      "only the archive has a number, and another one",
+      { saved: () => Response.json({ d: { PackageId: "acme" } }) },
+      false,
+      ["No content hash: the archive", "The number of the version isn't known"],
+    ],
+    [
+      "SAP's list has another number, and the archive that of the call",
+      { archive: archiveOf([{ path: "META-INF/MANIFEST.MF", content: "Bundle-Version: 1.0.5" }]) },
+      false,
+      ["No content hash: the archive", "SAP's answer for the version that the call names"],
+    ],
+  ])("has the same doubts as one without an approval when %s", async (_what, sap, hasHash, doubts) => {
+    const named = { version: "1.0.5" };
+    const { item, basis } = await deploy(sap, named);
+    const approved = await deployed(sap, sap, named);
+    for (const [found, notes] of [
+      [item, basis?.notes],
+      [approved.item, approved.notes],
+    ] as const) {
+      expect(found?.content_hash).toEqual(hasHash ? HASH : null);
+      expect(notes).toEqual(doubts.map((doubt) => expect.stringContaining(doubt) as string));
+    }
+    expect(approved.sent).toBe(1);
+    expect("content_hash" in (approved.record?.["targets"] as Fields)).toBe(hasHash);
+  });
+
   it("says what nobody knows about a flow that wasn't there when it was approved", async () => {
     const { item, notes, sent } = await deployed(NOWHERE, NOWHERE);
     expect([sent, item?.content_hash, item?.untrusted]).toEqual([1, null, { value: TASK, artifact_id: "acme_orders" }]);

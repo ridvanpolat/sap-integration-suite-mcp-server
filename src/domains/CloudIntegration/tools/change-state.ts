@@ -12,15 +12,8 @@ import { odataAnd, odataDateCompare, odataEq, odataKey } from "../../../core/oda
 import { readCollection } from "../../../core/odata-pages.js";
 import { sapCode } from "../../../core/results.js";
 import { compact, countMessages, epochMs, iso } from "./diagnostics-support.js";
-import {
-  areOtherVersions,
-  artifactPath,
-  DownloadBlockedError,
-  readArtifact,
-  versionIn,
-  type SavedArtifact,
-} from "./artifact-files.js";
-import { PERHAPS_OTHER_CONTENT, shownCheck } from "./deployment.js";
+import { artifactPath, DownloadBlockedError, readArtifact, versionIn, type SavedArtifact } from "./artifact-files.js";
+import { doubtsAbout, shownCheck } from "./deployment.js";
 import { endpointsOf, type Row } from "./flow-endpoints.js";
 import { guidelineChecks, latestOf } from "./guidelines.js";
 import { DAY_MS } from "./time-window.js";
@@ -96,7 +89,7 @@ export const deployState: StateReader = async ({ args, client }) => {
       ...compact({ content_hash: content?.hash, deployed_at: deployedAt(running) }),
       untrusted: compact({ saved_version: number, deployed_version: running["Version"] }),
     },
-    note: typeof number === "string" && areOtherVersions(number, content?.version) ? PERHAPS_OTHER_CONTENT : undefined,
+    note: doubtsAbout(flow.version, typeof number === "string" ? number : undefined, content?.version),
     impact: () => (deployment ? impactOf(client, id, running) : {}),
     details: artifact && {
       "Whether somebody has checked the design guidelines": async () => {

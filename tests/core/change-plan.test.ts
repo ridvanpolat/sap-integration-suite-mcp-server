@@ -254,6 +254,21 @@ describe("the plan of a deployment", () => {
     expect((await deploy({ ...other, saved })).notes).not.toContainEqual(doubt);
   });
 
+  it("comes with a doubt when SAP's answers name another version than the call", async () => {
+    const number = "has another number, so it isn't known which of the two SAP deploys";
+    const content = "the content hash is perhaps not that of what gets deployed";
+    const doubtsOf = async (row: Fields, inArchive: string) => {
+      const named = "/IntegrationDesigntimeArtifacts(Id='acme_orders',Version='1.0.5')";
+      const answers = { ...flow({ content: archive(`Bundle-Version: ${inArchive}`) }), [named]: () => entity(row) };
+      const { notes = [] } = await plan("sap_cpi_manage_designtime_artifact", { ...DEPLOY, version: "1.0.5" }, answers);
+      return [number, content].filter((doubt) => notes.join(" ").includes(doubt));
+    };
+    expect(await doubtsOf({ Version: "1.0.5" }, "1.0.5")).toEqual([]);
+    expect(await doubtsOf({ Version: "1.0.7" }, "1.0.7")).toEqual([number]);
+    expect(await doubtsOf({ Version: "1.0.7" }, "1.0.5")).toEqual([number, content]);
+    expect(await doubtsOf({}, "1.0.7")).toEqual([content]);
+  });
+
   it("says what isn't known when SAP refuses the numbers, and keeps the digest", async () => {
     const whole = await plan("sap_cpi_manage_designtime_artifact", DEPLOY, flow());
     const messages = () => Response.json({ error: "no" }, { status: 403 });
