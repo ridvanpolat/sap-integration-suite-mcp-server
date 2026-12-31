@@ -52,6 +52,54 @@ describe("S6: secrets are masked in tool output by default", () => {
     }
   });
 
+  describe("the entries of a Key-Value Map", () => {
+    const entry = { map_name: "Payments", name: "backend", value: "tiger-8" };
+    const nested = [{ name: "Payments", keyMapEntryValues: { results: [entry] } }];
+    const exported = (path: string, query?: Record<string, string>) => {
+      const address = `/apiportal/api/1.0/Management.svc/${path}`;
+      return ["sap_export_get", { domain: "api-management", path: address, ...(query && { query }) }] as const;
+    };
+    const WAYS: ReadonlyArray<readonly [tool: string, args: Record<string, unknown>, answer: unknown]> = [
+      ["sap_apim_query_entities", { entity: "KeyMapEntries", expand: "keyMapEntryValues" }, nested],
+      [...exported("KeyMapEntries", { $expand: "keyMapEntryValues" }), nested],
+      [...exported("KeyMapEntries", { $expand: "*" }), nested],
+      [...exported("KeyMapEntries('Payments')/keyMapEntryValues"), [entry]],
+      [...exported("KeyMapEntryValues"), [entry]],
+      [...exported("%4BeyMapEntryValues", { $select: "value" }), [{ value: "tiger-8" }]],
+      [...exported("KeyMapEntryValues(map_name='Payments',name='backend')/value"), { value: "tiger-8" }],
+      [...exported("GenericKeyMapEntryValues"), [{ mapName: "Payments", name: "backend", value: "tiger-8" }]],
+      [
+        ...exported("GenericKeyMapEntries", { $expand: "*" }),
+        [{ name: "Payments", genericKeyMapEntryValues: { results: [{ value: "tiger-8" }] } }],
+      ],
+    ];
+    it.each(WAYS)("have no value in any result: %s %j", async (tool, args, answer) => {
+      const read = (env: Record<string, string> = {}) =>
+        callWith({ ...CHARACTERIZATION_ENV, ...env }, () => odata(answer), tool, args);
+      const { text, structured } = await read();
+      expect(text + structured).not.toContain("tiger-8");
+      expect(text).toContain("[REDACTED]");
+      if (text.includes("name")) expect(text).toMatch(/backend|Payments/);
+      expect((await read({ MCP_REDACT_SECRETS: "false" })).text).toContain("tiger-8");
+    });
+
+    const attributes = { title: "Shop", attributes: { results: [{ name: "color", value: "blue" }] } };
+    it.each<[tool: string, args: Record<string, unknown>, answer: unknown]>([
+      ["sap_apim_query_entities", { entity: "Applications", expand: "attributes" }, { d: { results: [attributes] } }],
+      [...exported("Applications", { $expand: "attributes" }), { d: { results: [attributes] } }],
+      // A whole list has this name in OData 4.
+      [
+        "sap_export_get",
+        { domain: "integration-assessment", path: "/intas/entities/v1/Application" },
+        { "@odata.count": 1, value: [{ Id: "1", Name: "blue" }] },
+      ],
+    ])("and what else is called `value` stays: %s %j", async (tool, args, answer) => {
+      const { text } = await callWith(CHARACTERIZATION_ENV, () => Response.json(answer), tool, args);
+      expect(text).toContain("blue");
+      expect(text).not.toContain("[REDACTED]");
+    });
+  });
+
   it("masks developer application keys and secrets", async () => {
     const { text, structured } = await callWith(
       CHARACTERIZATION_ENV,
@@ -93,6 +141,41 @@ describe("S6: secrets are masked in tool output by default", () => {
     }
     expect(text).toContain("https://vendor.example.test");
     expect(structured).toContain("https://vendor.example.test");
+  });
+
+  describe("the settings of a connector, with the name in one field and the value in another", () => {
+    const setting = (key: string, value: string) => ({ id: 1, key, name: `About ${key}`, propertyValue: value });
+    const SECRET = [
+      setting("oauth.api.key", "tiger-1"),
+      setting("oauth.api.secret", "tiger-2"),
+      setting("oauth.user.refresh_token", "tiger-3"),
+      setting("password", "tiger-4"),
+      setting("aws.secret.access.key", "tiger-5"),
+      { ...setting("private.key", ""), defaultValue: "tiger-6" },
+    ];
+    const SHOWN = [
+      setting("base.url", "https://vendor.example.test"),
+      setting("oauth.token.url", "https://login.example.test/token"),
+      { ...setting("oauth.scope", "read"), defaultValue: "read write" },
+      setting("filter.response.nulls", "true"),
+    ];
+    const list = [...SECRET, ...SHOWN];
+    it.each<[tool: string, args: Record<string, unknown>, answer: unknown]>([
+      ["sap_oc_manage_instance", { action: "get_config", instanceId: 7 }, list],
+      ["sap_oc_manage_instance", { action: "get", instanceId: 7 }, { id: 7, element: { configuration: list } }],
+      ["sap_export_get", { domain: "open-connectors", path: "/elements/api-v2/instances/7/configuration" }, list],
+    ])("are masked by their name: %s %j", async (tool, args, answer) => {
+      const read = (env: Record<string, string> = {}) =>
+        callWith({ ...CHARACTERIZATION_ENV, ...env }, () => Response.json(answer), tool, args);
+      const { text, structured } = await read();
+      expect(text + structured).not.toContain("tiger");
+      for (const { key, propertyValue } of SHOWN) {
+        expect(text).toContain(key);
+        expect(text).toContain(propertyValue);
+      }
+      expect(text).toContain("read write");
+      expect((await read({ MCP_REDACT_SECRETS: "false" })).text.match(/tiger/g)).toHaveLength(SECRET.length);
+    });
   });
 
   describe("the parameters of an integration flow", () => {

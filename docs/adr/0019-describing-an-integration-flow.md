@@ -62,7 +62,8 @@ address. `${header.…}` and `${property.…}` stay: they get their value when a
 ### 3. Secrets are masked by name and by form
 
 Nobody should externalize a password, and some do. The value of a parameter whose name speaks of a password, a
-secret, a token or an API key is masked, and so is the setting of a channel that uses it. In every other value the
+secret, a token, a cookie or an API key is masked, and so is the setting of a channel that uses it. A name that ends
+with `alias`, `url` or `lifetime`, for example, stands next to a secret and doesn't count. In every other value the
 server masks what looks like a credential: the user part and the query of a URL, `password=…` in a connection
 string, what follows `Basic` or `Bearer`, JSON web tokens and private keys.
 
