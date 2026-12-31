@@ -4,11 +4,15 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [4.4.0] - 2026-12-31
 
 For whoever checks an integration flow before it is deployed, or registers what was deployed: one new tool for SAP's
 own checks, and a deployment that says which version and which content it was about. Both ran against a test tenant on
 Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-over.md#what-a-tenant-has-shown)).
+
+No tool, parameter or field is removed or renamed. A snapshot of `tools/list` differs: there is one tool more,
+`sap_cpi_manage_designtime_artifact` has a new optional argument and an output schema, and the one of `sap_plan_change`
+has a new optional field.
 
 ### Added
 
