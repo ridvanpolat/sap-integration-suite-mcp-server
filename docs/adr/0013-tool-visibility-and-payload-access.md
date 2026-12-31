@@ -45,7 +45,8 @@ the entity before it is in the list in [`src/core/export.ts`](../../src/core/exp
 content (integration flow and script archives) and error texts are not payloads.
 
 Metadata stays available: message processing logs, headers, custom header properties, entry lists,
-attachment names and sizes, error texts.
+attachment names and sizes, error texts. A header that is named like a secret is there without its value
+([ADR 0008](0008-output-redaction.md#values-with-their-name-in-another-field)).
 
 ### 2. A caller is offered only what it may use
 

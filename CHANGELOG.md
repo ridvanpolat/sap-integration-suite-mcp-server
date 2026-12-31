@@ -8,20 +8,31 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
-- **String parameters of the Partner Directory and custom header properties of messages are masked by their names**: SAP
-  sends the name and the value of both in two fields, so masking by the name of a field didn't find the value of a
-  parameter such as `db_password` or a header such as `Authorization`. Now it is `[REDACTED]` in every result: in
-  `sap_cpi_manage_partner_directory` and `sap_eic_manage_partner_directory`, in the message processing logs with
-  `custom_headers` or `custom_header_properties`, in the general queries, and in the export tool (`sap_export_get`) in
-  JSON. A plan for an approval masks such a string parameter as well
-  ([ADR 0008](docs/adr/0008-output-redaction.md)). `sap_cpi_list_ended_messages` has always masked headers by their
-  names. It goes by the same names now, and there a word such as `token` or `password` counts wherever it stands in the
-  name. So `Ocp-Apim-Subscription-Key`, `Proxy-Authorization` and also `Token-Id` are masked there too.
-  *Migrate*: a program that reads such a value gets `[REDACTED]`. The name stays, and so does an empty value. A name that
-  ends with `alias`, `name`, `url`, `uri`, `endpoint`, `type`, `expiry`, `expiration`, `lifetime` or `validity` doesn't
-  count as one of a secret. A value that comes without its name is masked as well, so read string parameters without
-  `$select=Value`. The digest of a plan still covers the value that would be written, but not the present one any more: if
-  somebody changes that one between the plan and the change, nobody notices, and the plan says so.
+- **A value is masked by its name wherever SAP sends the two in different fields**: SAP sends headers, parameters and
+  many other things as a name and a value in two fields. Masking by the name of a field didn't find a password or an
+  `Authorization` header there, except for the parameters of integration flows and the settings of connectors. Now one
+  rule covers every such row in SAP's definitions, and a test compares it with them
+  ([ADR 0008](docs/adr/0008-output-redaction.md#values-with-their-name-in-another-field)). New are:
+  - string parameters of the Partner Directory in `sap_cpi_manage_partner_directory` and
+    `sap_eic_manage_partner_directory`
+  - custom header properties of a message in `sap_cpi_get_message_processing_logs` (`custom_headers`) and
+    `sap_eic_get_message_processing_logs` (`custom_header_properties`), and there the attributes of adapters
+    (`adapter_attributes`)
+  - headers of stored messages and properties of their attachments in `sap_eic_manage_message_store`
+  - runtime parameters in `sap_eic_manage_component`, properties of endpoints in `sap_apim_query_entities`, and the
+    values of a formula's step in `sap_oc_manage_formula`
+  - all of them in the other general queries and in the export tool (`sap_export_get`) in JSON, there also the headers of
+    traced messages. A plan for an approval masks them as well.
+
+  `sap_cpi_list_ended_messages` has always masked headers by their names. It goes by the same names now, and there a word
+  such as `token` or `password` counts wherever it stands in the name. So `Ocp-Apim-Subscription-Key`,
+  `Proxy-Authorization` and also `Token-Id` are masked there too. An empty value is shown there now.
+
+  *Migrate*: a program that reads such a value gets `[REDACTED]`. The name stays, and so do an empty value, a number and a
+  boolean. A name that ends with `alias`, `name`, `url`, `uri`, `endpoint`, `type`, `expiry`, `expiration`, `lifetime` or
+  `validity` doesn't count as one of a secret. A value that comes without its name is masked as well, so read these rows
+  without `$select=Value`. The digest of a plan still covers a secret that would be written, but not the present one any
+  more: if somebody changes that one between the plan and the change, nobody notices, and the plan says so.
   `MCP_REDACT_SECRETS=false` brings the values back in results, together with everything else that this setting masks. It
   doesn't change plans. Binary parameters are shown as before.
 

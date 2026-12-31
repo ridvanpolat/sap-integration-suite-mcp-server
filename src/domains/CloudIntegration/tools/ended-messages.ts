@@ -9,7 +9,6 @@
 import { z } from "zod";
 import { SapApiError } from "../../../core/apiClient.js";
 import { canPass } from "../../../core/errors.js";
-import { REDACTED, isSecretHeaderName } from "../../../core/redaction.js";
 import { defineTool } from "../../../core/tools.js";
 import { readHeaders, type HeaderProperty } from "./custom-headers.js";
 import { MPL_ERROR_STATUSES, fewAtOnce } from "./diagnostics-support.js";
@@ -46,12 +45,11 @@ const NO_ROOM =
   "More messages were read than MCP_MAX_RESULT_BYTES leaves room for. The next page reads them again, which a smaller `top` avoids.";
 
 /** The properties with these names. */
-function headersOf(properties: readonly HeaderProperty[], names: readonly string[], mask: boolean): CustomHeader[] {
+function headersOf(properties: readonly HeaderProperty[], names: readonly string[]): CustomHeader[] {
   return names.flatMap((name) =>
     properties.flatMap((property) => {
       const value = property?.Name === name ? property.Value : undefined;
       if (value === undefined || value === null) return [];
-      if (mask && isSecretHeaderName(name)) return [{ name, value: REDACTED }];
       return [{ name, value: typeof value === "string" ? value : JSON.stringify(value) }];
     }),
   );
@@ -177,9 +175,8 @@ export const endedMessagesTools = [
       ]);
 
       const { messages: candidates } = cutPage(stretch, span, top);
-      const mask = ctx.config?.redactSecrets !== false;
       const headers = await readEach(names.length > 0 ? candidates : [], async ({ guid }) =>
-        headersOf(await readHeaders(ctx.client, guid), names, mask),
+        headersOf(await readHeaders(ctx.client, guid), names),
       );
       const withError = candidates.filter(({ record }) => WITH_ERROR.has(record.Status)).slice(0, args.errorTexts);
       const errors = await readEach(withError, ({ record }) => messageError(ctx.client, record));

@@ -71,6 +71,7 @@ const EXACT_SENSITIVE_KEYS = new Set([
   "pwd",
   "secret",
   "apikey",
+  "apikeyvalue",
   "appkey",
   "consumerkey",
   "privatekey",
@@ -128,58 +129,45 @@ export function namesSecret(name: string): boolean {
  */
 export const isSecretParameterName = (name: string): boolean => namesSecret(name) || /authorization$/i.test(name);
 
-/** For headers. `private_key` is a secret there, as it is as a field, while a parameter with that name has an alias. */
-export const isSecretHeaderName = (name: string): boolean => isSensitiveKey(name) || isSecretParameterName(name);
-
 type Fields = Readonly<Record<string, unknown>>;
+
+/** The fields with a value whose name is in another field. The last one is what a setting is if nobody sets it. */
+const VALUE_FIELDS = new Set(["Value", "value", "ParameterValue", "propertyValue", "defaultValue"]);
+
+/** What SAP's definitions call rows with such a value, for example `MessageStoreEntryProperty`. */
+const NAMED_VALUES = /(?:Parameter|Property|Attribute|AttributeType|Header)$/;
 
 /** What SAP's rows have for a parameter of an integration flow. */
 const PARAMETER_FIELDS = new Set(["ParameterKey", "ParameterValue", "DataType", "Description", "__metadata"]);
 
-/**
- * Without the name of the parameter nobody can tell what the value is. Next to a field that SAP's rows don't have it is
- * something else, such as a part of a message.
- */
-function isSecretParameter(fields: Fields): boolean {
-  const { ParameterKey: name } = fields;
-  if (typeof name === "string") return isSecretParameterName(name);
-  return Object.keys(fields).every((field) => PARAMETER_FIELDS.has(field) || field.includes("@odata."));
-}
-
-/** The setting of a connector (Open Connectors). Its name is the one that it has as a field in other answers. */
-const isSecretSetting = ({ key: name }: Fields): boolean =>
-  typeof name === "string" && (isSensitiveKey(name) || namesSecret(name));
-
-/** What SAP's rows have for a custom header property of a message. */
-const HEADER_FIELDS = new Set(["Id", "Name", "Value", "Log", "__metadata"]);
-
-/** What SAP's definition calls a row, such as `StringParameter`. A value that comes without its name has only this. */
+/** What SAP's definition calls a row. A value that comes without its name has only this. */
 function kindOf({ __metadata: metadata }: Fields): string {
   const { type } = (metadata ?? {}) as { readonly type?: unknown };
   return typeof type === "string" ? type.slice(type.lastIndexOf(".") + 1) : "";
 }
 
-/** A string parameter of the Partner Directory has its name in `Id`, and a custom header property of a message in `Name`. */
-function isSecretValue(fields: Fields): boolean {
-  const { Pid: partner, Id: id, Name: name } = fields;
-  const kind = kindOf(fields);
-  // Binary parameters have the same names. They hold files, and whoever reads one needs all of it.
-  const isBinary = kind === "BinaryParameter" || "ContentType" in fields;
-  if (kind === "StringParameter" || (typeof partner === "string" && typeof id === "string" && !isBinary)) {
-    return typeof id !== "string" || isSecretParameterName(id);
-  }
-  const isHeader =
-    kind === "MessageProcessingLogCustomHeaderProperty" ||
-    (typeof name === "string" && Object.keys(fields).every((field) => HEADER_FIELDS.has(field)));
-  return isHeader && (typeof name !== "string" || isSecretHeaderName(name));
-}
+const firstText = (...values: readonly unknown[]) => values.find((value) => typeof value === "string");
 
-/** SAP sends some things as two fields, so the name of the field with the value says nothing about it. */
-function isNamedLikeSecret(key: string, fields: Fields): boolean {
-  if (key === "ParameterValue") return isSecretParameter(fields);
-  if (key === "Value") return isSecretValue(fields);
-  // The second is what a setting is if nobody sets it.
-  return (key === "propertyValue" || key === "defaultValue") && isSecretSetting(fields);
+/**
+ * SAP sends many things as a name and a value in two fields: parameters, headers and properties of messages, attributes
+ * of adapters and apps, settings of connectors. The name of the field with the value says nothing there, so the name in
+ * the other one decides (docs/adr/0008).
+ */
+function isNamedLikeSecret(key: string, value: unknown, fields: Fields): boolean {
+  if (!VALUE_FIELDS.has(key) || typeof value === "number" || typeof value === "boolean") return false;
+  const kind = kindOf(fields);
+  const isOfPartner = typeof fields["Pid"] === "string" || kind === "StringParameter";
+  // A binary parameter of a partner holds a file, and whoever reads one needs all of it.
+  if (kind === "BinaryParameter" || (isOfPartner && "ContentType" in fields)) return false;
+  const parameter = firstText(fields["ParameterKey"], isOfPartner ? fields["Id"] : undefined);
+  if (parameter !== undefined) return isSecretParameterName(parameter);
+  const name = firstText(fields["Key"], fields["key"], fields["Name"], fields["name"], fields["ID"]);
+  // `private_key` is a secret here, as it is as a field. A parameter with that name has the alias of a key.
+  if (name !== undefined) return isSensitiveKey(name) || isSecretParameterName(name);
+  // Without its name nobody can tell what a value is. `ParameterValue` next to a field that SAP's rows don't have is
+  // something else, such as a part of a message.
+  const isParameter = Object.keys(fields).every((field) => PARAMETER_FIELDS.has(field) || field.includes("@odata."));
+  return NAMED_VALUES.test(kind) || (key === "ParameterValue" && isParameter);
 }
 
 /** SAP's names for the entries of a Key-Value Map. People keep secrets there, and the field with each is just `value`. */
@@ -187,11 +175,12 @@ const MAP_ENTRIES = /keymapentryvalues/i;
 
 /**
  * Whether an address is one of values that come without anything to tell what they are, also in percent-encoding: the
- * entries of a Key-Value Map, and the field `Value` of one string parameter or custom header property.
+ * entries of a Key-Value Map, and the field with the value of one parameter, property, attribute or header.
  */
 export function isOfValuesAlone(url: string): boolean {
   const plain = url.replace(/%([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-  const isOneValue = /(?:stringparameters|customheaderproperties)\(/i.test(plain) && /\)\/value(?:$|\?)/i.test(plain);
+  const isOneValue =
+    /(?:(?<!binary)parameters|properties|attributes|headers)[(/]/i.test(plain) && /\/value(?:$|\?)/i.test(plain);
   return MAP_ENTRIES.test(plain) || isOneValue;
 }
 
@@ -202,6 +191,8 @@ export interface RedactOptions {
   extraKeys?: readonly string[];
   /** Mask more names, for something that is made to be passed on. A number or a boolean is no secret. */
   strict?: boolean;
+  /** False for a result whose values have been looked at one by one: the name in another field doesn't count then. */
+  namesInOtherFields?: boolean;
 }
 
 const MAX_DEPTH = 64;
@@ -210,6 +201,7 @@ const MAX_DEPTH = 64;
 export function redactSensitive<T>(value: T, options: RedactOptions = {}): T {
   if (options.enabled === false) return value;
   const extra = new Set((options.extraKeys ?? []).map((k) => normalizeKey(k)));
+  const { namesInOtherFields = true } = options;
   const isStrict = (key: string, child: unknown) =>
     options.strict === true &&
     typeof child !== "number" &&
@@ -225,7 +217,7 @@ export function redactSensitive<T>(value: T, options: RedactOptions = {}): T {
           isSensitiveKey(key) ||
           extra.has(normalizeKey(key)) ||
           isStrict(key, child) ||
-          isNamedLikeSecret(key, node as Fields) ||
+          (namesInOtherFields && isNamedLikeSecret(key, child, node as Fields)) ||
           (isMap && key === "value");
         const masked = sensitive && child !== null && child !== undefined && child !== "";
         return [key, masked ? REDACTED : walk(child, depth + 1, isMap || MAP_ENTRIES.test(key))];

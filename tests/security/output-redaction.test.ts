@@ -283,7 +283,7 @@ describe("S6: secrets are masked in tool output by default", () => {
     });
   });
 
-  describe("values whose name stands in the field `Id` or `Name`", () => {
+  describe("values whose name stands in another field", () => {
     type Way = [tool: string, args: Record<string, unknown>, answer: (rows: unknown) => unknown];
     const asList = (rows: unknown) => rows;
     const inside = (field: string) => (rows: unknown) => [
@@ -293,6 +293,10 @@ describe("S6: secrets are masked in tool output by default", () => {
       "sap_export_get",
       { domain: "cloud-integration", path: `/api/v1/${path}`, ...(query && { query }) },
       answer,
+    ];
+    const proxies = "/apiportal/api/1.0/Management.svc/APIProxies";
+    const endPoints = (rows: unknown) => [
+      { name: "Orders", proxyEndPoints: { results: [{ id: "1", properties: { results: rows } }] } },
     ];
     const times = { CreatedBy: "anna", CreatedTime: "/Date(1516202307726)/", LastModifiedBy: "anna" };
     const parameter = (name: string, value: string | null) => ({ Pid: "acme", Id: name, ...times, Value: value });
@@ -344,10 +348,64 @@ describe("S6: secrets are masked in tool output by default", () => {
           exported("MessageProcessingLogCustomHeaderProperties"),
         ] satisfies Way[],
       },
+      {
+        kind: "headers of a stored or traced message, and what else SAP sends as `Name` and `Value`",
+        secret: ["Authorization", "X-API-Key", "Cookie", "Private-Key", "session_token_id"],
+        shown: ["Content-Type", "SAP_Sender", "token_endpoint"],
+        row: (name: string, value: string | null) => ({ MessageId: "sap-it-1", Name: name, Value: value }),
+        ways: [
+          ["sap_eic_manage_message_store", { action: "list_entry_properties", entryId: "e1" }, asList],
+          ["sap_eic_manage_message_store", { action: "list_attachment_properties", attachmentId: "a1" }, asList],
+          ["sap_eic_get_message_processing_logs", { action: "adapter_attributes", messageGuid: "AG1" }, asList],
+          exported("MessageStoreEntries('e1')/Properties"),
+          exported("MessageStoreEntryAttachments('a1')/Properties"),
+          exported("TraceMessages(1L)/Properties"),
+          exported("TraceMessages(1L)/ExchangeProperties"),
+          exported("MessageProcessingLogRunSteps(RunId='1',ChildCount=1)/RunStepProperties"),
+          exported("MessageProcessingLogs('AG1')/AdapterAttributes"),
+        ] satisfies Way[],
+      },
+      {
+        kind: "runtime parameters of the Edge Integration Cell",
+        secret: ["PROXY_PASSWORD", "BROKER_TOKEN", "PRIVATE_KEY"],
+        shown: ["CPU_LIMIT", "TOKEN_URL"],
+        row: (name: string, value: string | null) => ({ ID: name, IsDefault: false, Value: value }),
+        ways: [
+          ["sap_eic_manage_component", { action: "runtime_parameters", componentId: "WORKER" }, asList],
+        ] satisfies Way[],
+      },
+      {
+        kind: "properties of an endpoint in API Management",
+        secret: ["backend_password", "X-API-Key"],
+        shown: ["connect.timeout.millis", "token_url"],
+        row: (name: string, value: string | null) => ({ id: "1", name, value }),
+        ways: [
+          ["sap_apim_query_entities", { entity: "APIProxies", expand: "proxyEndPoints/properties" }, endPoints],
+          [
+            "sap_export_get",
+            { domain: "api-management", path: proxies, query: { $expand: "proxyEndPoints/properties" } },
+            endPoints,
+          ],
+        ] satisfies Way[],
+      },
+      {
+        kind: "values of a step in Open Connectors",
+        secret: ["getToken.response.body", "trigger.args.password"],
+        shown: ["trigger.args.order", "step.request.url"],
+        row: (name: string, value: string | null) => ({ id: 1, key: name, value }),
+        ways: [
+          [
+            "sap_oc_manage_formula",
+            { action: "get_execution", executionId: 7 },
+            (rows) => ({ id: 7, stepExecutions: [{ id: 1, stepExecutionValues: rows }] }),
+          ],
+        ] satisfies Way[],
+      },
     ];
-    const rowsIn = (node: unknown): unknown[] => {
+    /** The rows, and what they have as a value. */
+    const rowsIn = (node: unknown): Array<Record<string, unknown>> => {
       if (typeof node !== "object" || node === null) return [];
-      return "Value" in node ? [node] : Object.values(node).flatMap(rowsIn);
+      return "Value" in node || "value" in node ? [{ ...node }] : Object.values(node).flatMap(rowsIn);
     };
     const read = async ([tool, args, answer]: Way, rows: unknown, env: Record<string, string> = {}) => {
       const settings = { ...CHARACTERIZATION_ENV, ...env };
@@ -398,6 +456,21 @@ describe("S6: secrets are masked in tool output by default", () => {
         [...exported(headers, asList, { $select: "Value" }), [typed(property)]],
         [...exported(headers, asList, { $select: "Id,Value" }), [typed(property, { Id: "166" })]],
         [...exported("MessageProcessingLogCustomHeaderProperties('166')/Value"), alone],
+        [...exported("TraceMessages(1L)/Properties", asList, { $select: "Value" }), [typed("TraceMessageProperty")]],
+        [
+          ...exported("MessageProcessingLogs('AG1')/AdapterAttributes", asList, { $select: "Value" }),
+          [typed("MessageProcessingLogAdapterAttribute")],
+        ],
+        [...exported("MessageStoreEntryProperties(MessageId='e1',Name='Authorization')/Value"), alone],
+        [
+          "sap_export_get",
+          {
+            domain: "edge-integration-cell",
+            path: "/local/api/eic/v1/Components/WORKER/RuntimeParameters/PROXY_PASSWORD/Value",
+          },
+          asList,
+          { value: "tiger" },
+        ],
       ])("%s %j", async (tool, args, answer, row) => {
         const read = (env: Record<string, string> = {}) =>
           callWith({ ...CHARACTERIZATION_ENV, ...env }, () => odata(answer(row)), tool, args);
@@ -407,6 +480,19 @@ describe("S6: secrets are masked in tool output by default", () => {
         expect(text).toContain("[REDACTED]");
         expect((await read({ MCP_REDACT_SECRETS: "false" })).text).toContain("tiger");
       });
+    });
+
+    it("are shown if they are a file, also one that comes without its name", async () => {
+      const file = { Value: "PHhzbDpzdHlsZXNoZWV0Lz4=" };
+      const typedFile = { __metadata: { type: "com.sap.hci.api.BinaryParameter" }, ...file };
+      for (const [[tool, args, answer], row] of [
+        [exported("BinaryParameters(Pid='acme',Id='token_mapping')/Value"), file],
+        [exported("BinaryParameters", asList, { $select: "Value" }), [typedFile]],
+        [exported("BinaryParameters"), [{ Pid: "acme", Id: "token_mapping", ContentType: "xsl", ...file }]],
+      ] as Array<[Way, unknown]>) {
+        const { text } = await callWith(CHARACTERIZATION_ENV, () => odata(answer(row)), tool, args);
+        expect(text).toContain(file.Value);
+      }
     });
 
     describe.each(KINDS)("$kind", ({ secret, shown, row, ways }) => {
@@ -419,7 +505,8 @@ describe("S6: secrets are masked in tool output by default", () => {
       ];
 
       it.each<Way>(ways)("have no value if the name is one of a secret: %s %j", async (...way) => {
-        const masked = secrets.map((one) => ({ ...one, Value: "[REDACTED]" }));
+        const field = "Value" in secrets[0]! ? "Value" : "value";
+        const masked = secrets.map((one) => ({ ...one, [field]: "[REDACTED]" }));
         expect(await read(way, [...secrets, ...others])).toEqual([...masked, ...others]);
       });
 

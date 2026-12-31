@@ -17,6 +17,7 @@ import type { ToolShape } from "./visibility.js";
 const redactionOf = (definition: ToolDefinition<ToolShape>, policy: ToolPolicy) => ({
   enabled: policy.redactSecrets,
   extraKeys: definition.redactKeys,
+  namesInOtherFields: !definition.masksValues,
 });
 
 /** A page of a list that goes on with a cursor, in both forms. */

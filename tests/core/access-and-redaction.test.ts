@@ -17,10 +17,11 @@ import {
 } from "../../src/core/access.js";
 import { authorizeCall, DEFAULT_TOOL_POLICY, runToolCall, defineTool } from "../../src/core/tools.js";
 import {
-  REDACTED,
+  isOfValuesAlone,
   isSensitiveKey,
   maskCredentials,
   namesSecret,
+  REDACTED,
   redactSensitive,
   redactUrl,
   sanitizeHeaders,
@@ -186,18 +187,69 @@ describe("redaction", () => {
     expect(redactSensitive(rows, { enabled: false })).toBe(rows);
   });
 
-  it("leaves a value alone if its row is none of a string parameter or a custom header property", () => {
+  it.each([
+    { Name: "db_password", Value: "tiger" },
+    { name: "db_password", value: "tiger" },
+    { Key: "db_password", Value: "tiger" },
+    { key: "db_password", value: "tiger" },
+    { ID: "DB_PASSWORD", IsDefault: false, Value: "tiger" },
+    { ID: "4711", Name: "db_password", Value: "tiger" },
+    { Name: "db_password", ContentType: "text/plain", Value: "tiger" },
+    { Pid: "acme", Id: "db_password", Value: "tiger" },
+    { key: "oauth.api.secret", name: "Client", propertyValue: "tiger" },
+    { key: "oauth.api.secret", name: "Client", defaultValue: "tiger" },
+    // More than a text, as in the body of a message.
+    { name: "credentials", value: { user: "anna", pass: "tiger" } },
+    { name: "tokens", value: ["tiger", "lion"] },
+  ])("masks a value by the name in another field: %j", (row) => {
+    const field = Object.keys(row).at(-1)!;
+    expect(redactSensitive({ rows: [row] })).toEqual({ rows: [{ ...row, [field]: REDACTED }] });
+    expect(redactSensitive({ rows: [row] }, { namesInOtherFields: false })).toEqual({ rows: [row] });
+  });
+
+  it.each([
+    ["/api/v1/StringParameters(Pid='acme',Id='db_password')/Value", true],
+    ["/api/v1/StringParameters(Pid='acme',Id='db_password')/%56alue?x=1", true],
+    ["https://cpi.example.test/api/v1/MessageProcessingLogAdapterAttributes('1')/Value", true],
+    ["/api/v1/BusinessDocumentProtocolHeaders('1')/Value", true],
+    ["/apiportal/api/1.0/Management.svc/EndPointProperties('1')/value", true],
+    ["/local/api/eic/v1/Components/WORKER/RuntimeParameters/PROXY_PASSWORD/Value", true],
+    ["/apiportal/api/1.0/Management.svc/KeyMapEntryValues", true],
+    // Names come with these.
+    ["/api/v1/StringParameters(Pid='acme',Id='db_password')", false],
+    ["/api/v1/StringParameters", false],
+    // A file, and something else.
+    ["/api/v1/BinaryParameters(Pid='acme',Id='token_mapping')/Value", false],
+    ["/api/v1/NumberRanges('Orders')/MaxValue", false],
+    ["/api/v1/ValMaps('1')/Value", false],
+  ])("knows an address of values that come without a name: %s", (address, expected) => {
+    expect(isOfValuesAlone(address)).toBe(expected);
+  });
+
+  it("goes by the technical name of a setting, not by its label", () => {
+    const row = { key: "oauth.user.refresh_interval", name: "Token refresh", propertyValue: "3600" };
+    expect(redactSensitive(row)).toEqual(row);
+  });
+
+  it("leaves a value alone that can't be a secret, or isn't what the name stands for", () => {
     const rows = [
       // A file. Whoever reads it needs all of it.
       { Pid: "acme", Id: "token_mapping", ContentType: "xsl", Value: "PHhzbD4=" },
       { __metadata: { type: "com.sap.hci.api.BinaryParameter" }, Pid: "acme", Id: "token_mapping", Value: "PHhzbD4=" },
-      { Id: "1", AdapterId: "HTTPS", AdapterMessageId: "2", Name: "token", Value: "4711" },
-      // Parts of a message.
-      { Name: "TokenCount", Value: 12.5, Currency: "EUR" },
-      { Pid: 4711, Id: "token", Value: "4711" },
-      { Pid: "4711", Value: "4711" },
+      { __metadata: { type: "com.sap.hci.api.BinaryParameter" }, Value: "PHhzbD4=" },
+      { name: "tokens_used", value: 1234 },
+      { Name: "is_token_valid", Value: false },
+      { key: "use_token", defaultValue: true },
+      // The name is there, also if the partner isn't.
+      { __metadata: { type: "com.sap.hci.api.StringParameter" }, Id: "ADDRESS", Value: "4711" },
+      // `Id` is a number for SAP, except next to `Pid`.
       { Id: "token", Value: { SrcValue: "a", TgtValue: "b" } },
+      { Pid: 4711, Id: "token", Value: "4711" },
+      // Without a name, and nothing says that it is one of these rows.
+      { Pid: "4711", Value: "4711" },
       { Value: "4711" },
+      { __metadata: { type: "com.sap.hci.api.ValMaps" }, Value: "4711" },
+      { name: ["token"], value: "4711" },
     ];
     expect(redactSensitive({ d: { results: rows } })).toEqual({ d: { results: rows } });
   });

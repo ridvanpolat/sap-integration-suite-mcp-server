@@ -578,6 +578,26 @@ describe("secrets", () => {
     expect(text).not.toMatch(/hunter2|am86/);
   });
 
+  it("shows what other results mask by its name alone, because each value was looked at", async () => {
+    await connect({
+      parameters: () =>
+        list(
+          parameter("Authorization", "None"),
+          parameter("Receiver_Authorization", "Basic am86aHVudGVyMg=="),
+          parameter("Private_Key", "acme_signing"),
+          parameter("Credentials", "ERP_LOGON"),
+        ),
+    });
+    const { item, text } = await describeFlow();
+    expect(item.parameters?.map(({ masked, untrusted: { name, value } }) => [name, value, masked])).toEqual([
+      ["Authorization", "None", false],
+      ["Receiver_Authorization", "Basic [REDACTED]", true],
+      ["Private_Key", "acme_signing", false],
+      ["Credentials", "ERP_LOGON", false],
+    ]);
+    expect(text).toContain("acme_signing");
+  });
+
   it("masks them in a channel that uses them, also with the redaction switched off", async () => {
     await connect(
       {
