@@ -323,16 +323,17 @@ the registration of a change needs:
   right before the deployment.
 - If SAP's answer leaves open whether the deployment has started, the error says so, with the version and the hash. Look
   at what runs before you deploy again.
-- **`SUCCESS` from `deploy_status` doesn't say that the flow has started.** On a test tenant it still had the status
-  `STARTING` two minutes later. `sap_cpi_manage_runtime_artifact` with `get_status` shows `STARTED`, or the error.
+- **`SUCCESS` from `deploy_status` doesn't say that the flow has started.** On a test tenant, one flow had the status
+  `STARTED` right after it, and another one still `STARTING` two minutes later. `sap_cpi_manage_runtime_artifact` with
+  `get_status` shows it, or the error.
 - In the text, SAP's answer comes first, as it always has, and a second block has these facts.
 - Of the two [audit records](#audit-records-of-agent-calls), `change_completed` has them as `targets.saved_version`,
   `targets.content_hash` and `targets.task`.
 
 All of it has run against a test tenant on Cloud Foundry
 ([ADR 0024](adr/0024-checking-and-handing-over.md#what-a-tenant-has-shown)): a validation that passed and one that
-failed, checks of a flow and of a script collection, whose results were there within a second, and a deployment. Still
-to be found out: which role a check of the guidelines needs.
+failed, checks of a flow and of a script collection, whose results were there within a second, and two deployments.
+Still to be found out: which role a check of the guidelines needs.
 
 ### Results for programs
 
@@ -1011,6 +1012,7 @@ release does. A weekly workflow scans the published image for both platforms.
 | `sap_cpi_check_artifact` answers `[UPSTREAM_FORBIDDEN]` for `validate` | SAP asks for the role `WorkspaceArtifactsDeploy`, although a validation deploys nothing | add the role if the key may deploy. Otherwise leave out the action |
 | `guideline_results` answers `not_found`, or with an old `checked_at` | nobody has checked the artifact, or SAP isn't done yet | start `check_guidelines` and ask again a little later |
 | `content_hash` is `null` after a deployment | `basis.notes` says why: SAP blocks the download (SAP Note 3869706), SAP hands out no content of packages that can only be configured, the key lacks `WorkspacePackagesRead`, or the archive that SAP sent names another version | the deployment has started all the same; `deploy_status` says how it went |
+| `deploy` with a `version` answers `[UPSTREAM_ERROR]` with status 500 and "No message available." | SAP doesn't have that version. It has the current one only | leave out `version`, or name the one that `get` shows |
 | `task_id` is missing after a deployment | SAP's answer was empty, or has nothing that looks like an ID | the deployment has started all the same. `sap_cpi_manage_runtime_artifact` with `get_status` shows which version runs, and since when. Please open an issue with the form of the answer, without the ID itself |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
 | Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier. The pause it asked for (`Retry-After`), alone or with the requests that waited before this one, takes longer than the deadline | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |

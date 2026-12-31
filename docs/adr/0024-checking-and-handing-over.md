@@ -131,16 +131,19 @@ collections that were made for it and deleted afterwards.
   version.
 - **Deployment**: SAP accepted it with 202 and a text of eight characters: five letters, a dot and two digits. That is
   the ID of the task, although it looks different from the one in SAP's example. `deploy_status` answered `DEPLOYING`
-  with it, and `SUCCESS` after 6.5 seconds.
-- **`SUCCESS` isn't the start**: `sap_cpi_manage_runtime_artifact` with `get_status` still said `STARTING` two minutes
-  later, when the flow was undeployed.
+  with it, and `SUCCESS` after 6.5 seconds. The result of a second deployment had that ID, the number of the version
+  and the status of the latest guideline check.
+- **`SUCCESS` isn't the start**: after the first deployment, `sap_cpi_manage_runtime_artifact` with `get_status` still
+  said `STARTING` two minutes later, when the flow was undeployed. After the second, it said `STARTED` right away.
 - **Content hash**: SAP blocks the download (ADR 0022), so there was none, and the deployment went on. While the block
   lasts, a deployment with `expectedContentHash` ends with `NOT_AVAILABLE`, and none can be approved (ADR 0021).
 - **The number of a version isn't its content**: after a script had been replaced through SAP's API, SAP still named the
   last saved version, and only the time of the change was another one. So without a hash the number doesn't say for sure
   what was deployed.
 - **SAP has the current version of an artifact only** (ADR 0022). So the plan of a deployment that names another number
-  is refused with `NOT_AVAILABLE`, and the error has the number that SAP has.
+  is refused with `NOT_AVAILABLE`, and the error has the number that SAP has. SAP refuses such a deployment with
+  status 500 and "No message available.", and nothing ran afterwards. That answer doesn't give the reason, so the
+  error of the tool says that the deployment may have started all the same.
 
 ## Decisions for the owner
 
