@@ -20,11 +20,17 @@ import {
   untrustedTexts,
   type DataFor,
 } from "../../../core/results.js";
-import { MPL_ERROR_STATUSES, UNKNOWN_FLOW } from "./diagnostics-support.js";
+import { MPL_ERROR_STATUSES, flowName } from "./diagnostics-support.js";
 import { ERROR_FINGERPRINT } from "./error-fingerprint.js";
 import { FILTERS } from "./message-filter.js";
 import type { describeBasis } from "./message-basis.js";
-import { olderUnfinishedOf, olderUnfinishedSchema, type OlderUnfinished } from "./older-messages.js";
+import {
+  olderInRetryOf,
+  olderInRetrySchema,
+  olderUnfinishedOf,
+  olderUnfinishedSchema,
+  type OlderUnfinished,
+} from "./older-messages.js";
 import type { FoundMessage } from "./related-messages.js";
 import type { describeWindow } from "./time-window.js";
 
@@ -64,8 +70,6 @@ export const basisOf = (basis: Partial<ReturnType<typeof describeBasis>>) => ({
   ...(basis.filteredBy && { filtered_by: basis.filteredBy }),
 });
 
-/** SAP names no flow for some messages; the text then says "(unknown)". */
-export const flowName = (flow: unknown) => (flow === UNKNOWN_FLOW ? undefined : flow);
 export const numeric = (value: unknown) => (Number.isFinite(value) ? (value as number) : undefined);
 
 // ---------------------------------------------------------------------------
@@ -186,6 +190,7 @@ const failureListSchema = listSchema(
       complete: z.boolean().describe("False when SAP has more messages with errors than were analysed"),
       integration_flows_with_failures: z.int(),
       integration_flows_affected: z.int(),
+      older_unfinished: olderInRetrySchema,
     }),
     basis: filteredBasisSchema,
   },
@@ -224,6 +229,7 @@ export function failureList(report: {
   complete: boolean;
   integrationFlowsWithFailures: number;
   integrationFlowsAffected: number;
+  olderUnfinished: Pick<OlderUnfinished, "retry">;
   byIntegrationFlow: readonly FlowReport[];
   basis: ReturnType<typeof describeBasis>;
 }): DataFor<typeof failureListSchema> {
@@ -239,6 +245,7 @@ export function failureList(report: {
       complete: report.complete,
       integration_flows_with_failures: report.integrationFlowsWithFailures,
       integration_flows_affected: report.integrationFlowsAffected,
+      older_unfinished: olderInRetryOf(report.olderUnfinished),
     },
     items: report.byIntegrationFlow.map((flow) => ({
       failed: flow.failed ?? 0,

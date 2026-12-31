@@ -213,6 +213,7 @@ describe("what the structured form says", () => {
         complete: true,
         integration_flows_with_failures: 1,
         integration_flows_affected: 1,
+        older_unfinished: { retry: { messages: 0 } },
       },
       items: [
         {

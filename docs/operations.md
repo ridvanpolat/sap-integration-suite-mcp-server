@@ -1100,7 +1100,10 @@ the day on which it started. So a flow can have `no_messages` while old ones sti
 `olderUnfinished` shows these: how many messages that started before the window are in `RETRY` (`retry`) and in
 `PROCESSING` (`processing`), and which of them started first, and when. It shows the state at the time of the call, also
 if the window lies in the past, and the counts, the failure rate and the verdict leave it out.
-`sap_cpi_summarize_failures` has no such field.
+
+A summary of failures has the field with `retry` alone, because a message in process has no error. It names the
+integration flow of the oldest message as well. For the others, call `sap_cpi_get_message_processing_logs` with the
+`status` `RETRY` and the start of the window as `to`.
 
 A message can keep the status `RETRY` although SAP doesn't try it any more:
 
@@ -1113,7 +1116,7 @@ A message can keep the status `RETRY` although SAP doesn't try it any more:
 `endedAt` helps to tell: it is the end of the latest attempt. If that is longer ago than the flow waits between two
 attempts, look at the message, for example with `sap_cpi_get_message_processing_logs`.
 
-A health report comes without these numbers rather than not at all. SAP is asked for them last, and requests of other
+Both reports come without these numbers rather than not at all. SAP is asked for them last, and requests of other
 calls get a free slot first ([ADR 0005](adr/0005-upstream-resilience.md)). If one of them fails, or they take longer than
 ten seconds together, that part is `null`, and `basis.notes` has the code of the error.
 
@@ -1178,8 +1181,8 @@ A tenant that refuses the filter fails the call. So does one that ignores it:
 | `NOT_AVAILABLE`, "This tenant doesn't apply messageFilter" | SAP returned messages that don't fit. For a custom header the server asks for a value that no message has, once per call, because SAP names this filter in [its documentation](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/query-options-99f4b70.md) and not in its API definition |
 | `UPSTREAM_INVALID_RESPONSE`, "lists don't say how many messages match" | Only with `customHeader`: SAP documents no other way to count by it |
 
-In a health report that goes for the messages of the window. If none of them fits and only older ones show that SAP
-refuses or ignores the filter, the report comes with `null` for these.
+In a health report and in a summary of failures that goes for the messages of the window. If none of them fits and only
+older ones show that SAP refuses or ignores the filter, the result comes with `null` for these.
 
 How many requests a call with a filter takes is in the [tool reference](tools.md#sap_cpi_get_process_health). A test
 tenant on Cloud Foundry filtered by all four values as SAP documents it.

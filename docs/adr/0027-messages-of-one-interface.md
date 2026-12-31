@@ -64,8 +64,9 @@ The values are compared exactly, as SAP's log holds them. `ERP` doesn't fit a me
   the messages don't show it. So after the first list of a call that isn't empty, the server asks for the same messages
   with a value that no message has. If SAP returns a message or a number for that, the call fails with `NOT_AVAILABLE`.
   This takes one request.
-- **Only the older messages of a health report show it**, because none fits in the window: then their numbers are missing
-  and the rest of the report comes, as with any other error about them ([ADR 0005](0005-upstream-resilience.md)).
+- **Only the messages from before the window show it**, because none in the window fits: then the numbers of the older
+  ones are missing in a health report or a summary of failures, and the rest of it comes, as with any other error about
+  them ([ADR 0005](0005-upstream-resilience.md)).
 
 An apostrophe in the name or value of a custom header is refused. SAP doesn't say how to write one in this option, and a
 wrong guess would find nothing.

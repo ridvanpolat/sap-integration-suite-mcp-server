@@ -14,7 +14,7 @@ const ONE_MESSAGE = (messageGuid: string) => `Message: "${messageGuid}"
 3. Check with 'sap_cpi_get_process_health' whether only this message or its whole integration flow is affected.
 4. Report the root cause, the evidence for it and the next step.`;
 
-const RECENT_FAILURES = `1. Start with 'sap_cpi_summarize_failures': it shows which integration flows have messages that failed, were escalated or are being retried, and their distinct errors.
+const RECENT_FAILURES = `1. Start with 'sap_cpi_summarize_failures': it shows which integration flows have messages that failed, were escalated or are being retried, and their distinct errors. It also counts those from before that time that SAP still tries again.
 2. Check the flows most affected with 'sap_cpi_get_process_health'.
 3. Look with 'sap_cpi_list_recent_changes' for what was deployed or changed shortly before the first failure.
 4. Where the short error text doesn't explain a failure, read the message with 'sap_cpi_get_message_processing_logs' (detail: 'error_info', then 'runs').

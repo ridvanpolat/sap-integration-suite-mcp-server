@@ -23,7 +23,20 @@
       "analysed": 0,
       "complete": true,
       "integration_flows_with_failures": 0,
-      "integration_flows_affected": 0
+      "integration_flows_affected": 0,
+      "older_unfinished": {
+        "retry": {
+          "messages": 3,
+          "oldest": {
+            "message_guid": "AGReturns-------------000001",
+            "started_at": "2025-12-24T22:00:00.000Z",
+            "ended_at": "2025-12-26T00:00:00.000Z",
+            "untrusted": {
+              "integration_flow_id": "acme_returns"
+            }
+          }
+        }
+      }
     },
     "items": [],
     "page": {

@@ -272,6 +272,12 @@ describe("the longest answers that the diagnostic tools can give", () => {
       output.failureList({
         ...{ window, failed: count, escalated: count, retry: count, allMessages: count, failureRate: 0.12345 },
         ...{ analysed: count, complete: false, integrationFlowsWithFailures: count, integrationFlowsAffected: count },
+        olderUnfinished: {
+          retry: {
+            messages: count,
+            oldest: { messageGuid: guid, integrationFlow: text, startedAt: time, endedAt: time },
+          },
+        },
         byIntegrationFlow: [flow, flow],
         basis,
       }),
