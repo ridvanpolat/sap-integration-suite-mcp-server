@@ -11,6 +11,7 @@
 
 import { createServer, type Server } from "node:http";
 import type { Runtime } from "../runtime.js";
+import { listen } from "./listen.js";
 
 export type Readiness = "ready" | "degraded" | "draining";
 
@@ -61,14 +62,7 @@ export async function startMetricsServer(runtime: Runtime): Promise<Server | und
     }
     res.writeHead(404).end();
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, host, () => resolve());
-  });
-  const address = server.address();
-  runtime.logger.info("server.metrics.listening", {
-    host,
-    port: typeof address === "object" && address ? address.port : port,
-  });
+  const opened = await listen(server, { host, port, settings: "MCP_METRICS_PORT and MCP_METRICS_HOST" });
+  runtime.logger.info("server.metrics.listening", { host, port: opened });
   return server;
 }
