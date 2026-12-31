@@ -48,6 +48,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- **What is said about a version that SAP doesn't show**: two answers were wrong if a call named the number of a version.
+  If SAP didn't have it, and then refused or failed to say which one it has, the plan of a deployment said that there is
+  no such integration flow, and a person could approve that. Now there is no plan, and the error is that of SAP's answer
+  ([ADR 0021](docs/adr/0021-changes-with-approval.md)). And if SAP had the version, but not its content, the error or the
+  note said that SAP has another version, with the number of the same one. Now it says that the content isn't there.
+  *Migrate*: `sap_cpi_read_artifact_content` answers `UPSTREAM_NOT_FOUND` in the second case, and not `NOT_AVAILABLE`.
 - **Two more kinds of values are masked wherever they come up**, as [ADR 0008](docs/adr/0008-output-redaction.md) says:
   the values of a Key-Value Map, also in `sap_apim_query_entities` with `expand` and in the export tool, and the settings
   of a connector that are named like a secret, also in the form that `sap_oc_manage_instance` returns with `get_config`.

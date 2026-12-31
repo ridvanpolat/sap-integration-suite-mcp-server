@@ -36,10 +36,10 @@ import { maybeDone } from "../../../core/unknown-outcome.js";
 import {
   areOtherVersions,
   artifactPath,
-  OtherVersionError,
-  readArtifact,
+  isNotThere,
+  otherVersion,
+  readFiles,
   versionIn,
-  whyMissing,
   type SavedArtifact,
 } from "./artifact-files.js";
 import { compact, iso } from "./diagnostics-support.js";
@@ -151,25 +151,6 @@ async function answerTo<T>(read: Promise<T>, needed: boolean): Promise<Answer<T>
 const notThere = (current: string) =>
   `SAP doesn't have this integration flow in the version that was asked for, so nothing was deployed. The current one is ${current}. Leave the version out to deploy it. An earlier one has to be restored in SAP's version history first.`;
 
-/**
- * Refuses the number of a version that SAP doesn't have. SAP deploys the current one only, and its answer to another
- * number is status 500 without a reason. That there is no answer, or no number, proves nothing: SAP shall decide then.
- */
-async function refuseMissing(
-  client: SapClient,
-  artifact: SavedArtifact,
-  row: Answer<unknown>,
-  archive: Answer<unknown>,
-) {
-  if (!(row.error instanceof SapApiError) || row.error.status !== 404) return;
-  // The archive can have got a 404 as well, and what that means has been asked for then.
-  const why =
-    archive.error instanceof OtherVersionError ? archive.error : await whyMissing(client, artifact, row.error);
-  if (!(why instanceof OtherVersionError) || !why.current) return;
-  // Otherwise somebody has saved it between the two answers.
-  if (why.current !== artifact.version) throw new ToolInputError(notThere(why.current), why.code);
-}
-
 /** Only SAP's own errors can hold words of others. */
 function whyNoHash(error: Refusal): string {
   if (error instanceof ToolInputError) return `${NO_HASH} ${error.message}`;
@@ -179,20 +160,28 @@ function whyNoHash(error: Refusal): string {
 /**
  * Reads it right before the deployment. SAP can deploy what it doesn't show, so a refusal gives a note. If the read is
  * `needed`, a failure that passes ends the call instead.
+ *
+ * The number of a version that SAP doesn't have is refused: SAP deploys the current one only, and its answer to another
+ * number is status 500 without a reason. That there is no answer, or no number, proves nothing. SAP shall decide then.
  */
 export async function readToDeploy(client: SapClient, artifact: SavedArtifact, needed: boolean): Promise<ToDeploy> {
   const [row, archive] = await Promise.all([
     answerTo(client.get<Row | null>(artifactPath(artifact)), needed),
-    answerTo(readArtifact(client, artifact), needed),
+    answerTo(readFiles(client, artifact), needed),
   ]);
-  await refuseMissing(client, artifact, row, archive);
+  const content = archive.value;
+  const inArchive = content && versionIn(content.files);
+  // Either of the two can show that SAP has this version. If none does, a 404 can mean that it has another one.
+  const isShown = row.value !== undefined || (content !== undefined && !areOtherVersions(artifact.version, inArchive));
+  const isMissing = !isShown && (isNotThere(row.error) || isNotThere(archive.error));
+  const other = isMissing ? (await answerTo(otherVersion(client, artifact), needed)).value : undefined;
+  if (isNotThere(row.error) && other?.current) throw new ToolInputError(notThere(other.current), other.code);
   const notes: string[] = [];
   const version = asText(row.value?.data?.["Version"]);
   if (row.error) notes.push(`${NO_NUMBER} ${row.error.code}.`);
   else if (version === undefined) notes.push(`${NO_NUMBER} SAP's answer doesn't have it.`);
-  if (archive.error) notes.push(whyNoHash(archive.error));
-  const content = archive.value;
-  const inArchive = content && versionIn(content.files);
+  const noContent = isNotThere(archive.error) ? (other ?? archive.error) : archive.error;
+  if (noContent) notes.push(whyNoHash(noContent));
   const { isOtherNumber, isOtherArchive } = compareVersions(artifact.version, version, inArchive);
   if (isOtherNumber) notes.push(OTHER_NUMBER);
   if (isOtherArchive) notes.push(OTHER_ARCHIVE);
