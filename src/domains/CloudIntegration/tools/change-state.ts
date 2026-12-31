@@ -5,7 +5,7 @@
  */
 
 import type { Arguments } from "../../../core/agent-audit/identifiers.js";
-import type { SapClient } from "../../../core/apiClient.js";
+import { OptionalReads, type SapClient } from "../../../core/apiClient.js";
 import { ifThere, target, type Impact, type StateReader } from "../../../core/change-plan/state.js";
 import { SapApiError, ToolInputError } from "../../../core/errors.js";
 import { odataAnd, odataDateCompare, odataEq, odataKey } from "../../../core/odata.js";
@@ -15,7 +15,7 @@ import { compact, countMessages, epochMs, iso } from "./diagnostics-support.js";
 import { artifactPath, DownloadBlockedError, readArtifact, versionIn, type SavedArtifact } from "./artifact-files.js";
 import { doubtsAbout, shownCheck } from "./deployment.js";
 import { endpointsOf, type Row } from "./flow-endpoints.js";
-import { guidelineChecks, latestOf } from "./guidelines.js";
+import { asText, guidelineChecks, latestOf } from "./guidelines.js";
 import { DAY_MS } from "./time-window.js";
 
 const textOf = (args: Arguments, name: string) => {
@@ -89,11 +89,12 @@ export const deployState: StateReader = async ({ args, client }) => {
       ...compact({ content_hash: content?.hash, deployed_at: deployedAt(running) }),
       untrusted: compact({ saved_version: number, deployed_version: running["Version"] }),
     },
-    note: doubtsAbout(flow.version, typeof number === "string" ? number : undefined, content?.version),
+    note: doubtsAbout(flow.version, asText(number), content?.version),
     impact: () => (deployment ? impactOf(client, id, running) : {}),
     details: artifact && {
       "Whether somebody has checked the design guidelines": async () => {
-        const guidelines = shownCheck(latestOf(await guidelineChecks(client, saved), number));
+        const checks = await guidelineChecks(new OptionalReads(client), saved);
+        const guidelines = shownCheck(latestOf(checks, number));
         return guidelines ? { guidelines } : { note: NO_CHECK };
       },
     },

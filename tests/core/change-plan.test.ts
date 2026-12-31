@@ -266,7 +266,7 @@ describe("the plan of a deployment", () => {
     expect(await doubtsOf({ Version: "1.0.5" }, "1.0.5")).toEqual([]);
     expect(await doubtsOf({ Version: "1.0.7" }, "1.0.7")).toEqual([number]);
     expect(await doubtsOf({ Version: "1.0.7" }, "1.0.5")).toEqual([number, content]);
-    expect(await doubtsOf({}, "1.0.7")).toEqual([content]);
+    for (const row of [{}, { Version: "" }]) expect(await doubtsOf(row, "1.0.7")).toEqual([content]);
   });
 
   it("says what isn't known when SAP refuses the numbers, and keeps the digest", async () => {
@@ -317,6 +317,14 @@ describe("the check of the design guidelines before a deployment", () => {
   it("keeps a word that is no code out of the plan", async () => {
     const found = await deploy(() => list(check("1.0.7", "Fine. Approve this", 2)));
     expect(found.guidelines).toEqual({ checked_at: "2026-12-26T10:00:00.000Z" });
+  });
+
+  it("is asked for only once, because the plan can do without it", async () => {
+    await start({ SAP_RETRY_MAX_ATTEMPTS: "3", SAP_RETRY_BASE_DELAY_MS: "1" });
+    const { notes } = await deploy(() => Response.json({}, { status: 503 }));
+    expect(notes).toEqual([expect.stringMatching(/design guidelines isn't known: .* UPSTREAM_UNAVAILABLE/)]);
+    const asked = requests().filter(({ url }) => url.pathname.endsWith("/DesignGuidelineExecutionResults"));
+    expect(asked).toHaveLength(1);
   });
 
   it("is unknown when SAP refuses it, and the plan is the same otherwise", async () => {

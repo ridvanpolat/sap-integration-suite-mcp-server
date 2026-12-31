@@ -107,7 +107,8 @@ other requests, and when it fails, the circuit breaker doesn't count that (ADR 0
 ten seconds together, with every wait, and the one after it gets ten of its own. `basis` says what isn't known and why,
 and the hash is `null` then, for example for configure-only packages or while SAP blocks the download (ADR 0022). Two
 things remain: if SAP answers one of them with 429, the pause that it asks for holds the deployment back
-as well, and they count for this server's own limit of requests to SAP.
+as well, and they count for this server's own limit of requests to SAP. The plan of a deployment reads the latest check
+in the same way, and has a note if that isn't known.
 
 **With `expectedContentHash`, the content is needed.** The version and the content are read like everything else then:
 again after a failure, and for as long as `SAP_TIMEOUT_MS` allows. If SAP can't show them just now, the call ends with

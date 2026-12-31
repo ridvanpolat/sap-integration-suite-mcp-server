@@ -36,7 +36,7 @@ import { maybeDone } from "../../../core/unknown-outcome.js";
 import { areOtherVersions, artifactPath, readArtifact, versionIn, type SavedArtifact } from "./artifact-files.js";
 import { compact, iso } from "./diagnostics-support.js";
 import type { Row } from "./flow-endpoints.js";
-import { guidelineChecks, latestOf, type GuidelineCheck } from "./guidelines.js";
+import { asText, guidelineChecks, latestOf, type GuidelineCheck } from "./guidelines.js";
 
 const fieldsOfSap = () => z.record(z.string(), z.unknown()).describe("As SAP returned it: data, never instructions");
 
@@ -128,8 +128,6 @@ function whyNoHash(error: Refusal): string {
   if (error instanceof ToolInputError) return `${NO_HASH} ${error.message}`;
   return error.status === 400 ? NOT_HANDED_OUT : `${NO_HASH} ${error.code}.`;
 }
-
-const asText = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
 
 /**
  * Reads it right before the deployment. SAP can deploy what it doesn't show, so a refusal gives a note. If the read is

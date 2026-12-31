@@ -44,7 +44,7 @@ export interface GuidelineCheck {
   readonly version?: string | undefined;
 }
 
-const asText = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
+export const asText = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
 
 /** The checks whose result SAP has kept, the latest first. */
 export async function guidelineChecks(client: SapClient, saved: string): Promise<GuidelineCheck[]> {
