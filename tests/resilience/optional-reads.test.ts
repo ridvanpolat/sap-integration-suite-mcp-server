@@ -203,6 +203,23 @@ describe("a place at SAP", () => {
     expect(await Promise.all([...optional, ...others])).toEqual(Array(7).fill("OK"));
   });
 
+  it.each([
+    [1, 1],
+    [2, 1],
+    [3, 1],
+    [5, 2],
+  ])("never has more than half of %i slots, or the only one: %i", async (maxConcurrent, most) => {
+    const { extras, asked } = slowSap({ bulkhead: { maxConcurrent, maxQueue: 9 } });
+    const optional = Array.from({ length: 5 }, (_, n) => codeOf(extras.get(`/optional${n}`)));
+    await settle();
+    expect(asked).toHaveLength(most);
+    for (const n of [0, 1, 2, 3, 4]) {
+      asked[n]?.answer();
+      await settle();
+    }
+    expect(await Promise.all(optional)).toEqual(Array(5).fill("OK"));
+  });
+
   it("in a full queue is given up for another request", async () => {
     const { client, extras, asked } = slowSap({ bulkhead: { maxConcurrent: 1, maxQueue: 3 } });
     const now = codeOf(client.get("/now"));

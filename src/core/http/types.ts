@@ -92,8 +92,8 @@ export interface RequestOptions {
   /** The change inside this request, where SAP takes it only in an envelope. A plan shows it (ADR 0021). */
   carries?: { readonly method: HttpMethod; readonly path: string; readonly body: unknown };
   /**
-   * A read that the call can do without, for `OptionalReads`. It is sent once and gives way to every other request, and
-   * the circuit breaker doesn't see it. So it can't keep SAP from getting the request that matters (ADR 0005).
+   * A read that the call can do without, for `OptionalReads`. It isn't sent again after a failure, any other request
+   * gets a slot first, and the circuit breaker doesn't see it (ADR 0005).
    */
   canFail?: boolean;
 }
