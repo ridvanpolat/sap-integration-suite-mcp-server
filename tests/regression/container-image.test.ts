@@ -168,5 +168,6 @@ describe("ci.yml container job", () => {
     for (const option of ["--read-only", "--tmpfs /tmp", "--cap-drop ALL", "--security-opt no-new-privileges"]) {
       expect(smoke).toContain(option);
     }
+    expect(smoke.split("\n")).toContain('[ "$status" = "healthy" ]');
   });
 });

@@ -43,6 +43,22 @@ const load = (file: string) => {
   return { text, workflow: parse(text) as Workflow };
 };
 
+/** Every condition of a job or step. What is skipped looks as if it had passed, so a new one has to be added here. */
+const CONDITIONS: Record<string, Array<[where: string, condition: string]>> = {
+  "ci.yml": [
+    // Can't run on a release, or has passed before the merge.
+    ["portability", "github.event_name != 'release'"],
+    ["secret-scan", "github.event_name != 'release'"],
+    ["dependency-review", "github.event_name == 'pull_request'"],
+    // These two skip no check: they run after a failure.
+    ["container-result", "always()"],
+    ["kubernetes: Diagnostics", "failure()"],
+  ],
+  "image-scan.yml": [
+    ["scan: Upload findings to code scanning", "${{ !cancelled() && hashFiles('trivy-image.sarif') != '' }}"],
+  ],
+};
+
 describe.each([
   ["publish.yml", "publish", { contents: "read", "id-token": "write" }],
   [
@@ -164,21 +180,8 @@ describe("publish-ghcr.yml", () => {
 });
 
 describe("ci.yml as the release gate", () => {
-  it("is callable, and skips only what can't run on a release or has passed before the merge", () => {
-    const { workflow } = load("ci.yml");
-    expect(workflow.on).toHaveProperty("workflow_call");
-    const conditional = Object.entries(workflow.jobs).filter(([, job]) => job.if !== undefined);
-    expect(Object.fromEntries(conditional.map(([name, job]) => [name, job.if]))).toEqual({
-      portability: "github.event_name != 'release'",
-      "secret-scan": "github.event_name != 'release'",
-      "dependency-review": "github.event_name == 'pull_request'",
-      // This one skips nothing: it runs after a failure too.
-      "container-result": "always()",
-    });
-    const steps = Object.values(workflow.jobs).flatMap((job) => job.steps ?? []);
-    expect(steps.filter((step) => step.if !== undefined).map((step) => [step.name, step.if])).toEqual([
-      ["Diagnostics", "failure()"],
-    ]);
+  it("is callable", () => {
+    expect(load("ci.yml").workflow.on).toHaveProperty("workflow_call");
   });
 
   it("builds the image for every platform as a release does, and pushes nothing", () => {
@@ -218,9 +221,17 @@ describe("ci.yml as the release gate", () => {
 });
 
 describe.each(readdirSync(DIR))("%s", (file) => {
+  it("skips nothing but what is listed here", () => {
+    const conditions = Object.entries(load(file).workflow.jobs).flatMap(([name, job]) => [
+      [name, job.if],
+      ...(job.steps ?? []).map((step) => [`${name}: ${step.name ?? step.uses}`, step.if]),
+    ]);
+    expect(conditions.filter(([, condition]) => condition !== undefined)).toEqual(CONDITIONS[file] ?? []);
+  });
+
   it("lets nothing fail unnoticed, and runs only actions that are pinned to a commit", () => {
     const { text, workflow } = load(file);
-    expect(text).not.toContain("continue-on-error");
+    expect(text).not.toMatch(/continue-on-error|set \+e/);
     const used = Object.values(workflow.jobs).flatMap((job) => [job.uses, ...(job.steps ?? []).map((s) => s.uses)]);
     const actions = used.filter((name) => name !== undefined && !name.startsWith("./"));
     for (const action of actions) expect(action).toMatch(/@[0-9a-f]{40}$/);
