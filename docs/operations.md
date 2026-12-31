@@ -896,8 +896,8 @@ Images published by the current release workflow carry a build provenance attest
 1.0.8 do not); verify it with
 `gh attestation verify oci://ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:<version> --owner ridvanpolat`.
 The CI container job builds the image for each platform on a runner of that architecture, starts it,
-scans it with Trivy and produces a CycloneDX SBOM artefact. A weekly workflow scans the published
-image for both platforms.
+scans it with Trivy and produces a CycloneDX SBOM artefact. Another job builds both platforms at once, as a
+release does. A weekly workflow scans the published image for both platforms.
 
 ## 10. Troubleshooting
 

@@ -114,10 +114,10 @@ describe("ci.yml container job", () => {
     name?: string;
     uses?: string;
     run?: string;
+    env?: Record<string, string>;
     with?: Record<string, unknown>;
   }
   interface Job {
-    name?: string;
     "runs-on"?: string;
     strategy?: { matrix?: { include?: Array<Record<string, string>> } };
     steps: Step[];
@@ -130,14 +130,18 @@ describe("ci.yml container job", () => {
     const matrix = job?.strategy?.matrix?.include ?? [];
     expect(matrix.map((entry) => entry["platform"])).toEqual(PUBLISHED_PLATFORMS);
     for (const entry of matrix) {
-      expect(entry["runner"]?.endsWith("-arm"), entry["runner"]).toBe(entry["platform"] === "linux/arm64");
+      expect(entry["platform"]).toBe(`linux/${entry["architecture"]}`);
+      expect(entry["runner"]?.endsWith("-arm"), entry["runner"]).toBe(entry["architecture"] === "arm64");
     }
     expect(job?.["runs-on"]).toBe("${{ matrix.runner }}");
     const build = steps.find((step) => step.uses?.startsWith("docker/build-push-action@"));
     expect(build?.with?.["platforms"]).toBe("${{ matrix.platform }}");
-    // The amd64 job keeps the check name that the branch ruleset requires.
-    expect(job?.name).toBe("Container build, scan and SBOM${{ matrix.suffix }}");
-    expect(matrix.find((entry) => entry["platform"] === "linux/amd64")?.["suffix"]).toBe("");
+    // The image itself says which platform it is for.
+    const inspected = steps.find((step) => step.env?.["PLATFORM"] === "${{ matrix.platform }}")?.run ?? "";
+    const comparison = inspected.split("\n").find((line) => line.startsWith("test "));
+    expect(comparison).toContain("docker image inspect");
+    expect(comparison).toContain("{{.Os}}/{{.Architecture}}");
+    expect(comparison?.endsWith('" = "$PLATFORM"')).toBe(true);
     // Artefact names are unique within a run.
     expect(new Set(matrix.map((entry) => entry["artifact"])).size).toBe(matrix.length);
   });
@@ -152,6 +156,11 @@ describe("ci.yml container job", () => {
     expect(contents).toBeGreaterThanOrEqual(0);
     expect(scan).toBeGreaterThan(contents);
     expect(steps[scan]?.with).toMatchObject({ severity: "HIGH,CRITICAL", "ignore-unfixed": true });
+    // Every step looks at the image that the job has built.
+    const built = steps.find((step) => step.uses?.startsWith("docker/build-push-action@"))?.with?.["tags"];
+    const scanned = steps.filter((step) => step.uses?.startsWith("aquasecurity/trivy-action@"));
+    expect(scanned.map((step) => step.with?.["image-ref"])).toEqual([built, built]);
+    for (const step of steps) if (step.run?.includes("docker run")) expect(step.run).toContain(built);
   });
 
   it("starts the image with the hardening options the documentation recommends", () => {

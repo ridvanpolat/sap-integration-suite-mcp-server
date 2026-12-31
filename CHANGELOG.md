@@ -38,6 +38,7 @@ All notable changes to this project are documented in this file. The format foll
   take them off the list.
 - **Container image for `linux/arm64`** in addition to `linux/amd64`. CI builds, starts and scans each platform on a runner
   of that architecture, and the weekly scan covers both.
+  *Migrate*: nothing. The tags stay the same, and Docker picks the platform.
 
 ### Fixed
 

@@ -6,22 +6,25 @@
  * only when a release is published, so nothing else exercises them.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { describe, it, expect } from "vitest";
 import { parse } from "yaml";
 
 interface Step {
+  id?: string;
   name?: string;
   uses?: string;
+  if?: string;
   run?: string;
   with?: Record<string, unknown>;
   env?: Record<string, unknown>;
 }
 interface Job {
+  name?: string;
   uses?: string;
-  needs?: string;
+  needs?: string | string[];
   if?: string;
   permissions?: Record<string, string>;
   env?: Record<string, string>;
@@ -57,6 +60,8 @@ describe.each([
     expect(workflow.permissions).toEqual({ contents: "read" });
     expect(workflow.jobs["ci"]?.uses).toBe("./.github/workflows/ci.yml");
     expect(job?.needs).toBe("ci");
+    // A condition of its own, such as `!cancelled()`, would let it run after a gate that has failed.
+    expect(job?.if).toBeUndefined();
     expect(job?.permissions).toEqual(permissions);
   });
 
@@ -142,6 +147,9 @@ describe("publish-ghcr.yml", () => {
     const ci = load("ci.yml").workflow.jobs["container"]?.strategy?.matrix?.include ?? [];
     expect(ci.map((entry) => entry["platform"]).join(",")).toBe(build?.with?.["platforms"]);
     expect(steps.at(-1)?.uses).toMatch(/^actions\/attest-build-provenance@/);
+    // What is attested is what was pushed.
+    expect(build?.id).toBe("push");
+    expect(steps.at(-1)?.with?.["subject-digest"]).toBe("${{ steps.push.outputs.digest }}");
   });
 
   it("emulates only arm64, with an emulator image pinned by digest and not restored from a cache", () => {
@@ -164,6 +172,57 @@ describe("ci.yml as the release gate", () => {
       portability: "github.event_name != 'release'",
       "secret-scan": "github.event_name != 'release'",
       "dependency-review": "github.event_name == 'pull_request'",
+      // This one skips nothing: it runs after a failure too.
+      "container-result": "always()",
     });
+    const steps = Object.values(workflow.jobs).flatMap((job) => job.steps ?? []);
+    expect(steps.filter((step) => step.if !== undefined).map((step) => [step.name, step.if])).toEqual([
+      ["Diagnostics", "failure()"],
+    ]);
+  });
+
+  it("builds the image for every platform as a release does, and pushes nothing", () => {
+    const action = (file: string, job: string, name: string) =>
+      load(file).workflow.jobs[job]?.steps?.find((step) => step.uses?.startsWith(`docker/${name}-action@`));
+    const rehearsed = (name: string) => action("ci.yml", "container-release", name);
+    const released = (name: string) => action("publish-ghcr.yml", "build-and-push-image", name);
+    expect(rehearsed("setup-qemu")).toBeDefined();
+    expect(rehearsed("setup-qemu")).toEqual(released("setup-qemu"));
+    expect(rehearsed("setup-buildx")).toEqual(released("setup-buildx"));
+    const { uses, with: options } = released("build-push") ?? {};
+    const differs = ["push", "tags", "labels", "build-args"];
+    const same = Object.fromEntries(Object.entries(options ?? {}).filter(([name]) => !differs.includes(name)));
+    expect(rehearsed("build-push")).toMatchObject({ uses, with: { ...same, push: false } });
+  });
+
+  it("passes the check that main requires for the image only if every container job has succeeded", () => {
+    const { "container-result": result, ...others } = load("ci.yml").workflow.jobs;
+    const containers = Object.keys(others).filter((name) => name.startsWith("container"));
+    expect(containers).toEqual(["container", "container-release"]);
+    // The ruleset of main knows the job by this name.
+    expect(result?.name).toBe("Container build, scan and SBOM");
+    expect(result?.needs).toEqual(containers);
+    const [step, ...rest] = result?.steps ?? [];
+    expect(rest).toEqual([]);
+    expect(Object.values(step?.env ?? {})).toEqual(containers.map((name) => `\${{ needs.${name}.result }}`));
+    for (const name of Object.keys(step?.env ?? {})) {
+      expect(step?.run?.split("\n")).toContain(`test "$${name}" = success`);
+    }
+  });
+
+  it("only reads the repository, in every job", () => {
+    const { workflow } = load("ci.yml");
+    expect(workflow.permissions).toEqual({ contents: "read" });
+    expect(Object.values(workflow.jobs).filter((job) => job.permissions)).toEqual([]);
+  });
+});
+
+describe.each(readdirSync(DIR))("%s", (file) => {
+  it("lets nothing fail unnoticed, and runs only actions that are pinned to a commit", () => {
+    const { text, workflow } = load(file);
+    expect(text).not.toContain("continue-on-error");
+    const used = Object.values(workflow.jobs).flatMap((job) => [job.uses, ...(job.steps ?? []).map((s) => s.uses)]);
+    const actions = used.filter((name) => name !== undefined && !name.startsWith("./"));
+    for (const action of actions) expect(action).toMatch(/@[0-9a-f]{40}$/);
   });
 });
