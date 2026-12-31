@@ -60,17 +60,12 @@ Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-over.md#wh
   is SAP's answer as before, and a second block has the new facts. `deploy_status` has one if SAP's answer has no
   status, and with `SUCCESS`, because the flow can still be starting then. An answer that SAP calls JSON and that isn't,
   such as the bare ID of a task, was an error and is a success now. A deployment sends three requests more to SAP: two
-  before it, and one after it. With an approval, a deployment and its plan together send 13 requests instead of 9 and
-  download three archives instead of two. Without the role `WorkspacePackagesRead` a deployment works as before and says
-  what it doesn't know.
-- **A deployment is compared with what was read or approved**: with the new argument `expectedContentHash`,
-  `sap_cpi_manage_designtime_artifact` deploys an integration flow only if its content is still the one that the caller
-  has read. A deployment with an approval compares the version and the content once more right before it starts, and
-  doesn't start if SAP doesn't show them.
+  before it, and one after it. With an approval, a deployment and its plan together send 11 requests instead of 9.
+  Without the role `WorkspacePackagesRead` a deployment works as before and says what it doesn't know.
+- **A deployment of what the caller has read, and of nothing else**: with the new argument `expectedContentHash`,
+  `sap_cpi_manage_designtime_artifact` deploys an integration flow only if its content is still the one with this hash.
   *Migrate*: the argument is optional. A client that uses it can get the new code `CONTENT_CHANGED`, or `NOT_AVAILABLE`,
-  which it is for every flow while the block lasts. With an approval, `PLAN_STALE` also comes when SAP has changed after
-  the server has checked the approval, and `NOT_AVAILABLE` or an error of SAP when that can't be compared. The approval
-  is used up then.
+  which it is for every flow while the block lasts.
 
 ### Changed
 

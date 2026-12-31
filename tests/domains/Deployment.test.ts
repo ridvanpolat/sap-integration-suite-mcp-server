@@ -563,63 +563,94 @@ describe("a deployment of what the caller has read", () => {
 });
 
 describe("a deployment that a person has approved", () => {
-  /** SAP whose flow is another one from the third time on that it is read: for the question, after it, and to deploy. */
+  /** SAP can be another one from the person's answer on. */
   async function deployed(later: Sap, before: Sap = {}, args: Fields = {}) {
+    let calls: Audited["recorder"]["calls"] | undefined;
     const own = await connectAudited({
       env: { MCP_APPROVAL: "confirm", MCP_STATE_KEY: "k".repeat(32), SAP_RETRY_MAX_ATTEMPTS: "1" },
-      onQuestion: () => ({ action: "accept", content: {} }),
+      onQuestion: () => {
+        calls = own.recorder.calls.splice(0);
+        return { action: "accept", content: {} };
+      },
     });
     const [first, last] = [sapWith(before), sapWith(later)];
-    const read: Record<string, number> = {};
-    own.recorder.respondWith((request) => {
-      const times = (read[request.url.pathname] = (read[request.url.pathname] ?? 0) + 1);
-      return (times > 2 ? last : first)(request);
-    });
+    own.recorder.respondWith((request) => (calls ? last : first)(request));
     try {
-      const { isError = false, structuredContent } = await own.call(TOOL, { ...DEPLOY, ...args });
-      // The approval is used up, so the same call never works again.
-      expect(structuredContent?.["retryable"] ?? false).toBe(false);
-      return { isError, code: structuredContent?.["error_code"], sent: posts(own.recorder.calls).length };
+      const { structuredContent } = await own.call(TOOL, { ...DEPLOY, ...args });
+      const { item, basis, error_code: code, retryable } = structuredContent as unknown as Partial<Deployed> & Fields;
+      const after = own.recorder.calls.filter(({ kind }) => kind === "api");
+      const record = own.output.records().find(({ type }) => type === "change_completed");
+      const before = calls?.filter(({ kind }) => kind === "api").length;
+      return { item, notes: basis?.notes, code, retryable, before, after, sent: posts(after).length, record };
     } finally {
       await own.close();
     }
   }
 
-  it.each<[string, Sap]>([
-    ["content", { archive: archiveOf(OTHER_FILES) }],
-    ["version", { saved: () => Response.json({ d: { Version: "Active" } }) }],
-  ])("isn't sent when the last look at SAP shows another %s", async (_what, later) => {
-    expect(await deployed(later)).toEqual({ isError: true, code: "PLAN_STALE", sent: 0 });
-  });
-
-  it("isn't sent with other content either where SAP's archive names another version", async () => {
-    const before = { saved: () => Response.json({ d: { Version: "1.0.8", PackageId: "acme" } }) };
-    const changed = { ...before, archive: archiveOf(OTHER_FILES) };
-    expect(await deployed(changed, before)).toEqual({ isError: true, code: "PLAN_STALE", sent: 0 });
-    expect(await deployed(before, before)).toEqual({ isError: false, code: undefined, sent: 1 });
+  it("goes to SAP right after the comparison with what was approved, and names that", async () => {
+    const { item, notes, before, after, record } = await deployed({});
+    const sent = after.map(({ method, url }) => `${method} ${decodeURIComponent(url).replace(/^.*\/api\/v1\//, "")}`);
+    const saved = "GET IntegrationDesigntimeArtifacts(Id='acme_orders',Version='active')";
+    // Whatever is asked for in between leaves time for somebody to save the flow, and can fail.
+    expect([sent.slice(0, 3).sort(), sent.slice(3)]).toEqual([
+      [saved, `${saved}/$value`, "GET IntegrationRuntimeArtifacts('acme_orders')"],
+      [
+        "POST DeployIntegrationDesigntimeArtifact?Id='acme_orders'&Version='active'",
+        `${saved}/DesignGuidelineExecutionResults`,
+      ],
+    ]);
+    // The number that ADR 0024 names for both together.
+    expect([before, sent.length]).toEqual([6, 5]);
+    expect([item, notes]).toMatchObject([{ content_hash: HASH, untrusted: { version: "1.0.7" } }, undefined]);
+    const targets = { saved_version: "1.0.7", content_hash: HASH, task: TASK };
+    expect(record).toMatchObject({ outcome: "success", targets });
   });
 
   const NOWHERE: Sap = { saved: () => sapError(404), archive: () => sapError(404) };
-  it("isn't sent when the flow is there only since then, or not any more", async () => {
-    expect(await deployed({}, NOWHERE)).toEqual({ isError: true, code: "PLAN_STALE", sent: 0 });
-    expect(await deployed(NOWHERE)).toEqual({ isError: true, code: "PLAN_STALE", sent: 0 });
+  const OTHER_NUMBER: Sap = { saved: () => Response.json({ d: { Version: "1.0.8", PackageId: "acme" } }) };
+  it.each<[string, Sap, Sap]>([
+    ["has another content", { archive: archiveOf(OTHER_FILES) }, {}],
+    ["has another version", { saved: () => Response.json({ d: { Version: "Active" } }) }, {}],
+    ["is there only since then", {}, NOWHERE],
+    ["isn't there any more", NOWHERE, {}],
+    [
+      "has another content, and SAP's archive never named its version",
+      { ...OTHER_NUMBER, archive: archiveOf(OTHER_FILES) },
+      OTHER_NUMBER,
+    ],
+  ])("isn't sent when the flow %s", async (_what, later, before) => {
+    expect(await deployed(later, before)).toMatchObject({ code: "PLAN_STALE", retryable: false, sent: 0 });
   });
 
-  it.each<[string, Fields, Sap]>([
-    ["as it was approved", {}, {}],
-    ["under another name of the version that the call names", { version: "Active" }, {}],
-    ["not there, as before", {}, NOWHERE],
-  ])("is sent when the flow is %s", async (_what, args, sap) => {
-    expect(await deployed(sap, sap, args)).toEqual({ isError: false, code: undefined, sent: 1 });
+  it.each<[string, Sap, string, boolean]>([
+    ["refuses to show the version", { saved: () => sapError(403) }, "UPSTREAM_FORBIDDEN", false],
+    ["blocks the download", { archive: blocked }, "NOT_AVAILABLE", false],
+    ["can't show the version just now", { saved: () => sapError(503) }, "UPSTREAM_UNAVAILABLE", true],
+    ["can't show the content just now", { archive: () => sapError(503) }, "UPSTREAM_UNAVAILABLE", true],
+  ])("isn't sent when SAP %s, and the approval isn't used up", async (_what, later, code, retryable) => {
+    expect(await deployed(later)).toMatchObject({ code, retryable, sent: 0 });
   });
 
-  it.each<[string, Sap, string]>([
-    ["refuses to show the version", { saved: () => sapError(403) }, "NOT_AVAILABLE"],
-    ["refuses to show the content", { archive: () => sapError(403) }, "NOT_AVAILABLE"],
-    ["can't show the version just now", { saved: () => sapError(503) }, "UPSTREAM_UNAVAILABLE"],
-    ["can't show the content just now", { archive: () => sapError(503) }, "UPSTREAM_UNAVAILABLE"],
-  ])("isn't sent when SAP %s the last time, because nobody could tell what it is", async (_what, later, code) => {
-    expect(await deployed(later)).toEqual({ isError: true, code, sent: 0 });
+  it("has no hash when SAP's archive names another version, although that archive was approved", async () => {
+    const { item, notes, sent, record } = await deployed(OTHER_NUMBER, OTHER_NUMBER);
+    expect([sent, item]).toMatchObject([1, { content_hash: null, untrusted: { version: "1.0.8" } }]);
+    expect(notes).toEqual([expect.stringContaining("names another version than the one that it deploys")]);
+    expect(record).toMatchObject({ targets: { saved_version: "1.0.8" } });
+    expect(record?.["targets"]).not.toHaveProperty("content_hash");
+  });
+
+  it("says what nobody knows about a flow that wasn't there when it was approved", async () => {
+    const { item, notes, sent } = await deployed(NOWHERE, NOWHERE);
+    expect([sent, item?.content_hash, item?.untrusted]).toEqual([1, null, { value: TASK, artifact_id: "acme_orders" }]);
+    expect(notes).toEqual([
+      "No content hash: SAP didn't show it for the approval.",
+      "The number of the version isn't known: SAP didn't show it for the approval.",
+    ]);
+  });
+
+  it("names SAP's number when the call has another word for the version", async () => {
+    const { item, sent } = await deployed({}, {}, { version: "Active" });
+    expect([sent, item?.untrusted]).toMatchObject([1, { version: "1.0.7" }]);
   });
 });
 

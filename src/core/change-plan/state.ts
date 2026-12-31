@@ -65,6 +65,9 @@ export interface Observed {
   readonly details?: Readonly<Record<string, () => Promise<Details> | Details>>;
 }
 
+/** What SAP had right before a change, which is what was approved. */
+export type Approved = Pick<Observed, "state" | "note">;
+
 export type StateReader = (input: StateInput) => Promise<Observed>;
 
 /** One for each value of `action` that changes something, or one for a tool whose changes are all alike. */

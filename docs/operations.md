@@ -151,12 +151,11 @@ the request that would go to SAP, with what the tool adds by itself, and names t
 use. For a deployment it has the latest check of [the design
 guidelines](#checks-before-a-deployment-and-what-to-register-after-it), or says that there is none. If the change or the
 state is another one when the change runs, nothing is changed: `[APPROVAL_INVALID]` for another change, `[PLAN_STALE]`
-for another state. A deployment compares the version and the content once more right before it starts, and doesn't start
-if SAP doesn't show them. So the service key also needs the roles for reading what it changes; the [role
-tables](#roles-at-sap) and [`--check`](#checking-a-deployment) name them. A read-only deployment can plan for one that
-changes, if both have the same `MCP_TENANT` and the same SAP address. Run the same version of the server in both. Keep a
-plan confidential if it says that arguments are masked: a short secret can be guessed from the digest. Secrets are found
-by the name of their field, so one in an address or inside a text is shown.
+for another state. So the service key also needs the roles for reading what it changes; the [role tables](#roles-at-sap)
+and [`--check`](#checking-a-deployment) name them. A read-only deployment can plan for one that changes, if both have
+the same `MCP_TENANT` and the same SAP address. Run the same version of the server in both. Keep a plan confidential if
+it says that arguments are masked: a short secret can be guessed from the digest. Secrets are found by the name of their
+field, so one in an address or inside a text is shown.
 
 **What can't be approved.** With `confirm` and `grant`, the deployment of a flow whose content the server can't read is
 refused, because nobody could tell what gets deployed. **At present that is every flow**, because
@@ -275,7 +274,7 @@ Because of the block the tool has not read the content of a tenant yet
 | Action | Returns |
 |---|---|
 | `validate` | whether SAP can build an integration flow: `passed`, `failed`, or `unknown` if SAP's text says neither clearly, or says more than that it has passed. That text is always in the result |
-| `check_guidelines` | `started`: SAP checks an integration flow or a script collection against its design guidelines, with an `execution_id` if SAP's answer has one. `not_activated` if none is active on the tenant |
+| `check_guidelines` | `started`: SAP checks an integration flow or a script collection against its design guidelines, with an `execution_id` if SAP's answer has one. `not_activated` if none is active on the tenant, and `unknown` if SAP's answer has other words instead of an ID |
 | `guideline_results` | what the latest check has found, or an earlier one named by `executionId`: how many guidelines are met and not met, by severity, and those that need a look |
 
 - An administrator decides [which guidelines
@@ -318,9 +317,10 @@ the registration of a change needs:
   sent again after a failure. Those before the deployment get ten seconds together, and the check after it gets ten
   more. If SAP answers one with 429, the deployment waits as long as SAP asks for, or ends with
   `[UPSTREAM_RATE_LIMITED]` if that is longer than `SAP_TIMEOUT_MS`.
-- **With `expectedContentHash` or an [approval](#changes-with-approval), nothing is deployed unless SAP shows the version
-  and the content**, because they have to be compared. They are read like everything else then, and an error of SAP ends
-  the call.
+- **With `expectedContentHash`, nothing is deployed unless SAP shows the content**, because it has to be compared. The
+  version and the content are read like everything else then, and an error of SAP ends the call.
+- With an [approval](#changes-with-approval), the version and the hash are the approved ones. They are compared with SAP
+  right before the deployment.
 - If SAP's answer leaves open whether the deployment has started, the error says so, with the version and the hash. Look
   at what runs before you deploy again.
 - **`SUCCESS` from `deploy_status` doesn't say that the flow has started.** On a test tenant it still had the status

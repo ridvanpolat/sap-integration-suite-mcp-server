@@ -1,10 +1,10 @@
 # ADR 0024 — Checking an artifact, and what a deployment leaves behind
 
-- Status: Accepted. Critical for security. Changed on 2026-12-27, while the code was written and after its review: there
-  are three paths instead of two (section 2). A deployment reads what it deploys also when a plan has read it, stops if
-  that isn't what was approved or named, and names no version of the check (section 3). *What a tenant has shown* added
-  on 2026-12-30. Changed on 2026-12-31 after that and another review: `validate` is stricter (section 1), and with an
-  approval a deployment doesn't start if SAP doesn't show what is approved (section 3)
+- Status: Accepted. Critical for security. Changed on 2026-12-27 and 2026-12-31, while the code was written and after its
+  reviews. Both checks are stricter with SAP's words, and a result of the guidelines says when it is of another version
+  than the saved one (section 1). There are three paths instead of two (section 2). A deployment can be compared with
+  what the caller has read, goes on without what SAP doesn't show, and names no version of the check (section 3). *What a
+  tenant has shown* added on 2026-12-30
 - Related: ADR 0003 (access levels), ADR 0005 (resilience), ADR 0015 (published requests), ADR 0016 (structured
   results), ADR 0019 (content hash), ADR 0021 (approvals), ADR 0022 (reading content), ADR 0023 (changing content)
 
@@ -35,7 +35,7 @@ What SAP offers, from `specs/CloudIntegration/IntegrationContent.yaml` and its d
 | Action | Returns |
 |---|---|
 | `validate` | `passed`, `failed` or `unknown`, and SAP's text. For integration flows |
-| `check_guidelines` | Starts the check, and says how to get the result, with the ID of the check if SAP's answer has one. For integration flows and script collections |
+| `check_guidelines` | Starts the check, and says how to get the result, with the ID of the check if SAP's answer has one. `unknown` if that answer has other words instead. For integration flows and script collections |
 | `guideline_results` | The latest result, or the one named by `executionId`: status, time and version, how many guidelines are met, not met or skipped, by severity, and the entries that aren't met |
 
 `validate` answers `passed` only if SAP's text says that and nothing else. Whatever comes with it could speak against
@@ -79,15 +79,18 @@ it today, and gets a note after it with the same facts, because some clients pas
 `deploy_status` returns the same task ID with its status, so the two results together show what was deployed and whether
 it worked. `SUCCESS` doesn't mean that the flow has started, so there is a note then that says where to see that.
 
-The version and the hash are read right before the request to SAP, also when a plan has read them before (ADR 0021),
-because the artifact can have changed since. The check is read afterwards. So a deployment sends three requests more,
-or up to four besides if SAP sends a long list of checks in parts.
+The version and the hash are read right before the request to SAP. The check is read afterwards. So a deployment sends
+three requests more, or up to four besides if SAP sends a long list of checks in parts.
+
+**With an approval, the version and the hash are those that were compared for it** (ADR 0021, section 6, step 5).
+Another look would be no safer: it leaves more time for somebody to save the artifact, and if SAP fails at that point,
+the approval is used up for nothing.
 
 **What SAP shows right before the deployment is compared**, and if it is something else, nothing is deployed:
 
 | Compared with | Answer |
 |---|---|
-| the version and the content that a person or an issuer has approved (ADR 0021) | `PLAN_STALE`, also if the flow is there only since then or not any more, or `NOT_AVAILABLE` if SAP doesn't show it |
+| the version and the content that a person or an issuer has approved (ADR 0021) | `PLAN_STALE`, also if the flow is there only since then or not any more |
 | `expectedContentHash`, a new optional argument: the `content_hash` that the caller has read | `CONTENT_CHANGED`, or `NOT_AVAILABLE` if SAP doesn't show the content |
 
 That is a comparison and no guarantee. Between it and the deployment somebody else can still save the artifact, and SAP
@@ -105,10 +108,9 @@ and the hash is `null` then, for example for configure-only packages or while SA
 things remain: if SAP answers one of them with 429, the pause that it asks for holds the deployment back
 as well, and they count for this server's own limit of requests to SAP.
 
-**With `expectedContentHash` or an approval, the version and the content are needed.** They are read like everything
-else then: again after a failure, and for as long as `SAP_TIMEOUT_MS` allows. If SAP can't show them just now, the call
-ends with that error. Going on without the comparison would let a slow or busy SAP decide what gets deployed: the plan
-was checked up to ten seconds earlier, and somebody can save the artifact in that time.
+**With `expectedContentHash`, the content is needed.** The version and the content are read like everything else then:
+again after a failure, and for as long as `SAP_TIMEOUT_MS` allows. If SAP can't show them just now, the call ends with
+that error.
 
 If SAP's answer to the deployment is an error that leaves open whether it has started, the error says so, with the
 version and the hash. In the structured form that is `advice`, apart from SAP's words (ADR 0016).
@@ -160,7 +162,6 @@ collections that were made for it and deleted afterwards.
   in place of the text.
 - The service key needs `WorkspaceArtifactsDeploy` for `validate`, and without it SAP refuses. `--check` can't find that
   out without a deployment, so it names the role under `notChecked`.
-- With an approval, a deployment and its plan together send 13 requests instead of 9 and download three archives instead
-  of two.
+- With an approval, a deployment and its plan together send 11 requests instead of 9.
 - **Not confirmed on a tenant**: which role the guideline operations need. SAP's list of permissions doesn't name one.
   `scripts/verify-tenant.ts` shows which words the results have that are there already, and starts no check.

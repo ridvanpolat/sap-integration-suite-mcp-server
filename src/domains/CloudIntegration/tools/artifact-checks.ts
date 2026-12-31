@@ -102,6 +102,8 @@ async function validate(client: SapClient, artifact: CheckedArtifact): Promise<C
 const STARTED = "SAP has accepted the check and doesn't say how long it takes.";
 const BY_ID = `${STARTED} guideline_results with this executionId has the result.`;
 const BY_TIME = `${STARTED} guideline_results has the result; its time of the check tells whether it is this one.`;
+const NO_ID =
+  "SAP's answer has no ID of a check, so whether one has started isn't known. Read it. guideline_results has the latest one with its time.";
 const NOT_ACTIVATED =
   "No design guideline is active on this tenant, so there is nothing to check against. An administrator activates them in the settings of Integration Suite.";
 const NO_CHECK = "SAP has no result of a guideline check for this artifact. check_guidelines starts one.";
@@ -113,6 +115,9 @@ const OLDER_VERSION =
   "This check was of another version than the one that is saved now; checkedVersion has its number.";
 const NOT_COMPARED = "Whether this check was of the version that is saved now isn't known.";
 
+/** All that SAP's definition says about the answer. On a tenant it was the ID. */
+const SUCCESS = /^\s*(?:"?success"?)?\s*$/i;
+
 /** SAP answers with status 500 then, which is no failure of the service. */
 const isNotActivated = (error: unknown) =>
   error instanceof SapApiError && error.status === 500 && /\bno design guidelines are activated\b/i.test(error.message);
@@ -121,7 +126,9 @@ async function checkGuidelines(client: SapClient, artifact: CheckedArtifact): Pr
   try {
     const data = await send(client, CHECK_GUIDELINES[artifact.type], artifact, isNotActivated);
     const id = idIn(data, "ExecutionId");
-    return { outcome: "started", check: { id }, notes: [id ? BY_ID : BY_TIME], answer: sapText(wordsOf(data)) };
+    const answer = sapText(wordsOf(data));
+    if (!id && !SUCCESS.test(answer ?? "")) return { outcome: "unknown", notes: [NO_ID], answer };
+    return { outcome: "started", check: { id }, notes: [id ? BY_ID : BY_TIME], answer };
   } catch (error) {
     if (!isNotActivated(error)) throw error;
     return { outcome: "not_activated", notes: [NOT_ACTIVATED] };

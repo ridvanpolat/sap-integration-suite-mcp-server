@@ -9,7 +9,7 @@ import type { CallToolResult, InputRequiredResult } from "@modelcontextprotocol/
 import type { EnvConfig } from "../../config/env.js";
 import type { IdentifiedRequest } from "../caller.js";
 import { observe, requestDigest, type ChangeCall } from "../change-plan/plan.js";
-import { STATE_CHANGED, type ChangeState } from "../change-plan/state.js";
+import { STATE_CHANGED, type Approved } from "../change-plan/state.js";
 import { errorCodeOf, ToolInputError } from "../errors.js";
 import type { Logger } from "../logger.js";
 import { ConfirmCheck, stateKeySource } from "./confirm.js";
@@ -38,8 +38,8 @@ export interface HeldApproval {
   readonly reservation: Reservation;
   /** Reading the state takes time. From this time on, the approval doesn't count any more. */
   readonly expiresAt: number;
-  /** What SAP has, which is what was approved. Known once the state has been read. */
-  readonly state?: ChangeState;
+  /** Known once the state has been read. */
+  readonly approved?: Approved;
 }
 
 export type ToolAnswer = CallToolResult | InputRequiredResult;
@@ -81,7 +81,7 @@ export class ApprovalGate {
       if (!held.record.digest.endsWith(`.${observed.stateDigest}`))
         throw new ToolInputError(STATE_CHANGED, "PLAN_STALE");
       if (Date.now() >= held.expiresAt) throw new ToolInputError(TOO_LATE, "APPROVAL_INVALID");
-      return { ...held, state: observed.state };
+      return { ...held, approved: { state: observed.state, note: observed.note } };
     } catch (error) {
       held.reservation.release();
       throw error;

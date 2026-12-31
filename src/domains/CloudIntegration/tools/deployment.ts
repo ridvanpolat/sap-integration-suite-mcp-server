@@ -3,13 +3,14 @@
  *
  * A deployment of an integration flow, and what it says about itself for whoever registers the change (docs/adr/0024,
  * section 3). SAP's answer has the ID of a task and nothing else, so the version and the hash of its content are read
- * right before. That is also the last moment to notice that it isn't what somebody has approved or read. The latest check
- * of the design guidelines is read afterwards, so that it can't hold the deployment up.
+ * right before. That is also the last moment to notice that it isn't what the caller has read. With an approval, the gate
+ * has just read and compared both. The latest check of the design guidelines is read afterwards, so that it can't hold
+ * the deployment up.
  */
 
 import { z } from "zod";
 import { OptionalReads, type SapClient } from "../../../core/apiClient.js";
-import { STATE_CHANGED, type ChangeState } from "../../../core/change-plan/state.js";
+import type { Approved } from "../../../core/change-plan/state.js";
 import { CONTENT_HASH } from "../../../core/content-hash.js";
 import {
   canPass,
@@ -80,14 +81,10 @@ export const shownCheck = (check: GuidelineCheck | undefined) =>
 /** What is about to be deployed, as far as SAP says it. */
 interface ToDeploy {
   readonly artifact: SavedArtifact;
-  /** False when SAP says that it has no such version. Undefined when it says nothing. */
-  readonly exists?: boolean | undefined;
   /** SAP's number. What the call names can be anything. */
   readonly version?: string | undefined;
   /** Of the content, if that is what SAP deploys as far as anybody can see. */
   readonly hash?: string | undefined;
-  /** Of the content that SAP hands out, also if its manifest names another version. A plan compares this one. */
-  readonly archive?: string | undefined;
   /** What isn't known, and why. */
   readonly notes: readonly string[];
 }
@@ -99,6 +96,10 @@ const OTHER_NUMBER =
 const NOT_HANDED_OUT = `${NO_HASH} SAP doesn't hand out the content of this integration flow, which is so for packages that can only be configured.`;
 const CONTROL_CHARACTER = `${NO_HASH} a file name in the archive has a control character.`;
 const OTHER_ARCHIVE = `${NO_HASH} the archive that SAP sent names another version than the one that it deploys.`;
+const NOT_SHOWN = "SAP didn't show it for the approval.";
+/** In the plan of a deployment. */
+export const PERHAPS_OTHER_CONTENT =
+  "The archive that SAP sent for the version that gets deployed names another one. So the content hash is perhaps not that of what gets deployed.";
 const WHAT_RUNS = "sap_cpi_manage_runtime_artifact with get_status shows which version runs, and since when.";
 const NO_TASK = `SAP has accepted the deployment and sent no ID of a task. ${WHAT_RUNS}`;
 const OTHER_ANSWER = `SAP's answer, which is here as SAP sent it, has nothing that looks like the ID of a task. ${WHAT_RUNS}`;
@@ -121,7 +122,6 @@ const asText = (value: unknown) => (typeof value === "string" && value !== "" ? 
  */
 export async function readToDeploy(client: SapClient, artifact: SavedArtifact, needed: boolean): Promise<ToDeploy> {
   const notes: string[] = [];
-  let exists: boolean | undefined;
   const orNote = async <T>(read: Promise<T>, note: (error: Refusal) => string): Promise<T | undefined> => {
     try {
       return await read;
@@ -133,47 +133,37 @@ export async function readToDeploy(client: SapClient, artifact: SavedArtifact, n
     }
   };
   const [row, content] = await Promise.all([
-    orNote(client.get<Row | null>(artifactPath(artifact)), (error) => {
-      if (error instanceof SapApiError && error.status === 404) exists = false;
-      return `${NO_NUMBER} ${error.code}.`;
-    }),
+    orNote(client.get<Row | null>(artifactPath(artifact)), (error) => `${NO_NUMBER} ${error.code}.`),
     orNote(readArtifact(client, artifact), whyNoHash),
   ]);
-  if (row) exists = true;
   const version = asText(row?.data?.["Version"]);
   if (row && version === undefined) notes.push(`${NO_NUMBER} SAP's answer doesn't have it.`);
   if (areOtherVersions(artifact.version, version)) notes.push(OTHER_NUMBER);
   const isOther = content !== undefined && areOtherVersions(version ?? artifact.version, versionIn(content.files));
   if (isOther) notes.push(OTHER_ARCHIVE);
   else if (content && content.hash === undefined) notes.push(CONTROL_CHARACTER);
-  const archive = content?.hash;
-  return { artifact, exists, version, hash: isOther ? undefined : archive, archive, notes: notes.sort() };
+  return { artifact, version, hash: isOther ? undefined : content?.hash, notes: notes.sort() };
+}
+
+function asApproved(artifact: SavedArtifact, { state, note }: Approved): ToDeploy {
+  const version = asText(state.untrusted?.["saved_version"]);
+  const isOther = note === PERHAPS_OTHER_CONTENT;
+  const notes = [
+    ...(state.content_hash === undefined ? [`${NO_HASH} ${NOT_SHOWN}`] : isOther ? [OTHER_ARCHIVE] : []),
+    ...(version === undefined ? [`${NO_NUMBER} ${NOT_SHOWN}`] : []),
+  ];
+  return { artifact, version, hash: isOther ? undefined : state.content_hash, notes };
 }
 
 const OTHER_CONTENT =
   "The integration flow has another content now than the one of expectedContentHash, so nothing was deployed. Read it again, and decide again.";
 const NOT_COMPARED = "Nothing was deployed, because the content can't be compared with expectedContentHash.";
-const NOT_APPROVED =
-  "Nothing was deployed, because SAP doesn't show any more what was approved. It needs a new plan and a new approval.";
-const notCompared = (...texts: readonly string[]) => new ToolInputError(texts.join(" "), "NOT_AVAILABLE");
 
-interface Known {
-  /** What the caller has read. */
-  readonly expected: string | undefined;
-  /** What somebody has approved. */
-  readonly approved: ChangeState | undefined;
-}
-
-/** Refuses what isn't the content that the caller has read or somebody has approved, and what can't be compared. */
-function refuseOther({ exists, version, hash, archive, notes }: ToDeploy, { expected, approved }: Known): void {
-  if (expected !== undefined && hash === undefined) throw notCompared(NOT_COMPARED, ...notes);
-  if (expected !== undefined && hash !== expected) throw new ToolInputError(OTHER_CONTENT, "CONTENT_CHANGED");
-  if (!approved) return;
-  const before = { version: asText(approved.untrusted?.["saved_version"]), archive: approved.content_hash };
-  if (exists === approved.exists && version === before.version && archive === before.archive) return;
-  const isHidden = (version === undefined && before.version) || (archive === undefined && before.archive);
-  if (exists === undefined || (exists && isHidden)) throw notCompared(NOT_APPROVED, ...notes);
-  throw new ToolInputError(STATE_CHANGED, "PLAN_STALE");
+/** Refuses what isn't the content that the caller has read, and what can't be compared with it. */
+function refuseOther({ hash, notes }: ToDeploy, expected: string | undefined): void {
+  if (expected === undefined || hash === expected) return;
+  if (hash === undefined) throw new ToolInputError([NOT_COMPARED, ...notes].join(" "), "NOT_AVAILABLE");
+  throw new ToolInputError(OTHER_CONTENT, "CONTENT_CHANGED");
 }
 
 /** What to do when SAP's answer to a deployment is an error, and it may have started all the same. */
@@ -234,11 +224,13 @@ export async function deploy(
   expected: string | undefined,
   ctx: ToolContext,
 ): Promise<McpToolResult> {
-  const { client, approvedState: approved } = ctx;
+  const { client, approved } = ctx;
   // It works without what is read around it, unless that is for a plan or to be compared with something.
-  const needed = ctx.isPlan || expected !== undefined || approved !== undefined;
-  const found = await readToDeploy(needed ? client : new OptionalReads(client), flow, needed);
-  refuseOther(found, { expected, approved });
+  const needed = ctx.isPlan || expected !== undefined;
+  const found = approved
+    ? asApproved(flow, approved)
+    : await readToDeploy(needed ? client : new OptionalReads(client), flow, needed);
+  refuseOther(found, expected);
   ctx.record({ "targets.saved_version": found.version, "targets.content_hash": found.hash });
   let sent: unknown;
   try {

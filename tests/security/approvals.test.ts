@@ -137,6 +137,28 @@ describe("confirm, with a client that holds a connection", () => {
     ]);
   });
 
+  it.each([
+    [1, "with the approval still unused", true],
+    [2, "with the approval used up", false],
+  ])("says whether the same call can be sent again: SAP fails at read %i, %s", async (failing, _what, retryable) => {
+    let reads: number | undefined;
+    await connect({
+      env: { ...CONFIRM, SAP_RETRY_MAX_ATTEMPTS: "1" },
+      onQuestion: () => {
+        reads = 0;
+        return { action: "accept", content: {} };
+      },
+    });
+    // The product is read to compare it, and once more because the change sends all of it back.
+    s.recorder.respondWith(() => {
+      if (reads !== undefined && ++reads === failing) return Response.json({}, { status: 503 });
+      return Response.json({ d: { name: "orders" } });
+    });
+    const { structuredContent } = await s.call("sap_apim_manage_product", { action: "publish", name: "orders" });
+    expect(structuredContent).toMatchObject({ error_code: "UPSTREAM_UNAVAILABLE", retryable });
+    expect(changes()).toEqual([]);
+  });
+
   it.each(["decline", "cancel"] as const)("changes nothing on %s", async (action) => {
     await connect({ env: CONFIRM, onQuestion: () => ({ action }) });
     expect(codeOf(await s.call(TOOL, DELETE))).toBe("APPROVAL_DECLINED");

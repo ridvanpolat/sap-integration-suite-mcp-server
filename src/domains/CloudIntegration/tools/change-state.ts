@@ -20,7 +20,7 @@ import {
   versionIn,
   type SavedArtifact,
 } from "./artifact-files.js";
-import { shownCheck } from "./deployment.js";
+import { PERHAPS_OTHER_CONTENT, shownCheck } from "./deployment.js";
 import { endpointsOf, type Row } from "./flow-endpoints.js";
 import { guidelineChecks, latestOf } from "./guidelines.js";
 import { DAY_MS } from "./time-window.js";
@@ -73,8 +73,6 @@ async function impactOf(client: SapClient, id: string, running: Row): Promise<Im
   return { status: sapCode(running["Status"]), inbound_endpoints: endpoints.length, messages_24h: messages };
 }
 
-const OTHER_CONTENT =
-  "The archive that SAP sent for the version that gets deployed names another one. So the content hash is perhaps not that of what gets deployed.";
 const NO_CHECK = "Whether this version follows SAP's design guidelines isn't known: no check of it was found.";
 
 /** Of a flow that is deployed: what is saved, and what runs. */
@@ -98,7 +96,7 @@ export const deployState: StateReader = async ({ args, client }) => {
       ...compact({ content_hash: content?.hash, deployed_at: deployedAt(running) }),
       untrusted: compact({ saved_version: number, deployed_version: running["Version"] }),
     },
-    note: typeof number === "string" && areOtherVersions(number, content?.version) ? OTHER_CONTENT : undefined,
+    note: typeof number === "string" && areOtherVersions(number, content?.version) ? PERHAPS_OTHER_CONTENT : undefined,
     impact: () => (deployment ? impactOf(client, id, running) : {}),
     details: artifact && {
       "Whether somebody has checked the design guidelines": async () => {

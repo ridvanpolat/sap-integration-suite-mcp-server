@@ -985,7 +985,7 @@ Structured result:
   item: {
     action: "validate" | "check_guidelines" | "guideline_results";
     artifact_type: "integration_flow" | "script_collection";
-    outcome: "passed" | "failed" | "unknown" | "started" | "not_activated" | "found" | "not_found"; // validate: passed or failed, or unknown when SAP's text says neither clearly. check_guidelines: started, or not_activated when no guideline is active on the tenant. guideline_results: found or not_found
+    outcome: "passed" | "failed" | "unknown" | "started" | "not_activated" | "found" | "not_found"; // validate: passed or failed, or unknown when SAP's text says neither clearly. check_guidelines: started, or unknown when SAP's answer has other words than an ID, or not_activated when no guideline is active on the tenant. guideline_results: found or not_found
     status?: string; // Of the guideline check, in SAP's word, e.g. FAIL
     checked_at?: string; // date-time. When the guidelines were checked
     execution_id?: string; // Of the guideline check, for guideline_results

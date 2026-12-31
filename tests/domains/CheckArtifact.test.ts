@@ -264,6 +264,17 @@ describe("check_guidelines", () => {
     expect(found).toMatchObject({ outcome: "found", execution_id: LATEST });
   });
 
+  it.each([
+    ["other words", () => new Response("Execution of the guidelines could not be triggered: artifact is locked")],
+    ["an error", () => Response.json({ error: { code: "X", message: { value: "Artifact is locked" } } })],
+  ])("doesn't say that it has started when SAP answers with %s instead of an ID", async (_what, answer) => {
+    sapAnswers(answer);
+    const { item } = await check({ action: "check_guidelines" });
+    expect(item).toMatchObject({ outcome: "unknown", notes: [expect.stringContaining("isn't known. Read it.")] });
+    expect(item).not.toHaveProperty("execution_id");
+    expect(item.untrusted["answer"]).toMatch(/locked/i);
+  });
+
   it("needs no words of SAP", async () => {
     sapAnswers(() => new Response(null, { status: 200, headers: { "content-type": "application/json" } }));
     const { item } = await check({ action: "check_guidelines" });
