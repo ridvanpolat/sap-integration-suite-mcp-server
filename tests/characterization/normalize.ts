@@ -343,6 +343,13 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
       "ADR 0024: sap_cpi_check_artifact runs SAP's checks of a saved artifact, which change nothing in it. Additive, read-only tool.",
     assertedBy: "tests/domains/CheckArtifact.test.ts",
   },
+  {
+    id: "deployment-record",
+    phase: 15,
+    justification:
+      "ADR 0024: a deployment reads the version and its content hash right before it starts and its latest guideline check afterwards, and names them in a second text. SAP's answer stays the first one. For its fields the tool declares an output schema. Whoever names the hash of the content that was read deploys that or nothing.",
+    assertedBy: "tests/domains/Deployment.test.ts",
+  },
 ];
 
 /** Tools added after Phase 0: left out of the golden comparison and asserted by their own tests. */
@@ -362,6 +369,11 @@ export const ADDED_TOOLS: Readonly<Record<string, string>> = {
   sap_cpi_check_artifact: "artifact-checks",
 };
 
+/** Tools of Phase 0 that have declared an output schema since then. */
+export const ADDED_OUTPUT_SCHEMAS: Readonly<Record<string, string>> = {
+  sap_cpi_manage_designtime_artifact: "deployment-record",
+};
+
 /** Optional parameters added after Phase 0, by tool: left out of schemas and generated arguments. */
 export const ADDED_PARAMETERS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   sap_cpi_manage_data_store: { type: "published-data-stores" },
@@ -372,7 +384,7 @@ export const ADDED_PARAMETERS: Readonly<Record<string, Readonly<Record<string, s
   },
   sap_apim_get_analytics: { timeZone: "published-apim-analytics" },
   sap_cpi_get_message_processing_logs: { from: "message-log-filters", to: "message-log-filters" },
-  sap_cpi_manage_designtime_artifact: { taskId: "deployment-status" },
+  sap_cpi_manage_designtime_artifact: { taskId: "deployment-status", expectedContentHash: "deployment-record" },
 };
 
 /** Values appended to the enum of a parameter since Phase 0. Every other part of the parameter still counts. */
@@ -464,6 +476,7 @@ export const EXPECTED_RECORD_CHANGES: Readonly<Record<string, string>> = {
   "sap_em_consume_message[]#full": "message-content",
   "sap_cpi_query_entities[entity=IntegrationDesigntimeArtifacts]#*": "published-designtime-list",
   "sap_cpi_manage_designtime_artifact[action=list]#required": "published-designtime-list",
+  "sap_cpi_manage_designtime_artifact[action=deploy]#full": "deployment-record",
   "sap_cpi_query_entities[entity=KeystoreEntries]#*": "published-keystore",
   "sap_cpi_manage_security_material[category=keystore,action=list]#*": "published-keystore",
   "sap_cpi_manage_security_material[category=keystore,action=get]#full": "published-keystore",
@@ -539,8 +552,8 @@ export function withoutDialect(schema: unknown): Record<string, unknown> {
  * tools/list entry without the fields added or dropped after Phase 0 ("tool-annotations",
  * "tool-execution-field"), without the dialect declaration ("json-schema-dialect"), without the
  * parameter changed by "event-mesh-consume-default", without ADDED_PARAMETERS, the values of
- * EXTENDED_ENUMS, the descriptions of REWORDED_TOOLS and REWORDED_PARAMETERS, the values of DROPPED_DEFAULTS and the
- * ADDED_LIMITS.
+ * EXTENDED_ENUMS, the descriptions of REWORDED_TOOLS and REWORDED_PARAMETERS, the values of DROPPED_DEFAULTS, the
+ * ADDED_LIMITS and the ADDED_OUTPUT_SCHEMAS.
  */
 export function normalizeTool(tool: Record<string, unknown>): Record<string, unknown> {
   const rest = structuredClone(tool);
@@ -548,6 +561,7 @@ export function normalizeTool(tool: Record<string, unknown>): Record<string, unk
   delete rest["execution"];
   const name = String(rest["name"]);
   if (name in REWORDED_TOOLS) delete rest["description"];
+  if (name in ADDED_OUTPUT_SCHEMAS) delete rest["outputSchema"];
   rest["inputSchema"] = comparableSchema(name, rest["inputSchema"]);
   if (name === "sap_em_consume_message") {
     const schema = rest["inputSchema"] as { properties: Record<string, unknown> };

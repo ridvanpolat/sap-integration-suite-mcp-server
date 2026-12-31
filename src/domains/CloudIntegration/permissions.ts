@@ -85,6 +85,13 @@ export const permissions: readonly SapPermission[] = [
     },
   },
   {
+    name: "WorkspacePackagesRead",
+    opens: "what a deployment says about the version that it deploys",
+    probe: { path: "/api/v1/IntegrationPackages", query: { $top: 1 } },
+    optional: true,
+    calls: { sap_cpi_manage_designtime_artifact: ["deploy"] },
+  },
+  {
     name: "DataStoresAndQueuesRead",
     opens: "data stores and their entries",
     probe: { path: "/api/v1/DataStores" },

@@ -6,8 +6,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
-For whoever checks an integration flow before it is deployed: one new tool for SAP's own checks. It ran against a test
-tenant on Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-over.md#what-a-tenant-has-shown)).
+For whoever checks an integration flow before it is deployed, or registers what was deployed: one new tool for SAP's
+own checks, and a deployment that says which version and which content it was about. Both ran against a test tenant on
+Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-over.md#what-a-tenant-has-shown)).
 
 ### Added
 
@@ -46,6 +47,35 @@ tenant on Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-
   [runbook](docs/operations.md#checks-before-a-deployment-and-what-to-register-after-it)).
   *Migrate*: `tools/list` has one tool more. For `validate`, SAP asks for the role `WorkspaceArtifactsDeploy`, and
   `--check` says so.
+- **What a deployment has deployed**: the result of `sap_cpi_manage_designtime_artifact` with `deploy` names the version
+  that `active` stood for, the hash of its content, the ID of the task and the latest check of the design guidelines.
+  Audit records have the first three. The plan of a deployment and the question about one name the latest check, or say
+  that there is none. If SAP's answer to a deployment leaves open whether it has started, the error says so. While SAP
+  blocks the download of integration content (SAP Note 3869706), there is no hash, and a note says why.
+  *Migrate*: the tool has an output schema now, and the one of `sap_plan_change` has the new field `guidelines`, so a
+  snapshot of `tools/list` differs. Every action of the tool returns SAP's answer in `structuredContent` too, under
+  `untrusted`. A client that gives its model only this form then shows it in place of the text. The text of a deployment
+  is SAP's answer as before, and a second block has the new facts; `deploy_status` has one if SAP's answer has no
+  status. An answer that SAP calls JSON and that isn't, such as the bare ID of a task, was an error and is a success
+  now. A deployment sends three requests more to SAP: two before it, and one after it. With an approval, a deployment and
+  its plan together send 13 requests instead of 9 and download three archives instead of two. Without the role
+  `WorkspacePackagesRead` a deployment works as before and says what it doesn't know.
+- **A deployment is compared with what was read or approved**: with the new argument `expectedContentHash`,
+  `sap_cpi_manage_designtime_artifact` deploys an integration flow only if its content is still the one that the caller
+  has read. A deployment with an approval compares the version and the content once more right before it starts.
+  *Migrate*: the argument is optional. A client that uses it can get the new code `CONTENT_CHANGED`, or `NOT_AVAILABLE`,
+  which it is for every flow while the block lasts. With an approval, `PLAN_STALE` also comes when SAP has changed after
+  the server has checked the approval.
+
+### Changed
+
+- **The plan of a deployment that names a version which SAP doesn't have**: SAP has the current version only. The plan
+  said that nothing exists, and is refused now with the number that there is. If the archive that SAP sends names
+  another version than the one that gets deployed, the plan has a note.
+  *Migrate*: the code of this error is `NOT_AVAILABLE`. If there is no such integration flow at all, the plan is as
+  before.
+- If SAP sends an archive that can't be read, the plan of a deployment says so with the same code and another text.
+  *Migrate*: nothing.
 
 ### Fixed
 

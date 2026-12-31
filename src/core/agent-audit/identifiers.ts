@@ -22,6 +22,9 @@ export type IdentifierName = (typeof sapObject)[keyof typeof sapObject] | `targe
 
 export type Arguments = Readonly<Record<string, unknown>>;
 
+/** Names that a tool learns from SAP, by their place in the record. */
+export type RecordedNames = Readonly<Partial<Record<IdentifierName, string | undefined>>>;
+
 /** Where the value of an argument goes. A function says what the value names, from the other arguments. */
 type Place = IdentifierName | ((value: string, args: Arguments) => readonly [IdentifierName, string]);
 
@@ -84,6 +87,20 @@ const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8
 function setIn(objects: SapObjects, [name = "", ...inner]: readonly string[], value: Shown): void {
   if (inner.length === 0) objects[name] = value;
   else setIn((objects[name] ??= {}) as SapObjects, inner, value);
+}
+
+/** The fields of a record with more names in them. They are shown like those among the arguments. */
+export function withNames<T extends { readonly sap?: object | undefined; readonly targets?: object | undefined }>(
+  record: T,
+  names: RecordedNames,
+): T {
+  const added = { sap: structuredClone(record.sap ?? {}), targets: { ...record.targets } } as SapObjects;
+  for (const [place, value] of Object.entries(names)) {
+    if (value !== undefined) setIn(added, place.split("."), oneWord(value));
+  }
+  const { sap = {}, targets = {} } = added as Record<string, object>;
+  const isThere = (objects: object) => Object.keys(objects).length > 0;
+  return { ...record, sap: isThere(sap) ? sap : undefined, targets: isThere(targets) ? targets : undefined };
 }
 
 /** Whether the call is one of these. An action that the tool doesn't have can't rule that out. */

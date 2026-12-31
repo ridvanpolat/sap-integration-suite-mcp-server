@@ -80,7 +80,7 @@ function planTool(tools: ReadonlyMap<string, ServiceTool>, policy: ToolPolicy, c
       const request = requestDigest(call);
       const observation = await observe(call);
       if ("refused" in observation) return observation.refused;
-      const { impact, note } = await observation.impact();
+      const forPeople = await observation.forPeople();
       const data = planData({
         tool: name,
         action,
@@ -90,8 +90,7 @@ function planTool(tools: ReadonlyMap<string, ServiceTool>, policy: ToolPolicy, c
         shown: shownCall(call, observation),
         unknownArguments: Object.keys(sent).filter((key) => !Object.hasOwn(definition.inputSchema, key)),
         observation,
-        impact,
-        impactNote: note,
+        forPeople,
       });
       return ctx.ok(data.item, { structured: data });
     },

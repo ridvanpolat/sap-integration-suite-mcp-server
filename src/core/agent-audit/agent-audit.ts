@@ -15,7 +15,15 @@ import { manifestEntry } from "../domains.js";
 import { errorResult, type McpToolResult } from "../errors.js";
 import type { RequestCounter } from "../http/types.js";
 import type { ToolShape } from "../visibility.js";
-import { asArguments, identifiersOf, oneWord, type Arguments, type Identifiers } from "./identifiers.js";
+import {
+  asArguments,
+  identifiersOf,
+  oneWord,
+  withNames,
+  type Arguments,
+  type Identifiers,
+  type RecordedNames,
+} from "./identifiers.js";
 import type { AuditOutput } from "./output.js";
 import type { ApprovalRecord } from "../approval/gate.js";
 import type { AuditSettings, ClientIdOf } from "./settings.js";
@@ -133,6 +141,7 @@ export class AuditedCall {
   private announced = false;
   private approval: ApprovalRecord | undefined;
   private entries: number | undefined;
+  private names: RecordedNames = {};
 
   constructor(
     private readonly stream: AuditStream,
@@ -168,7 +177,12 @@ export class AuditedCall {
     clientId?: string | undefined;
     approval?: ApprovalRecord | undefined;
   }): object {
-    return { ...this.facts.fields, sap: this.facts.sap(clientId), approval };
+    return withNames({ ...this.facts.fields, sap: this.facts.sap(clientId), approval }, this.names);
+  }
+
+  /** Adds names that aren't among the arguments, for the last record of the call. */
+  name(names: RecordedNames): void {
+    this.names = { ...this.names, ...names };
   }
 
   /** Notes how many entries SAP's list has. Something else than a list has no count. */

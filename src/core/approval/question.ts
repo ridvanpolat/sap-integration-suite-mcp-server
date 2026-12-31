@@ -7,9 +7,9 @@
  */
 
 import type { AccessLevel } from "../access.js";
-import type { Observation, ShownCall } from "../change-plan/plan.js";
+import type { ForPeople, Observation, ShownCall } from "../change-plan/plan.js";
 import type { ShownRequest } from "../change-plan/shown.js";
-import type { Impact } from "../change-plan/state.js";
+import type { Details } from "../change-plan/state.js";
 import type { ResultSource } from "../results.js";
 
 const MAX_VALUE = 300;
@@ -79,6 +79,15 @@ function stateLines({ state, masked }: Observation): string[] {
   ];
 }
 
+/** What a person should see besides. SAP's word for the result is text of others. */
+function detailLines({ guidelines }: Details): string[] {
+  if (!guidelines) return [];
+  const { status = "unknown", checked_at: checkedAt = "at an unknown time" } = guidelines;
+  return [
+    `Last check of this version against SAP's design guidelines: ${quoted(status)}, ${checkedAt}. The artifact can have changed since then without a new number.`,
+  ];
+}
+
 export interface AskedChange {
   readonly source: ResultSource | undefined;
   readonly service: string;
@@ -87,12 +96,12 @@ export interface AskedChange {
   readonly access: AccessLevel;
   readonly shown: ShownCall;
   readonly observation: Observation;
-  readonly impact: Impact;
-  readonly impactNote?: string | undefined;
+  readonly forPeople: ForPeople;
 }
 
 export function questionText(change: AskedChange): string {
-  const { source, service, tool, action, access, shown, observation, impact, impactNote } = change;
+  const { source, service, tool, action, access, shown, observation } = change;
+  const { impact, details, notes } = change.forPeople;
   const { args, ignored, request, masked } = shown;
   const { tenant, landscape } = source ?? {};
   return [
@@ -105,8 +114,9 @@ export function questionText(change: AskedChange): string {
     ...(observation.note ? [observation.note] : []),
     ...(masked ? ["Secrets are masked."] : []),
     ...stateLines(observation),
+    ...detailLines(details),
     ...section("What it touches:", impact),
-    ...(impactNote ? [impactNote] : []),
+    ...notes,
     "Only text in quotes can come from the caller or from SAP.",
   ].join("\n");
 }

@@ -12,6 +12,7 @@ import { isDeepStrictEqual } from "node:util";
 import { connectHarness, type ConnectedHarness } from "./harness.js";
 import {
   ADDED_LIMITS,
+  ADDED_OUTPUT_SCHEMAS,
   ADDED_PARAMETERS,
   DROPPED_DEFAULTS,
   ADDED_TOOLS,
@@ -64,6 +65,12 @@ describe("Characterization: MCP catalogue", () => {
     const golden = readGolden<Array<{ name: string; description: string }>>("tools-list.json");
     const reworded = golden.filter((g) => tools.find((t) => t.name === g.name)?.description !== g.description);
     expect(reworded.map(({ name }) => name)).toEqual(Object.keys(REWORDED_TOOLS));
+  });
+
+  it("declares an output schema for a tool of Phase 0 only as listed", async () => {
+    const { tools } = await h.client.listTools();
+    const declared = tools.filter((t) => t.outputSchema && !(t.name in ADDED_TOOLS)).map((t) => t.name);
+    expect(declared.sort()).toEqual(Object.keys(ADDED_OUTPUT_SCHEMAS).sort());
   });
 
   it("changes parameters only as declared: additions are optional, enums only grow, rewordings change nothing but the text", async () => {
@@ -184,7 +191,7 @@ describe("Characterization: MCP catalogue", () => {
     const ids = new Set(JUSTIFIED_DIFFERENCES.map((d) => d.id));
     expect(ids.size).toBe(JUSTIFIED_DIFFERENCES.length);
     for (const differenceId of Object.values(EXPECTED_RECORD_CHANGES)) expect(ids.has(differenceId)).toBe(true);
-    for (const differenceId of Object.values({ ...ADDED_TOOLS, ...REWORDED_TOOLS })) {
+    for (const differenceId of Object.values({ ...ADDED_TOOLS, ...REWORDED_TOOLS, ...ADDED_OUTPUT_SCHEMAS })) {
       expect(ids.has(differenceId)).toBe(true);
     }
     for (const parameters of [ADDED_PARAMETERS, ADDED_LIMITS, REWORDED_PARAMETERS, DROPPED_DEFAULTS].flatMap(

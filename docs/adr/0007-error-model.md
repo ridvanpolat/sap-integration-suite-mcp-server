@@ -39,6 +39,7 @@ redacted, the URL is reduced to method and path with query values masked.
 | `APPROVAL_INVALID` | the approval is forged, expired, used, or for another change, client or server; SAP wasn't called (since 3.4.0) |
 | `APPROVAL_DECLINED` | the user said no; nothing was changed (since 3.4.0) |
 | `PLAN_STALE` | SAP has changed since the change was approved; nothing was changed (since 3.4.0) |
+| `CONTENT_CHANGED` | the integration flow has another content than the one that the caller has read; nothing was deployed (since 4.3.0, [ADR 0024](0024-checking-and-handing-over.md)) |
 | `CANCELLED` | the MCP request was cancelled |
 | `INTERNAL_ERROR` | unexpected server error |
 

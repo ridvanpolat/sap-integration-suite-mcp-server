@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { AgentAudit } from "../../src/core/agent-audit/agent-audit.js";
-import { identifiersOf, oneWord, sapObject } from "../../src/core/agent-audit/identifiers.js";
+import { identifiersOf, oneWord, sapObject, withNames } from "../../src/core/agent-audit/identifiers.js";
 import { auditSettings } from "../../src/core/agent-audit/settings.js";
 import { createLogger } from "../../src/core/logger.js";
 import { createRuntime, startAudit } from "../../src/runtime.js";
@@ -299,5 +299,25 @@ describe("the identifiers of a call", () => {
     expect(targets({ name: "too-long" })).toEqual({ name: null });
     // What isn't there isn't named.
     expect(targets({ name: "", kind: null, ids: undefined, other: "x" })).toEqual({});
+  });
+});
+
+describe("names that a tool learns from SAP", () => {
+  it("join those among the arguments, and leave the first record as it was", () => {
+    const first = { sap: { ci: { iflow: { id: "acme_orders" } } }, targets: { version: "active" } };
+    const last = withNames(first, { [sapObject.package]: "acme", "targets.saved_version": "1.0.7" });
+    expect(last).toEqual({
+      sap: { ci: { iflow: { id: "acme_orders" }, package: { id: "acme" } } },
+      targets: { version: "active", saved_version: "1.0.7" },
+    });
+    expect(first).toEqual({ sap: { ci: { iflow: { id: "acme_orders" } } }, targets: { version: "active" } });
+  });
+
+  it("are shown like those, and left out when there is none", () => {
+    const names = { [sapObject.package]: "acme orders", "targets.saved_version": undefined };
+    expect(withNames({ sap: undefined, targets: undefined }, names)).toEqual({
+      sap: { ci: { package: { id: null } } },
+      targets: undefined,
+    });
   });
 });

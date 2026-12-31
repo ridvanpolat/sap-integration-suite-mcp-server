@@ -219,7 +219,7 @@
     },
     "targets": {
       "type": "object",
-      "description": "All other objects that the arguments name, such as a queue",
+      "description": "All other objects that the arguments name, such as a queue. The last record of a deployment also has what SAP said about it: saved_version, content_hash and task",
       "minProperties": 1,
       "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
       "additionalProperties": {

@@ -83,6 +83,11 @@ Inspect, deploy, or view configurations of designtime integration artifacts (iFl
 - **Annotations**: mutating, destructive
 - **Access**: read: `list`, `get`, `configurations`, `deploy_status`; destructive: `deploy`
 
+| One call | Requests to SAP |
+|---|---|
+| `deploy` | 4: the version and its content before the deployment, and the latest guideline check after it |
+| Every other action | 1 |
+
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `action` | `list` \| `get` \| `deploy` \| `configurations` \| `deploy_status` | yes | Operation to perform on the designtime artifact |
@@ -90,6 +95,31 @@ Inspect, deploy, or view configurations of designtime integration artifacts (iFl
 | `artifactId` | string | no | Technical ID of the artifact (required for get, deploy, configurations) |
 | `version` | string | no | Artifact version (defaults to 'active') (default `"active"`) |
 | `taskId` | string | no | Task ID that deploy returned (required for deploy_status). Status: DEPLOYING, SUCCESS, FAIL or FAIL_ON_LICENSE_ERROR |
+| `expectedContentHash` | string | no | For deploy: content_hash of the integration flow as you have read it. If its content is another one now, nothing is deployed |
+
+Structured result:
+
+```ts
+{
+  basis?: {
+    notes: string[];
+  };
+  items?: { // From an action that lists
+    untrusted: object;
+  }[];
+  item?: { // From every other action
+    task_id?: string; // From deploy and deploy_status: the ID of the deployment
+    status?: string; // From deploy_status: DEPLOYING, SUCCESS, FAIL or FAIL_ON_LICENSE_ERROR
+    content_hash?: string | null; // From deploy: what was saved right before. Null when that isn't known; basis says why
+    content_hash_format?: "content-hash/v1";
+    guidelines?: { // From deploy: the latest check of SAP's design guidelines for this version. The artifact can have changed since then without a new number
+      status?: string; // In SAP's word, e.g. FAIL. SAP deploys whatever it is
+      checked_at?: string; // date-time
+    };
+    untrusted: object;
+  };
+}
+```
 
 ### `sap_cpi_manage_runtime_artifact`
 
@@ -1791,6 +1821,10 @@ Structured result:
       target_messages?: number; // Messages in the queue that would get the messages
       size_bytes?: number; // Size of the queue
       status?: string; // Status of the object at runtime, in SAP's word
+    };
+    guidelines?: { // The latest check of SAP's design guidelines for the version that gets deployed. The digest doesn't cover it, and the artifact can have changed since then
+      status?: string; // In SAP's word, e.g. FAIL
+      checked_at?: string; // date-time
     };
     notes?: string[];
     untrusted: {

@@ -198,6 +198,10 @@ describe("Cloud Integration Tools & Resources Execution", () => {
   describe("sap_cpi_manage_designtime_artifact", () => {
     it("triggers artifact deployment via POST", async () => {
       server.use(
+        // What it reads before (tests/domains/Deployment.test.ts).
+        http.get(requestTo(BASE_URL, `/api/v1/IntegrationDesigntimeArtifacts\\(`), () =>
+          HttpResponse.json({ d: { Id: "Flow_OrderProcessing", Version: "1.0.0" } }),
+        ),
         http.post(`${BASE_URL}/api/v1/DeployIntegrationDesigntimeArtifact`, ({ request }) => {
           const url = new URL(request.url);
           expect(url.searchParams.get("Id")).toBe("'Flow_OrderProcessing'");

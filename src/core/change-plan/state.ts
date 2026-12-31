@@ -12,6 +12,10 @@ import type { RequestOptions, SapClient } from "../http/types.js";
 
 export const PLAN_TOOL_NAME = "sap_plan_change";
 
+/** For a change that was approved in another state, with the code `PLAN_STALE`. */
+export const STATE_CHANGED =
+  "SAP has changed since this change was approved, so nothing was changed. It needs a new plan and a new approval.";
+
 /** The first request with which a tool would change something. */
 export interface ChangeRequest extends Readonly<Pick<RequestOptions, "query" | "headers" | "body">> {
   readonly method: string;
@@ -43,12 +47,22 @@ export interface ChangeState {
 /** Numbers, and codes that SAP's runtime sets. */
 export type Impact = Readonly<Record<string, number | string | undefined>>;
 
+/** What a person should see besides. The digest doesn't cover it. */
+export interface Details {
+  /** The latest check of the version that gets deployed against SAP's design guidelines. */
+  readonly guidelines?: { readonly status?: string | undefined; readonly checked_at?: string | undefined } | undefined;
+  /** What of it isn't known, in this server's words. */
+  readonly note?: string | undefined;
+}
+
 export interface Observed {
   readonly state: ChangeState;
   /** What the request doesn't tell a person, in this server's words. */
   readonly note?: string | undefined;
   /** Read only when somebody will see it. */
   readonly impact?: () => Promise<Impact> | Impact;
+  /** By what isn't known when SAP refuses the read, as the start of a sentence. */
+  readonly details?: Readonly<Record<string, () => Promise<Details> | Details>>;
 }
 
 export type StateReader = (input: StateInput) => Promise<Observed>;
