@@ -178,7 +178,7 @@ interface Waiting {
 
 /**
  * So many requests at once, and so many more that wait. One that gives way lets every other request go first: it leaves
- * its place in a full queue to another, and half of the slots are never taken by its kind.
+ * its place in a full queue to another, and its kind never has more than half of the slots, or the only one there is.
  */
 export class Bulkhead {
   private active = 0;
@@ -225,7 +225,7 @@ export class Bulkhead {
 
   private hasSlot(givesWay: boolean): boolean {
     if (this.active >= this.maxConcurrent) return false;
-    return !givesWay || this.givingWay < Math.ceil(this.maxConcurrent / 2);
+    return !givesWay || this.givingWay < Math.max(1, Math.floor(this.maxConcurrent / 2));
   }
 
   private take(givesWay: boolean): () => void {
