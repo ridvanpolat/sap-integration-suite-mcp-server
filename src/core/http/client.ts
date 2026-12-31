@@ -70,7 +70,9 @@ const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 interface AttemptPlan {
   readonly method: HttpMethod;
   readonly url: string;
-  readonly idempotent: boolean;
+  /** Whether it may be sent again after a failure that could pass. */
+  readonly repeatable: boolean;
+  readonly timeoutMs: number;
   /** CSRF token of the service a write goes to; undefined for reads and services without one. */
   readonly csrf?: ServiceCsrf;
   readonly isBinary: boolean;
@@ -87,6 +89,9 @@ interface RetryState {
 
 /** Without a list of services, the base URL is the only one and hands out the token. */
 const ONE_SERVICE = [{ root: "", csrf: "fetch" }] as const;
+
+/** Longest wait for a read that the call can do without. */
+const OPTIONAL_READ_TIMEOUT_MS = 10_000;
 
 /** Pause after a 429 that names no Retry-After. */
 const DEFAULT_THROTTLE_PAUSE_MS = 1_000;
@@ -223,7 +228,9 @@ export class SapApiClient extends RequestVerbs {
       throw err;
     }
     try {
-      if (!this.breaker.tryAcquire()) {
+      const { canFail = false } = options;
+      // After an outage a single request is the trial. That is for one that the call can't do without.
+      if (canFail ? this.breaker.state === "open" : !this.breaker.tryAcquire()) {
         throw new SapApiError({
           message: `SAP service unavailable: circuit open after repeated failures (retry in ${Math.ceil(this.breaker.retryInMs() / 1000)}s)`,
           status: 503,
@@ -249,8 +256,8 @@ export class SapApiClient extends RequestVerbs {
         throw err;
       } finally {
         if (outcome === "success") this.breaker.onSuccess();
-        else if (outcome === "failure") this.breaker.onFailure();
-        else this.breaker.onNeutral();
+        else if (!canFail && outcome === "failure") this.breaker.onFailure();
+        else if (!canFail) this.breaker.onNeutral();
       }
     } finally {
       release();
@@ -299,7 +306,8 @@ export class SapApiClient extends RequestVerbs {
     const plan: AttemptPlan = {
       method,
       url,
-      idempotent: method === "GET" || method === "HEAD",
+      repeatable: (method === "GET" || method === "HEAD") && !options.canFail,
+      timeoutMs: options.canFail ? Math.min(this.timeoutMs, OPTIONAL_READ_TIMEOUT_MS) : this.timeoutMs,
       csrf: MUTATING.has(method) && !options.skipCsrf ? this.csrf.forUrl(url) : undefined,
       isBinary: options.responseType === "binary",
       maxBytes: Math.min(options.maxResponseBytes ?? this.maxResponseBytes, this.maxResponseBytes),
@@ -338,7 +346,7 @@ export class SapApiClient extends RequestVerbs {
       try {
         result = await this.attemptOnce(plan, headers, body, ++state.attempts, options);
       } catch (err) {
-        if (err instanceof NetworkError && plan.idempotent && state.retries + 1 < this.retry.maxAttempts) {
+        if (err instanceof NetworkError && plan.repeatable && state.retries + 1 < this.retry.maxAttempts) {
           state.retries++;
           this.telemetry.onRetry?.("network");
           await sleep(backoffDelay(state.retries, this.retry), options.signal);
@@ -378,7 +386,7 @@ export class SapApiClient extends RequestVerbs {
           const attempt = await fetchAttempt({
             url: plan.url,
             init: { method: plan.method, headers, body },
-            timeoutMs: this.timeoutMs,
+            timeoutMs: plan.timeoutMs,
             signal,
             read: "body",
             maxBytes: plan.maxBytes,
@@ -439,7 +447,7 @@ export class SapApiClient extends RequestVerbs {
       );
       return 0;
     }
-    if (!RETRYABLE_STATUSES.has(response.status) || !plan.idempotent || state.retries + 1 >= this.retry.maxAttempts)
+    if (!RETRYABLE_STATUSES.has(response.status) || !plan.repeatable || state.retries + 1 >= this.retry.maxAttempts)
       return undefined;
     const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
     if (retryAfter !== undefined && retryAfter > this.retry.maxRetryAfterMs) return undefined;

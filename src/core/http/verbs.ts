@@ -26,6 +26,16 @@ export abstract class RequestVerbs implements SapClient {
   }
 }
 
+/** View for what a call reads besides, and can do without. */
+export class OptionalReads extends RequestVerbs {
+  constructor(private readonly client: Pick<SapClient, "request">) {
+    super();
+  }
+  request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
+    return this.client.request<T>({ ...options, canFail: true });
+  }
+}
+
 /** Request-scoped view: same state as the base client, caller's signal and headers. */
 export class ScopedClient extends RequestVerbs {
   constructor(

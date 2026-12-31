@@ -11,6 +11,7 @@
 | Cancellation | MCP `notifications/cancelled` and client disconnects abort the upstream call through the tool's `AbortSignal` | — |
 | Retries | GET/HEAD and the OAuth2 token call only; on network errors, 429, 502, 503, 504; exponential backoff with full jitter; `Retry-After` (seconds or HTTP date) honoured up to a cap, never retried beyond it | `SAP_RETRY_MAX_ATTEMPTS` (3), `SAP_RETRY_BASE_DELAY_MS` (200), `SAP_RETRY_MAX_DELAY_MS` (5000), `SAP_RETRY_MAX_RETRY_AFTER_MS` (30000) |
 | Mutations | never retried automatically (deploys, publishes and creates are not idempotent at SAP) | — |
+| Reads that a call can do without | sent once, with 10 s at most; a failure isn't counted by the circuit breaker, and while that is half open they don't take the place of its trial. The result says what is missing then | — |
 | 401 | one OAuth2 token refresh and one retry, any method (the request was not processed) | — |
 | 403 + CSRF | one CSRF refresh and one retry for mutating calls (existing behaviour) | — |
 | Circuit breaker | per domain; opens after consecutive 5xx/network/timeout failures, half-open trial after reset period; 4xx and 429 do not count | `SAP_CIRCUIT_FAILURE_THRESHOLD` (5), `SAP_CIRCUIT_RESET_MS` (30000) |
