@@ -83,16 +83,14 @@ export const storesTools = [
         case "list_data_stores": {
           const q: Record<string, string | undefined> = {};
           if (args.overdueOnly !== undefined) q["overdueonly"] = String(args.overdueOnly);
-          return ctx.ok((await client.get(`${base}/DataStores`, q)).data);
+          return ctx.answer(await client.get(`${base}/DataStores`, q));
         }
         case "get_data_store": {
           if (!dsName || !iflow) return ctx.fail("INVALID_REQUEST", "dataStoreName and integrationFlow required");
-          return ctx.ok(
-            (
-              await client.get(
-                `${base}/DataStores${odataKey({ DataStoreName: dsName, IntegrationFlow: iflow, Type: dsType })}`,
-              )
-            ).data,
+          return ctx.answer(
+            await client.get(
+              `${base}/DataStores${odataKey({ DataStoreName: dsName, IntegrationFlow: iflow, Type: dsType })}`,
+            ),
           );
         }
         case "list_entries": {
@@ -103,43 +101,38 @@ export const storesTools = [
             dsName && iflow
               ? `${base}/DataStores${odataKey({ DataStoreName: dsName, IntegrationFlow: iflow, Type: dsType })}/Entries`
               : `${base}/DataStoreEntries`;
-          return ctx.ok((await client.get(path, q)).data);
+          return ctx.answer(await client.get(path, q));
         }
         case "get_entry": {
           if (!eId || !dsName || !iflow)
             return ctx.fail("INVALID_REQUEST", "entryId, dataStoreName, and integrationFlow required");
-          return ctx.ok(
-            (
-              await client.get(
-                `${base}/DataStoreEntries${odataKey({ Id: eId, DataStoreName: dsName, IntegrationFlow: iflow, Type: dsType })}`,
-              )
-            ).data,
+          return ctx.answer(
+            await client.get(
+              `${base}/DataStoreEntries${odataKey({ Id: eId, DataStoreName: dsName, IntegrationFlow: iflow, Type: dsType })}`,
+            ),
           );
         }
         case "get_entry_payload": {
           if (!eId || !dsName || !iflow)
             return ctx.fail("INVALID_REQUEST", "entryId, dataStoreName, and integrationFlow required");
-          return ctx.ok(
-            (
-              await client.get(
-                `${base}/DataStoreEntries${odataKey({ Id: eId, DataStoreName: dsName, IntegrationFlow: iflow, Type: dsType })}/$value`,
-              )
-            ).data,
+          return ctx.answer(
+            await client.get(
+              `${base}/DataStoreEntries${odataKey({ Id: eId, DataStoreName: dsName, IntegrationFlow: iflow, Type: dsType })}/$value`,
+            ),
           );
         }
         case "list_variables":
-          return ctx.ok((await client.get(`${base}/Variables`)).data);
+          return ctx.answer(await client.get(`${base}/Variables`));
         case "get_variable": {
           if (!vName || !iflow) return ctx.fail("INVALID_REQUEST", "variableName and integrationFlow required");
-          return ctx.ok(
-            (await client.get(`${base}/Variables${odataKey({ VariableName: vName, IntegrationFlow: iflow })}`)).data,
+          return ctx.answer(
+            await client.get(`${base}/Variables${odataKey({ VariableName: vName, IntegrationFlow: iflow })}`),
           );
         }
         case "get_variable_payload": {
           if (!vName || !iflow) return ctx.fail("INVALID_REQUEST", "variableName and integrationFlow required");
-          return ctx.ok(
-            (await client.get(`${base}/Variables${odataKey({ VariableName: vName, IntegrationFlow: iflow })}/$value`))
-              .data,
+          return ctx.answer(
+            await client.get(`${base}/Variables${odataKey({ VariableName: vName, IntegrationFlow: iflow })}/$value`),
           );
         }
       }

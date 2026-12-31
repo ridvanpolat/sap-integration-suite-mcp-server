@@ -115,47 +115,47 @@ export const operationsTools = [
       const q = queryOptions(args);
       switch (args.action) {
         case "list":
-          return ctx.ok((await client.get(`${base}/Components`, q)).data);
+          return ctx.answer(await client.get(`${base}/Components`, q));
         case "count":
-          return ctx.ok((await client.get(`${base}/Components/$count`, q)).data);
+          return ctx.answer(await client.get(`${base}/Components/$count`, q));
         case "get":
           if (!cId) return ctx.fail("INVALID_REQUEST", "componentId is required");
-          return ctx.ok((await client.get(`${base}/Components/${cId}`, q)).data);
+          return ctx.answer(await client.get(`${base}/Components/${cId}`, q));
         case "list_pods":
           if (!cId) return ctx.fail("INVALID_REQUEST", "componentId is required");
-          return ctx.ok((await client.get(`${base}/Components/${cId}/Pods`, q)).data);
+          return ctx.answer(await client.get(`${base}/Components/${cId}/Pods`, q));
         case "count_pods":
           if (!cId) return ctx.fail("INVALID_REQUEST", "componentId is required");
-          return ctx.ok((await client.get(`${base}/Components/${cId}/Pods/$count`, q)).data);
+          return ctx.answer(await client.get(`${base}/Components/${cId}/Pods/$count`, q));
         case "get_pod":
           if (!cId || !pod) return ctx.fail("INVALID_REQUEST", "componentId and podName required");
-          return ctx.ok((await client.get(`${base}/Components/${cId}/Pods/${pod}`, q)).data);
+          return ctx.answer(await client.get(`${base}/Components/${cId}/Pods/${pod}`, q));
         case "pod_events":
           if (!cId || !pod) return ctx.fail("INVALID_REQUEST", "componentId and podName required");
-          return ctx.ok((await client.get(`${base}/Components/${cId}/Pods/${pod}/Events`, q)).data);
+          return ctx.answer(await client.get(`${base}/Components/${cId}/Pods/${pod}/Events`, q));
         case "count_pod_events":
           if (!cId || !pod) return ctx.fail("INVALID_REQUEST", "componentId and podName required");
-          return ctx.ok((await client.get(`${base}/Components/${cId}/Pods/${pod}/Events/$count`, q)).data);
+          return ctx.answer(await client.get(`${base}/Components/${cId}/Pods/${pod}/Events/$count`, q));
         case "pod_metrics": {
           if (!cId || !pod) return ctx.fail("INVALID_REQUEST", "componentId and podName required");
           const path = args.metricKey
             ? `${base}/Components/${cId}/Pods/${pod}/Metrics/${pathSegment(args.metricKey)}`
             : `${base}/Components/${cId}/Pods/${pod}/Metrics`;
-          return ctx.ok((await client.get(path, q)).data);
+          return ctx.answer(await client.get(path, q));
         }
         case "count_pod_metrics":
           if (!cId || !pod) return ctx.fail("INVALID_REQUEST", "componentId and podName required");
-          return ctx.ok((await client.get(`${base}/Components/${cId}/Pods/${pod}/Metrics/$count`, q)).data);
+          return ctx.answer(await client.get(`${base}/Components/${cId}/Pods/${pod}/Metrics/$count`, q));
         case "runtime_parameters": {
           if (!cId) return ctx.fail("INVALID_REQUEST", "componentId is required");
           const path = args.parameterName
             ? `${base}/Components/${cId}/RuntimeParameters/${pathSegment(args.parameterName)}`
             : `${base}/Components/${cId}/RuntimeParameters`;
-          return ctx.ok((await client.get(path, q)).data);
+          return ctx.answer(await client.get(path, q));
         }
         case "count_runtime_parameters":
           if (!cId) return ctx.fail("INVALID_REQUEST", "componentId is required");
-          return ctx.ok((await client.get(`${base}/Components/${cId}/RuntimeParameters/$count`, q)).data);
+          return ctx.answer(await client.get(`${base}/Components/${cId}/RuntimeParameters/$count`, q));
       }
     },
   }),
@@ -249,15 +249,13 @@ export const operationsTools = [
 
       const jId = args.jobId ? pathSegment(args.jobId) : "";
       switch (args.action) {
-        case "list": {
-          const res = await client.get(`${base}/Jobs`, queryOptions(args));
-          return ctx.ok(res.data, res.hasMore);
-        }
+        case "list":
+          return ctx.answer(await client.get(`${base}/Jobs`, queryOptions(args)));
         case "count":
-          return ctx.ok((await client.get(`${base}/Jobs/$count`, queryOptions(args))).data);
+          return ctx.answer(await client.get(`${base}/Jobs/$count`, queryOptions(args)));
         case "get":
           if (!jId) return ctx.fail("INVALID_REQUEST", "jobId is required");
-          return ctx.ok((await client.get(`${base}/Jobs/${jId}`, queryOptions(args))).data);
+          return ctx.answer(await client.get(`${base}/Jobs/${jId}`, queryOptions(args)));
         case "update": {
           if (!jId) return ctx.fail("INVALID_REQUEST", "jobId is required");
           const body = { Parameters: args.parameters, Schedule: args.schedule };
@@ -286,7 +284,7 @@ export const operationsTools = [
           return ctx.ok({ success: true, deletedJobId: args.jobId });
         case "get_schedule":
           if (!jId) return ctx.fail("INVALID_REQUEST", "jobId is required");
-          return ctx.ok((await client.get(`${base}/Jobs/${jId}/Schedule`)).data);
+          return ctx.answer(await client.get(`${base}/Jobs/${jId}/Schedule`));
         case "update_schedule":
           if (!jId || !args.schedule) return ctx.fail("INVALID_REQUEST", "jobId and schedule are required");
           return ctx.ok(

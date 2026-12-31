@@ -36,6 +36,22 @@ All notable changes to this project are documented in this file. The format foll
   `MCP_REDACT_SECRETS=false` brings the values back in results, together with everything else that this setting masks. It
   doesn't change plans. Binary parameters are shown as before.
 
+### Fixed
+
+- **A list that was cut says so**: a result has at most `SAP_MAX_RESULTS` entries of a list, 50 by default. 19 lists left
+  out the rest without a word, and in the structured form `page.truncated` was `false`. They are:
+  - `list`, `list_pods`, `pod_events`, `pod_metrics` and `runtime_parameters` of `sap_eic_manage_component`
+  - `adapter_attributes`, `custom_header_properties`, `attachments` and `message_store_entries` of
+    `sap_eic_get_message_processing_logs`
+  - `list_entry_properties`, `list_attachments` and `list_attachment_properties` of `sap_eic_manage_message_store`
+  - `list_data_stores`, `list_entries` and `list_variables` of `sap_eic_manage_data_stores`
+  - `list_queues` of `sap_eic_manage_messaging_queues` and `list_partners` of `sap_eic_manage_partner_directory`
+  - `get_config` of `sap_oc_manage_instance` and `list_disabled_polling` of `sap_oc_manage_job`
+
+  *Migrate*: the entries are the same as before. When some are missing, a note follows the JSON in the text, as it always
+  has in every other list, and `page` says it in the structured form. A program that reads the whole text of these lists
+  as JSON has to expect it.
+
 ## [4.5.0] - 2026-12-31
 
 For whoever watches integration flows and deploys them. A summary of failures says how many older messages SAP is still

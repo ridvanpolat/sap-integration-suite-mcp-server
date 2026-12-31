@@ -56,8 +56,7 @@ export const catalogTools = [
       if (args.skip !== undefined) query["$skip"] = args.skip;
       if (args.expand) query["$expand"] = args.expand;
 
-      const res = await client.get(resolvePath(args.entity), query);
-      return ctx.ok(res.data, res.hasMore);
+      return ctx.answer(await client.get(resolvePath(args.entity), query));
     },
   }),
 ];

@@ -126,6 +126,7 @@ async function firstChange({ definition, args, config, context }: ChangeCall, pl
     config,
     isPlan: true,
     ok: () => ({ content: [] }),
+    answer: () => ({ content: [] }),
     page: () => ({ content: [] }),
     found: () => undefined,
     record: () => undefined,

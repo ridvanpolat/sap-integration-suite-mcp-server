@@ -113,31 +113,31 @@ export const messagesTools = [
           return ctx.ok(res.data, res);
         }
         case "count":
-          return ctx.ok((await client.get(`${base}/MessageProcessingLogs/$count`, q)).data);
+          return ctx.answer(await client.get(`${base}/MessageProcessingLogs/$count`, q));
         case "get":
           if (!mId) return ctx.fail("INVALID_REQUEST", "messageGuid is required");
-          return ctx.ok((await client.get(`${base}/MessageProcessingLogs${odataKey(mId)}`, q)).data);
+          return ctx.answer(await client.get(`${base}/MessageProcessingLogs${odataKey(mId)}`, q));
         case "error_information": {
           if (!mId) return ctx.fail("INVALID_REQUEST", "messageGuid is required");
           const path = args.rawValue
             ? `${base}/MessageProcessingLogs${odataKey(mId)}/ErrorInformation/$value`
             : `${base}/MessageProcessingLogs${odataKey(mId)}/ErrorInformation`;
-          return ctx.ok((await client.get(path)).data);
+          return ctx.answer(await client.get(path));
         }
         case "adapter_attributes":
           if (!mId) return ctx.fail("INVALID_REQUEST", "messageGuid is required");
-          return ctx.ok((await client.get(`${base}/MessageProcessingLogs${odataKey(mId)}/AdapterAttributes`, q)).data);
+          return ctx.answer(await client.get(`${base}/MessageProcessingLogs${odataKey(mId)}/AdapterAttributes`, q));
         case "custom_header_properties":
           if (!mId) return ctx.fail("INVALID_REQUEST", "messageGuid is required");
-          return ctx.ok(
-            (await client.get(`${base}/MessageProcessingLogs${odataKey(mId)}/CustomHeaderProperties`, q)).data,
+          return ctx.answer(
+            await client.get(`${base}/MessageProcessingLogs${odataKey(mId)}/CustomHeaderProperties`, q),
           );
         case "attachments":
           if (!mId) return ctx.fail("INVALID_REQUEST", "messageGuid is required");
-          return ctx.ok((await client.get(`${base}/MessageProcessingLogs${odataKey(mId)}/Attachments`)).data);
+          return ctx.answer(await client.get(`${base}/MessageProcessingLogs${odataKey(mId)}/Attachments`));
         case "message_store_entries":
           if (!mId) return ctx.fail("INVALID_REQUEST", "messageGuid is required");
-          return ctx.ok((await client.get(`${base}/MessageProcessingLogs${odataKey(mId)}/MessageStoreEntries`)).data);
+          return ctx.answer(await client.get(`${base}/MessageProcessingLogs${odataKey(mId)}/MessageStoreEntries`));
       }
     },
   }),
@@ -191,38 +191,36 @@ export const messagesTools = [
       switch (args.action) {
         case "get_entry":
           if (!eId) return ctx.fail("INVALID_REQUEST", "entryId is required");
-          return ctx.ok((await client.get(`${base}/MessageStoreEntries${odataKey(eId)}`)).data);
+          return ctx.answer(await client.get(`${base}/MessageStoreEntries${odataKey(eId)}`));
         case "get_entry_payload":
           if (!eId) return ctx.fail("INVALID_REQUEST", "entryId is required");
-          return ctx.ok((await client.get(`${base}/MessageStoreEntries${odataKey(eId)}/$value`)).data);
+          return ctx.answer(await client.get(`${base}/MessageStoreEntries${odataKey(eId)}/$value`));
         case "list_entry_properties":
           if (!eId) return ctx.fail("INVALID_REQUEST", "entryId is required");
-          return ctx.ok((await client.get(`${base}/MessageStoreEntries${odataKey(eId)}/Properties`)).data);
+          return ctx.answer(await client.get(`${base}/MessageStoreEntries${odataKey(eId)}/Properties`));
         case "get_entry_property":
           if (!eId || !prop) return ctx.fail("INVALID_REQUEST", "entryId and propertyName are required");
-          return ctx.ok(
-            (await client.get(`${base}/MessageStoreEntryProperties${odataKey({ MessageId: eId, Name: prop })}`)).data,
+          return ctx.answer(
+            await client.get(`${base}/MessageStoreEntryProperties${odataKey({ MessageId: eId, Name: prop })}`),
           );
         case "list_attachments":
           if (!eId) return ctx.fail("INVALID_REQUEST", "entryId is required");
-          return ctx.ok((await client.get(`${base}/MessageStoreEntries${odataKey(eId)}/Attachments`)).data);
+          return ctx.answer(await client.get(`${base}/MessageStoreEntries${odataKey(eId)}/Attachments`));
         case "get_attachment":
           if (!aId) return ctx.fail("INVALID_REQUEST", "attachmentId is required");
-          return ctx.ok((await client.get(`${base}/MessageStoreEntryAttachments${odataKey(aId)}`)).data);
+          return ctx.answer(await client.get(`${base}/MessageStoreEntryAttachments${odataKey(aId)}`));
         case "get_attachment_payload":
           if (!aId) return ctx.fail("INVALID_REQUEST", "attachmentId is required");
-          return ctx.ok((await client.get(`${base}/MessageStoreEntryAttachments${odataKey(aId)}/$value`)).data);
+          return ctx.answer(await client.get(`${base}/MessageStoreEntryAttachments${odataKey(aId)}/$value`));
         case "list_attachment_properties":
           if (!aId) return ctx.fail("INVALID_REQUEST", "attachmentId is required");
-          return ctx.ok((await client.get(`${base}/MessageStoreEntryAttachments${odataKey(aId)}/Properties`)).data);
+          return ctx.answer(await client.get(`${base}/MessageStoreEntryAttachments${odataKey(aId)}/Properties`));
         case "get_attachment_property":
           if (!aId || !prop) return ctx.fail("INVALID_REQUEST", "attachmentId and propertyName are required");
-          return ctx.ok(
-            (
-              await client.get(
-                `${base}/MessageStoreEntryAttachmentProperties${odataKey({ AttachmentId: aId, Name: prop })}`,
-              )
-            ).data,
+          return ctx.answer(
+            await client.get(
+              `${base}/MessageStoreEntryAttachmentProperties${odataKey({ AttachmentId: aId, Name: prop })}`,
+            ),
           );
       }
     },
@@ -333,13 +331,13 @@ export const messagesTools = [
         case "broker_status": {
           const q: Record<string, string | undefined> = {};
           if (args.expand) q["$expand"] = args.expand;
-          return ctx.ok((await client.get(`${base}/JmsBrokers('Broker1')`, q)).data);
+          return ctx.answer(await client.get(`${base}/JmsBrokers('Broker1')`, q));
         }
         case "list_queues":
-          return ctx.ok((await client.get(`${base}/MessagingQueues`)).data);
+          return ctx.answer(await client.get(`${base}/MessagingQueues`));
         case "get_queue":
           if (!qName) return ctx.fail("INVALID_REQUEST", "queueName is required");
-          return ctx.ok((await client.get(`${base}/MessagingQueues${odataKey(qName)}`)).data);
+          return ctx.answer(await client.get(`${base}/MessagingQueues${odataKey(qName)}`));
         case "delete_queue": {
           if (!qName) return ctx.fail("INVALID_REQUEST", "queueName is required");
           const q: Record<string, string | undefined> = {};
@@ -356,19 +354,18 @@ export const messagesTools = [
           if (args.receiver) q["receiver"] = args.receiver;
           if (args.mplId) q["mplId"] = args.mplId;
           if (args.pageSize !== undefined) q["pageSize"] = args.pageSize;
-          const res = await client.get(`${base}/MessagingQueues${odataKey(qName)}/MessagingMessages`, q);
-          return ctx.ok(res.data, res.hasMore);
+          return ctx.answer(await client.get(`${base}/MessagingQueues${odataKey(qName)}/MessagingMessages`, q));
         }
         case "get_message":
           if (!qName || !args.jmsMessageId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
-          return ctx.ok((await client.get(`${base}/MessagingMessages${messageKey()}`)).data);
+          return ctx.answer(await client.get(`${base}/MessagingMessages${messageKey()}`));
         case "delete_message":
           if (!qName || !args.jmsMessageId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
           await client.delete(`${base}/MessagingMessages${messageKey()}`);
           return ctx.ok({ success: true, deletedMessageId: args.jmsMessageId });
         case "get_message_payload":
           if (!qName || !args.jmsMessageId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
-          return ctx.ok((await client.get(`${base}/MessagingMessages${messageKey()}/$value`)).data);
+          return ctx.answer(await client.get(`${base}/MessagingMessages${messageKey()}/$value`));
         case "retry_messages": {
           if (!args.queueName) return ctx.fail("INVALID_REQUEST", "queueName is required");
           const body = { queueName: args.queueName, ...selectionOf(args) };

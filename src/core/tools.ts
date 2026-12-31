@@ -65,7 +65,7 @@ import type { Identifiers, RecordedNames } from "./agent-audit/identifiers.js";
 import type { ResultSource, StructuredData, StructuredMode } from "./results.js";
 import { invalidArguments, longestPage, success, withStructuredError, type CursorPage } from "./tool-results.js";
 import { auditTargets } from "./redaction.js";
-import type { RequestContext, SapApiClient, SapClient } from "./apiClient.js";
+import type { ApiResponse, RequestContext, SapApiClient, SapClient } from "./apiClient.js";
 import { noRequests } from "./http/types.js";
 import { BulkheadRejectedError, type Bulkhead } from "./http/resilience.js";
 import { recordToolOutcome, withToolSpan } from "./tracing.js";
@@ -171,6 +171,8 @@ export interface ToolContext {
   readonly isPlan?: boolean;
   /** Wraps data into a success result, applying the redaction policy. */
   ok(data: unknown, more?: boolean | ResultOptions): McpToolResult;
+  /** The same for SAP's answer as it is, with what is known of it: whether it was cut, and how many entries there are. */
+  answer(response: ApiResponse): McpToolResult;
   /** The same for a page that goes on with a cursor: `build` makes one with at most so many entries, until it fits. */
   page(build: (most: number) => CursorPage): McpToolResult;
   /** Says what SAP returned, for a result that is not built with `ok`. The audit record counts a list. */
@@ -359,6 +361,7 @@ async function execute<S extends ToolShape>(
         audited?.found(data, options.structured?.items);
         return success(definition, args, policy, data, options);
       },
+      answer: (response) => ctx.ok(response.data, response),
       page: (build) => {
         const { data, structured } = longestPage(definition, policy, build);
         return ctx.ok(data, { structured });
