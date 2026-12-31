@@ -98,8 +98,8 @@ export interface RequestOptions {
   /** Not a GET, and changes nothing all the same. Set for what a tool declares as a check (ADR 0024). */
   changesNothing?: boolean;
   /**
-   * A read that the call can do without, for `OptionalReads`. It is sent once and gives way to every other request, and
-   * the circuit breaker doesn't see it. So it can't keep SAP from getting the request that matters (ADR 0005).
+   * A read that the call can do without, for `OptionalReads`. It isn't sent again after a failure, any other request
+   * gets a slot first, and the circuit breaker doesn't see it (ADR 0005).
    */
   canFail?: boolean;
 }

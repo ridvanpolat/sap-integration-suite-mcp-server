@@ -1109,8 +1109,8 @@ A message can keep the status `RETRY` although SAP doesn't try it any more:
 `endedAt` helps to tell: it is the end of the latest attempt. If that is longer ago than the flow waits between two
 attempts, look at the message, for example with `sap_cpi_get_message_processing_logs`.
 
-A health report comes without these numbers rather than not at all. SAP is asked for them last, and these requests give
-way to those of other calls ([ADR 0005](adr/0005-upstream-resilience.md)). If one of them fails, or they take longer than
+A health report comes without these numbers rather than not at all. SAP is asked for them last, and requests of other
+calls get a free slot first ([ADR 0005](adr/0005-upstream-resilience.md)). If one of them fails, or they take longer than
 ten seconds together, that part is `null`, and `basis.notes` has the code of the error.
 
 `other` counts the messages that neither completed nor have an error and aren't in process. Three of these
