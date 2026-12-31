@@ -50,6 +50,42 @@ const EXPORT_PAYLOAD_PATHS = [
   "/api/v1/messagestoreentries('e1')/%24value",
 ];
 
+describe("the body of a message", () => {
+  const ON = { ...CHARACTERIZATION_ENV, MCP_ALLOW_PAYLOAD_ACCESS: "true", MCP_ENABLE_EXPORT_TOOL: "true" };
+  /** A message of somebody's business. Its form isn't one of SAP's. */
+  const rows = [
+    { name: "secretary", value: { first: "Anna", room: "12" } },
+    { key: "tokens", value: ["a", "b"] },
+    { Name: "Authorization", Value: "group 7" },
+    { name: "token_field", defaultValue: "none" },
+  ];
+  /** Nobody but SAP has these names together. */
+  const ofSap = [
+    { ParameterKey: "db_password", ParameterValue: "tiger" },
+    { key: "oauth.api.secret", propertyValue: "tiger", defaultValue: "tiger" },
+  ];
+  const MASKED = [
+    { ParameterKey: "db_password", ParameterValue: "[REDACTED]" },
+    { key: "oauth.api.secret", propertyValue: "[REDACTED]", defaultValue: "[REDACTED]" },
+  ];
+
+  it.each<[tool: string, args: Record<string, unknown>]>([
+    ...PAYLOAD_CALLS,
+    ...EXPORT_PAYLOAD_PATHS.map((path): [string, Record<string, unknown>] => [
+      "sap_export_get",
+      { domain: "cloud-integration", path },
+    ]),
+  ])("shows a value next to a name, unless both are SAP's: %s %j", async (name, args) => {
+    h = await connectHarness(ON);
+    const body = { rows, ofSap, password: "tiger" };
+    h.recorder.respondWith(() => Response.json(body, { headers: { "x-message-id": "m1" } }));
+    const result = await h.client.callTool({ name, arguments: args });
+    expect(result.isError ?? false, textOf(result)).toBe(false);
+    const shown = JSON.stringify(JSON.parse(textOf(result)));
+    expect(shown).toContain(JSON.stringify({ rows, ofSap: MASKED, password: "[REDACTED]" }));
+  });
+});
+
 const OFF = { ...CHARACTERIZATION_ENV, MCP_ALLOW_PAYLOAD_ACCESS: "false" };
 /** Every tool and action is listed, so the calls reach the pipeline and are refused by code. */
 const OFF_ALL_LISTED = { ...OFF, MCP_TOOL_VISIBILITY: "all" };

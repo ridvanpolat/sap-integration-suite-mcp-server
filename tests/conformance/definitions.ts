@@ -213,17 +213,56 @@ function readDefinition(domain: string, name: string): Operation[] {
   return operations;
 }
 
-/** Every operation of every definition file. */
-export function loadOperations(): Operation[] {
+function fromEachFile<T>(read: (domain: string, name: string) => T[]): T[] {
   return readdirSync(SPECS_ROOT, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .flatMap(({ name: domain }) =>
       readdirSync(path.join(SPECS_ROOT, domain))
         .filter((name) => name.endsWith(".yaml"))
         .sort()
-        .flatMap((name) => readDefinition(domain, name)),
+        .flatMap((name) => read(domain, name)),
     );
 }
+
+/** Every operation of every definition file. */
+export const loadOperations = (): Operation[] => fromEachFile(readDefinition);
+
+/** An object that SAP describes: an entry of a list, or something inside one. */
+export interface RowType {
+  readonly domain: string;
+  /** Its name in the definition, or that of the field that holds it. */
+  readonly type: string;
+  readonly fields: readonly string[];
+}
+
+type Node = Readonly<Record<string, unknown>>;
+const isNode = (value: unknown): value is Node => typeof value === "object" && value !== null;
+
+/** Its own fields and those of what it refers to. */
+function fieldsOf(file: Node, { properties, $ref: ref, allOf }: Node, depth = 0): string[] {
+  const parts: unknown[] = Array.isArray(allOf) ? [...(allOf as unknown[])] : [];
+  if (typeof ref === "string") {
+    parts.push(ref.split("/").reduce<unknown>((at, name) => (name === "#" ? at : isNode(at) && at[name]), file));
+  }
+  const inherited = depth > 8 ? [] : parts.filter(isNode).flatMap((part) => fieldsOf(file, part, depth + 1));
+  return [...(isNode(properties) ? Object.keys(properties) : []), ...inherited];
+}
+
+/** Every object with fields in every definition file, wherever it stands. */
+export const loadRowTypes = (): RowType[] =>
+  fromEachFile((domain, name) => {
+    const file = parse(readFileSync(path.join(SPECS_ROOT, domain, name), "utf8")) as Node;
+    const seen = new Set<unknown>();
+    const walk = (node: unknown, type = ""): RowType[] => {
+      if (!isNode(node) || seen.has(node)) return [];
+      seen.add(node);
+      // Many objects only refer to others.
+      const isObject = isNode(node["properties"]) || Array.isArray(node["allOf"]);
+      const own = isObject ? [{ domain, type, fields: [...new Set(fieldsOf(file, node))] }] : [];
+      return [...own, ...Object.entries(node).flatMap(([field, child]) => walk(child, field))];
+    };
+    return walk(file);
+  });
 
 export interface SentRequest {
   readonly domain: string;

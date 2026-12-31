@@ -167,18 +167,16 @@ async function handlePartnerUsersAndAlt(ctx: ToolContext, base: string, args: Pa
   const hasAltKey = () => Boolean(args.hexagency && args.hexscheme && args.hexid);
   switch (args.action) {
     case "list_partners":
-      return ctx.ok((await client.get(`${base}/Partners`)).data);
+      return ctx.answer(await client.get(`${base}/Partners`));
     case "delete_partner":
       if (!args.pid) return ctx.fail("INVALID_REQUEST", "pid is required");
       await client.delete(`${base}/Partners${odataKey(args.pid)}`);
       return ctx.ok({ success: true, deletedPartner: args.pid });
-    case "list_alternative_partners": {
-      const res = await client.get(`${base}/AlternativePartners`, queryOptions(args));
-      return ctx.ok(res.data, res.hasMore);
-    }
+    case "list_alternative_partners":
+      return ctx.answer(await client.get(`${base}/AlternativePartners`, queryOptions(args)));
     case "get_alternative_partner":
       if (!hasAltKey()) return ctx.fail("INVALID_REQUEST", "hexagency, hexscheme, hexid required");
-      return ctx.ok((await client.get(`${base}/AlternativePartners${alternativePartnerKey(args)}`)).data);
+      return ctx.answer(await client.get(`${base}/AlternativePartners${alternativePartnerKey(args)}`));
     case "create_alternative_partner":
       if (!args.agency || !args.scheme || !args.id || !args.pid)
         return ctx.fail("INVALID_REQUEST", "agency, scheme, id, pid required");
@@ -203,13 +201,11 @@ async function handlePartnerUsersAndAlt(ctx: ToolContext, base: string, args: Pa
       if (!hasAltKey()) return ctx.fail("INVALID_REQUEST", "hexagency, hexscheme, hexid required");
       await client.delete(`${base}/AlternativePartners${alternativePartnerKey(args)}`);
       return ctx.ok({ success: true, deleted: true });
-    case "list_authorized_users": {
-      const res = await client.get(`${base}/AuthorizedUsers`, queryOptions(args));
-      return ctx.ok(res.data, res.hasMore);
-    }
+    case "list_authorized_users":
+      return ctx.answer(await client.get(`${base}/AuthorizedUsers`, queryOptions(args)));
     case "get_authorized_user":
       if (!args.user) return ctx.fail("INVALID_REQUEST", "user is required");
-      return ctx.ok((await client.get(`${base}/AuthorizedUsers${odataKey(args.user)}`)).data);
+      return ctx.answer(await client.get(`${base}/AuthorizedUsers${odataKey(args.user)}`));
     case "create_authorized_user":
       if (!args.user || !args.pid) return ctx.fail("INVALID_REQUEST", "user and pid required");
       return ctx.ok((await client.post(`${base}/AuthorizedUsers`, { User: args.user, Pid: args.pid })).data);
@@ -241,13 +237,11 @@ async function handleParameters(ctx: ToolContext, base: string, args: PartnerDir
   const hasKey = Boolean(args.pid && args.id);
   const key = () => odataKey({ Pid: args.pid ?? "", Id: args.id ?? "" });
   switch (args.action) {
-    case "list_string_parameters": {
-      const res = await client.get(`${base}/StringParameters`, queryOptions(args));
-      return ctx.ok(res.data, res.hasMore);
-    }
+    case "list_string_parameters":
+      return ctx.answer(await client.get(`${base}/StringParameters`, queryOptions(args)));
     case "get_string_parameter":
       if (!hasKey) return ctx.fail("INVALID_REQUEST", "pid and id required");
-      return ctx.ok((await client.get(`${base}/StringParameters${key()}`)).data);
+      return ctx.answer(await client.get(`${base}/StringParameters${key()}`));
     case "create_string_parameter":
       if (!args.pid || !args.id || args.value === undefined)
         return ctx.fail("INVALID_REQUEST", "pid, id, value required");
@@ -263,13 +257,11 @@ async function handleParameters(ctx: ToolContext, base: string, args: PartnerDir
       if (!hasKey) return ctx.fail("INVALID_REQUEST", "pid and id required");
       await client.delete(`${base}/StringParameters${key()}`);
       return ctx.ok({ success: true, deletedParameter: args.id });
-    case "list_binary_parameters": {
-      const res = await client.get(`${base}/BinaryParameters`, queryOptions(args));
-      return ctx.ok(res.data, res.hasMore);
-    }
+    case "list_binary_parameters":
+      return ctx.answer(await client.get(`${base}/BinaryParameters`, queryOptions(args)));
     case "get_binary_parameter":
       if (!hasKey) return ctx.fail("INVALID_REQUEST", "pid and id required");
-      return ctx.ok((await client.get(`${base}/BinaryParameters${key()}`)).data);
+      return ctx.answer(await client.get(`${base}/BinaryParameters${key()}`));
     case "create_binary_parameter":
       if (!args.pid || !args.id || !args.contentType || args.value === undefined) {
         return ctx.fail("INVALID_REQUEST", "pid, id, contentType, value required");

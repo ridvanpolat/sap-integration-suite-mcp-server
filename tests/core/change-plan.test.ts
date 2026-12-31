@@ -629,9 +629,56 @@ describe("the request in a plan", () => {
     for (const action of ["create_binary_parameter", "update_binary_parameter"]) {
       expect(await refusal(tool, { action, ...parameter, value: text })).toContain("has to be base64");
     }
+    const mapping = { ...parameter, id: "token_mapping", contentType: "xsl", value };
+    const file = await plan(tool, { action: "create_binary_parameter", ...mapping });
+    expect([file.untrusted.arguments["value"], file.untrusted.request.body?.["Value"]]).toEqual([shown, shown]);
     const named = await plan(tool, { action: "create_string_parameter", ...parameter, value: text });
     expect(named.untrusted.arguments["value"]).toBe(text);
     expect(named.untrusted.request.body).toMatchObject({ Value: text });
+  });
+
+  it.each([
+    ["db_password", false],
+    // A result shows it, and a plan is made to be passed on.
+    ["signing_key", false],
+    ["ADDRESS", true],
+    ["DB_PASSWORD_ALIAS", true],
+  ])("masks a string parameter of a partner if its name is one of a secret: %s", async (id, isShown) => {
+    await start({ SAP_EIC_URL: "https://eic.example.test/location/edge01" });
+    const saved = {
+      [`/StringParameters(Pid='acme',Id='${id}')`]: () => entity({ Pid: "acme", Id: id, Value: "old-tiger" }),
+    };
+    const about = (action: string, value: object) =>
+      plan("sap_eic_manage_partner_directory", { action, pid: "acme", id, ...value }, saved);
+    const created = await about("create_string_parameter", { value: "new-tiger" });
+    const updated = await about("update_string_parameter", { value: "new-tiger" });
+    const deleted = await about("delete_string_parameter", {});
+    const [before, after] = isShown ? ["old-tiger", "new-tiger"] : ["[REDACTED]", "[REDACTED]"];
+    for (const { untrusted } of [created, updated]) expect(untrusted.arguments["value"]).toBe(after);
+    expect(created.untrusted.request.body).toEqual({ Pid: "acme", Id: id, Value: after });
+    expect(updated.untrusted.request.body).toEqual({ Value: after });
+    for (const { state } of [updated, deleted]) {
+      expect(state.untrusted).toEqual({ Pid: "acme", Id: id, Value: before });
+    }
+    // Whoever approves it learns that something is hidden, and that a change of the present value goes unnoticed.
+    expect(Boolean(updated.notes?.some((note) => note.startsWith("Secrets in the arguments are masked.")))).toBe(
+      !isShown,
+    );
+    for (const { notes } of [updated, deleted]) {
+      expect(Boolean(notes?.some((note) => note.startsWith("Secrets in the state are masked")))).toBe(!isShown);
+    }
+  });
+
+  it("masks the parameters of a job by their names, among them those that a result would show", async () => {
+    const row = (name: string, value: string) => ({ Name: name, Value: value });
+    const rows = (value: string) => [row("db_password", value), row("jwt", value), row("Days", "30")];
+    const saved = { "/Jobs/42": () => Response.json({ ID: "42", Parameters: rows("old-tiger") }) };
+    const update = { action: "update", jobId: "42", parameters: rows("new-tiger"), schedule: { Hour: "1" } };
+    const { untrusted, state } = await plan("sap_eic_manage_job", update, saved);
+    const masked = rows("[REDACTED]");
+    expect(untrusted.arguments["parameters"]).toEqual(masked);
+    expect(untrusted.request.body?.["Parameters"]).toEqual(masked);
+    expect(state.untrusted).toMatchObject({ Parameters: masked });
   });
 
   it("isn't made for more values than anybody reads, and a large message can go as one text", async () => {

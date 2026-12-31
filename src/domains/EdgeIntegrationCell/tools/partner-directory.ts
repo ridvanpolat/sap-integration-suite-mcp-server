@@ -8,6 +8,7 @@ import { usedBy, type Arguments } from "../../../core/agent-audit/identifiers.js
 import { OTHER_FIELDS_UNKNOWN, target, type StateReader } from "../../../core/change-plan/state.js";
 import { hexText, odataKey } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
+import { isSecretParameterName } from "../../../core/redaction.js";
 import { defineTool } from "../../../core/tools.js";
 import { PartnerDirectorySchema, handlePartnerDirectoryAction } from "../shared.js";
 
@@ -82,6 +83,8 @@ export const partnerDirectoryTools = [
     },
     inputSchema: PartnerDirectorySchema,
     fileArguments: { create_binary_parameter: ["value"], update_binary_parameter: ["value"] },
+    secretArguments: ({ action, id }) =>
+      String(action).endsWith("_string_parameter") && isSecretParameterName(String(id), true) ? ["value"] : [],
     identifiers: {
       pid: usedBy(
         {

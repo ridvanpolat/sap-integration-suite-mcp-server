@@ -8,6 +8,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { EnvConfig } from "../../config/env.js";
 import type { Arguments } from "../agent-audit/identifiers.js";
+import { refuseMask } from "../authorize.js";
 import { canonicalDigest, NotCanonicalError } from "../canonical-json.js";
 import { errorResult, SapApiError, ToolInputError } from "../errors.js";
 import type { SapApiClient } from "../http/client.js";
@@ -16,7 +17,7 @@ import type { ResultSource } from "../results.js";
 import { hasMoreValues } from "../schema.js";
 import type { ToolContext, ToolDefinition } from "../tools.js";
 import { PlanningClient } from "./planning-client.js";
-import { shownArguments, shownFields, shownRequest, type Shown, type ShownRequest } from "./shown.js";
+import { declaredFor, shownArguments, shownFields, shownRequest, type Shown, type ShownRequest } from "./shown.js";
 import type { ChangeRequest, ChangeState, Details, Impact, Observed, StateReader } from "./state.js";
 
 /** A call that would change something. */
@@ -126,6 +127,7 @@ async function firstChange({ definition, args, config, context }: ChangeCall, pl
     config,
     isPlan: true,
     ok: () => ({ content: [] }),
+    answer: () => ({ content: [] }),
     page: () => ({ content: [] }),
     found: () => undefined,
     record: () => undefined,
@@ -171,18 +173,20 @@ export async function observe(call: ChangeCall): Promise<Observation | { readonl
   const { definition, args } = call;
   const read = stateReaderOf(definition, args);
   if (!read) throw new Error(`${definition.name} doesn't say how to read the state of this change`);
+  const masked = refuseMask(args);
+  if (masked) return { refused: masked };
   const reading = call.client.withContext({ ...call.context, readOnly: true });
   const client = new PlanningClient(reading, (request) => void call.client.urlOf(request));
   const { change, unused, refused } = await firstChange(call, client);
   if (refused) return { refused };
 
   const observed = await read({ args, change, client });
-  const { value: untrusted, masked } = shownFields(observed.state.untrusted ?? {}, definition);
+  const { value: untrusted, masked: hidden } = shownFields(observed.state.untrusted ?? {}, definition);
   const state = { ...observed.state, ...(observed.state.untrusted && { untrusted }) };
   const { note } = observed;
   const stateDigest = canonicalDigest(state);
   const forPeople = () => readForPeople(observed);
-  return { state, stateDigest, masked: masked.length > 0, change, unused, note, forPeople };
+  return { state, stateDigest, masked: hidden.length > 0, change, unused, note, forPeople };
 }
 
 /** What a person gets to see of a call. */
@@ -202,7 +206,8 @@ export function shownCall(call: ChangeCall, { change, unused }: Observation): Sh
   const { definition, args, sent } = call;
   const wasSent = (name: string) => typeof sent === "object" && sent !== null && Object.hasOwn(sent, name);
   const isUsed = (name: string) => !unused.includes(name);
-  const [shown, request] = [shownArguments(args, definition), shownRequest(change, definition)];
+  const declared = declaredFor(definition, args);
+  const [shown, request] = [shownArguments(args, declared), shownRequest(change, declared)];
   return {
     args: Object.fromEntries(Object.entries(shown.value).filter(([name]) => isUsed(name))),
     ignored: unused.filter(wasSent),

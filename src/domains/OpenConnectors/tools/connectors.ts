@@ -214,8 +214,7 @@ export const connectorsTools = [
           return ctx.ok({ success: true, deletedInstanceId: id });
         }
         case "get_config": {
-          const res = await client.get(resolveOcPath(`instances/${id}/configuration`));
-          return ctx.ok(res.data);
+          return ctx.answer(await client.get(resolveOcPath(`instances/${id}/configuration`)));
         }
         case "enable": {
           const res = await client.put(resolveOcPath(`instances/${id}/enabled`));

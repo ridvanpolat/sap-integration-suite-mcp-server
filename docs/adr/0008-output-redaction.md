@@ -1,6 +1,6 @@
 # ADR 0008 — Redaction policy for model-facing output
 
-- Status: Accepted. Changed on 2026-12-31: values whose name stands in another field
+- Status: Accepted. Changed on 2026-12-31: values with their name in another field, and no mask is written back
 - Findings: S6 (OWASP API3)
 
 ## Policy
@@ -10,8 +10,7 @@
 | Business metadata (names, ids, statuses, timestamps, configuration flags) | yes | |
 | Fields whose name denotes a credential: `password`, `passwd`, `pwd`, `secret`, `*secret`, `*password`, `*passphrase`, `*token` (except `*tokenurl`/`*tokentype`), `apikey`, `api_key`, `app_key`, `consumerkey`, `privatekey`, `authorization`, `cookie`, `client_secret` | masked as `[REDACTED]` | key-name based, any nesting depth, separators ignored (`oauth.api.secret`) |
 | API Management Key-Value Map entry `value` | masked | KVMs are used for secrets; names stay visible. The rule goes for the tool for these maps, for `sap_apim_query_entities` with `expand` and for the export tool |
-| Settings of a connector in Open Connectors, where SAP sends the name in `key` and the value in `propertyValue` or `defaultValue` | the value is masked if the name denotes a credential, such as `oauth.api.secret` | the names of the second row, because other answers have the same settings as fields, and those of the next row |
-| Externalized parameters of an integration flow in SAP's own form: from `sap_cpi_manage_designtime_artifact` with `configurations`, from the export tool, and wherever `$expand` brings them, which a test tenant refused with status 501 | the value is masked if the name speaks of a secret, such as `db_password`, or if it comes without its name | the same names as in [ADR 0019, section 3](0019-describing-an-integration-flow.md#3-secrets-are-masked-by-name-and-by-form), and `Authorization`. SAP sends the name and the value of a parameter in two fields, `ParameterKey` and `ParameterValue`, so the name of the field says nothing about the value. Any other value is shown as SAP has it, also with a password inside. A value without its name is masked only next to SAP's other fields for a parameter, because a message can have a field called `ParameterValue` as well |
+| Values whose name SAP sends in another field, such as parameters, headers and settings | the value is masked if the name speaks of a secret, or if it comes without its name | [the rule for them](#values-with-their-name-in-another-field) |
 | Business payloads: message bodies, attachments, stored entries, traced messages | only with `MCP_ALLOW_PAYLOAD_ACCESS=true` | off by default since [ADR 0013](0013-tool-visibility-and-payload-access.md); key-name masking still applies to JSON payloads |
 | Upstream error bodies | SAP error message kept; body truncated to 1,000 characters after redaction; HTML pages reduced to their title | |
 | Request URLs in errors and logs | method and path; query values replaced by `…` | filter values can contain personal data |
@@ -20,8 +19,53 @@
 `MCP_REDACT_SECRETS=false` returns raw values; it is an explicit, documented opt-out for
 operators whose model deployment is approved for secrets.
 
-Fields can be masked in JSON only. The export tool, which is off by default, returns everything else as SAP sends it.
-So the archive of an integration flow, in its format `binary`, has the values of all parameters.
+### Values with their name in another field
+
+SAP sends many things as a name and a value in two fields. The name of the field with the value says nothing there, so
+the name in the other one decides. One rule in `src/core/redaction.ts` does this for all that SAP says itself, and
+`tests/conformance/named-values.test.ts` compares it with every object in SAP's definitions:
+
+| What | Name | Value |
+|---|---|---|
+| Externalized parameters of an integration flow | `ParameterKey` | `ParameterValue` |
+| String parameters of the Partner Directory | `Id`, next to `Pid` | `Value` |
+| Custom header properties of a message, headers of a stored or a traced message, exchange properties, properties of attachments and run steps, attributes of adapters, protocol headers of business documents, tags of a package, parameters of a job | `Name` | `Value` |
+| Custom parameters of OAuth2 client credentials | `Key` | `Value` |
+| Runtime parameters of the Edge Integration Cell | `ID` | `Value` |
+| Properties of endpoints, attributes of applications and additional properties of products in API Management | `name` | `value` |
+| Settings of a connector and values of a formula's step in Open Connectors | `key` | `propertyValue`, `defaultValue` or `value` |
+
+- **The names** are those of [ADR 0019, section 3](0019-describing-an-integration-flow.md#3-secrets-are-masked-by-name-and-by-form),
+  those that end with `Authorization`, and those of a field in the table above. The last don't count for a parameter of a
+  flow or a partner: one with the name `private_key` or `credential` has the alias of what SAP keeps in its own store.
+- **A value without its name is masked** where SAP's type or the address says that it is one of these, because nobody can
+  tell what it holds. That happens after `$select=Value`, and in the export tool for an address that ends with `/Value`.
+  The Edge Integration Cell has types of its own for dates, durations and log levels, and those are shown.
+- **Shown in any case** are numbers and booleans, the binary parameters of a partner, which hold files that are of use
+  only as a whole, and an empty value, because it is worth knowing that nobody has set a password.
+- **How a step of a formula went is shown**, whatever the step is called: its status code, its method and path, its
+  error and whether it goes on. Open Connectors puts the name of the step in front of each name, as in
+  `getToken.response.code`. Otherwise nobody would see why a step with such a name fails.
+- **In the body of a message, a `Value` or `value` next to a name is shown.** The form of a body isn't SAP's, so the two
+  can mean anything, and what is masked in a message that has just left its queue is lost. The names of its own fields
+  count, and so do the pairs that only SAP has: `ParameterKey` with `ParameterValue`, and `key` with `propertyValue` or
+  `defaultValue`.
+- **The description of an integration flow goes by its own rules.** It looks at each value and also finds a credential by
+  its form. So it can show an `Authorization` that is just the name of a method.
+- **This finds the usual cases, not all.** A password in a header with the name `X-Login` is shown.
+
+Fields can be masked in JSON only. The export tool, which is off by default, returns everything else as SAP sends it:
+all that is asked for in its format `binary`, also if it is JSON, and the text of a single value at an address that ends
+with `/$value`. So the archive of an integration flow has the values of all parameters.
+
+### No mask is written back
+
+An agent that reads a value and saves it somewhere else, or sends an object back with one change, would put `[REDACTED]`
+in place of the secret, and SAP would report a success. So a change with these characters as a value is refused with
+`[INVALID_REQUEST]` before anything is sent, and so is the plan for it. That goes for every tool, for a value at any
+depth, and for one in a text that is JSON itself. A text that only mentions the mark is sent. `MCP_REDACT_SECRETS=false`
+doesn't turn this off, because plans are masked all the same. For the content of artifacts,
+[ADR 0023](0023-changing-the-content-of-artifacts.md) refuses the mark anywhere in a text.
 
 ## Consequences
 

@@ -40,7 +40,7 @@ import {
   type ContentAccess,
   type ScopeNames,
 } from "./access.js";
-import { authorizeCall, authorizePayload, authorizeTool } from "./authorize.js";
+import { authorizeCall, authorizePayload, authorizeTool, refuseMask } from "./authorize.js";
 import { addToCatalogue, recordRefusal } from "./refused-calls.js";
 import { removedNote, restrictTool, type ToolShape, type ToolView } from "./visibility.js";
 import {
@@ -65,7 +65,7 @@ import type { Identifiers, RecordedNames } from "./agent-audit/identifiers.js";
 import type { ResultSource, StructuredData, StructuredMode } from "./results.js";
 import { invalidArguments, longestPage, success, withStructuredError, type CursorPage } from "./tool-results.js";
 import { auditTargets } from "./redaction.js";
-import type { RequestContext, SapApiClient, SapClient } from "./apiClient.js";
+import type { ApiResponse, RequestContext, SapApiClient, SapClient } from "./apiClient.js";
 import { noRequests } from "./http/types.js";
 import { BulkheadRejectedError, type Bulkhead } from "./http/resilience.js";
 import { recordToolOutcome, withToolSpan } from "./tracing.js";
@@ -171,6 +171,8 @@ export interface ToolContext {
   readonly isPlan?: boolean;
   /** Wraps data into a success result, applying the redaction policy. */
   ok(data: unknown, more?: boolean | ResultOptions): McpToolResult;
+  /** The same for SAP's answer as it is, with what is known of it: whether it was cut, and how many entries there are. */
+  answer(response: ApiResponse): McpToolResult;
   /** The same for a page that goes on with a cursor: `build` makes one with at most so many entries, until it fits. */
   page(build: (most: number) => CursorPage): McpToolResult;
   /** Says what SAP returned, for a result that is not built with `ok`. The audit record counts a list. */
@@ -186,6 +188,8 @@ export interface ResultOptions {
   readonly hasMore?: boolean;
   /** Number of matches, when SAP counted them. */
   readonly totalCount?: number;
+  /** The request that `data` answers, for rows that don't say what they are. SAP's answer as `more` has all three. */
+  readonly url?: string;
   /** The same result under the names of the tool's output schema. */
   readonly structured?: StructuredData;
   /** What this server adds to SAP's answer, as a second text. Programs that read the first find it as it was. */
@@ -227,6 +231,10 @@ export interface ToolDefinition<S extends ToolShape = ToolShape> {
   readonly openWorld?: boolean;
   /** Additional output keys to mask (e.g. Key-Value Map `value`). */
   readonly redactKeys?: readonly string[];
+  /** The tool looks at each value itself and masks what is a secret, so its result isn't masked by names in other fields. */
+  readonly masksValues?: boolean;
+  /** Arguments that are a secret in this call because of what another one says. A plan masks them, also in the request. */
+  readonly secretArguments?: (args: Readonly<Record<string, unknown>>) => readonly string[];
   /** Paths of SAP's operations that take a POST and change nothing, so that a reading call can send it (ADR 0024). */
   readonly checks?: readonly string[];
   /** How many requests a call sends to SAP, by kind of call. docs/tools.md shows it, and a test counts them. */
@@ -324,6 +332,8 @@ async function execute<S extends ToolShape>(
     return { answer: toErrorResult(err) };
   }
   try {
+    const refused = context.readOnly ? undefined : refuseMask(args);
+    if (refused) return { answer: refused };
     if (policy.approval && !context.readOnly) {
       const { domain: service = "unknown", config } = deps;
       const client = deps.resolveClient();
@@ -355,8 +365,9 @@ async function execute<S extends ToolShape>(
         audited?.found(data, options.structured?.items);
         return success(definition, args, policy, data, options);
       },
+      answer: (response) => ctx.ok(response.data, response),
       page: (build) => {
-        const { data, structured } = longestPage(definition, policy, build);
+        const { data, structured } = longestPage(definition, args, policy, build);
         return ctx.ok(data, { structured });
       },
       found: (data) => audited?.found(data),

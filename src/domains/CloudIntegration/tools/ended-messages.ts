@@ -9,7 +9,6 @@
 import { z } from "zod";
 import { SapApiError } from "../../../core/apiClient.js";
 import { canPass } from "../../../core/errors.js";
-import { REDACTED, isSensitiveKey } from "../../../core/redaction.js";
 import { defineTool } from "../../../core/tools.js";
 import { readHeaders, type HeaderProperty } from "./custom-headers.js";
 import { MPL_ERROR_STATUSES, fewAtOnce } from "./diagnostics-support.js";
@@ -46,12 +45,11 @@ const NO_ROOM =
   "More messages were read than MCP_MAX_RESULT_BYTES leaves room for. The next page reads them again, which a smaller `top` avoids.";
 
 /** The properties with these names. */
-function headersOf(properties: readonly HeaderProperty[], names: readonly string[], mask: boolean): CustomHeader[] {
+function headersOf(properties: readonly HeaderProperty[], names: readonly string[]): CustomHeader[] {
   return names.flatMap((name) =>
     properties.flatMap((property) => {
       const value = property?.Name === name ? property.Value : undefined;
       if (value === undefined || value === null) return [];
-      if (mask && isSensitiveKey(name)) return [{ name, value: REDACTED }];
       return [{ name, value: typeof value === "string" ? value : JSON.stringify(value) }];
     }),
   );
@@ -147,7 +145,7 @@ export const endedMessagesTools = [
       "**When one second holds more messages than a page**, the tool reads that second whole and gives its messages out over several pages. `summary.covered.to` stays at the start of the second until the page that has the last of them. So a run that stops in between and starts again there gets some of these messages twice, and misses none. Each of these pages reads the whole second from SAP again, which a larger `top` saves. A second with more than 5,000 messages is refused with `PAYLOAD_TOO_LARGE`. The error names the second, and the `from` with which the list goes on after it, without its messages.",
       "**The next run** starts at `summary.covered.to` of the last page that you have kept, as `from`, whether or not the list was at its end. Keep messages by their GUID: one that ends again, for example after a retry, comes again with its new end. Without `to` the list ends five minutes before now, because SAP doesn't say how soon it logs a message. SAP also marks a message as `ABANDONED` some time after its processing was interrupted, and doesn't say which end it gets, so read the last day again once a day.",
       "**Messages with an error** have `error_read`. It is `false` if the text wasn't asked for, or if SAP didn't give it; `basis.notes` has the reason then. With `top` and `errorTexts` both 50, a page has every text there is. For one message, use `sap_cpi_get_message_processing_logs` with `detail: error_info`.",
-      "**Custom header properties** take one request for each message, because SAP doesn't give them with a list. So a page with `headerNames` has 100 messages at most, whatever `top` is. `custom_headers_read` is `false` for a message that SAP didn't give them for, for example because its log has just been deleted; `basis.notes` has the reason then. If it is `true` and there are no `custom_headers`, the message has none of these names. A property whose name is one of a credential, such as `ApiToken`, shows `[REDACTED]` (`MCP_REDACT_SECRETS`).",
+      "**Custom header properties** take one request for each message, because SAP doesn't give them with a list. So a page with `headerNames` has 100 messages at most, whatever `top` is. `custom_headers_read` is `false` for a message that SAP didn't give them for, for example because its log has just been deleted; `basis.notes` has the reason then. If it is `true` and there are no `custom_headers`, the message has none of these names. A property that is named like a secret, such as `ApiToken` or `Token-Id`, shows `[REDACTED]` ([ADR 0008](adr/0008-output-redaction.md#values-with-their-name-in-another-field), `MCP_REDACT_SECRETS`).",
       "**Flows that call each other.** `untrusted.predecessor_message_guid` names the message whose flow called this one, so the messages of a chain can be put in order ([SAP](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/using-ids-to-filter-messages-a820752.md)). It is missing after an aggregator, with AS2 and AS4, and if the calling adapter doesn't send the header `SAP_MessageProcessingLogId`. A caller outside SAP can send that header as well, so the ID is a claim, and the message that it names can be missing.",
       "**Long pages.** The default `MCP_MAX_RESULT_BYTES` of 1 MiB holds about 1,000 messages. A page that would be longer has fewer messages, and none is cut off. The setting has to be 8,192 at least.",
       "[ADR 0026](adr/0026-listing-ended-messages.md) says what the tool takes from SAP's documentation, and what a tenant has shown. [Listing every message](operations.md#listing-every-message) has the settings and the calls for a program that keeps message headers.",
@@ -177,9 +175,8 @@ export const endedMessagesTools = [
       ]);
 
       const { messages: candidates } = cutPage(stretch, span, top);
-      const mask = ctx.config?.redactSecrets !== false;
       const headers = await readEach(names.length > 0 ? candidates : [], async ({ guid }) =>
-        headersOf(await readHeaders(ctx.client, guid), names, mask),
+        headersOf(await readHeaders(ctx.client, guid), names),
       );
       const withError = candidates.filter(({ record }) => WITH_ERROR.has(record.Status)).slice(0, args.errorTexts);
       const errors = await readEach(withError, ({ record }) => messageError(ctx.client, record));

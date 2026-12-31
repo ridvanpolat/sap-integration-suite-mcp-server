@@ -97,8 +97,7 @@ export const catalogTools = [
       if (args.inlinecount) query["$inlinecount"] = args.inlinecount;
       if (args.skiptoken) query["$skiptoken"] = args.skiptoken;
 
-      const res = await client.get(`/api/v1/${args.entity}`, query);
-      return ctx.ok(res.data, res);
+      return ctx.answer(await client.get(`/api/v1/${args.entity}`, query));
     },
   }),
   defineTool({
@@ -131,8 +130,7 @@ export const catalogTools = [
       const alias = args.entity === "KeystoreEntries" && !/[=(]/.test(args.id);
       const keySegment = alias ? odataKey(hexText(args.id)) : odataEntityKey(CPI_ENTITY_KEYS[args.entity], args.id);
 
-      const res = await ctx.client.get(`/api/v1/${args.entity}${keySegment}`, query);
-      return ctx.ok(res.data);
+      return ctx.answer(await ctx.client.get(`/api/v1/${args.entity}${keySegment}`, query));
     },
   }),
 ];

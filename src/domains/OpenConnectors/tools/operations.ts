@@ -114,8 +114,7 @@ export const operationsTools = [
       }
 
       if (args.action === "list_disabled_polling") {
-        const res = await client.get(resolveOcPath("instances/event-polling-disabled"));
-        return ctx.ok(res.data);
+        return ctx.answer(await client.get(resolveOcPath("instances/event-polling-disabled")));
       }
 
       if (!args.jobId) {

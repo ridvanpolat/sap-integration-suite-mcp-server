@@ -749,6 +749,29 @@ describe("custom header properties", () => {
     expect(headersIn(await read(call))).toContainEqual({ name: "ApiToken", value: "acme4711" });
   });
 
+  it("are masked by the same names as in the other tool that shows them", async () => {
+    const secrets = [
+      "Authorization",
+      "Proxy-Authorization",
+      "Ocp-Apim-Subscription-Key",
+      "Token-Id",
+      "private_key",
+      "pwd_2",
+    ];
+    const others = ["order_number", "Token-Type", "SAP_Sender"];
+    const properties = [...secrets, ...others].map((name) => ({ Name: name, Value: `value of ${name}` }));
+    const shown = [
+      ...secrets.map((name) => ({ name, value: "[REDACTED]" })),
+      ...others.map((name) => ({ name, value: `value of ${name}` })),
+    ];
+    answering({ runs: [run] }, () => Response.json({ d: { results: properties } }));
+    expect(headersIn(await read({ ...args, headerNames: [...secrets, ...others] }))).toEqual(shown);
+    const detail = { messageGuid: run.guid, detail: "custom_headers" };
+    const result = await h!.client.callTool({ name: "sap_cpi_get_message_processing_logs", arguments: detail });
+    const rows = JSON.parse(textOf(result)) as Array<{ Name: string; Value: string }>;
+    expect(rows.map(({ Name: name, Value: value }) => ({ name, value }))).toEqual(shown);
+  });
+
   it("make a page of 100 messages at most, and the list still has every message once", async () => {
     // More than two pages of them within one second, and others around it.
     const runs = [

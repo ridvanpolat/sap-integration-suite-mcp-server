@@ -144,6 +144,7 @@ export const flowDescriptionTools = [
         ),
     },
     outputSchema: flowOutput,
+    masksValues: true,
     identifiers: { integrationFlowId: sapObject.flow },
     handler: async (args, ctx) => {
       const { client } = ctx;
