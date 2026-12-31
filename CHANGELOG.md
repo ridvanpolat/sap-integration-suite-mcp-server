@@ -4,7 +4,15 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [4.3.0] - 2026-12-31
+
+The health report now shows messages from before its time window that aren't finished, for example one that SAP has been
+trying again for days. The list of ended messages says which message called another one, and programs can read an
+integration flow from a file without the server. A server whose port is taken now ends instead of serving nobody. The
+container image is there for arm64 too.
+
+No tool, parameter or field is removed or renamed. A snapshot of `tools/list` differs in two tools: the description and
+the output schema of `sap_cpi_get_process_health`, and the output schema of `sap_cpi_list_ended_messages`.
 
 ### Added
 
