@@ -276,7 +276,7 @@ Guarantees:
   - Query parameters go through `query`.
   - It must lie in a service that SAP publishes for the domain; anything else answers `[NOT_AVAILABLE]` and is not sent.
 - **Size caps.** JSON and binary bodies are streamed and rejected once they exceed the limit (`[PAYLOAD_TOO_LARGE]`), before anything is buffered.
-- **Redaction.** JSON output follows the same redaction policy as the other tools; binary archives are returned unchanged.
+- **Redaction.** JSON output follows the same redaction policy as the other tools; binary archives are returned unchanged. So the archive of an integration flow has the values of all its parameters.
 - **Payloads need the switch.** `$value` of message store entries, attachments, traced messages, B2B documents, data store entries, variables, JMS messages and log files is refused with `[PAYLOAD_ACCESS_DISABLED]` unless `MCP_ALLOW_PAYLOAD_ACCESS=true`. Design-time archives are not affected.
 - **Traceable.** Requests carry the correlation and trace ids of the tool call and are logged with the caller.
 - **Stable error codes.** `[DOMAIN_NOT_CONFIGURED]`, `[INVALID_REQUEST]`, `[PAYLOAD_TOO_LARGE]` and the other codes of the [error model](docs/adr/0007-error-model.md) prefix error texts so pipelines can branch on them.

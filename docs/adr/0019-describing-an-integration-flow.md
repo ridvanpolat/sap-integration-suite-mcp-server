@@ -71,8 +71,9 @@ by a part of it, so values are masked before they are cut, and what stands close
 
 That finds the usual cases, not all: a password in a parameter named `Login` is shown. Whoever may call this tool
 sees what the service key can read at SAP. `MCP_REDACT_SECRETS=false` doesn't turn this masking off.
-`sap_cpi_manage_designtime_artifact` with `configurations` returns the same parameters in SAP's own form. It masks by
-name only, and nothing with `MCP_REDACT_SECRETS=false` ([ADR 0008](0008-output-redaction.md)).
+Other results have the same parameters in SAP's own form, such as that of `sap_cpi_manage_designtime_artifact` with
+`configurations`. There they are masked by name only, and not at all with `MCP_REDACT_SECRETS=false`
+([ADR 0008](0008-output-redaction.md)).
 
 ### 4. The server reads the archive and the model with code of its own
 

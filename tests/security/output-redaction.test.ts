@@ -108,6 +108,9 @@ describe("S6: secrets are masked in tool output by default", () => {
       parameter("OAuthClientSecret", "tiger-3"),
       parameter("Access Token", "tiger-4"),
       parameter("PWD", "tiger-5"),
+      // As the name of a field, neither of them would count.
+      parameter("db_password_old", "tiger-6"),
+      parameter("Access Key", "tiger-7"),
     ];
     const SHOWN = [
       parameter("Receiver_Address", "https://erp.example.test/orders?client=100"),
@@ -119,26 +122,60 @@ describe("S6: secrets are masked in tool output by default", () => {
       parameter("other_password", ""),
       parameter("new_password", null),
     ];
-    const read = async (rows: unknown, env: Record<string, string> = {}) => {
+    type Result = [tool: string, args: Record<string, unknown>, answer: (rows: unknown) => unknown];
+    /** Every way to get SAP's rows, and where they stand in SAP's answer. */
+    const RESULTS: Result[] = [
+      ["sap_cpi_manage_designtime_artifact", { action: "configurations", artifactId: "acme_orders" }, (rows) => rows],
+      [
+        "sap_cpi_get_entity",
+        {
+          entity: "IntegrationDesigntimeArtifacts",
+          id: "Id='acme_orders',Version='active'",
+          expand: "Configurations",
+        },
+        (rows) => ({ Id: "acme_orders", Configurations: { results: rows } }),
+      ],
+      [
+        "sap_cpi_query_entities",
+        { entity: "IntegrationPackages", expand: "IntegrationDesigntimeArtifacts/Configurations" },
+        (rows) => [
+          { Id: "acme", IntegrationDesigntimeArtifacts: { results: [{ Configurations: { results: rows } }] } },
+        ],
+      ],
+      [
+        "sap_export_get",
+        {
+          domain: "cloud-integration",
+          path: "/api/v1/IntegrationDesigntimeArtifacts(Id='acme_orders',Version='active')/Configurations",
+        },
+        (rows) => rows,
+      ],
+    ];
+    const rowsIn = (node: unknown): unknown[] => {
+      if (typeof node !== "object" || node === null) return [];
+      return "ParameterKey" in node ? [node] : Object.values(node).flatMap(rowsIn);
+    };
+    const read = async ([tool, args, answer]: Result, rows: unknown, env: Record<string, string> = {}) => {
       const { text, structured } = await callWith(
         { ...CHARACTERIZATION_ENV, ...env },
-        () => odata(rows),
-        "sap_cpi_manage_designtime_artifact",
-        { action: "configurations", artifactId: "acme_orders" },
+        () => odata(answer(rows)),
+        tool,
+        args,
       );
-      const { items } = JSON.parse(structured) as { items: Array<{ untrusted: unknown }> };
-      const [inText, inFields] = [JSON.parse(text) as unknown, items.map(({ untrusted }) => untrusted)];
-      expect(inFields).toEqual(inText);
+      const inText = rowsIn(JSON.parse(text));
+      // The export tool has its own form, and no other.
+      if (tool !== "sap_export_get") expect(rowsIn(JSON.parse(structured))).toEqual(inText);
       return inText;
     };
 
-    it("are shown without the values of those that are named like a secret", async () => {
+    it.each(RESULTS)("are shown without the values of those that are named like a secret: %s", async (...result) => {
       const masked = SECRET.map((row) => ({ ...row, ParameterValue: "[REDACTED]" }));
-      expect(await read([...SECRET, ...SHOWN])).toEqual([...masked, ...SHOWN]);
+      expect(await read(result, [...SECRET, ...SHOWN])).toEqual([...masked, ...SHOWN]);
     });
 
-    it("are shown as SAP has them when MCP_REDACT_SECRETS=false is set", async () => {
-      expect(await read([...SECRET, ...SHOWN], { MCP_REDACT_SECRETS: "false" })).toEqual([...SECRET, ...SHOWN]);
+    it.each(RESULTS)("are shown as SAP has them when MCP_REDACT_SECRETS=false is set: %s", async (...result) => {
+      const rows = [...SECRET, ...SHOWN];
+      expect(await read(result, rows, { MCP_REDACT_SECRETS: "false" })).toEqual(rows);
     });
 
     it("are masked by the same names as in the description of the flow", async () => {

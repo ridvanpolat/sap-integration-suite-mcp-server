@@ -175,6 +175,21 @@ describe("redaction", () => {
     expect(redactSensitive(input, { enabled: false })).toBe(input);
   });
 
+  it("masks the value of a parameter by the name in the field next to it", () => {
+    const row = (name: unknown, value: unknown) => ({ ParameterKey: name, ParameterValue: value });
+    const plain = [row("Receiver_Address", "https://erp.acme.example"), row("db_password", ""), row("API Key", null)];
+    const rows = [row("db_password", "s3cret"), ...plain];
+    expect(redactSensitive({ d: { results: rows } })).toEqual({
+      d: { results: [row("db_password", REDACTED), ...plain] },
+    });
+    expect(redactSensitive(rows, { enabled: false })).toBe(rows);
+    // Without the name nobody can tell what the value is.
+    expect(redactSensitive([{ ParameterValue: "s3cret" }, row(null, "s3cret")])).toEqual([
+      { ParameterValue: REDACTED },
+      row(null, REDACTED),
+    ]);
+  });
+
   it("masks more names where something is made to be passed on, and no number or switch", () => {
     const secrets = ["secretKey", "aws.secret.key", "accessKey", "account_key", "sharedKey", "signingKey"];
     const others = ["encryptionKey", "secrets", "refreshTokens", "pass", "jwt", "assertion", "signature"];

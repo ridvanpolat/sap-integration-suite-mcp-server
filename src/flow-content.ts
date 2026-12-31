@@ -8,9 +8,9 @@
  * doesn't fit them doesn't compile.
  */
 
+import { namesSecret as isSecret } from "./core/redaction.js";
 import { readZip as unzip } from "./core/zip.js";
 import {
-  namesSecret as isSecret,
   readFlowContent as read,
   type FlowContent as ReadContent,
 } from "./domains/CloudIntegration/tools/flow-content.js";

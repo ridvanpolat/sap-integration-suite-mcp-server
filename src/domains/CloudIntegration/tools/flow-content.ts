@@ -11,7 +11,7 @@
  */
 
 import { contentHash } from "../../../core/content-hash.js";
-import { REDACTED } from "../../../core/redaction.js";
+import { namesSecret, REDACTED } from "../../../core/redaction.js";
 import { readXml, XmlError, type XmlElement } from "../../../core/xml.js";
 import { readZip, ZipError, type ZipFile } from "../../../core/zip.js";
 import { ARCHIVE_LIMITS } from "./artifact-files.js";
@@ -37,35 +37,12 @@ export interface Parameter {
   readonly masked: boolean;
 }
 
-/** Not "private key": in a flow that is the alias of an entry in the keystore. */
-const SECRET_NAME = /passw|passphrase|pwd|secret|token|(?:api|access|account|auth|shared|subscription)_?key/;
-/** What ends like this names something next to the secret: the alias of a credential, the address of a token service. */
-const NAMES_NO_SECRET = /(?:alias|name|url|uri|endpoint|type)$/;
-
-/** Everybody names parameters as they like, so this errs on the side of masking. */
-export function namesSecret(name: string): boolean {
-  // After the first step there are never two "_" in a row, so one is all there can be at the end.
-  const plain = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/_$/, "");
-  return SECRET_NAME.test(plain) && !NAMES_NO_SECRET.test(plain);
-}
-
 export function describeParameter(row: Readonly<Record<string, unknown>>): Parameter | undefined {
   const { ParameterKey: name, ParameterValue: raw, DataType: type } = row;
   if (typeof name !== "string" || !name) return undefined;
   const value = typeof raw === "string" ? raw : "";
   if (value && namesSecret(name)) return { name, value: REDACTED, type, masked: true };
   return { name, value: shown(value), type, masked: masked(value) !== value.slice(0, MAX_READ) };
-}
-
-/** SAP's rows as they are, but without the value of a parameter that is named like a secret. */
-export function withoutSecrets(rows: unknown): unknown {
-  if (Array.isArray(rows)) return rows.map(withoutSecrets);
-  const { ParameterKey: name, ParameterValue: value } = (rows ?? {}) as Readonly<Record<string, unknown>>;
-  const isEmpty = value === undefined || value === null || value === "";
-  return isEmpty || !namesSecret(String(name)) ? rows : { ...(rows as object), ParameterValue: REDACTED };
 }
 
 /**

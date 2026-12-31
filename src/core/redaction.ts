@@ -5,7 +5,7 @@
  * (policy: docs/adr/0008-output-redaction.md):
  *   - request/response headers carrying credentials
  *   - URLs: query values are masked, credentials in the authority removed
- *   - objects: values of credential-like keys at any depth
+ *   - objects: values of credential-like keys at any depth, and of parameters with such a name
  */
 
 export const REDACTED = "[REDACTED]";
@@ -105,6 +105,31 @@ export function isSensitiveKey(key: string): boolean {
   return SENSITIVE_SUFFIXES.some((suffix) => k.endsWith(suffix));
 }
 
+/** Not "private key": in an integration flow that is the alias of an entry in the keystore. */
+const SECRET_NAME = /passw|passphrase|pwd|secret|token|(?:api|access|account|auth|shared|subscription)_?key/;
+/** What ends like this names something next to the secret: the alias of a credential, the address of a token service. */
+const NAMES_NO_SECRET = /(?:alias|name|url|uri|endpoint|type)$/;
+
+/** For names that people choose, such as those of parameters. They have no rules, so this errs on the side of masking. */
+export function namesSecret(name: string): boolean {
+  // After the first step there are never two "_" in a row, so one is all there can be at the end.
+  const plain = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/_$/, "");
+  return SECRET_NAME.test(plain) && !NAMES_NO_SECRET.test(plain);
+}
+
+/**
+ * SAP sends a parameter of an integration flow as two fields, so the name of the field says nothing about the value.
+ * Without the name of the parameter nobody can tell what the value is.
+ */
+function isSecretParameter(key: string, fields: object): boolean {
+  if (key !== "ParameterValue") return false;
+  const { ParameterKey: name } = fields as { readonly ParameterKey?: unknown };
+  return typeof name !== "string" || namesSecret(name);
+}
+
 export interface RedactOptions {
   /** When false the value is returned unchanged (explicit operator opt-out). */
   enabled?: boolean;
@@ -131,7 +156,8 @@ export function redactSensitive<T>(value: T, options: RedactOptions = {}): T {
     // `fromEntries` keeps a field with the name `__proto__`; an assignment would drop it without a trace.
     return Object.fromEntries(
       Object.entries(node).map(([key, child]: [string, unknown]) => {
-        const sensitive = isSensitiveKey(key) || extra.has(normalizeKey(key)) || isStrict(key, child);
+        const sensitive =
+          isSensitiveKey(key) || extra.has(normalizeKey(key)) || isStrict(key, child) || isSecretParameter(key, node);
         const masked = sensitive && child !== null && child !== undefined && child !== "";
         return [key, masked ? REDACTED : walk(child, depth + 1)];
       }),
