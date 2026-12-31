@@ -95,6 +95,74 @@ describe("S6: secrets are masked in tool output by default", () => {
     expect(structured).toContain("https://vendor.example.test");
   });
 
+  describe("the parameters of an integration flow", () => {
+    const parameter = (name: string, value: unknown) => ({
+      ParameterKey: name,
+      ParameterValue: value,
+      DataType: "xsd:string",
+      Description: `About ${name}`,
+    });
+    const SECRET = [
+      parameter("db_password", "tiger-1"),
+      parameter("Receiver API Key", "tiger-2"),
+      parameter("OAuthClientSecret", "tiger-3"),
+      parameter("Access Token", "tiger-4"),
+      parameter("PWD", "tiger-5"),
+    ];
+    const SHOWN = [
+      parameter("Receiver_Address", "https://erp.example.test/orders?client=100"),
+      parameter("db_password_alias", "ERP_DB"),
+      parameter("Token URL", "https://login.example.test/oauth/token"),
+      parameter("Private Key Alias", "acme_signing"),
+      parameter("Order Limit", "10"),
+      // That nobody has set a value is worth knowing, and no secret.
+      parameter("other_password", ""),
+      parameter("new_password", null),
+    ];
+    const read = async (rows: unknown, env: Record<string, string> = {}) => {
+      const { text, structured } = await callWith(
+        { ...CHARACTERIZATION_ENV, ...env },
+        () => odata(rows),
+        "sap_cpi_manage_designtime_artifact",
+        { action: "configurations", artifactId: "acme_orders" },
+      );
+      const { items } = JSON.parse(structured) as { items: Array<{ untrusted: unknown }> };
+      const [inText, inFields] = [JSON.parse(text) as unknown, items.map(({ untrusted }) => untrusted)];
+      expect(inFields).toEqual(inText);
+      return inText;
+    };
+
+    it("are shown without the values of those that are named like a secret", async () => {
+      const masked = SECRET.map((row) => ({ ...row, ParameterValue: "[REDACTED]" }));
+      expect(await read([...SECRET, ...SHOWN])).toEqual([...masked, ...SHOWN]);
+    });
+
+    it("are shown as SAP has them when MCP_REDACT_SECRETS=false is set", async () => {
+      expect(await read([...SECRET, ...SHOWN], { MCP_REDACT_SECRETS: "false" })).toEqual([...SECRET, ...SHOWN]);
+    });
+
+    it("are masked by the same names as in the description of the flow", async () => {
+      const rows = [...SECRET, ...SHOWN];
+      const { structured } = await callWith(
+        CHARACTERIZATION_ENV,
+        ({ pathname }) => {
+          if (pathname.endsWith("/Configurations")) return odata(rows);
+          if (pathname.endsWith("/$value")) return Response.json({}, { status: 403 });
+          if (pathname.endsWith("/$count")) return new Response("0");
+          return odata(pathname.includes("/IntegrationDesigntimeArtifacts(") ? { Id: "acme_orders" } : []);
+        },
+        "sap_cpi_describe_integration_flow",
+        { integrationFlowId: "acme_orders" },
+      );
+      const { item } = JSON.parse(structured) as {
+        item: { parameters: Array<{ untrusted: { name: string; value: string } }> };
+      };
+      expect(item.parameters).toHaveLength(rows.length);
+      const masked = item.parameters.filter(({ untrusted }) => untrusted.value === "[REDACTED]");
+      expect(masked.map(({ untrusted }) => untrusted.name)).toEqual(SECRET.map((row) => row.ParameterKey));
+    });
+  });
+
   it("returns raw values only when MCP_REDACT_SECRETS=false is set explicitly", async () => {
     const { text, structured } = await callWith(
       { ...CHARACTERIZATION_ENV, MCP_REDACT_SECRETS: "false" },

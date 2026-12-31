@@ -13,6 +13,7 @@ import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
 import { deployState, packageState } from "./change-state.js";
 import { artifactOutput, deploy, deploymentStatus } from "./deployment.js";
+import { withoutSecrets } from "./flow-content.js";
 
 export const designTools = [
   defineTool({
@@ -159,7 +160,8 @@ export const designTools = [
         }
         case "configurations": {
           const res = await client.get(`/api/v1/IntegrationDesigntimeArtifacts${keySegment}/Configurations`);
-          return show(res.data, res.hasMore);
+          const mask = ctx.config?.redactSecrets !== false;
+          return show(mask ? withoutSecrets(res.data) : res.data, res.hasMore);
         }
         case "deploy":
           return deploy({ type: "integration_flow", id: args.artifactId, version }, args.expectedContentHash, ctx);

@@ -60,6 +60,14 @@ export function describeParameter(row: Readonly<Record<string, unknown>>): Param
   return { name, value: shown(value), type, masked: masked(value) !== value.slice(0, MAX_READ) };
 }
 
+/** SAP's rows as they are, but without the value of a parameter that is named like a secret. */
+export function withoutSecrets(rows: unknown): unknown {
+  if (Array.isArray(rows)) return rows.map(withoutSecrets);
+  const { ParameterKey: name, ParameterValue: value } = (rows ?? {}) as Readonly<Record<string, unknown>>;
+  const isEmpty = value === undefined || value === null || value === "";
+  return isEmpty || !namesSecret(String(name)) ? rows : { ...(rows as object), ParameterValue: REDACTED };
+}
+
 /**
  * Puts in the values of `{{parameter}}`, but none that may be a secret. One without a value, or that SAP didn't give,
  * stays as it is. The rest of a long text is left out, once there is more than anybody reads.
