@@ -37,7 +37,12 @@ export const artifactOutput = toolOutputSchema(
     z.object({ untrusted: fieldsOfSap() }),
     z.object({
       task_id: z.string().optional().describe("From deploy and deploy_status: the ID of the deployment"),
-      status: z.string().optional().describe("From deploy_status: DEPLOYING, SUCCESS, FAIL or FAIL_ON_LICENSE_ERROR"),
+      status: z
+        .string()
+        .optional()
+        .describe(
+          "From deploy_status: DEPLOYING, SUCCESS, FAIL or FAIL_ON_LICENSE_ERROR. SUCCESS doesn't say that it has started",
+        ),
       content_hash: z
         .string()
         .nullable()
@@ -89,6 +94,7 @@ const WHAT_RUNS = "sap_cpi_manage_runtime_artifact with get_status shows which v
 const NO_TASK = `SAP has accepted the deployment and sent no ID of a task. ${WHAT_RUNS}`;
 const OTHER_ANSWER = `SAP's answer, which is here as SAP sent it, has nothing that looks like the ID of a task. ${WHAT_RUNS}`;
 const NO_STATUS = "SAP's answer has no status as SAP documents them, such as SUCCESS.";
+const DEPLOYED = `SAP has deployed it, which doesn't say that it has started. ${WHAT_RUNS}`;
 
 /** What SAP answers, or a note when it refuses. SAP can deploy what it doesn't show, so that stops nothing. */
 async function orNote<T>(
@@ -216,8 +222,7 @@ export async function deploy(
 ): Promise<McpToolResult> {
   const { client, approvedState: approved } = ctx;
   // It works without what is read around it, unless it is for a plan or to be compared with something.
-  const optional = new OptionalReads(client);
-  const found = await readToDeploy(ctx.isPlan || expected !== undefined ? client : optional, flow);
+  const found = await readToDeploy(ctx.isPlan || expected !== undefined ? client : new OptionalReads(client), flow);
   refuseOther(found, { expected, approved });
   ctx.record({ "targets.saved_version": found.version, "targets.content_hash": found.hash });
   let sent: unknown;
@@ -236,7 +241,8 @@ export async function deploy(
     throw error;
   }
   ctx.record({ "targets.task": taskIdOf(sent) });
-  const { answer, more } = deployed(sent, found, await readLatestCheck(optional, found));
+  // With time of its own: SAP can take long for the deployment.
+  const { answer, more } = deployed(sent, found, await readLatestCheck(new OptionalReads(client), found));
   return ctx.ok(answer, more);
 }
 
@@ -245,7 +251,7 @@ export function deploymentStatus(answer: unknown): { readonly added?: object; re
   const untrusted = asReturned(answer);
   const status = sapCode((untrusted as Row)["Status"]);
   const item = { ...compact({ task_id: taskIdOf(untrusted), status }), untrusted };
-  if (status !== undefined) return { structured: { item } };
-  const notes = [NO_STATUS];
-  return { added: { notes }, structured: { item, basis: { notes } } };
+  const note = status === undefined ? NO_STATUS : status === "SUCCESS" ? DEPLOYED : undefined;
+  if (note === undefined) return { structured: { item } };
+  return { added: { notes: [note] }, structured: { item, basis: { notes: [note] } } };
 }

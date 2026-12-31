@@ -3,7 +3,7 @@
 - Status: Accepted. Critical for security. Changed on 2026-12-27, while the code was written and after its review: there
   are three paths instead of two (section 2). A deployment reads what it deploys also when a plan has read it, stops if
   that isn't what was approved or named, and names no version of the check (section 3). *What a tenant has shown* added
-  on 2026-12-30
+  on 2026-12-30, with more of it on 2026-12-31
 - Related: ADR 0003 (access levels), ADR 0005 (resilience), ADR 0015 (published requests), ADR 0016 (structured
   results), ADR 0019 (content hash), ADR 0021 (approvals), ADR 0022 (reading content), ADR 0023 (changing content)
 
@@ -72,7 +72,7 @@ it today, and gets a note after it with the same facts, because some clients pas
 0016).
 
 `deploy_status` returns the same task ID with its status, so the two results together show what was deployed and whether
-it worked.
+it worked. `SUCCESS` doesn't mean that the flow has started, so there is a note then that says where to see that.
 
 The version and the hash are read right before the request to SAP, also when a plan has read them before (ADR 0021),
 because the artifact can have changed since. The check is read afterwards. So a deployment sends three requests more,
@@ -93,10 +93,11 @@ approved one all the same.
 This server changes no content yet. Once it does (ADR 0023), a deployment also has to wait for a change of the same flow
 that is being made, or that SAP doesn't show yet. That belongs to the code of ADR 0023.
 
-**None of the three reads may stop a deployment that worked without it before.** Each is sent once and gets ten seconds
-at most for an answer, and when it fails, the circuit breaker doesn't count that (ADR 0005). `basis` says what isn't
-known and why, and the hash is `null` then, for example for configure-only packages or while SAP blocks the download
-(ADR 0022). Two things remain: if SAP answers one of them with 429, the pause that it asks for holds the deployment back
+**None of the three reads may stop a deployment that worked without it before.** Each is sent once and gives way to
+other requests, and when it fails, the circuit breaker doesn't count that (ADR 0005). The two before the deployment get
+ten seconds together, with every wait, and the one after it gets ten of its own. `basis` says what isn't known and why,
+and the hash is `null` then, for example for configure-only packages or while SAP blocks the download (ADR 0022). Two
+things remain: if SAP answers one of them with 429, the pause that it asks for holds the deployment back
 as well, and they count for this server's own limit of requests to SAP. With `expectedContentHash` the content is
 needed, so the version and the content are read like everything else then: again after a failure, and for as long as
 `SAP_TIMEOUT_MS` allows.
@@ -106,16 +107,21 @@ version and the hash.
 
 ## What a tenant has shown
 
-On 2026-12-30 the tools ran against a test tenant on Cloud Foundry, with an integration flow and a script collection
-that were made for it and deleted afterwards.
+On 2026-12-30 and 2026-12-31 the tools ran against a test tenant on Cloud Foundry, with integration flows and script
+collections that were made for it and deleted afterwards.
 
-- **Validation**: SAP answered 202 with "Check execution result: Passed", so the outcome was `passed`.
-- **Design guidelines**: SAP accepted the check with 200 and a text of hexadecimal digits that looks like the ID of a
-  check. The result was there when the tool asked half a second later. Its status was `FAIL` for the flow and `PASS` for
+- **Validation**: SAP answered 202 with "Check execution result: Passed", so the outcome was `passed`. For a flow whose
+  script was missing, the text was "Check execution result: Failed" with a list of the errors as JSON, and the outcome
+  was `failed`.
+- **Design guidelines**: SAP accepted the check with 200 and 32 hexadecimal digits. The result was there a second later,
+  and those digits are its ID, for a flow and for a script collection. Its status was `FAIL` for the flow and `PASS` for
   the script collection, the tool knew the words of every guideline, and `ArtifactVersion` was the number of the saved
-  version. Whether that text is the ID of this result wasn't compared.
-- **Deployment**: SAP accepted it with 202, and the tool found no ID of a task in the answer. The report of the run
-  doesn't say what the answer was. The result now tells an empty answer from one in another form.
+  version.
+- **Deployment**: SAP accepted it with 202 and a text of eight characters: five letters, a dot and two digits. That is
+  the ID of the task, although it looks different from the one in SAP's example. `deploy_status` answered `DEPLOYING`
+  with it, and `SUCCESS` after 6.5 seconds.
+- **`SUCCESS` isn't the start**: `sap_cpi_manage_runtime_artifact` with `get_status` still said `STARTING` two minutes
+  later, when the flow was undeployed.
 - **Content hash**: SAP blocks the download (ADR 0022), so there was none, and the deployment went on. While the block
   lasts, a deployment with `expectedContentHash` ends with `NOT_AVAILABLE`, and none can be approved (ADR 0021).
 - **The number of a version isn't its content**: after a script had been replaced through SAP's API, SAP still named the
@@ -148,7 +154,5 @@ that were made for it and deleted afterwards.
   out without a deployment, so it names the role under `notChecked`.
 - With an approval, a deployment and its plan together send 13 requests instead of 9 and download three archives instead
   of two.
-- **Not confirmed on a tenant**: the text of a validation that fails, the form in which SAP returns the ID of a
-  deployment, whether SAP's answer to the start of a check is the ID of its result, and which role the guideline
-  operations need. SAP's list of permissions doesn't name one. `scripts/verify-tenant.ts` shows which words the results
-  have that are there already, and starts no check.
+- **Not confirmed on a tenant**: which role the guideline operations need. SAP's list of permissions doesn't name one.
+  `scripts/verify-tenant.ts` shows which words the results have that are there already, and starts no check.

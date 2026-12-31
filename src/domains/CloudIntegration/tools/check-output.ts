@@ -8,7 +8,7 @@ import { z } from "zod";
 import {
   itemSchema,
   sapCode,
-  sapGuid,
+  sapTaskId,
   timeSchema,
   toolOutputSchema,
   untrustedSchema,
@@ -132,7 +132,7 @@ export function checkResult(
       outcome,
       status: sapCode(check?.status),
       checked_at: checkedAt,
-      execution_id: sapGuid(check?.id),
+      execution_id: sapTaskId(check?.id),
       counts,
       guidelines:
         counts &&

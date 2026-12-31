@@ -109,7 +109,7 @@ Structured result:
   }[];
   item?: { // From every other action
     task_id?: string; // From deploy and deploy_status: the ID of the deployment
-    status?: string; // From deploy_status: DEPLOYING, SUCCESS, FAIL or FAIL_ON_LICENSE_ERROR
+    status?: string; // From deploy_status: DEPLOYING, SUCCESS, FAIL or FAIL_ON_LICENSE_ERROR. SUCCESS doesn't say that it has started
     content_hash?: string | null; // From deploy: what was saved right before. Null when that isn't known; basis says why
     content_hash_format?: "content-hash/v1";
     guidelines?: { // From deploy: the latest check of SAP's design guidelines for this version. The artifact can have changed since then without a new number

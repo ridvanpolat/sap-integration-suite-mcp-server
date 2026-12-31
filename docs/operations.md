@@ -299,7 +299,7 @@ the registration of a change needs:
 | `source` | customer, tenant and landscape, as you have set them |
 | `item.untrusted.artifact_id`, `item.untrusted.version` | the artifact, and the number of the version that `active` stood for |
 | `item.content_hash` | the [hash of its content](content-hash.md) |
-| `item.task_id` | what `deploy_status` takes, which then says whether the deployment has worked |
+| `item.task_id` | what `deploy_status` takes, which then says whether SAP has deployed the flow |
 | `item.guidelines` | status and time of the latest guideline check of this version, if there is one |
 
 - **To deploy what you have read**, name its `content_hash` as `expectedContentHash`. If the content is another one now,
@@ -314,20 +314,22 @@ the registration of a change needs:
   of its editor. Save a version before you deploy, and the number stands for what was deployed.
 - What SAP doesn't show is `null` or missing, `basis.notes` says why, and the deployment goes on. It works without the
   role `WorkspacePackagesRead` too, and then the result names only the artifact and the task. None of these reads is
-  sent again after a failure or gets more than ten seconds for an answer. If SAP answers one with 429, the deployment
+  sent again after a failure. Those before the deployment get ten seconds together, and the check after it gets ten more.
+  If SAP answers one with 429, the deployment
   waits as long as SAP asks for, or ends with `[UPSTREAM_RATE_LIMITED]` if that is longer than `SAP_TIMEOUT_MS`. With
   `expectedContentHash`, the version and the content are read like everything else, because the comparison needs them.
 - If SAP's answer leaves open whether the deployment has started, the error says so, with the version and the hash. Look
   at what runs before you deploy again.
+- **`SUCCESS` from `deploy_status` doesn't say that the flow has started.** On a test tenant it still had the status
+  `STARTING` two minutes later. `sap_cpi_manage_runtime_artifact` with `get_status` shows `STARTED`, or the error.
 - In the text, SAP's answer comes first, as it always has, and a second block has these facts.
 - Of the two [audit records](#audit-records-of-agent-calls), `change_completed` has them as `targets.saved_version`,
   `targets.content_hash` and `targets.task`.
 
 All of it has run against a test tenant on Cloud Foundry
-([ADR 0024](adr/0024-checking-and-handing-over.md#what-a-tenant-has-shown)): a validation that passed, checks of a flow
-and of a script collection, whose results were there within a second, and a deployment. Still to be found out: the text
-of a validation that fails, which role a check of the guidelines needs, and the form in which SAP returns the ID of a
-deployment.
+([ADR 0024](adr/0024-checking-and-handing-over.md#what-a-tenant-has-shown)): a validation that passed and one that
+failed, checks of a flow and of a script collection, whose results were there within a second, and a deployment. Still
+to be found out: which role a check of the guidelines needs.
 
 ### Results for programs
 
@@ -1002,7 +1004,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | `sap_cpi_check_artifact` answers `[UPSTREAM_FORBIDDEN]` for `validate` | SAP asks for the role `WorkspaceArtifactsDeploy`, although a validation deploys nothing | add the role if the key may deploy. Otherwise leave out the action |
 | `guideline_results` answers `not_found`, or with an old `checked_at` | nobody has checked the artifact, or SAP isn't done yet | start `check_guidelines` and ask again a little later |
 | `content_hash` is `null` after a deployment | `basis.notes` says why: SAP blocks the download (SAP Note 3869706), SAP hands out no content of packages that can only be configured, the key lacks `WorkspacePackagesRead`, or the archive that SAP sent names another version | the deployment has started all the same; `deploy_status` says how it went |
-| `task_id` is missing after a deployment | SAP's answer was empty or has another form than SAP's documentation shows | the deployment has started all the same. `sap_cpi_manage_runtime_artifact` with `get_status` shows which version runs, and since when. Please open an issue with the form of the answer, without the ID itself |
+| `task_id` is missing after a deployment | SAP's answer was empty, or has nothing that looks like an ID | the deployment has started all the same. `sap_cpi_manage_runtime_artifact` with `get_status` shows which version runs, and since when. Please open an issue with the form of the answer, without the ID itself |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
 | Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier. The pause it asked for (`Retry-After`), alone or with the requests that waited before this one, takes longer than the deadline | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |
 | 401 `The token's client application is not allowed` | the token's `azp`/`appid`/`client_id` is not in `MCP_AUTH_ALLOWED_CLIENTS` | add the application, or use the intended client |

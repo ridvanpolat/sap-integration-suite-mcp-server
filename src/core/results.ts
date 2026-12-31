@@ -129,6 +129,9 @@ export const sapCode = matching(/^[A-Z][A-Z0-9_]{0,63}$/);
 /** An ID that SAP's runtime makes, such as a message GUID; undefined for anything else. */
 export const sapGuid = matching(/^[A-Za-z0-9_-]{1,64}$/);
 
+/** The ID of a task or a check that SAP has started. That of a deployment has a dot in it, such as `aBcDe.01`. */
+export const sapTaskId = matching(/^[A-Za-z0-9._-]{1,64}$/);
+
 const hasValue = (value: unknown) => value !== undefined && value !== null && value !== "";
 
 /** Texts for an `untrusted` object, whatever type SAP sent. What has no value is left out. */
@@ -242,7 +245,7 @@ export function idIn(answer: unknown, field: string): string | undefined {
     typeof answer === "string"
       ? answer.trim().replace(/^(["'])(.*)\1$/, "$2")
       : (asReturned(answer) as Readonly<Record<string, unknown>>)[field];
-  return typeof id === "string" && /\d/.test(id) ? sapGuid(id) : undefined;
+  return typeof id === "string" && /\d/.test(id) ? sapTaskId(id) : undefined;
 }
 
 /** The common shape of tools without an output schema: what SAP returned, as text by others. */
