@@ -6,6 +6,7 @@
  * Reads specs/CloudIntegration/IntegrationContent.yaml.
  */
 
+import { sapObject, type Identifier } from "../../../core/agent-audit/identifiers.js";
 import type { BinaryPayload, SapClient } from "../../../core/apiClient.js";
 import { contentHash } from "../../../core/content-hash.js";
 import { SapApiError, ToolInputError } from "../../../core/errors.js";
@@ -31,6 +32,10 @@ const COLLECTIONS: Readonly<Record<ArtifactType, string>> = {
   message_mapping: "MessageMappingDesigntimeArtifacts",
   value_mapping: "ValueMappingDesigntimeArtifacts",
 };
+
+/** Where an audit record has the ID of an artifact. */
+export const artifactName: Identifier = (id, { artifactType }) =>
+  artifactType === "integration_flow" ? [sapObject.flow, id] : ["targets.artifact", id];
 
 export interface SavedArtifact {
   readonly type: ArtifactType;
@@ -125,9 +130,11 @@ const partsOf = (version: string) =>
     .map(Number)
     .join(".");
 
-/** Whether these are two numbers, and not of the same version. Nobody can tell for a name such as `active`. */
-export const areOtherVersions = (one: string, other: string | undefined): boolean =>
-  other !== undefined && NUMBER.test(one) && NUMBER.test(other) && partsOf(one) !== partsOf(other);
+/** Whether these are numbers of the same version. Undefined when one is none, such as `active`, which can be any. */
+export const isSameVersion = (one: string | undefined, other: string | undefined): boolean | undefined =>
+  NUMBER.test(one ?? "") && NUMBER.test(other ?? "") ? partsOf(String(one)) === partsOf(String(other)) : undefined;
+
+export const areOtherVersions = (one: string, other: string | undefined) => isSameVersion(one, other) === false;
 
 /**
  * The types that SAP calls resources, by their usual endings, and JSON and XML files next to them. The parameters of a

@@ -74,12 +74,14 @@ export class ScopedClient extends RequestVerbs {
   }
   async request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
     const method = (options.method ?? "GET").toUpperCase();
+    const isCheck = method === "POST" && this.context.checks?.includes(options.path) === true;
     // A wrong classification must not end in a change that nobody was asked about or recorded.
-    if (this.context.readOnly && method !== "GET") {
+    if (this.context.readOnly && method !== "GET" && !isCheck) {
       throw new Error(`This call is classed as reading, so it can't send ${method}. Nothing was sent.`);
     }
     return this.base.request<T>({
       ...options,
+      changesNothing: isCheck,
       signal: firstOf(options.signal, this.context.signal),
       headers: { ...this.context.headers, ...options.headers },
       log: options.log ?? this.context.log,

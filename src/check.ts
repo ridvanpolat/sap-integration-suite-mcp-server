@@ -139,10 +139,17 @@ async function checkService(checked: ServiceToCheck, logger: Logger): Promise<Fi
   let failed = false;
   const answered = () => found.works.length + found.missingRoles.length > 0;
 
+  const log = (error: unknown, { permission }: CheckItem) =>
+    logger.warn("check.failed", {
+      domain: entry.key,
+      permission,
+      code: codeOf(error),
+      message: messageOf(error),
+    });
   const fail = (error: unknown, reason: string, item: CheckItem = { service }) => {
     const code = codeOf(error);
     found.failed.push({ ...item, code, reason });
-    logger.warn("check.failed", { domain: entry.key, permission: item.permission, code, message: messageOf(error) });
+    log(error, item);
     if (!item.permission || code === "UPSTREAM_UNAUTHORIZED") failed = true;
     else if (code in SERVICE_FAILURES && !answered()) failed = true;
   };
@@ -178,25 +185,37 @@ async function checkService(checked: ServiceToCheck, logger: Logger): Promise<Fi
   }
 
   const limits = accessLimits(buildToolPolicy(config, { approval }));
+  const asked = new Set<string>();
   for (const permission of permissions) {
     const { name, opens, probe, optional } = permission;
     const calls = neededCalls(permission, tools, limits);
     if (!calls) continue;
     const item: CheckItem = { service, permission: name, opens, tools: calls, ...(optional && { optional }) };
-    if (!probe) {
+    const read = typeof probe === "function" ? probe(config) : probe;
+    const asking = `${name} ${read?.path}`;
+    // Something optional can take a role that other tools need anyway. Then it's in the report already.
+    if (optional && asked.has(asking)) continue;
+    asked.add(asking);
+    if (!read) {
       found.notChecked.push({ ...item, reason: "Only the call itself would show it." });
     } else if (failed) {
       found.notChecked.push({ ...item, reason: "Not asked, because the service failed." });
     } else {
-      const { path, query } = typeof probe === "function" ? probe(config) : probe;
       try {
         // One after the other: SAP limits the requests of a tenant.
-        await client.get(path, query);
+        await client.get(read.path, read.query);
         found.works.push(item);
       } catch (error) {
         const section = sectionFor(error, permission, answered());
-        if (section === "failed") fail(error, reasonFor(codeOf(error)), item);
-        else found[section].push(item);
+        const code = codeOf(error);
+        if (section !== "failed") {
+          found[section].push(item);
+        } else if (optional && code !== "UPSTREAM_UNAUTHORIZED" && (code === "UPSTREAM_ERROR" || answered())) {
+          log(error, item);
+          found.notChecked.push({ ...item, reason: `${reasonFor(code)} The tools work without it.` });
+        } else {
+          fail(error, reasonFor(code), item);
+        }
       }
     }
   }

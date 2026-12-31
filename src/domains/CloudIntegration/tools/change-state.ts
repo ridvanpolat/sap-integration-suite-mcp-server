@@ -5,16 +5,17 @@
  */
 
 import type { Arguments } from "../../../core/agent-audit/identifiers.js";
-import type { SapClient } from "../../../core/apiClient.js";
+import { OptionalReads, type SapClient } from "../../../core/apiClient.js";
 import { ifThere, target, type Impact, type StateReader } from "../../../core/change-plan/state.js";
 import { SapApiError, ToolInputError } from "../../../core/errors.js";
 import { odataAnd, odataDateCompare, odataEq, odataKey } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
 import { sapCode } from "../../../core/results.js";
 import { compact, countMessages, epochMs, iso } from "./diagnostics-support.js";
-import { artifactPath, downloadArchive, DownloadBlockedError } from "./artifact-files.js";
-import { readFlowContent } from "./flow-content.js";
+import { artifactPath, DownloadBlockedError, readArtifact, versionIn, type SavedArtifact } from "./artifact-files.js";
+import { doubtsAbout, shownCheck } from "./deployment.js";
 import { endpointsOf, type Row } from "./flow-endpoints.js";
+import { asText, guidelineChecks, latestOf } from "./guidelines.js";
 import { DAY_MS } from "./time-window.js";
 
 const textOf = (args: Arguments, name: string) => {
@@ -30,16 +31,24 @@ const NOT_HERE =
   "Nobody could tell what gets deployed, so this deployment can't be planned or approved here. Deploy it in SAP's web interface.";
 const NO_CONTENT = `SAP doesn't hand out the content of this integration flow, which is so for packages that can only be configured. ${NOT_HERE}`;
 
-/** The hash of what is saved, with its parameters: a flow can be changed without a new version. */
-async function hashOf(client: SapClient, saved: string): Promise<string | undefined> {
-  const archive = await ifThere(downloadArchive(client, saved).then((data) => ({ data }))).catch((error: unknown) => {
+const NO_HASH = "This change can't be planned: a file name in the archive that SAP sent has a control character.";
+
+interface SavedContent {
+  readonly hash: string;
+  /** That the archive names, if it names one. */
+  readonly version: string | undefined;
+}
+
+/** What is saved, with its parameters: a flow can be changed without a new version. */
+async function readSaved(client: SapClient, flow: SavedArtifact): Promise<SavedContent | undefined> {
+  const found = await ifThere(readArtifact(client, flow).then((data) => ({ data }))).catch((error: unknown) => {
     if (error instanceof SapApiError && error.status === 400) throw new ToolInputError(NO_CONTENT, "NOT_AVAILABLE");
     throw error instanceof DownloadBlockedError ? new DownloadBlockedError(NOT_HERE) : error;
   });
-  if (!archive) return undefined;
-  const { hash, notes } = await readFlowContent(archive.data, new Map());
-  if (hash) return hash;
-  throw new ToolInputError(`This change can't be planned. ${notes.join(" ")}`, "UPSTREAM_INVALID_RESPONSE");
+  if (!found) return undefined;
+  const { hash, files } = found.data;
+  if (hash === undefined) throw new ToolInputError(NO_HASH, "UPSTREAM_INVALID_RESPONSE");
+  return { hash, version: versionIn(files) };
 }
 
 const readRunning = (client: SapClient, id: string) =>
@@ -57,26 +66,38 @@ async function impactOf(client: SapClient, id: string, running: Row): Promise<Im
   return { status: sapCode(running["Status"]), inbound_endpoints: endpoints.length, messages_24h: messages };
 }
 
+const NO_CHECK = "Whether this version follows SAP's design guidelines isn't known: no check of it was found.";
+
 /** Of a flow that is deployed: what is saved, and what runs. */
 export const deployState: StateReader = async ({ args, client }) => {
   const id = textOf(args, "artifactId");
-  const saved = artifactPath({ type: "integration_flow", id, version: textOf(args, "version") || "active" });
-  const [artifact, hash, deployment] = await Promise.all([
+  const flow = { type: "integration_flow", id, version: textOf(args, "version") || "active" } as const;
+  const saved = artifactPath(flow);
+  const [artifact, content, deployment] = await Promise.all([
     ifThere(client.get<Row | null>(saved)),
-    hashOf(client, saved),
+    readSaved(client, flow),
     readRunning(client, id),
   ]);
   // Without the hash nobody would know what gets deployed, so there is no plan then.
-  if (artifact && hash === undefined) throw new ToolInputError(NO_CONTENT, "NOT_AVAILABLE");
+  if (artifact && !content) throw new ToolInputError(NO_CONTENT, "NOT_AVAILABLE");
   const running = deployment?.data ?? {};
+  const number = artifact?.data?.["Version"];
   return {
     state: {
       checked: true,
       exists: artifact !== undefined,
-      ...compact({ content_hash: hash, deployed_at: deployedAt(running) }),
-      untrusted: compact({ saved_version: artifact?.data?.["Version"], deployed_version: running["Version"] }),
+      ...compact({ content_hash: content?.hash, deployed_at: deployedAt(running) }),
+      untrusted: compact({ saved_version: number, deployed_version: running["Version"] }),
     },
+    note: doubtsAbout(flow.version, asText(number), content?.version),
     impact: () => (deployment ? impactOf(client, id, running) : {}),
+    details: artifact && {
+      "Whether somebody has checked the design guidelines": async () => {
+        const checks = await guidelineChecks(new OptionalReads(client), saved);
+        const guidelines = shownCheck(latestOf(checks, number));
+        return guidelines ? { guidelines } : { note: NO_CHECK };
+      },
+    },
   };
 };
 

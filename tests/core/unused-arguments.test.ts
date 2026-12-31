@@ -13,6 +13,7 @@ import { classifyAccess } from "../../src/core/access.js";
 import { watchArguments } from "../../src/core/change-plan/plan.js";
 import { PlanningClient } from "../../src/core/change-plan/planning-client.js";
 import { shownArguments, shownRequest } from "../../src/core/change-plan/shown.js";
+import { contentHash } from "../../src/core/content-hash.js";
 import { errorResult, type McpToolResult } from "../../src/core/errors.js";
 import type { SapClient } from "../../src/core/http/types.js";
 import { REDACTED } from "../../src/core/redaction.js";
@@ -21,6 +22,7 @@ import { generateCases, MANUAL_CASES, type ListedTool, type ToolCase } from "../
 import { CHARACTERIZATION_ENV, connectHarness } from "../characterization/harness.js";
 import { AcceptingClient } from "../support/accepting-client.js";
 import { allTools } from "../support/tools.js";
+import { zipOf } from "../support/zip.js";
 
 type Fields = Record<string, unknown>;
 
@@ -65,6 +67,21 @@ const BASE64 = ["create_binary_parameter", "update_binary_parameter"].map((actio
   args: { action, ...PARTNER, contentType: "crt", value: "AAAA" },
 }));
 
+/** What the artifact holds that a deployment is compared with (ADR 0024). */
+const FILES = [{ path: "META-INF/MANIFEST.MF", content: "Bundle-Version: 1.0.7" }];
+const HASH = contentHash(FILES.map(({ path, content }) => ({ path, content: Buffer.from(content) })));
+const DEPLOYMENT: ToolCase = {
+  id: "deployment",
+  tool: "sap_cpi_manage_designtime_artifact",
+  args: { action: "deploy", packageId: "acme", artifactId: "acme_orders", taskId: "1", expectedContentHash: HASH },
+};
+
+/** An SAP that has the artifact, and nothing else of its own. */
+const sapWithArtifact = () =>
+  new AcceptingClient((path) =>
+    path.endsWith("/$value") ? { base64: zipOf(FILES).toString("base64") } : { PackageId: "acme", Version: "1.0.7" },
+  );
+
 /** The partner directory of an edge runtime can be changed at the address of its location only. */
 const config = parseEnvConfig({ ...CHARACTERIZATION_ENV, SAP_EIC_URL: "https://eic.example.test/location/edge01" });
 
@@ -78,7 +95,8 @@ interface Change {
 async function run({ definition }: Change, args: Fields, client: SapClient) {
   const watched = watchArguments(args);
   const ok = (): McpToolResult => ({ content: [] });
-  const ctx = { client, config, ok, found: () => undefined, fail: errorResult, request: {}, signal: undefined };
+  const [found, record] = [() => undefined, () => undefined];
+  const ctx = { client, config, ok, found, record, fail: errorResult, request: {}, signal: undefined };
   const answer = await Promise.resolve(definition.handler(watched.args, ctx as never)).catch(() => undefined);
   return { refused: answer === undefined || answer.isError === true, unused: watched.unused() };
 }
@@ -91,7 +109,7 @@ const sentTo = ({ requests }: AcceptingClient) =>
 function otherValues(value: unknown, schema: z.ZodType | undefined): unknown[] {
   const { enum: choices = [] } = schema ? z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) : {};
   const others: unknown[] = [undefined, ...choices];
-  if (typeof value === "string") others.push(`${value}x`, "https://other.example.test/x", "AA==");
+  if (typeof value === "string") others.push(`${value}x`, "https://other.example.test/x", "AA==", "0".repeat(64));
   if (typeof value === "number") others.push(value + 1, value - 1);
   if (typeof value === "boolean") others.push(!value);
   if (Array.isArray(value)) others.push([], [...(value as unknown[]), ...(value as unknown[])]);
@@ -120,14 +138,13 @@ describe("every change", () => {
         .filter((action) => classifyAccess(access, { action }) !== "read")
         .map((action) => `${name} ${action ?? ""}`),
     );
-    changes = [...generateCases(tools as ListedTool[]), ...MANUAL_CASES, ...MORE_CASES, ...BASE64].flatMap(
-      ({ id, tool, args }) => {
-        const definition = definitions.get(tool);
-        if (!definition || classifyAccess(definition.access, args) === "read") return [];
-        const { success, data } = z.object(definition.inputSchema).safeParse(args);
-        return success ? [{ id, definition, args: data }] : [];
-      },
-    );
+    const generated = generateCases(tools as ListedTool[]);
+    changes = [...generated, ...MANUAL_CASES, ...MORE_CASES, ...BASE64, DEPLOYMENT].flatMap(({ id, tool, args }) => {
+      const definition = definitions.get(tool);
+      if (!definition || classifyAccess(definition.access, args) === "read") return [];
+      const { success, data } = z.object(definition.inputSchema).safeParse(args);
+      return success ? [{ id, definition, args: data }] : [];
+    });
   });
   // Some requests contain the time and an ID made up for them.
   beforeEach(() => {
@@ -154,9 +171,9 @@ describe("every change", () => {
 
   it("has read all it uses, and shows all it sends, when its first request that changes something is due", async () => {
     for (const change of changes) {
-      const planning = new PlanningClient(new AcceptingClient());
+      const planning = new PlanningClient(sapWithArtifact());
       const planned = await run(change, change.args, planning);
-      const client = new AcceptingClient();
+      const client = sapWithArtifact();
       expect(planned.unused, change.id).toEqual((await run(change, change.args, client)).unused);
       const [first, ...others] = client.changes;
       const { method, path, query, headers, body, carries } = first ?? {};
@@ -183,9 +200,9 @@ describe("every change", () => {
       let least = args;
       for (const name of Object.keys(args)) {
         const { [name]: _left, ...rest } = least;
-        if (!(await run(change, rest, new AcceptingClient())).refused) least = rest;
+        if (!(await run(change, rest, sapWithArtifact())).refused) least = rest;
       }
-      const client = new AcceptingClient();
+      const client = sapWithArtifact();
       await run(change, least, client);
       const named = JSON.stringify(least);
       const sent = Object.values(client.changes[0]?.body ?? {}).flatMap(valuesIn);
@@ -210,7 +227,7 @@ describe("every change", () => {
       );
       const others = Object.entries(args).filter(([name]) => !defaults.some(([other]) => other === name));
       const sent = async (fields: Fields) => {
-        const client = new AcceptingClient();
+        const client = sapWithArtifact();
         await run(change, z.object(definition.inputSchema).parse(fields), client);
         return sentTo(client);
       };
@@ -242,7 +259,7 @@ describe("every change", () => {
         }),
       );
       const secret = marked(filled, shownArguments(filled, definition).value) as Fields;
-      const planning = new PlanningClient(new AcceptingClient());
+      const planning = new PlanningClient(sapWithArtifact());
       await run(change, secret, planning);
       if (!planning.change || !JSON.stringify(secret).includes(SECRET)) continue;
       expect(JSON.stringify(shownRequest(planning.change, definition).value), id).not.toContain(SECRET);
@@ -255,7 +272,7 @@ describe("every change", () => {
     const compared = new Set<string>();
     for (const change of changes) {
       const { args, definition } = change;
-      const whole = new AcceptingClient();
+      const whole = sapWithArtifact();
       const { refused, unused } = await run(change, args, whole);
       if (refused) continue;
       const withoutEffect: string[] = [];
@@ -263,7 +280,7 @@ describe("every change", () => {
         let counts = false;
         for (const other of otherValues(args[name], definition.inputSchema[name])) {
           const { [name]: _left, ...rest } = args;
-          const changed = new AcceptingClient();
+          const changed = sapWithArtifact();
           const result = await run(change, other === undefined ? rest : { ...rest, [name]: other }, changed);
           counts ||= result.refused || sentTo(changed) !== sentTo(whole);
         }

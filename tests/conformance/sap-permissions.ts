@@ -13,8 +13,10 @@
  *   ISuite_Event_Mesh/service-descriptor-syntax-b70eaad.md
  *
  * SAP names no role for: the endpoints of deployed flows (taken for reading the flows), the status of a
- * deployment (taken for starting it), the log files as an API (the role is that of the monitor's page),
- * moving JMS messages (taken for retrying them), and the content of a JMS message (a role collection only).
+ * deployment (taken for starting it), checks of the design guidelines (taken for reading the artifacts), the
+ * log files as an API (the role is that of the monitor's page), moving JMS messages (taken for retrying them),
+ * and the content of a JMS message (a role collection only). For a validation it asks for "write permissions
+ * to deploy".
  */
 
 type Rule = readonly [request: RegExp, permission: string];
@@ -31,8 +33,12 @@ const RULES: Readonly<Record<string, readonly Rule[]>> = {
     ],
     [/^(?:POST|PUT|DELETE) \/api\/v1\/IntegrationPackages\b/, "WorkspacePackagesEdit"],
     [
-      /^(?:POST \/api\/v1\/DeployIntegrationDesigntimeArtifact|GET \/api\/v1\/BuildAndDeployStatus)\b/,
+      /^(?:POST \/api\/v1\/(?:Deploy|Validate)IntegrationDesigntimeArtifact|GET \/api\/v1\/BuildAndDeployStatus)\b/,
       "WorkspaceArtifactsDeploy",
+    ],
+    [
+      /^POST \/api\/v1\/Execute(?:Integration|ScriptCollection)DesigntimeArtifactsGuidelines\b/,
+      "WorkspacePackagesRead",
     ],
     [/^DELETE \/api\/v1\/IntegrationRuntimeArtifacts\b/, "MonitoringArtifactsDeploy"],
     [

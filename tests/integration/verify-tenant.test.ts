@@ -139,8 +139,14 @@ function readActions(access: AccessSpec): string[] {
     .map(([action]) => action);
 }
 
+/** An integration flow that runs. */
+const flow = (at: string) =>
+  at.endsWith("/IntegrationRuntimeArtifacts")
+    ? Response.json({ d: { results: [{ ...ENTRY, Type: "INTEGRATION_FLOW" }] } })
+    : undefined;
+
 describe("a run on a tenant that has everything", () => {
-  const { fetch, sent } = tenant();
+  const { fetch, sent } = tenant(flow);
   let report = "";
   beforeAll(async () => {
     report = await verifyTenant(ALL_SERVICES, { fetch });
@@ -183,6 +189,7 @@ describe("a run on a tenant that has everything", () => {
         "[NOT_AVAILABLE]",
         "no example on this tenant",
         "not run: returns payloads",
+        "not run: sends a POST",
         "not run: shows files of artifacts",
         "ok",
       ].sort(),
@@ -218,7 +225,8 @@ describe("the calls that take a setting", () => {
         const files = ["acme.iflw", "acme.groovy"].map((name) => ({ path: name, content: "acme4711" }));
         return new Response(new Uint8Array(zipOf(files)));
       }
-      const types = ["MESSAGE_QUEUE", "INTEGRATION_FLOW"];
+      // The first two are of kinds that not every tool takes: SAP has guidelines for flows and script collections only.
+      const types = ["MESSAGE_QUEUE", "VALUE_MAPPING", "INTEGRATION_FLOW"];
       return at.endsWith("/IntegrationRuntimeArtifacts")
         ? Response.json({ d: { results: types.map((Type) => ({ ...ENTRY, Type })) } })
         : undefined;
@@ -226,7 +234,13 @@ describe("the calls that take a setting", () => {
     const allowed = { ...CPI, MCP_ALLOW_CONTENT_READS: "true", MCP_ALLOW_PAYLOAD_ACCESS: "true" };
     const report = await verifyTenant(allowed, { fetch });
     expect(outcomes(report, "sap_cpi_read_artifact_content")).toEqual(["list: ok", "read: ok", "compare: ok"]);
-    expect(rowsOf(report).filter(({ outcome }) => outcome.startsWith("not run"))).toEqual([]);
+    expect(outcomes(report, "sap_cpi_check_artifact")).toContain("guideline_results: ok");
+    // SAP takes these two as a POST, which no setting allows here.
+    const left = rowsOf(report).filter(({ outcome }) => outcome.startsWith("not run"));
+    expect(left.map(({ call, outcome }) => `${call}: ${outcome}`)).toEqual([
+      "validate: not run: sends a POST",
+      "check_guidelines: not run: sends a POST",
+    ]);
     expect(report).not.toMatch(VALUES);
   });
 });
@@ -334,11 +348,6 @@ describe("a list of messages by their end", () => {
 });
 
 describe("the content hash of a flow", () => {
-  const flow = (at: string) =>
-    at.endsWith("/IntegrationRuntimeArtifacts")
-      ? Response.json({ d: { results: [{ ...ENTRY, Type: "INTEGRATION_FLOW" }] } })
-      : undefined;
-
   it("is compared between two downloads", async () => {
     const report = await verifyTenant(CPI, { fetch: tenant(flow).fetch });
     expect(report).toMatch(/- Flow 1: 200 in \S+ s, then 200 in \S+ s; another archive, the same hash\./);
@@ -431,6 +440,45 @@ describe("the access log of Cloud Foundry", () => {
     expect(report).toContain(`- The access log tool reads 2 of 2 lines. In their times, ${order}.`);
     expect(report).toContain('"GET /http/a/a?a=9999 HTTP/9.9" 999 99ms - -` (2)');
     expect(report).not.toMatch(VALUES);
+  });
+});
+
+describe("the result of a guideline check", () => {
+  const CHECK = { ExecutionId: "acme4711", ArtifactVersion: "Active", ExecutionStatus: "FAIL", ExecutionTime: "1" };
+  const GUIDELINE = { GuidelineId: "acme", Compliance: "Non-Compliant", Severity: "High", SkippedBy: "acme" };
+
+  it("is shown in SAP's words, and nobody else's", async () => {
+    const { fetch, sent } = tenant((at) => {
+      if (at.endsWith("/IntegrationRuntimeArtifacts")) {
+        const results = ["acme-1", "acme-2", "acme-3"].map((Id) => ({
+          Id,
+          Type: "INTEGRATION_FLOW",
+          Version: "1.0.0",
+        }));
+        return Response.json({ d: { results } });
+      }
+      if (/ExecutionResults\('acme4711'\)$/.test(at)) {
+        const results = [GUIDELINE, { ...GUIDELINE, Compliance: "Compliant", Severity: "globex@4711" }];
+        return Response.json({ d: { results } });
+      }
+      if (!at.endsWith("/DesignGuidelineExecutionResults")) return undefined;
+      if (at.includes("acme-3")) return new Response("acme says no", { status: 403 });
+      return Response.json({ d: { results: at.includes("acme-2") ? [CHECK] : [] } });
+    });
+    const report = await verifyTenant(CPI, { fetch });
+    const said = report.slice(report.indexOf("### Which words does the result of a guideline check have?"));
+    expect(said.split("\n").filter((line) => line.startsWith("- "))).toEqual([
+      "- Results of checks, by flow: `none` (1), `a result` (1), `403 UPSTREAM_FORBIDDEN` (1).",
+      "- `ExecutionStatus`: `FAIL` (1).",
+      "- `ArtifactVersion`: `Active` (1).",
+      expect.stringMatching(/^- Guidelines of one check: 200 in \S+ s, 2 of them\.$/),
+      "- `Compliance`: `Non-Compliant` (1), `Compliant` (1).",
+      "- `Applicability`: `undefined` (2).",
+      "- `Severity`: `High` (1), `another form` (1).",
+      "- `IsGuidelineSkipped`: `undefined` (2).",
+    ]);
+    expect(report).not.toMatch(VALUES);
+    expect(sent.filter((request) => request.startsWith("POST ")).every((one) => one.endsWith(TOKEN_URL))).toBe(true);
   });
 });
 

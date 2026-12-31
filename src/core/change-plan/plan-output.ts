@@ -8,8 +8,7 @@
 import { z } from "zod";
 import type { AccessLevel } from "../access.js";
 import { itemSchema, timeSchema, toolOutputSchema, type DataFor } from "../results.js";
-import type { Observation, ShownCall } from "./plan.js";
-import type { Impact } from "./state.js";
+import type { ForPeople, Observation, ShownCall } from "./plan.js";
 
 export const CHANGE_PLAN = "change-plan/v1";
 
@@ -52,6 +51,15 @@ const planSchema = itemSchema(
         status: z.string().optional().describe("Status of the object at runtime, in SAP's word"),
       })
       .describe("What the change would touch. It changes all the time, so the digest doesn't cover it"),
+    guidelines: z
+      .object({
+        status: z.string().optional().describe("In SAP's word, e.g. FAIL"),
+        checked_at: timeSchema().optional(),
+      })
+      .optional()
+      .describe(
+        "The latest check of SAP's design guidelines for the version that gets deployed. The digest doesn't cover it, and the artifact can have changed since then",
+      ),
     notes: z.array(z.string()).optional(),
     untrusted: z.object({
       arguments: z
@@ -88,8 +96,7 @@ export interface PlannedChange {
   readonly shown: ShownCall;
   readonly unknownArguments: readonly string[];
   readonly observation: Observation;
-  readonly impact: Impact;
-  readonly impactNote?: string;
+  readonly forPeople: ForPeople;
 }
 
 const MASKED_ARGUMENTS =
@@ -99,14 +106,15 @@ const MASKED_STATE =
   "Secrets in the state are masked and the digest doesn't cover them, so nobody notices if they change.";
 
 export function planData(plan: PlannedChange): PlanData {
-  const { observation, unknownArguments, impactNote } = plan;
+  const { observation, unknownArguments } = plan;
+  const { impact, details, notes: unknown } = plan.forPeople;
   const { args, ignored, request, masked, secret } = plan.shown;
   const notes = [
     ...(observation.note ? [observation.note] : []),
     ...(ignored.length > 0 ? [`This action doesn't use these arguments: ${ignored.join(", ")}.`] : []),
     ...(secret ? [MASKED_ARGUMENTS] : masked ? [MASKED_REQUEST] : []),
     ...(observation.masked ? [MASKED_STATE] : []),
-    ...(impactNote ? [impactNote] : []),
+    ...unknown,
   ];
   return {
     item: {
@@ -117,7 +125,8 @@ export function planData(plan: PlannedChange): PlanData {
       service: plan.service,
       digest: plan.digest,
       state: observation.state,
-      impact: plan.impact,
+      impact,
+      ...(details.guidelines && { guidelines: details.guidelines }),
       ...(notes.length > 0 && { notes }),
       untrusted: {
         arguments: { ...args },

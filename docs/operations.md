@@ -145,15 +145,17 @@ MCP_ALLOWED_TOOLS=sap_cpi_summarize_failures,sap_cpi_get_process_health,sap_cpi_
 | `confirm` | the client asks its user, who says yes | people at an interactive client |
 | `grant` | an approval signed by an issuer that you trust | agents, production |
 
-**Planning.** In every mode, `sap_plan_change` takes the tool and the arguments of a change and only reads: what is
-in SAP now, what the change would touch, and a `digest` that stands for exactly this change in this state. It also
-shows the request that would go to SAP, with what the tool adds by itself, and names the arguments that the action
-doesn't use. If the change or the state is another one when the change runs, nothing is changed: `[APPROVAL_INVALID]` for
-another change, `[PLAN_STALE]` for another state. So the service key also needs the roles for reading what it changes; the
-[role tables](#roles-at-sap) and [`--check`](#checking-a-deployment) name them. A read-only deployment can plan
-for one that changes, if both have the same `MCP_TENANT` and the same SAP address. Run the same version of the server in
-both. Keep a plan confidential if it says that arguments are masked: a short secret can be guessed from the digest.
-Secrets are found by the name of their field, so one in an address or inside a text is shown.
+**Planning.** In every mode, `sap_plan_change` takes the tool and the arguments of a change and only reads: what is in
+SAP now, what the change would touch, and a `digest` that stands for exactly this change in this state. It also shows
+the request that would go to SAP, with what the tool adds by itself, and names the arguments that the action doesn't
+use. For a deployment it has the latest check of [the design
+guidelines](#checks-before-a-deployment-and-what-to-register-after-it), or says that there is none. If the change or the
+state is another one when the change runs, nothing is changed: `[APPROVAL_INVALID]` for another change, `[PLAN_STALE]`
+for another state. So the service key also needs the roles for reading what it changes; the [role tables](#roles-at-sap)
+and [`--check`](#checking-a-deployment) name them. A read-only deployment can plan for one that changes, if both have
+the same `MCP_TENANT` and the same SAP address. Run the same version of the server in both. Keep a plan confidential if
+it says that arguments are masked: a short secret can be guessed from the digest. Secrets are found by the name of their
+field, so one in an address or inside a text is shown.
 
 **What can't be approved.** With `confirm` and `grant`, the deployment of a flow whose content the server can't read is
 refused, because nobody could tell what gets deployed. **At present that is every flow**, because
@@ -264,6 +266,75 @@ inside the saved integration flows, script collections, message mappings and val
 Because of the block the tool has not read the content of a tenant yet
 ([ADR 0022](adr/0022-reading-the-content-of-artifacts.md#what-a-tenant-has-shown)).
 
+### Checks before a deployment, and what to register after it
+
+`sap_cpi_check_artifact` runs the checks that SAP has for a saved artifact and changes nothing in it
+([ADR 0024](adr/0024-checking-and-handing-over.md) has the reasons):
+
+| Action | Returns |
+|---|---|
+| `validate` | whether SAP can build an integration flow: `passed`, `failed`, or `unknown` if SAP's text says neither clearly, or says more than that it has passed. That text is always in the result |
+| `check_guidelines` | `started`: SAP checks an integration flow or a script collection against its design guidelines, with an `execution_id` if SAP's answer has one. `not_activated` if none is active on the tenant, and `unknown` if SAP's answer has other words instead of an ID |
+| `guideline_results` | what the latest check has found, or an earlier one named by `executionId`: how many guidelines are met and not met, by severity, and those that need a look |
+
+- An administrator decides [which guidelines
+  count](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/IntegrationSettings/design-guidelines-4d1c84f.md).
+- **None of these checks stops a deployment.** SAP also deploys a flow that doesn't meet a guideline. The plan of a
+  deployment and the question of `confirm` name the latest check of the version that gets deployed, or say that there is
+  none, so whoever [approves it](#changes-with-approval) can decide. SAP keeps the number of the version with a check,
+  and a flow can change without a new one. `guideline_results` has a note if the check was of another version than the
+  one that is saved now.
+- `check_guidelines` leaves its result with the artifact, as if somebody had started the check in SAP's editor. If a
+  caller who only reads shouldn't do that, leave the action out with [`MCP_ALLOWED_TOOLS`](#offering-only-some-tools).
+- A guideline that isn't met can be skipped in SAP, with a reason. That is for a person to do, so this server can't. The
+  result says that somebody has and why, and not who.
+- For `validate`, SAP asks for the role `WorkspaceArtifactsDeploy`, and with that a key can deploy as well. If yours
+  must not, leave the action out.
+
+**A deployment says what it has deployed.** The result of `sap_cpi_manage_designtime_artifact` with `deploy` has what
+the registration of a change needs:
+
+| Field | Meaning |
+|---|---|
+| `source` | customer, tenant and landscape, as you have set them |
+| `item.untrusted.artifact_id`, `item.untrusted.version` | the artifact, and the number of the version that `active` stood for |
+| `item.content_hash` | the [hash of its content](content-hash.md) |
+| `item.task_id` | what `deploy_status` takes, which then says whether SAP has deployed the flow |
+| `item.guidelines` | status and time of the latest guideline check of this version, if there is one |
+
+- **To deploy what you have read**, name its `content_hash` as `expectedContentHash`. If the content is another one now,
+  nothing is deployed: `[CONTENT_CHANGED]`. If SAP doesn't show the content, the answer is `[NOT_AVAILABLE]`, which it
+  is at present for every flow, because [SAP blocks the download](#reading-the-content-of-artifacts).
+- The version and the content are read right before the deployment, and the check after it. SAP offers no way to rule
+  out that somebody else saves the artifact in between.
+- **The number alone doesn't say what was deployed**, only the hash does. For an artifact with changes since its last
+  version, SAP can still name the number of that one, as a test tenant did after a change through SAP's API. SAP doesn't
+  document what it says for a
+  [draft](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/versioning-of-artifacts-cb536a3.md)
+  of its editor. Save a version before you deploy, and the number stands for what was deployed.
+- What SAP doesn't show is `null` or missing, `basis.notes` says why, and the deployment goes on. It works without the
+  role `WorkspacePackagesRead` too, and then the result names only the artifact and the task. None of these reads is
+  sent again after a failure. Those before the deployment get ten seconds together, and the check after it gets ten
+  more. If SAP answers one with 429, the deployment waits as long as SAP asks for, or ends with
+  `[UPSTREAM_RATE_LIMITED]` if that is longer than `SAP_TIMEOUT_MS`.
+- **With `expectedContentHash`, nothing is deployed unless SAP shows the content**, because it has to be compared. The
+  version and the content are read like everything else then, and an error of SAP ends the call.
+- With an [approval](#changes-with-approval), the version and the hash are the approved ones. They are compared with SAP
+  right before the deployment.
+- If SAP's answer leaves open whether the deployment has started, the error says so, with the version and the hash. Look
+  at what runs before you deploy again.
+- **`SUCCESS` from `deploy_status` doesn't say that the flow has started.** On a test tenant, one flow had the status
+  `STARTED` right after it, and another one still `STARTING` two minutes later. `sap_cpi_manage_runtime_artifact` with
+  `get_status` shows it, or the error.
+- In the text, SAP's answer comes first, as it always has, and a second block has these facts.
+- Of the two [audit records](#audit-records-of-agent-calls), `change_completed` has them as `targets.saved_version`,
+  `targets.content_hash` and `targets.task`.
+
+All of it has run against a test tenant on Cloud Foundry
+([ADR 0024](adr/0024-checking-and-handing-over.md#what-a-tenant-has-shown)): a validation that passed and one that
+failed, checks of a flow and of a script collection, whose results were there within a second, and two deployments.
+Still to be found out: which role a check of the guidelines needs.
+
 ### Results for programs
 
 A result is text: JSON, and a note behind it when something is missing. Next to the text it can have a
@@ -306,14 +377,16 @@ An error has the same `source` and says whether to try again:
 }
 ```
 
-Send a call again only when `retryable` is true, and not before `retry_after_seconds` have passed. It is
-false for a change that SAP may have carried out, for example after a timeout: look first whether it did.
+Send a call again only when `retryable` is true, and not before `retry_after_seconds` have passed. It is false for a
+change that SAP may have carried out, for example after a timeout: look first whether it did. It is also false once the
+[approval](#changes-with-approval) of a change is used up. If this server knows what to do about an error of SAP,
+`advice` says it.
 
 `MCP_STRUCTURED_RESULTS` decides which results have this form:
 
 | Value | Structured |
 |---|---|
-| `declared` (default) | the tools that publish an output schema (the diagnostic tools, and every tool added since 3.3), and every error |
+| `declared` (default) | the tools that publish an output schema (the diagnostic tools, `sap_cpi_manage_designtime_artifact`, and every tool added since 3.3), and every error |
 | `all` | every tool. The other tools put what SAP returned, under SAP's names, into `items[].untrusted` or `item.untrusted` |
 | `off` | nothing |
 
@@ -413,7 +486,7 @@ on stderr.
 | `unsafe` | settings that reduce protection. They don't change the exit code |
 | `certificates` | when each [client certificate](#credentials-from-files) ends, and whether that is soon. One that has expired or isn't valid yet is in `failed` as well. Missing without certificates |
 | `notOnTenant` | what SAP doesn't offer on this tenant, such as log files, External Logging or JMS queues. The tools say so when they are called |
-| `notChecked` | permissions that only a change or the reading of a message would show |
+| `notChecked` | permissions that only a change or the reading of a message would show, and what is `optional` and couldn't be read because of an error of SAP: the tools work without it |
 | `works` | permissions whose read SAP answered |
 
 The check has run against a test tenant on Cloud Foundry, for Cloud Integration. For the other services it hasn't yet.
@@ -477,7 +550,7 @@ How a service key gets its rights differs by service:
 The tables follow SAP's documentation and haven't been compared with a tenant. SAP names no role for
 reading application keys, for the status of a deployment, for moving JMS messages or for the log files as an
 API; the tables name the closest one. Don't give a key that only reads `WorkspaceArtifactsDeploy` for the sake of
-`deploy_status`: the role also deploys.
+`deploy_status` or `validate`: the role also deploys.
 
 *To plan* stands for the roles that read the state of a change, for `sap_plan_change`.
 
@@ -489,13 +562,14 @@ API; the tables name the closest one. Don't give a key that only reads `Workspac
 | Cloud Integration | `MonitoringDataRead` | HTTP access log | yes |
 | Cloud Integration | `ExternalLoggingActivationRead` | state of External Logging | optional |
 | Cloud Integration | `WorkspacePackagesRead` | packages and design-time artifacts | yes |
+| Cloud Integration | `WorkspacePackagesRead` | what a deployment says about the version that it deploys | optional |
 | Cloud Integration | `DataStoresAndQueuesRead` | data stores and their entries | yes |
 | Cloud Integration | `DataStoresAndQueuesRead` | JMS queues and their messages | yes |
 | Cloud Integration | `DataStorePayloadsRead` | variables | yes |
 | Cloud Integration | `AuthGroup_TenantPartnerDirectoryConfigurator` | partner directory, reading and changing | yes |
 | Cloud Integration | `MessagePayloadsRead` | content of JMS messages | with `MCP_ALLOW_PAYLOAD_ACCESS=true` |
 | Cloud Integration | `WorkspacePackagesEdit` | changes to packages | no |
-| Cloud Integration | `WorkspaceArtifactsDeploy` | deployment | only for `deploy_status` |
+| Cloud Integration | `WorkspaceArtifactsDeploy` | deployment | only for `deploy_status`, `validate` |
 | Cloud Integration | `MonitoringArtifactsDeploy` | undeployment | no |
 | Cloud Integration | `QueuesRetry` | retrying and moving JMS messages | no |
 | Cloud Integration | `DataStoresAndQueuesDelete` | deletion of data store entries, variables, JMS queues and their messages | no |
@@ -522,7 +596,7 @@ API; the tables name the closest one. Don't give a key that only reads `Workspac
 | `sap_cpi_query_entities` | `MonitoringDataRead`: `IntegrationRuntimeArtifacts`, `MessageProcessingLogs`, `KeystoreEntries`, `UserCredentials`, `CertificateUserMappings`; `WorkspacePackagesRead`: `IntegrationPackages`; `DataStoresAndQueuesRead`: `DataStores`, `DataStoreEntries`; `DataStorePayloadsRead`: `Variables`; `AuthGroup_TenantPartnerDirectoryConfigurator`: `Partners`, `AuthorizedUsers`, `AlternativePartners` |
 | `sap_cpi_get_entity` | `MonitoringDataRead`: `IntegrationRuntimeArtifacts`, `MessageProcessingLogs`, `KeystoreEntries`, `UserCredentials`, `CertificateUserMappings`; `WorkspacePackagesRead`: `IntegrationPackages`, `IntegrationDesigntimeArtifacts`; `DataStoresAndQueuesRead`: `DataStores`, `DataStoreEntries`; `DataStorePayloadsRead`: `Variables`; `AuthGroup_TenantPartnerDirectoryConfigurator`: `AuthorizedUsers`, `AlternativePartners` |
 | `sap_cpi_manage_package` | `WorkspacePackagesRead`: `get`, `list_artifacts`; `WorkspacePackagesEdit`: `create`, `update`, `delete`; `WorkspacePackagesRead` to plan: `create`, `update`, `delete` |
-| `sap_cpi_manage_designtime_artifact` | `WorkspacePackagesRead`: `list`, `get`, `configurations`; `WorkspaceArtifactsDeploy`: `deploy`, `deploy_status`; `MonitoringDataRead` to plan: `deploy`; `WorkspacePackagesRead` to plan: `deploy` |
+| `sap_cpi_manage_designtime_artifact` | `WorkspacePackagesRead`: `list`, `get`, `configurations`; `WorkspacePackagesRead` (optional): `deploy`; `WorkspaceArtifactsDeploy`: `deploy`, `deploy_status`; `MonitoringDataRead` to plan: `deploy`; `WorkspacePackagesRead` to plan: `deploy` |
 | `sap_cpi_manage_runtime_artifact` | `MonitoringDataRead`: `list`, `get_status`, `get_error_info`; `MonitoringArtifactsDeploy`: `undeploy`; `MonitoringDataRead` to plan: `undeploy` |
 | `sap_cpi_get_message_processing_logs` | `MonitoringDataRead` |
 | `sap_cpi_manage_data_store` | `DataStoresAndQueuesRead`: `data_store`; `DataStorePayloadsRead`: `variable`; `DataStoresAndQueuesDelete`: `delete_entry` |
@@ -537,6 +611,7 @@ API; the tables name the closest one. Don't give a key that only reads `Workspac
 | `sap_cpi_list_recent_changes` | `MonitoringDataRead` |
 | `sap_cpi_describe_integration_flow` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional); `WorkspacePackagesRead` |
 | `sap_cpi_list_ended_messages` | `MonitoringDataRead`; `ExternalLoggingActivationRead` (optional) |
+| `sap_cpi_check_artifact` | `WorkspacePackagesRead`: `check_guidelines`, `guideline_results`; `WorkspaceArtifactsDeploy`: `validate` |
 | `sap_cpi_read_artifact_content` | `WorkspacePackagesRead` |
 | `sap_apim_query_entities` | `APIPortal.Guest` |
 | `sap_apim_manage_proxy` | `APIPortal.Guest`: `get`, `list_endpoints`, `list_policies`; `APIPortal.Administrator`: `create`, `delete` |
@@ -924,7 +999,7 @@ release does. A weekly workflow scans the published image for both platforms.
 | Tool result `[APPROVAL_REQUIRED]`, or the protocol error -32021 | with `grant`, the call carries no approval; with `confirm`, the client can't show questions | intended. Plan the change and have it approved, or use a client that supports elicitation. If the client did send an approval, look whether a gateway removes `_meta` |
 | Tool result `[APPROVAL_INVALID]` | the message says which rule the approval breaks. Shortly after a restart, approvals are still refused as issued before the start | get a new approval. If the keys can't be fetched, see `approval.keys` in the log |
 | Tool result `[PLAN_STALE]` | SAP has changed since the plan | make a new plan and have it approved. If it happens every time for one integration flow, SAP exports the flow differently each time; please open an issue |
-| Tool result `[NOT_AVAILABLE]` | SAP publishes no such request, or none at the configured address, in the tenant's environment (Cloud Foundry or Neo) or on this tenant | use the alternative the message names. If the address is wrong, compare the `SAP_*_URL` with `.env.example` ([ADR 0015](adr/0015-published-requests-only.md)) |
+| Tool result `[NOT_AVAILABLE]` | SAP publishes no such request, or none at the configured address, in the tenant's environment (Cloud Foundry or Neo) or on this tenant. For a deployment, SAP doesn't show the content that it needs | use the alternative the message names. If the address is wrong, compare the `SAP_*_URL` with `.env.example` ([ADR 0015](adr/0015-published-requests-only.md)) |
 | Inbound calls to an integration flow are refused, and `sap_cpi_get_inbound_access_log` finds no log | the tenant doesn't write them, or SAP's API doesn't have them. SAP documents this API for Neo only; a test tenant on Cloud Foundry has it too | open *System Log Files* under *Access Logs* in the monitor, where [SAP has enabled it](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/access-logs-c1649cd.md). Check the authentication and authorization settings of the sender adapter, and the caller's role: `ESBMessaging.send` unless the adapter names another |
 | Tool result `[INVALID_REQUEST] Say which messages are meant` | a move or a retry of JMS messages without an ID, a filter or `allMessages` | intended: SAP would take such a call for the whole queue. Name the messages, or set `allMessages: true` |
 | `sap_cpi_manage_messaging_queues` answers `[UPSTREAM_NOT_FOUND]` or `[UPSTREAM_FORBIDDEN]` for `broker_status` | the tenant has no messaging instance, or the service key lacks `DataStoresAndQueuesRead` | look at *Message Queues* in the monitor ([SAP's page](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/managing-message-queues-cdcce24.md)); if it shows queues, add the role |
@@ -932,6 +1007,13 @@ release does. A weekly workflow scans the published image for both platforms.
 | `sap_cpi_read_artifact_content` isn't in the tool list | the tools for content are off | set `MCP_ALLOW_CONTENT_READS=true` if [scripts and mappings](#reading-the-content-of-artifacts) may reach the model |
 | `[NOT_AVAILABLE]` "SAP blocks the download of integration content", also for the plan of a deployment | a restriction that SAP has set. It names security as the reason, not a missing role | SAP Note 3869706 says how to ask for temporary access. Until then look at the content in SAP's editor. A deployment that needs an [approval](#changes-with-approval) has to be made in SAP's web interface |
 | `sap_cpi_read_artifact_content` answers with an error of SAP | SAP hands out no content of packages that can only be configured, or the key lacks `WorkspacePackagesRead` | look at the package in SAP's web interface, and check the [roles](#roles-at-sap) |
+| Tool result `[CONTENT_CHANGED]` | the integration flow has another content than the one with `expectedContentHash`: somebody has changed it since the caller read it | intended. Read the artifact again and decide again. If it happens every time, SAP exports the artifact differently each time; please open an issue |
+| `sap_cpi_check_artifact` answers `unknown` for `validate` | SAP's text doesn't say clearly that the check has passed, or says something else as well | read `untrusted.answer`, and please open an issue with its wording, without the names in it |
+| `sap_cpi_check_artifact` answers `[UPSTREAM_FORBIDDEN]` for `validate` | SAP asks for the role `WorkspaceArtifactsDeploy`, although a validation deploys nothing | add the role if the key may deploy. Otherwise leave out the action |
+| `guideline_results` answers `not_found`, or with an old `checked_at` | nobody has checked the artifact, or SAP isn't done yet | start `check_guidelines` and ask again a little later |
+| `content_hash` is `null` after a deployment | `basis.notes` says why: SAP blocks the download (SAP Note 3869706), SAP hands out no content of packages that can only be configured, the key lacks `WorkspacePackagesRead`, or the archive that SAP sent names another version | the deployment has started all the same; `deploy_status` says how it went |
+| `deploy` with a `version` answers `[UPSTREAM_ERROR]` with status 500 and "No message available." | SAP doesn't have that version. It has the current one only | leave out `version`, or name the one that `get` shows |
+| `task_id` is missing after a deployment | SAP's answer was empty, or has nothing that looks like an ID | the deployment has started all the same. `sap_cpi_manage_runtime_artifact` with `get_status` shows which version runs, and since when. Please open an issue with the form of the answer, without the ID itself |
 | Tool result `[RATE_LIMITED]` | more requests to one SAP service than `SAP_RATE_LIMIT_PER_MINUTE` allows within the deadline | reduce parallel work, or raise the limit if the tenant allows it |
 | Tool result `[UPSTREAM_RATE_LIMITED]` without a request reaching SAP | SAP answered 429 earlier. The pause it asked for (`Retry-After`), alone or with the requests that waited before this one, takes longer than the deadline | wait; lower `SAP_RATE_LIMIT_PER_MINUTE` if it repeats |
 | 401 `The token's client application is not allowed` | the token's `azp`/`appid`/`client_id` is not in `MCP_AUTH_ALLOWED_CLIENTS` | add the application, or use the intended client |

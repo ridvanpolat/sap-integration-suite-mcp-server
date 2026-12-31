@@ -59,9 +59,9 @@ import {
   type HeldApproval,
   type ToolAnswer,
 } from "./approval/gate.js";
-import type { ChangeStates } from "./change-plan/state.js";
+import type { Approved, ChangeStates } from "./change-plan/state.js";
 import type { AgentAudit, AuditedCall } from "./agent-audit/agent-audit.js";
-import type { Identifiers } from "./agent-audit/identifiers.js";
+import type { Identifiers, RecordedNames } from "./agent-audit/identifiers.js";
 import type { ResultSource, StructuredData, StructuredMode } from "./results.js";
 import { invalidArguments, longestPage, success, withStructuredError, type CursorPage } from "./tool-results.js";
 import { auditTargets } from "./redaction.js";
@@ -165,12 +165,18 @@ export interface ToolContext {
   readonly request: RequestContext;
   /** Application configuration (read-only), when the registrar provides it. */
   readonly config?: EnvConfig;
+  /** With an approval. To read it again would only leave time for somebody to change it. */
+  readonly approved?: Approved | undefined;
+  /** The call only makes a plan, so it ends at its first change (ADR 0021). */
+  readonly isPlan?: boolean;
   /** Wraps data into a success result, applying the redaction policy. */
   ok(data: unknown, more?: boolean | ResultOptions): McpToolResult;
   /** The same for a page that goes on with a cursor: `build` makes one with at most so many entries, until it fits. */
   page(build: (most: number) => CursorPage): McpToolResult;
   /** Says what SAP returned, for a result that is not built with `ok`. The audit record counts a list. */
   found(data: unknown): void;
+  /** Adds names to the record of this call that aren't among its arguments, such as the version that `active` stood for. */
+  record(names: RecordedNames): void;
   /** Builds an error result with a stable code. */
   fail(code: ErrorCode, message: string, details?: ErrorDetails): McpToolResult;
 }
@@ -182,6 +188,8 @@ export interface ResultOptions {
   readonly totalCount?: number;
   /** The same result under the names of the tool's output schema. */
   readonly structured?: StructuredData;
+  /** What this server adds to SAP's answer, as a second text. Programs that read the first find it as it was. */
+  readonly added?: object;
 }
 
 export type ToolArgs<S extends ToolShape> = z.infer<z.ZodObject<S>>;
@@ -219,6 +227,8 @@ export interface ToolDefinition<S extends ToolShape = ToolShape> {
   readonly openWorld?: boolean;
   /** Additional output keys to mask (e.g. Key-Value Map `value`). */
   readonly redactKeys?: readonly string[];
+  /** Paths of SAP's operations that take a POST and change nothing, so that a reading call can send it (ADR 0024). */
+  readonly checks?: readonly string[];
   /** How many requests a call sends to SAP, by kind of call. docs/tools.md shows it, and a test counts them. */
   readonly sapRequests?: Readonly<Record<string, string>>;
   /** Paragraphs for docs/tools.md alone: whoever writes a program needs them, and a model doesn't. */
@@ -339,6 +349,7 @@ async function execute<S extends ToolShape>(
       signal,
       request: context,
       config: deps.config,
+      approved: approved?.approved,
       ok: (data, more) => {
         const options = typeof more === "object" ? more : { hasMore: more };
         audited?.found(data, options.structured?.items);
@@ -349,6 +360,7 @@ async function execute<S extends ToolShape>(
         return ctx.ok(data, { structured });
       },
       found: (data) => audited?.found(data),
+      record: (names) => audited?.name(names),
       fail: errorResult,
     };
     return { answer: await definition.handler(args, ctx), approval: approved?.record };
@@ -413,6 +425,7 @@ export async function runToolCall<S extends ToolShape>(
           log: { ...identity, toolName: definition.name, sessionId, requestId },
           requests: noRequests(),
           readOnly: level === "read",
+          checks: definition.checks,
         };
         const { answer, approval }: Executed = denial
           ? { answer: denial }
@@ -455,7 +468,8 @@ export async function runToolCall<S extends ToolShape>(
             requestId,
           });
         }
-        return isQuestion(answer) ? answer : withStructuredError(answer, policy, context.requests.changes > 0);
+        const once = context.requests.changes > 0 || approval !== undefined;
+        return isQuestion(answer) ? answer : withStructuredError(answer, policy, once);
       },
     );
   } finally {

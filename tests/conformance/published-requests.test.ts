@@ -20,6 +20,7 @@ import { createDomainApiClient } from "../../src/core/apiClient.js";
 import { DOMAIN_MANIFEST } from "../../src/core/domains.js";
 import type { PermissionCalls, SapPermission } from "../../src/core/permissions.js";
 import { loadDomainModule } from "../../src/core/registry.js";
+import { allTools } from "../support/tools.js";
 import { EXTRA_CASES, type ConformanceCase } from "./cases.js";
 import { requestCallSites, traceCallSites } from "./call-sites.js";
 import { checkRequest, type Finding } from "./check.js";
@@ -134,6 +135,13 @@ describe("ADR 0015: the server sends published requests only", () => {
     const sites = requestCallSites();
     expect(sites.length).toBeGreaterThan(150);
     expect(sites.filter((site) => !reached.has(site))).toEqual([]);
+  });
+
+  it("among them every check that a reading call may send with POST (ADR 0024)", async () => {
+    const declared = (await allTools()).flatMap(({ checks = [] }) => checks);
+    expect(declared.length).toBeGreaterThan(0);
+    const posted = new Set(sent.map(({ request }) => request.split("?")[0]));
+    expect(declared.filter((path) => !posted.has(`POST ${path}`))).toEqual([]);
   });
 
   it("needs every exception, and each has a reason and a link to SAP's documentation", () => {

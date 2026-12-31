@@ -50,6 +50,11 @@ const errorSchema = z.object({
   untrusted: z.object({ message: z.string() }).optional(),
 });
 
+/** The errors of a tool that uses `withAdvice`. */
+export const errorWithAdviceSchema = errorSchema.extend({
+  advice: z.string().optional().describe("With an error of SAP: what to do now, in the server's own words"),
+});
+
 export type ResultSource = z.infer<typeof sourceSchema>;
 
 export const timeSchema = () => z.string().meta({ format: "date-time" });
@@ -92,10 +97,10 @@ export const listOrItemSchema = <R extends z.ZodType, I extends z.ZodType, E ext
  * The published schema: the result or an error, because MCP makes no exception for errors. New fields
  * can be added to results, so none are forbidden.
  */
-function publishedResult(result: z.ZodObject, target: string): JsonSchema {
+function publishedResult(result: z.ZodObject, errors: z.ZodObject, target: string): JsonSchema {
   const options = { target, io: "output" } as const;
   const { properties, required, ...root } = publishedSchema(result, options);
-  const error = publishedSchema(errorSchema, options);
+  const error = publishedSchema(errors, options);
   return {
     ...root,
     properties: { ...(properties as object), ...(error["properties"] as object) },
@@ -105,11 +110,11 @@ function publishedResult(result: z.ZodObject, target: string): JsonSchema {
 }
 
 /** Wraps a result schema for registration. Made once per tool, so its JSON is converted once. */
-export function toolOutputSchema(result: z.ZodObject): StandardSchemaWithJSON {
+export function toolOutputSchema(result: z.ZodObject, errors: z.ZodObject = errorSchema): StandardSchemaWithJSON {
   const { version, vendor, validate } = result["~standard"];
   const cache = new Map<string, JsonSchema>();
   const published = ({ target }: { readonly target: string }): JsonSchema => {
-    const json = cache.get(target) ?? publishedResult(result, target);
+    const json = cache.get(target) ?? publishedResult(result, errors, target);
     cache.set(target, json);
     return json;
   };
@@ -128,6 +133,9 @@ export const sapCode = matching(/^[A-Z][A-Z0-9_]{0,63}$/);
 
 /** An ID that SAP's runtime makes, such as a message GUID; undefined for anything else. */
 export const sapGuid = matching(/^[A-Za-z0-9_-]{1,64}$/);
+
+/** The ID of a task or a check that SAP has started. That of a deployment has a dot in it, such as `aBcDe.01`. */
+export const sapTaskId = matching(/^[A-Za-z0-9._-]{1,64}$/);
 
 const hasValue = (value: unknown) => value !== undefined && value !== null && value !== "";
 
@@ -229,27 +237,40 @@ export function structuredResult(data: StructuredData, frame: ResultFrame): obje
   };
 }
 
-const asObject = (value: unknown): object =>
+/** What SAP returned, as text by others. */
+export const asReturned = (value: unknown): object =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? value : { value };
+
+/**
+ * The ID in an answer of which SAP says that it has one, and not in which form: the whole text, or a field of an object.
+ * A word alone, such as "Accepted", is none.
+ */
+export function idIn(answer: unknown, field: string): string | undefined {
+  const id =
+    typeof answer === "string"
+      ? answer.trim().replace(/^(["'])(.*)\1$/, "$2")
+      : (asReturned(answer) as Readonly<Record<string, unknown>>)[field];
+  return typeof id === "string" && /\d/.test(id) ? sapTaskId(id) : undefined;
+}
 
 /** The common shape of tools without an output schema: what SAP returned, as text by others. */
 export function commonShape(data: unknown, more: { hasMore?: boolean; total?: number; skip?: number }): StructuredData {
-  if (!Array.isArray(data)) return { item: { untrusted: asObject(data) } };
+  if (!Array.isArray(data)) return { item: { untrusted: asReturned(data) } };
   const { total, skip = 0 } = more;
   return {
-    items: data.map((row) => ({ untrusted: asObject(row) })),
+    items: data.map((row) => ({ untrusted: asReturned(row) })),
     truncated: Boolean(more.hasMore) || (total !== undefined && skip + data.length < total),
     total,
   };
 }
 
 /**
- * The structured form of an error. A change that SAP may have carried out isn't sent again, whatever
- * the failure was.
+ * The structured form of an error. `once`: the same call can't work again, whatever the failure was, because SAP may
+ * have carried out the change, or because the approval is used up.
  */
-export function structuredError(result: McpToolResult, source: ResultSource, mayHaveChanged: boolean): object {
+export function structuredError(result: McpToolResult, source: ResultSource, once: boolean): object {
   const { error_code, retryable, retry_after_seconds, ...message } = result.structuredContent as StructuredError;
-  const again = retryable && !mayHaveChanged;
+  const again = retryable && !once;
   return {
     source,
     error_code,

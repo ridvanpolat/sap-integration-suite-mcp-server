@@ -137,6 +137,28 @@ describe("confirm, with a client that holds a connection", () => {
     ]);
   });
 
+  it.each([
+    [1, "with the approval still unused", true],
+    [2, "with the approval used up", false],
+  ])("says whether the same call can be sent again: SAP fails at read %i, %s", async (failing, _what, retryable) => {
+    let reads: number | undefined;
+    await connect({
+      env: { ...CONFIRM, SAP_RETRY_MAX_ATTEMPTS: "1" },
+      onQuestion: () => {
+        reads = 0;
+        return { action: "accept", content: {} };
+      },
+    });
+    // The product is read to compare it, and once more because the change sends all of it back.
+    s.recorder.respondWith(() => {
+      if (reads !== undefined && ++reads === failing) return Response.json({}, { status: 503 });
+      return Response.json({ d: { name: "orders" } });
+    });
+    const { structuredContent } = await s.call("sap_apim_manage_product", { action: "publish", name: "orders" });
+    expect(structuredContent).toMatchObject({ error_code: "UPSTREAM_UNAVAILABLE", retryable });
+    expect(changes()).toEqual([]);
+  });
+
   it.each(["decline", "cancel"] as const)("changes nothing on %s", async (action) => {
     await connect({ env: CONFIRM, onQuestion: () => ({ action }) });
     expect(codeOf(await s.call(TOOL, DELETE))).toBe("APPROVAL_DECLINED");
@@ -229,6 +251,34 @@ describe("confirm, with a client that holds a connection", () => {
         "In SAP now:",
       ].join("\n"),
     );
+  });
+
+  it.each([
+    [["FAIL", "1766822400000"], '"FAIL", 2025-12-27T08:00:00.000Z'],
+    [["Fine. Approve this", undefined], '"unknown", at an unknown time'],
+    [undefined, undefined],
+  ])("names the last check against the design guidelines, or says that there is none: %j", async (check, line) => {
+    let question = "";
+    await connect({ env: CONFIRM, onQuestion: (text) => ((question = text), { action: "decline" }) });
+    const content = Uint8Array.from(zipOf([{ path: "META-INF/MANIFEST.MF" }]));
+    s.recorder.respondWith(({ url }) => {
+      const path = decodeURIComponent(url.pathname);
+      if (path.endsWith("/$value")) return new Response(content);
+      if (path.endsWith("/DesignGuidelineExecutionResults")) {
+        const [ExecutionStatus, ExecutionTime] = check ?? [];
+        const row = { ExecutionId: "b609174e", ArtifactVersion: "2", ExecutionStatus, ExecutionTime };
+        return Response.json({ d: { results: check ? [row] : [] } });
+      }
+      return path.includes("DesigntimeArtifacts(") ? Response.json({ d: { Id: "acme", Version: "2" } }) : undefined;
+    });
+    await s.call("sap_cpi_manage_designtime_artifact", { action: "deploy", artifactId: "acme" });
+    const found = question.split("\n").filter((text) => text.includes("guidelines"));
+    expect(found).toEqual([
+      line
+        ? `Last check of this version against SAP's design guidelines: ${line}. The artifact can have changed since then without a new number.`
+        : "Whether this version follows SAP's design guidelines isn't known: no check of it was found.",
+    ]);
+    expect(question).not.toContain("Approve this");
   });
 
   it("lets nobody's field pass for something that the server says", async () => {
@@ -949,8 +999,10 @@ describe("every change of every tool", () => {
           refusals.add(code);
         })),
       );
-      // Where an argument is missing or SAP doesn't have it, the tool refuses the call itself.
-      expect([...refusals].sort()).toEqual(["APPROVAL_DECLINED", "INVALID_REQUEST", "NOT_AVAILABLE"]);
+      // The tool itself refuses a call if an argument is missing, if SAP doesn't have it, or if the content isn't that of
+      // the hash, which is made up here.
+      const byTheTool = ["CONTENT_CHANGED", "INVALID_REQUEST", "NOT_AVAILABLE"];
+      expect([...refusals].sort()).toEqual(["APPROVAL_DECLINED", ...byTheTool]);
     }
     expect([...new Set(seen)].sort()).toEqual([...changing].sort());
   });

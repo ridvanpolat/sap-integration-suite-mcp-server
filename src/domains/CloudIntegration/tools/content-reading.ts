@@ -6,7 +6,7 @@
  */
 
 import { z } from "zod";
-import { sapObject, usedBy, type Identifier } from "../../../core/agent-audit/identifiers.js";
+import { usedBy } from "../../../core/agent-audit/identifiers.js";
 import { DEFAULT_MAX_RESULT_BYTES, type SapClient } from "../../../core/apiClient.js";
 import { maskCode } from "../../../core/code-secrets.js";
 import { CONTENT_HASH, fileHash } from "../../../core/content-hash.js";
@@ -16,6 +16,7 @@ import type { ZipFile } from "../../../core/zip.js";
 import {
   areOtherVersions,
   ARTIFACT_TYPES,
+  artifactName,
   hiddenBecause,
   readArtifact,
   textOf,
@@ -134,9 +135,6 @@ const textForm = ({ type, id }: SavedArtifact, { version, named, hash }: Version
     contentHash: hash && { format: CONTENT_HASH, value: hash },
     ...more,
   });
-
-const artifactName: Identifier = (id, { artifactType }) =>
-  artifactType === "integration_flow" ? [sapObject.flow, id] : ["targets.artifact", id];
 
 export const contentReadingTools = [
   defineTool({

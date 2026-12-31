@@ -60,6 +60,10 @@
               "description": "The error, with words of SAP or of the caller in it"
             }
           }
+        },
+        "advice": {
+          "type": "string",
+          "description": "What to do now, in the server's own words"
         }
       },
       "oneOf": [{ "required": ["message"] }, { "required": ["untrusted"] }]

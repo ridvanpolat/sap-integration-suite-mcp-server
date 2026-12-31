@@ -101,7 +101,8 @@ DOTENV_CONFIG_PATH=<settings file outside the repository> npx tsx scripts/verify
 
 - The settings are those of `.env.example`, for the services to check. Use a service key with the
   read-only roles of the [operations runbook](docs/operations.md#roles-at-sap).
-- It sends reads and token requests only, whatever the settings say.
+- It sends reads and token requests only, whatever the settings say. So the two checks of an artifact that SAP takes as
+  a `POST` aren't run, although they change nothing.
 - The file holds outcomes, error codes, times and the names of published fields, never a value of the
   tenant. SAP's error texts can hold some, so they are printed and not written. Read the file before
   you commit it.

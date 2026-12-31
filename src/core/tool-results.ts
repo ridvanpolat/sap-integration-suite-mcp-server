@@ -60,7 +60,7 @@ export function success(
   args: Readonly<Record<string, unknown>>,
   policy: ToolPolicy,
   data: unknown,
-  { hasMore, totalCount, structured }: ResultOptions,
+  { hasMore, totalCount, structured, added }: ResultOptions,
 ): McpToolResult {
   const {
     structuredResults: mode = "declared",
@@ -69,7 +69,11 @@ export function success(
   } = policy;
   const options = redactionOf(definition, policy);
   const shown = redactSensitive(data, options);
-  const result = createMcpSuccessResult(shown, hasMore, undefined, maxBytes);
+  // What the server adds is short. An answer that is too long gives way to it.
+  const second = added ? createMcpSuccessResult(redactSensitive(added, options)).content : [];
+  const room = second.reduce((left, { text }) => left - Buffer.byteLength(text), maxBytes);
+  const result = createMcpSuccessResult(shown, hasMore, undefined, Math.max(room, 0));
+  result.content.push(...second);
   const declared = structured && redactSensitive(structured, options);
   if (mode === "off" || !(declared || mode === "all")) return result;
   // SAP's cursor doesn't fit a list that this server cut, so the next page is always given as `skip`.
@@ -86,16 +90,12 @@ export function success(
 }
 
 /** An error names the deployment and says whether the call can be sent again; other results stay as they are. */
-export function withStructuredError(
-  result: CallToolResult,
-  policy: ToolPolicy,
-  mayHaveChanged: boolean,
-): CallToolResult {
+export function withStructuredError(result: CallToolResult, policy: ToolPolicy, once: boolean): CallToolResult {
   if (!result.isError || !result.structuredContent) return result;
   if (policy.structuredResults === "off") return { ...result, structuredContent: undefined };
   return {
     ...result,
-    structuredContent: structuredError(result as McpToolResult, policy.source ?? {}, mayHaveChanged),
+    structuredContent: structuredError(result as McpToolResult, policy.source ?? {}, once),
   };
 }
 

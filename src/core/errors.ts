@@ -39,6 +39,7 @@ export const ERROR_CODES = [
   "APPROVAL_INVALID",
   "APPROVAL_DECLINED",
   "PLAN_STALE",
+  "CONTENT_CHANGED",
   "CANCELLED",
   "INTERNAL_ERROR",
 ] as const;
@@ -138,6 +139,8 @@ export interface StructuredError {
   readonly message?: string;
   /** A message that repeats words of SAP or of the caller. */
   readonly untrusted?: { readonly message: string };
+  /** What to do, in this server's words, next to either of the two. */
+  readonly advice?: string;
 }
 
 const MAX_MESSAGE_CHARS = 500;
@@ -161,6 +164,16 @@ export function errorResult(code: ErrorCode, message: string, details: ErrorDeta
     ...(quoted ? { untrusted: { message } } : { message }),
   };
   return { content: [{ type: "text", text: `[${code}] ${message}` }], structuredContent, isError: true };
+}
+
+/** The error with a sentence of this server about what to do, which stands apart from the words of others. */
+export function withAdvice(error: McpToolResult, advice: string): McpToolResult {
+  const [{ text = "" } = {}, ...more] = error.content;
+  return {
+    ...error,
+    content: [{ type: "text", text: `${text}\n${advice}` }, ...more],
+    structuredContent: { ...error.structuredContent, advice },
+  };
 }
 
 /** The code of an error result, from its text. */

@@ -55,6 +55,7 @@ function sampleValue(name: string, schema: JsonSchema): unknown {
     case "string":
       if (schema.format === "uri") return "https://hooks.example.test/sap-webhook";
       if (/base64/i.test(name)) return "UEsDBA==";
+      if (/hash$/i.test(name)) return "0".repeat(64);
       return `${name}-1`;
     case "integer":
     case "number": {

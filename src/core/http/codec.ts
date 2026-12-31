@@ -35,20 +35,23 @@ function bodyOf(page: string): string | undefined {
     .slice(0, 300);
 }
 
-/** `isContent`: something SAP stores or passes on, returned as it is even if it's HTML or broken JSON. */
-export function decodeBody(bytes: Uint8Array, contentType: string, isContent = false): DecodedBody {
+/**
+ * What a body is. `text`: SAP documents a text, so broken JSON is one. `content`: something SAP stores or passes on,
+ * returned as it is even if it's HTML.
+ */
+export type BodyKind = "data" | "text" | "content";
+
+export function decodeBody(bytes: Uint8Array, contentType: string, kind: BodyKind = "data"): DecodedBody {
   const text = decoder.decode(bytes);
   if (contentType.includes("application/json")) {
     if (text.trim().length === 0) return { data: null, isHtml: false, malformedJson: false };
     try {
       return { data: JSON.parse(text) as unknown, isHtml: false, malformedJson: false };
     } catch {
-      return isContent
-        ? { data: text, isHtml: false, malformedJson: false }
-        : { data: null, isHtml: false, malformedJson: true };
+      if (kind === "data") return { data: null, isHtml: false, malformedJson: true };
     }
   }
-  if (!isContent && isPage(text, contentType)) {
+  if (kind !== "content" && isPage(text, contentType)) {
     const title = /<title>([^<]*)<\/title>/i.exec(text)?.[1];
     return {
       data: `[HTML Gateway Response: ${title || bodyOf(text) || "HTML Error Page"}]`,

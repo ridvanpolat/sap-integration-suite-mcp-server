@@ -136,6 +136,13 @@
     }
   },
   {
+    "name": "sap_cpi_check_artifact",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "sap_cpi_read_artifact_content",
     "annotations": {
       "readOnlyHint": true,

@@ -7,6 +7,7 @@
 
 import { CPI_ENTITY_KEYS } from "../../src/domains/CloudIntegration/shared.js";
 import { ARTIFACT_TYPES } from "../../src/domains/CloudIntegration/tools/artifact-files.js";
+import { CHECKED } from "../../src/domains/CloudIntegration/tools/guidelines.js";
 import { DAY_MS } from "../../src/domains/CloudIntegration/tools/time-window.js";
 
 export type Args = Readonly<Record<string, unknown>>;
@@ -50,6 +51,8 @@ const daysAgo = (days: number) => () => new Date(Date.now() - days * DAY_MS).toI
 
 /** SAP's type of what is deployed, as the tools for content name it. */
 const artifactType: Field = ({ Type: type }) => ARTIFACT_TYPES.find((kind) => kind.toUpperCase() === type);
+/** SAP has design guidelines for some of them only. */
+const checkedType: Field = ({ Type: type }) => CHECKED.find((kind) => kind.toUpperCase() === type);
 
 const STORE = { dataStoreName: "DataStoreName", integrationFlow: "IntegrationFlow", type: "Type" };
 const VARIABLE = { integrationFlow: "IntegrationFlow" };
@@ -92,6 +95,12 @@ export const EXAMPLES: Readonly<Record<string, readonly Example[]>> = {
       from: "sap_cpi_read_artifact_content list",
       list: "files",
       take: { path: (file) => (file["readable"] === true ? file["path"] : undefined) },
+    },
+  ],
+  sap_cpi_check_artifact: [
+    {
+      from: "sap_cpi_query_entities IntegrationRuntimeArtifacts",
+      take: { artifactType: checkedType, artifactId: "Id" },
     },
   ],
   sap_cpi_get_message_processing_logs: [

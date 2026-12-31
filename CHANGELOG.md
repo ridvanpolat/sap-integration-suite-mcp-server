@@ -4,6 +4,61 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+For whoever checks an integration flow before it is deployed, or registers what was deployed: one new tool for SAP's
+own checks, and a deployment that says which version and which content it was about. Both ran against a test tenant on
+Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-over.md#what-a-tenant-has-shown)).
+
+### Added
+
+- **SAP's checks of an artifact**: `sap_cpi_check_artifact` says whether SAP can build a saved integration flow
+  (`validate`), starts a check of an integration flow or a script collection against SAP's design guidelines
+  (`check_guidelines`), and shows what it has found, by severity (`guideline_results`). None of that changes the
+  artifact, so a deployment that only reads has the tool as well, and it needs no approval
+  ([ADR 0024](docs/adr/0024-checking-and-handing-over.md),
+  [runbook](docs/operations.md#checks-before-a-deployment-and-what-to-register-after-it)).
+  *Migrate*: `tools/list` has one tool more. For `validate`, SAP asks for the role `WorkspaceArtifactsDeploy`, and
+  `--check` says so.
+- **What a deployment has deployed**: the result of `sap_cpi_manage_designtime_artifact` with `deploy` names the version
+  that `active` stood for, the hash of its content, the ID of the task and the latest check of the design guidelines.
+  Audit records have the first three. The plan of a deployment and the question about one name the latest check, or say
+  that there is none. If SAP's answer to a deployment leaves open whether it has started, the error says so, in the
+  structured form as `advice`, a new field of errors. While SAP blocks the download of integration content (SAP Note
+  3869706), there is no hash, and a note says why.
+  *Migrate*: the tool has an output schema now, and the one of `sap_plan_change` has the new field `guidelines`, so a
+  snapshot of `tools/list` differs. Every action of the tool returns SAP's answer in `structuredContent` too, under
+  `untrusted`. A client that gives its model only this form then shows it in place of the text. The text of a deployment
+  is SAP's answer as before, and a second block has the new facts. `deploy_status` has one if SAP's answer has no
+  status, and with `SUCCESS`, because the flow can still be starting then. An answer that SAP calls JSON and that isn't,
+  such as the bare ID of a task, was an error and is a success now. A deployment sends three requests more to SAP: two
+  before it, and one after it. With an approval, a deployment and its plan together send 11 requests instead of 9.
+  Without the role `WorkspacePackagesRead` a deployment works as before and says what it doesn't know.
+- **A deployment of what the caller has read, and of nothing else**: with the new argument `expectedContentHash`,
+  `sap_cpi_manage_designtime_artifact` deploys an integration flow only if its content is still the one with this hash.
+  *Migrate*: the argument is optional. A client that uses it can get the new code `CONTENT_CHANGED`, or `NOT_AVAILABLE`,
+  which it is for every flow while the block lasts.
+
+### Changed
+
+- **The plan of a deployment that names a version which SAP doesn't have**: SAP has the current version only. The plan
+  said that nothing exists, and is refused now with the number that there is. If the archive that SAP sends names
+  another version than the one that gets deployed, the plan has a note.
+  *Migrate*: the code of this error is `NOT_AVAILABLE`. If there is no such integration flow at all, the plan is as
+  before.
+- If SAP sends an archive that can't be read, the plan of a deployment says so with the same code and another text.
+  *Migrate*: nothing.
+- **`--check` stays `ok` when only something optional fails**: if SAP answers with an error to the read for an
+  `optional` permission, such as the state of External Logging, it is in `notChecked` now, with the reason. The tools
+  work without it. If the role is missing, it is in `missingRoles` as before.
+  *Migrate*: the exit code is 0 then, and was 1. Refused credentials and a wrong address still make it 1.
+
+### Fixed
+
+- **An error after an approval is used up isn't `retryable`**: if SAP can't be reached when an approved change starts, the
+  error said that the same call can work later. It can't, because an approval counts once.
+  *Migrate*: get a new plan and a new approval after such an error.
+
 ## [4.3.0] - 2026-12-31
 
 The health report now shows messages from before its time window that aren't finished, for example one that SAP has been

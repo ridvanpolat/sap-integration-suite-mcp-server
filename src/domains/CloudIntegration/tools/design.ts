@@ -7,9 +7,12 @@
 import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
 import { z } from "zod";
 import { OTHER_FIELDS_UNKNOWN, target } from "../../../core/change-plan/state.js";
+import { HASH_FORM } from "../../../core/content-hash.js";
+import { commonShape } from "../../../core/results.js";
 import { defineTool } from "../../../core/tools.js";
-import { odataKey, odataString } from "../../../core/odata.js";
+import { odataKey } from "../../../core/odata.js";
 import { deployState, packageState } from "./change-state.js";
+import { artifactOutput, deploy, deploymentStatus } from "./deployment.js";
 
 export const designTools = [
   defineTool({
@@ -101,15 +104,30 @@ export const designTools = [
         .describe(
           "Task ID that deploy returned (required for deploy_status). Status: DEPLOYING, SUCCESS, FAIL or FAIL_ON_LICENSE_ERROR",
         ),
+      expectedContentHash: z
+        .string()
+        .regex(HASH_FORM, "64 hexadecimal digits")
+        .optional()
+        .describe(
+          "For deploy: content_hash of the integration flow as you have read it. If its content is another one now, nothing is deployed",
+        ),
     },
     identifiers: {
       packageId: usedBy({ action: ["list"] }, sapObject.package),
       artifactId: usedBy({ action: ["get", "deploy", "configurations"] }, sapObject.flow),
       version: usedBy({ action: ["get", "deploy", "configurations"] }, "targets.version"),
       taskId: usedBy({ action: ["deploy_status"] }, "targets.task"),
+      expectedContentHash: usedBy({ action: ["deploy"] }, "targets.content_hash"),
+    },
+    outputSchema: artifactOutput,
+    sapRequests: {
+      "`deploy`": "4: the version and its content before the deployment, and the latest guideline check after it",
+      "Every other action": "1",
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
+      const show = (data: unknown, hasMore?: boolean) =>
+        ctx.ok(data, { hasMore, structured: commonShape(data, { hasMore }) });
 
       if (args.action === "list") {
         if (!args.packageId) {
@@ -118,13 +136,13 @@ export const designTools = [
         const res = await client.get(
           `/api/v1/IntegrationPackages${odataKey(args.packageId)}/IntegrationDesigntimeArtifacts`,
         );
-        return ctx.ok(res.data, res.hasMore);
+        return show(res.data, res.hasMore);
       }
 
       if (args.action === "deploy_status") {
         if (!args.taskId) return ctx.fail("INVALID_REQUEST", "taskId is required for deploy_status: deploy returns it");
         const res = await client.get(`/api/v1/BuildAndDeployStatus${odataKey({ TaskId: args.taskId })}`);
-        return ctx.ok(res.data);
+        return ctx.ok(res.data, deploymentStatus(res.data));
       }
 
       if (!args.artifactId) {
@@ -137,19 +155,14 @@ export const designTools = [
       switch (args.action) {
         case "get": {
           const res = await client.get(`/api/v1/IntegrationDesigntimeArtifacts${keySegment}`);
-          return ctx.ok(res.data);
+          return show(res.data);
         }
         case "configurations": {
           const res = await client.get(`/api/v1/IntegrationDesigntimeArtifacts${keySegment}/Configurations`);
-          return ctx.ok(res.data, res.hasMore);
+          return show(res.data, res.hasMore);
         }
-        case "deploy": {
-          const res = await client.post("/api/v1/DeployIntegrationDesigntimeArtifact", undefined, {
-            Id: odataString(args.artifactId),
-            Version: odataString(version),
-          });
-          return ctx.ok(res.data || { success: true, deployedArtifactId: args.artifactId });
-        }
+        case "deploy":
+          return deploy({ type: "integration_flow", id: args.artifactId, version }, args.expectedContentHash, ctx);
         default:
           return ctx.fail("INVALID_REQUEST", `Unsupported action: ${String(args.action)}`);
       }

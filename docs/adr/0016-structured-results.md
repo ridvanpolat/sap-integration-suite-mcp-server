@@ -82,7 +82,8 @@ message GUIDs and status codes. The server checks their form (one word; a code i
 what doesn't match.
 
 An error message of this server stands in `message`. One that repeats words of SAP or of the caller stands
-in `untrusted.message`: what a caller sends can be copied from SAP as well.
+in `untrusted.message`: what a caller sends can be copied from SAP as well. If this server has something to say about
+such an error, for example that SAP may have carried out a change all the same, that stands in `advice`.
 
 The marking doesn't make hostile text harmless. It lets the client treat it as data.
 
@@ -98,9 +99,9 @@ The `[CODE]` text stays.
 | One that reads | Rate and concurrency limits, an open circuit, a timeout, a network error, SAP's answers 429, 502, 503 and 504 |
 | One that changes something | The same failures, but only if SAP carried out no change: the request never left the server, or SAP refused it with 429 |
 
-A change that timed out may have happened, so it isn't retryable; look first. `retry_after_seconds` is
-there when the server knows it: from SAP's `Retry-After`, its own rate limit or the pause of an open
-circuit.
+A change that timed out may have happened, so it isn't retryable; look first. Nor is one whose approval is used up (ADR
+0021), because the same approval counts once. `retry_after_seconds` is there when the server knows it: from SAP's
+`Retry-After`, its own rate limit or the pause of an open circuit.
 
 Arguments that don't fit a tool's input schema get `INVALID_REQUEST` in the structured form; the text of
 that error has no code, as before. A call to a tool that isn't offered has no result at all: MCP answers it

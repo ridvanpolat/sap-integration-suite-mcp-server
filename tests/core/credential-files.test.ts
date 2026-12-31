@@ -474,6 +474,8 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
     }
   };
   afterEach(recover);
+  /** Opens the other end of the pipe. That fails until the reader has got there, which can take a slow computer a while. */
+  const writerOf = (name: string) => vi.waitFor(() => openSync(at(name), constants.O_WRONLY | constants.O_NONBLOCK));
   const soon = <T>(promise: Promise<T>) =>
     Promise.race([promise.then(() => "done"), new Promise((resolve) => setTimeout(() => resolve("waits"), 1_000))]);
   const open = (name: string, events: string[]) =>
@@ -536,7 +538,7 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
     hang("a");
     await source.refresh();
     expect([source.current, await readsEnd()]).toEqual(["first", false]);
-    const pipe = openSync(at("a"), constants.O_WRONLY | constants.O_NONBLOCK);
+    const pipe = await writerOf("a");
     renameSync(write("next", "second"), at("a"));
     writeSync(pipe, "second");
     closeSync(pipe);
@@ -593,12 +595,11 @@ describe.skipIf(process.platform === "win32")("a drive that hangs", () => {
     // The first file is read already when the second one holds the reader up.
     hang("secret");
     const reading = source.refresh();
-    let pipe: number | undefined;
-    await vi.waitFor(() => (pipe = openSync(at("secret"), constants.O_WRONLY | constants.O_NONBLOCK)));
+    const pipe = await writerOf("secret");
     write("id", "new, and longer");
     renameSync(write("next", "new"), at("secret"));
-    writeSync(pipe!, "new");
-    closeSync(pipe!);
+    writeSync(pipe, "new");
+    closeSync(pipe);
     await reading;
     expect(source.current).toEqual(["new, and longer", "new"]);
   });

@@ -248,7 +248,8 @@ export class SapApiClient extends RequestVerbs {
           err instanceof SapApiError &&
           (err.code === "UPSTREAM_TIMEOUT" ||
             err.code === "UPSTREAM_NETWORK_ERROR" ||
-            (err.status >= 500 && err.code !== "CONCURRENCY_LIMIT"));
+            (err.status >= 500 && err.code !== "CONCURRENCY_LIMIT")) &&
+          !options.isAnswer?.(err);
         outcome = healthFailure ? "failure" : "neutral";
         throw err;
       } finally {
@@ -309,8 +310,8 @@ export class SapApiClient extends RequestVerbs {
       maxBytes: Math.min(options.maxResponseBytes ?? this.maxResponseBytes, this.maxResponseBytes),
     };
     const state: RetryState = { retries: 0, authRetried: false, csrfRetried: false, attempts: 0 };
-    const { requests } = options;
-    const change = MUTATING.has(method) ? requests : undefined;
+    const { requests, changesNothing } = options;
+    const change = MUTATING.has(method) && !changesNothing ? requests : undefined;
 
     for (;;) {
       const signedIn = await this.buildHeaders(options, plan, state);
