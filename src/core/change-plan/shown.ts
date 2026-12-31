@@ -16,6 +16,12 @@ import type { ChangeRequest } from "./state.js";
 /** What the definition of a tool says about its values. */
 type Declared = Pick<ToolDefinition, "redactKeys" | "fileArguments">;
 
+/** The same with what is a secret in this call alone. */
+export function declaredFor(definition: ToolDefinition, args: Arguments): Declared {
+  const { fileArguments, redactKeys = [], secretArguments } = definition;
+  return { fileArguments, redactKeys: [...redactKeys, ...(secretArguments?.(args) ?? [])] };
+}
+
 /** Longer texts are files and message bodies. */
 const MAX_TEXT = 2_000;
 const KEPT = 200;

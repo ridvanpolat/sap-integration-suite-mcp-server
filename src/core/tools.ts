@@ -227,6 +227,8 @@ export interface ToolDefinition<S extends ToolShape = ToolShape> {
   readonly openWorld?: boolean;
   /** Additional output keys to mask (e.g. Key-Value Map `value`). */
   readonly redactKeys?: readonly string[];
+  /** Arguments that are a secret in this call because of what another one says. A plan masks them, also in the request. */
+  readonly secretArguments?: (args: Readonly<Record<string, unknown>>) => readonly string[];
   /** Paths of SAP's operations that take a POST and change nothing, so that a reading call can send it (ADR 0024). */
   readonly checks?: readonly string[];
   /** How many requests a call sends to SAP, by kind of call. docs/tools.md shows it, and a test counts them. */

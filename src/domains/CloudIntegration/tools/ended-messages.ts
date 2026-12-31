@@ -9,7 +9,7 @@
 import { z } from "zod";
 import { SapApiError } from "../../../core/apiClient.js";
 import { canPass } from "../../../core/errors.js";
-import { REDACTED, isSensitiveKey } from "../../../core/redaction.js";
+import { REDACTED, isSecretHeaderName } from "../../../core/redaction.js";
 import { defineTool } from "../../../core/tools.js";
 import { readHeaders, type HeaderProperty } from "./custom-headers.js";
 import { MPL_ERROR_STATUSES, fewAtOnce } from "./diagnostics-support.js";
@@ -51,7 +51,7 @@ function headersOf(properties: readonly HeaderProperty[], names: readonly string
     properties.flatMap((property) => {
       const value = property?.Name === name ? property.Value : undefined;
       if (value === undefined || value === null) return [];
-      if (mask && isSensitiveKey(name)) return [{ name, value: REDACTED }];
+      if (mask && isSecretHeaderName(name)) return [{ name, value: REDACTED }];
       return [{ name, value: typeof value === "string" ? value : JSON.stringify(value) }];
     }),
   );

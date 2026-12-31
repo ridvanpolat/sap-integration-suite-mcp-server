@@ -122,6 +122,15 @@ export function namesSecret(name: string): boolean {
   return SECRET_NAME.test(plain) && !NAMES_NO_SECRET.test(plain);
 }
 
+/**
+ * For parameters of a flow or a partner. `namesSecret` doesn't count `Authorization`, because the description of a flow
+ * finds such a value by its form. Other results show a value as a whole, or not at all.
+ */
+export const isSecretParameterName = (name: string): boolean => namesSecret(name) || /authorization$/i.test(name);
+
+/** For headers. `private_key` is a secret there, as it is as a field, while a parameter with that name has an alias. */
+export const isSecretHeaderName = (name: string): boolean => isSensitiveKey(name) || isSecretParameterName(name);
+
 type Fields = Readonly<Record<string, unknown>>;
 
 /** What SAP's rows have for a parameter of an integration flow. */
@@ -133,8 +142,7 @@ const PARAMETER_FIELDS = new Set(["ParameterKey", "ParameterValue", "DataType", 
  */
 function isSecretParameter(fields: Fields): boolean {
   const { ParameterKey: name } = fields;
-  // The description of a flow finds these credentials by their form. Here they are shown as a whole, or not at all.
-  if (typeof name === "string") return namesSecret(name) || /authorization$/i.test(name);
+  if (typeof name === "string") return isSecretParameterName(name);
   return Object.keys(fields).every((field) => PARAMETER_FIELDS.has(field) || field.includes("@odata."));
 }
 
@@ -142,9 +150,34 @@ function isSecretParameter(fields: Fields): boolean {
 const isSecretSetting = ({ key: name }: Fields): boolean =>
   typeof name === "string" && (isSensitiveKey(name) || namesSecret(name));
 
+/** What SAP's rows have for a custom header property of a message. */
+const HEADER_FIELDS = new Set(["Id", "Name", "Value", "Log", "__metadata"]);
+
+/** What SAP's definition calls a row, such as `StringParameter`. A value that comes without its name has only this. */
+function kindOf({ __metadata: metadata }: Fields): string {
+  const { type } = (metadata ?? {}) as { readonly type?: unknown };
+  return typeof type === "string" ? type.slice(type.lastIndexOf(".") + 1) : "";
+}
+
+/** A string parameter of the Partner Directory has its name in `Id`, and a custom header property of a message in `Name`. */
+function isSecretValue(fields: Fields): boolean {
+  const { Pid: partner, Id: id, Name: name } = fields;
+  const kind = kindOf(fields);
+  // Binary parameters have the same names. They hold files, and whoever reads one needs all of it.
+  const isBinary = kind === "BinaryParameter" || "ContentType" in fields;
+  if (kind === "StringParameter" || (typeof partner === "string" && typeof id === "string" && !isBinary)) {
+    return typeof id !== "string" || isSecretParameterName(id);
+  }
+  const isHeader =
+    kind === "MessageProcessingLogCustomHeaderProperty" ||
+    (typeof name === "string" && Object.keys(fields).every((field) => HEADER_FIELDS.has(field)));
+  return isHeader && (typeof name !== "string" || isSecretHeaderName(name));
+}
+
 /** SAP sends some things as two fields, so the name of the field with the value says nothing about it. */
 function isNamedLikeSecret(key: string, fields: Fields): boolean {
   if (key === "ParameterValue") return isSecretParameter(fields);
+  if (key === "Value") return isSecretValue(fields);
   // The second is what a setting is if nobody sets it.
   return (key === "propertyValue" || key === "defaultValue") && isSecretSetting(fields);
 }
@@ -152,9 +185,15 @@ function isNamedLikeSecret(key: string, fields: Fields): boolean {
 /** SAP's names for the entries of a Key-Value Map. People keep secrets there, and the field with each is just `value`. */
 const MAP_ENTRIES = /keymapentryvalues/i;
 
-/** Whether an address is one of entries of a Key-Value Map, also in percent-encoding. */
-export const isOfMapEntries = (url: string): boolean =>
-  MAP_ENTRIES.test(url.replace(/%([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))));
+/**
+ * Whether an address is one of values that come without anything to tell what they are, also in percent-encoding: the
+ * entries of a Key-Value Map, and the field `Value` of one string parameter or custom header property.
+ */
+export function isOfValuesAlone(url: string): boolean {
+  const plain = url.replace(/%([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  const isOneValue = /(?:stringparameters|customheaderproperties)\(/i.test(plain) && /\)\/value(?:$|\?)/i.test(plain);
+  return MAP_ENTRIES.test(plain) || isOneValue;
+}
 
 export interface RedactOptions {
   /** When false the value is returned unchanged (explicit operator opt-out). */

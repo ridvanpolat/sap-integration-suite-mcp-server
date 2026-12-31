@@ -1,7 +1,8 @@
 # ADR 0026 — A list of the messages that ended
 
 - Status: Accepted (owner decision of 2026-12-27). How custom headers are read (section 6) changed on 2026-12-30, after
-  the first run against a tenant. The message that called this one was added to section 6 on 2026-12-31
+  the first run against a tenant. The message that called this one was added to section 6 on 2026-12-31, and so was that
+  the names of secrets are those of every other result
 - Related: ADR 0005 (limits towards SAP), ADR 0013 (diagnostic tools, offered tools), ADR 0015 (published requests), ADR 0016 (structured results)
 
 ## Context
@@ -90,8 +91,8 @@ interrupted. Which end it writes isn't documented. So the documentation advises 
 - **Custom header properties** are returned by name, up to 20 names. SAP offers them for one message at a time, so they
   cost one request for each message of the page, whether or not it has any. With `headerNames` a page therefore has 100
   messages at most, so that a call ends within its time at the default rate. `custom_headers_read` says for each
-  message whether SAP gave them, because a message without the header would look the same. A value whose name is one of
-  a credential is masked, as in every other result (ADR 0008).
+  message whether SAP gave them, because a message without the header would look the same. A value whose name speaks of
+  a secret is masked, by the same names as in every other result ([ADR 0008](0008-output-redaction.md)).
 - **Sender, receiver and application message type** come with every message, as SAP's log holds them. With them, a
   program that keeps the messages of an integration flow can tell the interfaces on it apart, and this tool needs no
   filter for that ([ADR 0027](0027-messages-of-one-interface.md)).

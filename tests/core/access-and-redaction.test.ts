@@ -186,6 +186,22 @@ describe("redaction", () => {
     expect(redactSensitive(rows, { enabled: false })).toBe(rows);
   });
 
+  it("leaves a value alone if its row is none of a string parameter or a custom header property", () => {
+    const rows = [
+      // A file. Whoever reads it needs all of it.
+      { Pid: "acme", Id: "token_mapping", ContentType: "xsl", Value: "PHhzbD4=" },
+      { __metadata: { type: "com.sap.hci.api.BinaryParameter" }, Pid: "acme", Id: "token_mapping", Value: "PHhzbD4=" },
+      { Id: "1", AdapterId: "HTTPS", AdapterMessageId: "2", Name: "token", Value: "4711" },
+      // Parts of a message.
+      { Name: "TokenCount", Value: 12.5, Currency: "EUR" },
+      { Pid: 4711, Id: "token", Value: "4711" },
+      { Pid: "4711", Value: "4711" },
+      { Id: "token", Value: { SrcValue: "a", TgtValue: "b" } },
+      { Value: "4711" },
+    ];
+    expect(redactSensitive({ d: { results: rows } })).toEqual({ d: { results: rows } });
+  });
+
   it("masks the value of a parameter without its name, and leaves other things with such a field alone", () => {
     const value = { ParameterValue: "s3cret" };
     // What SAP sends when a call asks for other fields of a parameter than its name.

@@ -16,7 +16,7 @@ import type { ResultSource } from "../results.js";
 import { hasMoreValues } from "../schema.js";
 import type { ToolContext, ToolDefinition } from "../tools.js";
 import { PlanningClient } from "./planning-client.js";
-import { shownArguments, shownFields, shownRequest, type Shown, type ShownRequest } from "./shown.js";
+import { declaredFor, shownArguments, shownFields, shownRequest, type Shown, type ShownRequest } from "./shown.js";
 import type { ChangeRequest, ChangeState, Details, Impact, Observed, StateReader } from "./state.js";
 
 /** A call that would change something. */
@@ -202,7 +202,8 @@ export function shownCall(call: ChangeCall, { change, unused }: Observation): Sh
   const { definition, args, sent } = call;
   const wasSent = (name: string) => typeof sent === "object" && sent !== null && Object.hasOwn(sent, name);
   const isUsed = (name: string) => !unused.includes(name);
-  const [shown, request] = [shownArguments(args, definition), shownRequest(change, definition)];
+  const declared = declaredFor(definition, args);
+  const [shown, request] = [shownArguments(args, declared), shownRequest(change, declared)];
   return {
     args: Object.fromEntries(Object.entries(shown.value).filter(([name]) => isUsed(name))),
     ignored: unused.filter(wasSent),

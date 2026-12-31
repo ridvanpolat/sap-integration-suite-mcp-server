@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **String parameters of the Partner Directory and custom header properties of messages are masked by their names**: SAP
+  sends the name and the value of both in two fields, so masking by the name of a field didn't find the value of a
+  parameter such as `db_password` or a header such as `Authorization`. Now it is `[REDACTED]` in every result: in
+  `sap_cpi_manage_partner_directory` and `sap_eic_manage_partner_directory`, in the message processing logs with
+  `custom_headers` or `custom_header_properties`, in the general queries, and in the export tool (`sap_export_get`) in
+  JSON. A plan for an approval masks such a string parameter as well
+  ([ADR 0008](docs/adr/0008-output-redaction.md)). `sap_cpi_list_ended_messages` has always masked headers by their
+  names. It goes by the same names now, and there a word such as `token` or `password` counts wherever it stands in the
+  name. So `Ocp-Apim-Subscription-Key`, `Proxy-Authorization` and also `Token-Id` are masked there too.
+  *Migrate*: a program that reads such a value gets `[REDACTED]`. The name stays, and so does an empty value. A name that
+  ends with `alias`, `name`, `url`, `uri`, `endpoint`, `type`, `expiry`, `expiration`, `lifetime` or `validity` doesn't
+  count as one of a secret. A value that comes without its name is masked as well, so read string parameters without
+  `$select=Value`. The digest of a plan still covers the value that would be written, but not the present one any more: if
+  somebody changes that one between the plan and the change, nobody notices, and the plan says so.
+  `MCP_REDACT_SECRETS=false` brings the values back in results, together with everything else that this setting masks. It
+  doesn't change plans. Binary parameters are shown as before.
+
 ## [4.5.0] - 2026-12-31
 
 For whoever watches integration flows and deploys them. A summary of failures says how many older messages SAP is still
