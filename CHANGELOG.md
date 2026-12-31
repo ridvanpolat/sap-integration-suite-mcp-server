@@ -12,37 +12,6 @@ Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-over.md#wh
 
 ### Added
 
-- **Which message called this one**: `sap_cpi_list_ended_messages` passes on SAP's `PredecessorMessageGuid` as
-  `untrusted.predecessor_message_guid` (in the text `predecessorMessageGuid`). With it, a program that keeps message
-  headers can put the messages of integration flows that call each other in order, also if one flow calls two others. It
-  takes no further request. SAP
-  [doesn't have it](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/using-ids-to-filter-messages-a820752.md)
-  after an aggregator, with AS2 and AS4, and if the calling adapter doesn't send the header
-  `SAP_MessageProcessingLogId`; the field is left out then.
-  *Migrate*: the output schema of the tool has one optional field more. SAP takes the ID from a header that a caller sets,
-  so treat it as a claim.
-- **Messages from before the window that aren't finished**: `sap_cpi_get_process_health` counts a message by its start, so
-  one that SAP has been trying again for days was in no report but that of its first day, and the flow could have
-  `no_messages`. The new field `older_unfinished` (in the text `olderUnfinished`) says how many messages that started
-  before the window are in `RETRY` and in `PROCESSING` now, and which of them started first
-  ([runbook](docs/operations.md#what-the-message-diagnostics-rest-on)).
-  *Migrate*: the counts, the failure rate and the verdict are the same as before. Each report takes two more requests to
-  SAP, after the others. If SAP refuses one of them, or takes too long, that part is `null` and the report comes all the
-  same. For a window without messages, the note of this tool and of `sap_cpi_summarize_failures` now says that none
-  *started* in it. A snapshot of `tools/list` differs in the description and the output schema of this tool.
-- **Reading an integration flow from a file**: a program that has the ZIP archive of an integration flow can import
-  `sap-integration-suite-mcp-server/flow-content`. `readFlowContent` returns what starts the flow, its channels, how its
-  exception subprocesses end and the hash of its content. `readZip` returns the files of an archive, and `namesSecret`
-  says whether a parameter may hold a secret. Types are included, and the version of the package covers all three
-  ([README](README.md#reading-an-integration-flow-from-a-file),
-  [ADR 0028](docs/adr/0028-reading-an-integration-flow-from-a-file.md)).
-  *Migrate*: `package.json` has `exports` now, the list of what a program can import. The server under the name of the
-  package and every file under its path are on it, so each `import` works as before; only a `require` of a file below
-  `dist` now needs its ending, `.js`. The version doesn't cover the files below `dist`, and a later major version can
-  take them off the list.
-- **Container image for `linux/arm64`** in addition to `linux/amd64`. CI builds, starts and scans each platform on a runner
-  of that architecture, and the weekly scan covers both.
-  *Migrate*: nothing. The tags stay the same, and Docker picks the platform.
 - **SAP's checks of an artifact**: `sap_cpi_check_artifact` says whether SAP can build a saved integration flow
   (`validate`), starts a check of an integration flow or a script collection against SAP's design guidelines
   (`check_guidelines`), and shows what it has found, by severity (`guideline_results`). None of that changes the
@@ -86,14 +55,61 @@ Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-over.md#wh
 
 ### Fixed
 
+- **An error after an approval is used up isn't `retryable`**: if SAP can't be reached when an approved change starts, the
+  error said that the same call can work later. It can't, because an approval counts once.
+  *Migrate*: get a new plan and a new approval after such an error.
+
+## [4.3.0] - 2026-12-31
+
+The health report now shows messages from before its time window that aren't finished, for example one that SAP has been
+trying again for days. The list of ended messages says which message called another one, and programs can read an
+integration flow from a file without the server. A server whose port is taken now ends instead of serving nobody. The
+container image is there for arm64 too.
+
+No tool, parameter or field is removed or renamed. A snapshot of `tools/list` differs in two tools: the description and
+the output schema of `sap_cpi_get_process_health`, and the output schema of `sap_cpi_list_ended_messages`.
+
+### Added
+
+- **Which message called this one**: `sap_cpi_list_ended_messages` passes on SAP's `PredecessorMessageGuid` as
+  `untrusted.predecessor_message_guid` (in the text `predecessorMessageGuid`). With it, a program that keeps message
+  headers can put the messages of integration flows that call each other in order, also if one flow calls two others. It
+  takes no further request. SAP
+  [doesn't have it](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/using-ids-to-filter-messages-a820752.md)
+  after an aggregator, with AS2 and AS4, and if the calling adapter doesn't send the header
+  `SAP_MessageProcessingLogId`; the field is left out then.
+  *Migrate*: the output schema of the tool has one optional field more. SAP takes the ID from a header that a caller sets,
+  so treat it as a claim.
+- **Messages from before the window that aren't finished**: `sap_cpi_get_process_health` counts a message by its start, so
+  one that SAP has been trying again for days was in no report but that of its first day, and the flow could have
+  `no_messages`. The new field `older_unfinished` (in the text `olderUnfinished`) says how many messages that started
+  before the window are in `RETRY` and in `PROCESSING` now, and which of them started first
+  ([runbook](docs/operations.md#what-the-message-diagnostics-rest-on)).
+  *Migrate*: the counts, the failure rate and the verdict are the same as before. Each report takes two more requests to
+  SAP, after the others. If SAP refuses one of them, or takes too long, that part is `null` and the report comes all the
+  same. For a window without messages, the note of this tool and of `sap_cpi_summarize_failures` now says that none
+  *started* in it. A snapshot of `tools/list` differs in the description and the output schema of this tool.
+- **Reading an integration flow from a file**: a program that has the ZIP archive of an integration flow can import
+  `sap-integration-suite-mcp-server/flow-content`. `readFlowContent` returns what starts the flow, its channels, how its
+  exception subprocesses end and the hash of its content. `readZip` returns the files of an archive, and `namesSecret`
+  says whether a parameter may hold a secret. Types are included, and the version of the package covers all three
+  ([README](README.md#reading-an-integration-flow-from-a-file),
+  [ADR 0028](docs/adr/0028-reading-an-integration-flow-from-a-file.md)).
+  *Migrate*: `package.json` has `exports` now, the list of what a program can import. The server under the name of the
+  package and every file under its path are on it, so each `import` works as before; only a `require` of a file below
+  `dist` now needs its ending, `.js`. The version doesn't cover the files below `dist`, and a later major version can
+  take them off the list.
+- **Container image for `linux/arm64`** in addition to `linux/amd64`. CI builds, starts and scans each platform on a runner
+  of that architecture, and the weekly scan covers both.
+  *Migrate*: nothing. The tags stay the same, and Docker picks the platform.
+
+### Fixed
+
 - **A port that another program has**: if something else already listened on `PORT`, the server logged
   `server.listening` all the same. Then it ended with exit code 0, or with a metrics port ran on without serving
   anybody, while clients talked to the other program. Now it ends with exit code 1, and the error names the port, the
   reason and the settings. An error about `MCP_METRICS_PORT` does so as well.
   *Migrate*: nothing, unless such a start has gone unnoticed so far.
-- **An error after an approval is used up isn't `retryable`**: if SAP can't be reached when an approved change starts, the
-  error said that the same call can work later. It can't, because an approval counts once.
-  *Migrate*: get a new plan and a new approval after such an error.
 
 ## [4.2.0] - 2026-12-30
 
