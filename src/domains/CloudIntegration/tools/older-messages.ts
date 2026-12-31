@@ -2,18 +2,19 @@
  * src/domains/CloudIntegration/tools/older-messages.ts
  *
  * What a report on a time window misses: messages that started before it and aren't finished. SAP can try one again for
- * days, and by its start it belongs to the day on which it arrived. A report can do without them, so where SAP doesn't
- * answer, a note takes their place.
+ * days, and by its start it belongs to the day on which it arrived. A report can do without them, so SAP is asked for
+ * them last, and where it doesn't answer, a note takes their place.
  */
 
 import { z } from "zod";
-import { OptionalReads, SapApiError, type SapClient } from "../../../core/apiClient.js";
-import { ToolInputError } from "../../../core/errors.js";
+import { OptionalReads, type SapClient } from "../../../core/apiClient.js";
+import { errorCodeOf, toErrorResult } from "../../../core/errors.js";
+import { RequestCancelledError } from "../../../core/http/transport.js";
 import { odataAnd, odataDateCompare, odataEq } from "../../../core/odata.js";
 import { sapGuid, timeSchema } from "../../../core/results.js";
-import { assertHeaderApplies, epochMs, iso, type MessageScope } from "./diagnostics-support.js";
+import { assertHeaderApplies, earliestFirst, epochMs, iso, type MessageScope } from "./diagnostics-support.js";
 import { logLevelsOf } from "./message-basis.js";
-import { findMessages, type Found } from "./message-selection.js";
+import { findMessages } from "./message-selection.js";
 
 /** So many are read, the earliest first. Fewer need no request of their own for their number. */
 const EARLIEST = 20;
@@ -38,18 +39,18 @@ export interface OlderUnfinished {
 
 /**
  * The messages that started before `from` and are still in RETRY or in PROCESSING. The scope has no limit in time.
- * `inWindow` are the messages of the window: a single one shows that the tenant filters by a custom header.
+ * `isProven`: a list that wasn't empty has shown that the tenant filters by the custom header of the scope.
  */
 export async function olderUnfinished(
   client: SapClient,
   { filter, only }: MessageScope,
   from: Date,
-  inWindow: Promise<Found>,
+  isProven: boolean,
 ): Promise<{ readonly older: OlderUnfinished; readonly notes: readonly string[] }> {
   const optional = new OptionalReads(client);
   let proof: Promise<void> | undefined;
   const provenBy = (scope: MessageScope) =>
-    (proof ??= inWindow.then(({ total }) => (total > 0 ? undefined : assertHeaderApplies(optional, scope))));
+    (proof ??= isProven ? Promise.resolve() : assertHeaderApplies(optional, scope));
 
   const read = async (status: Unfinished): Promise<{ found: Older | null; note?: string }> => {
     const older = odataAnd(odataEq("Status", status), filter, odataDateCompare("LogStart", "lt", from));
@@ -58,7 +59,7 @@ export async function olderUnfinished(
       const { items, total } = await findMessages(optional, scope, EARLIEST, { order: "LogStart" });
       if (total === 0) return { found: { messages: 0 } };
       await provenBy(scope);
-      const [first] = items;
+      const [first] = [...items].sort(earliestFirst);
       const messageGuid = first?.MessageGuid ?? undefined;
       const startedAt = iso(epochMs(first?.LogStart));
       const isRetried = status === "RETRY";
@@ -69,9 +70,12 @@ export async function olderUnfinished(
         ...(isRetried && logLevelsOf(items).includes("ERROR") && { note: RETRY_NOT_LOGGED }),
       };
     } catch (err) {
-      if (!(err instanceof SapApiError || err instanceof ToolInputError)) throw err;
-      const note = `How many messages from before the window are still in ${status} isn't known: ${err.code}.`;
-      return { found: null, note };
+      if (err instanceof RequestCancelledError) throw err;
+      const code = errorCodeOf(toErrorResult(err)) ?? "INTERNAL_ERROR";
+      return {
+        found: null,
+        note: `How many messages from before the window are still in ${status} isn't known: ${code}.`,
+      };
     }
   };
   const [retry, processing] = await Promise.all([read("RETRY"), read("PROCESSING")]);

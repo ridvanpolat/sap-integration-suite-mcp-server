@@ -679,7 +679,7 @@ const { hash, startedBy, channels, exceptionSubprocesses, notes } = await readFl
 );
 ```
 
-`notes` says what couldn't be read. The same entry point has `readZip`, which returns the files of an archive within limits that you set, and `namesSecret`, which says whether a parameter with this name may hold a secret. Types are included.
+`notes` says what couldn't be read. A channel has only settings that are known to hold no secret, and `[REDACTED]` stands for the value of a parameter whose name speaks of one. The same entry point has `readZip`, which returns the files of an archive within limits that you set, and `namesSecret`, which says whether a parameter with this name may hold a secret. Types are included.
 
 The version of the package covers these three functions. It doesn't cover the other files below `dist`, although a program can import them ([ADR 0028](docs/adr/0028-reading-an-integration-flow-from-a-file.md)).
 

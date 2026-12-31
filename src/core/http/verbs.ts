@@ -4,8 +4,19 @@
  * HTTP verb helpers shared by the SAP client and its request-scoped views.
  */
 
+import { transportError } from "./response.js";
+import { DeadlineExceededError } from "./transport.js";
 import type { ApiResponse, RequestContext, RequestOptions, SapClient } from "./types.js";
 import type { QueryParams } from "./url.js";
+
+/** Time for everything that a call reads besides, with all waits. */
+export const OPTIONAL_READS_MS = 10_000;
+
+/** Ends with the first of these signals, and with its reason. */
+function firstOf(...signals: ReadonlyArray<AbortSignal | undefined>): AbortSignal | undefined {
+  const given = signals.filter((signal) => signal !== undefined);
+  return given.length > 1 ? AbortSignal.any(given) : given[0];
+}
 
 export abstract class RequestVerbs implements SapClient {
   abstract request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>>;
@@ -26,13 +37,30 @@ export abstract class RequestVerbs implements SapClient {
   }
 }
 
-/** View for what a call reads besides, and can do without. */
+/**
+ * View for what a call reads besides, and can do without. Its time runs from now on and is the same for all of it: the
+ * waits in the queue and for the request rate, a sign-in, and each request (ADR 0005).
+ */
 export class OptionalReads extends RequestVerbs {
+  private readonly end = performance.now() + OPTIONAL_READS_MS;
   constructor(private readonly client: Pick<SapClient, "request">) {
     super();
   }
-  request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
-    return this.client.request<T>({ ...options, canFail: true });
+  async request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
+    const timeIsUp = new DeadlineExceededError(OPTIONAL_READS_MS);
+    const limit = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const left = this.end - performance.now();
+      if (left <= 0) throw timeIsUp;
+      timer = setTimeout(() => limit.abort(timeIsUp), left);
+      return await this.client.request<T>({ ...options, signal: firstOf(options.signal, limit.signal), canFail: true });
+    } catch (err) {
+      // An error of the request itself is one of SAP's already. This is for a wait before it.
+      throw transportError(err, options.path, options.method ?? "GET");
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
 
@@ -54,7 +82,7 @@ export class ScopedClient extends RequestVerbs {
     return this.base.request<T>({
       ...options,
       changesNothing: isCheck,
-      signal: options.signal ?? this.context.signal,
+      signal: firstOf(options.signal, this.context.signal),
       headers: { ...this.context.headers, ...options.headers },
       log: options.log ?? this.context.log,
       requests: options.requests ?? this.context.requests,

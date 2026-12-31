@@ -27,6 +27,10 @@ export class RequestCancelledError extends Error {
   }
 }
 
+/** Who ended the request with this signal: a time limit gives itself as the reason, anything else is the caller. */
+export const abortError = (signal: AbortSignal | undefined): Error =>
+  signal?.reason instanceof DeadlineExceededError ? signal.reason : new RequestCancelledError();
+
 /** The body exceeded the byte limit; `declared` is set when Content-Length already told us. */
 export class BodyTooLargeError extends Error {
   constructor(
@@ -126,7 +130,7 @@ async function readLimited(response: Response, maxBytes: number): Promise<Uint8A
 /** Performs one attempt; never retries. */
 export async function fetchAttempt(options: AttemptOptions): Promise<AttemptResult> {
   const fetchImpl: FetchLike = options.fetchImpl ?? ((input, init) => fetch(input, init));
-  if (options.signal?.aborted) throw new RequestCancelledError();
+  if (options.signal?.aborted) throw abortError(options.signal);
 
   const controller = new AbortController();
   // The end doesn't depend on whether the connection takes notice of the signal.
@@ -161,7 +165,7 @@ export async function fetchAttempt(options: AttemptOptions): Promise<AttemptResu
     // An answer that comes after all isn't needed any more.
     if (reason) answer?.then(discardBody, () => undefined);
     if (reason === "deadline") throw new DeadlineExceededError(options.timeoutMs);
-    if (reason === "cancelled") throw new RequestCancelledError();
+    if (reason === "cancelled") throw abortError(options.signal);
     throw new NetworkError(err);
   } finally {
     clearTimeout(timer);

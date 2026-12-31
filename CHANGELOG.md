@@ -27,18 +27,19 @@ Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-over.md#wh
   before the window are in `RETRY` and in `PROCESSING` now, and which of them started first
   ([runbook](docs/operations.md#what-the-message-diagnostics-rest-on)).
   *Migrate*: the counts, the failure rate and the verdict are the same as before. Each report takes two more requests to
-  SAP. If SAP doesn't answer one of them, that part is `null` and the report comes all the same. A snapshot of
-  `tools/list` differs in the description and the output schema of this tool.
+  SAP, after the others. If SAP refuses one of them, or takes too long, that part is `null` and the report comes all the
+  same. For a window without messages, the note of this tool and of `sap_cpi_summarize_failures` now says that none
+  *started* in it. A snapshot of `tools/list` differs in the description and the output schema of this tool.
 - **Reading an integration flow from a file**: a program that has the ZIP archive of an integration flow can import
   `sap-integration-suite-mcp-server/flow-content`. `readFlowContent` returns what starts the flow, its channels, how its
   exception subprocesses end and the hash of its content. `readZip` returns the files of an archive, and `namesSecret`
   says whether a parameter may hold a secret. Types are included, and the version of the package covers all three
   ([README](README.md#reading-an-integration-flow-from-a-file),
   [ADR 0028](docs/adr/0028-reading-an-integration-flow-from-a-file.md)).
-  *Migrate*: `package.json` has `exports` now, and a program can import only what is listed there. The server under the
-  name of the package, `package.json` and every file below `dist` are on the list, so each `import` works as before; only
-  a `require` of a file below `dist` now needs its ending, `.js`. The version doesn't cover the files below `dist`, and a
-  later major version can close them.
+  *Migrate*: `package.json` has `exports` now, the list of what a program can import. The server under the name of the
+  package and every file under its path are on it, so each `import` works as before; only a `require` of a file below
+  `dist` now needs its ending, `.js`. The version doesn't cover the files below `dist`, and a later major version can
+  take them off the list.
 - **SAP's checks of an artifact**: `sap_cpi_check_artifact` says whether SAP can build a saved integration flow
   (`validate`), starts a check of an integration flow or a script collection against SAP's design guidelines
   (`check_guidelines`), and shows what it has found, by severity (`guideline_results`). None of that changes the
@@ -80,8 +81,9 @@ Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-over.md#wh
 ### Fixed
 
 - **A port that another program has**: if something else already listened on `PORT`, the server logged
-  `server.listening` all the same. It served nobody then, and clients talked to the other program. Now it ends with exit
-  code 1, and the error names the port and the setting. An error about `MCP_METRICS_PORT` names both as well.
+  `server.listening` all the same. Then it ended with exit code 0, or with a metrics port ran on without serving
+  anybody, while clients talked to the other program. Now it ends with exit code 1, and the error names the port, the
+  reason and the settings. An error about `MCP_METRICS_PORT` does so as well.
   *Migrate*: nothing, unless such a start has gone unnoticed so far.
 
 ## [4.2.0] - 2026-12-30

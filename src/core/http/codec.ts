@@ -80,6 +80,12 @@ export function extractErrorMessage(data: unknown, fallback: string): string {
   return fallback;
 }
 
+/** A number of entries that SAP gives as text or as a number. Anything else is as good as none. */
+function countOf(value: unknown): number | undefined {
+  const isCount = (typeof value === "string" || typeof value === "number") && /^\d+$/.test(String(value));
+  return isCount && Number.isSafeInteger(Number(value)) ? Number(value) : undefined;
+}
+
 export interface UnwrappedResult<T = unknown> {
   data: T;
   hasMore: boolean;
@@ -105,14 +111,14 @@ export function unwrapODataResponse<T = unknown>(raw: unknown, maxResults = 50):
     const d = rec["d"] as Record<string, unknown>;
     if (Array.isArray(d["results"])) {
       unwrapped = d["results"];
-      if (typeof d["__count"] === "string" || typeof d["__count"] === "number") totalCount = Number(d["__count"]);
+      totalCount = countOf(d["__count"]);
       if (typeof d["__next"] === "string") nextPageToken = d["__next"];
     } else {
       unwrapped = d;
     }
   } else if (Array.isArray(rec["value"])) {
     unwrapped = rec["value"];
-    if (typeof rec["@odata.count"] === "number") totalCount = rec["@odata.count"];
+    totalCount = countOf(rec["@odata.count"]);
     if (typeof rec["@odata.nextLink"] === "string") nextPageToken = rec["@odata.nextLink"];
   }
 

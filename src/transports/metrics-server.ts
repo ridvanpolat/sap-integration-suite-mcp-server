@@ -62,7 +62,7 @@ export async function startMetricsServer(runtime: Runtime): Promise<Server | und
     }
     res.writeHead(404).end();
   });
-  const opened = await listen(server, { host, port, setting: "MCP_METRICS_PORT" });
+  const opened = await listen(server, { host, port, settings: "MCP_METRICS_PORT and MCP_METRICS_HOST" });
   runtime.logger.info("server.metrics.listening", { host, port: opened });
   return server;
 }

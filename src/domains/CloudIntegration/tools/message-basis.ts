@@ -68,8 +68,11 @@ export async function externalLogging(ctx: ToolContext): Promise<ExternalLogging
 /** At ERROR, SAP keeps failed messages only; at NONE it keeps none. */
 const KEEPS_FAILURES_ONLY: ReadonlySet<string> = new Set(["ERROR", "NONE"]);
 
-const NOTHING_LOGGED =
-  "SAP's log holds no message for this selection. Either none ran, or it wasn't logged: at log level NONE SAP keeps no message, at ERROR failed ones only, and External Logging can store messages outside SAP.";
+const NOT_LOGGED =
+  "or it wasn't logged: at log level NONE SAP keeps no message, at ERROR failed ones only, and External Logging can store messages outside SAP.";
+const NOTHING_LOGGED = `SAP's log holds no message for this selection. Either none ran, ${NOT_LOGGED}`;
+/** Older messages can still be processed in the window. */
+const NONE_STARTED = `SAP's log holds no message of this selection that started in the window. Either there was none, ${NOT_LOGGED}`;
 const FAILURES_ONLY =
   "Messages were logged at level ERROR, where SAP keeps failed messages only. How many succeeded isn't known, so there is no failure rate. A message that a retry delivered in the end can still show RETRY or FAILED.";
 const LEVEL_UNKNOWN =
@@ -103,7 +106,7 @@ export function failureRate({ failed, total, withError, logLevels }: RateFacts):
   rate: number | null;
   note?: string;
 } {
-  if (total === 0) return { rate: null, note: NOTHING_LOGGED };
+  if (total === 0) return { rate: null, note: NONE_STARTED };
   if (logLevels.some((level) => KEEPS_FAILURES_ONLY.has(level))) return { rate: null, note: FAILURES_ONLY };
   // Other messages in the log, or a log level, show that SAP keeps the successful ones too.
   if (withError >= total && logLevels.length === 0) return { rate: null, note: LEVEL_UNKNOWN };

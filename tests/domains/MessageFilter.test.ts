@@ -358,11 +358,10 @@ describe("the requests of a call with messageFilter", () => {
     const options = sent("/MessageProcessingLogs")
       .filter(({ pathname }) => !pathname.includes("ErrorInformation"))
       .map(({ searchParams }) => searchParams.get("filterCustomHeaderProperties"));
-    expect(options.length).toBeGreaterThan(8);
+    expect(options.length).toBeGreaterThan(6);
     const nobodys = "'interface' eq '(a value that no message has)'";
     expect(options.filter((option) => option === nobodys)).toHaveLength(1);
-    // The list of the window and the two of older messages go out at the same time.
-    expect(options.indexOf(nobodys)).toBe(3);
+    expect(options.indexOf(nobodys)).toBe(1);
     expect(new Set(options)).toEqual(new Set(["'interface' eq 'ORDERS'", nobodys]));
     expect(sent("/$count")).toEqual([]);
   });

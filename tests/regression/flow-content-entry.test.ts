@@ -26,6 +26,17 @@ const MODEL =
   `<bpmn2:collaboration id="C1"><bpmn2:participant id="R1" name="ERP"/>` +
   `<bpmn2:messageFlow id="M1" name="HTTP" sourceRef="P1" targetRef="R1">` +
   settings({ ComponentType: "HTTP", direction: "Receiver", httpAddressWithoutQuery: "https://{{ERP_Host}}/orders" }) +
+  `</bpmn2:messageFlow><bpmn2:messageFlow id="M2" name="Queue" sourceRef="P1" targetRef="R1">` +
+  settings({
+    ComponentType: "AMQP",
+    direction: "Receiver",
+    host: "{{ERP_Host}}",
+    path: "/{{Partner_Token}}/orders",
+    authentication: "SASL",
+    credentialName: "acme_broker",
+    privateKeyAlias: "acme_key",
+    queueName: "orders",
+  }) +
   `</bpmn2:messageFlow></bpmn2:collaboration>` +
   `<bpmn2:process id="P1" name="Integration Process"><bpmn2:startEvent><bpmn2:timerEventDefinition/></bpmn2:startEvent>` +
   `<bpmn2:subProcess id="S1" name="Exceptions"><bpmn2:startEvent><bpmn2:errorEventDefinition/></bpmn2:startEvent>` +
@@ -35,7 +46,10 @@ const FILES = [
   { path: "src/main/resources/scenarioflows/integrationflow/Orders.iflw", content: MODEL },
 ];
 const ARCHIVE = zipOf(FILES);
-const PARAMETERS = new Map([["ERP_Host", "erp.acme.example"]]);
+const PARAMETERS = new Map([
+  ["ERP_Host", "erp.acme.example"],
+  ["Partner_Token", "hunter2"],
+]);
 const LIMITS = { maxFiles: 10, maxBytes: 100_000 };
 const CONTENT = {
   hash: expect.stringMatching(/^[0-9a-f]{64}$/) as string,
@@ -48,6 +62,19 @@ const CONTENT = {
       system: "ERP",
       address: "https://erp.acme.example/orders",
     },
+    // Every setting that the types name.
+    {
+      direction: "receiver",
+      adapter: "AMQP",
+      name: "Queue",
+      system: "ERP",
+      address: "erp.acme.example",
+      path: "/[REDACTED]/orders",
+      authMethod: "SASL",
+      credentialAlias: "acme_broker",
+      keyAlias: "acme_key",
+      queue: "orders",
+    },
   ],
   exceptionSubprocesses: [
     { name: "Exceptions", process: "main", processName: "Integration Process", endsWith: ["error"] },
@@ -59,7 +86,8 @@ describe("the functions for a program", () => {
   it("read an integration flow, and say what they can't read", async () => {
     expect((await readZip(ARCHIVE, LIMITS)).map(({ path: name }) => name)).toEqual(FILES.map((file) => file.path));
     expect(await readFlowContent(ARCHIVE, PARAMETERS)).toEqual(CONTENT);
-    expect(["ERP_Password", "ERP_Host"].map(namesSecret)).toEqual([true, false]);
+    // An alias names something next to the secret, whatever stands behind the word.
+    expect(["ERP_Password", "ERP_Host", "Secret alias (--)"].map(namesSecret)).toEqual([true, false, false]);
 
     const damaged = ARCHIVE.subarray(0, 100);
     await expect(readZip(damaged, LIMITS)).rejects.toThrow();
@@ -67,6 +95,16 @@ describe("the functions for a program", () => {
     expect(await readFlowContent(damaged, PARAMETERS)).toEqual({
       notes: [expect.stringMatching(/: the archive can't be read \(.+\)\.$/)],
     });
+  });
+
+  it.each(["maxFiles", "maxBytes"] as const)("read no archive without a number for %s", async (name) => {
+    // A program without types can leave a limit out, or misspell it.
+    for (const wrong of [undefined, Number.NaN]) {
+      await expect(readZip(ARCHIVE, { ...LIMITS, [name]: wrong })).rejects.toThrow(
+        `readZip needs a number for ${name}`,
+      );
+    }
+    await expect(readZip(ARCHIVE, { ...LIMITS, [name]: 0 })).rejects.toThrow("more than 0");
   });
 });
 
@@ -96,14 +134,14 @@ describe("a program that imports the package", () => {
     rmSync(folder, { recursive: true, force: true });
   });
 
-  it("finds the server, these functions and every compiled file, and nothing else", () => {
+  it("finds the server, these functions, and every file under its path as before", () => {
     writeFileSync(
       path.join(folder, "paths.mjs"),
       `const resolved = process.argv.slice(2).map((path) => {
         try {
           return import.meta.resolve("${NAME}" + path).split("/node_modules/${NAME}/")[1];
         } catch (error) {
-          return error.code;
+          return String(error);
         }
       });
       console.log(JSON.stringify(resolved));`,
@@ -115,7 +153,7 @@ describe("a program that imports the package", () => {
       "/dist/core/zip.js": "dist/core/zip.js",
       "/dist/domains/CloudIntegration/tools/flow-content.js": "dist/domains/CloudIntegration/tools/flow-content.js",
       "/package.json": "package.json",
-      "/src/app.ts": "ERR_PACKAGE_PATH_NOT_EXPORTED",
+      "/README.md": "README.md",
     };
     const found = JSON.parse(run(process.execPath, ["paths.mjs", ...Object.keys(paths)])) as string[];
     expect(found).toEqual(Object.values(paths));
@@ -130,7 +168,8 @@ describe("a program that imports the package", () => {
 
       const archive = readFileSync("orders.zip");
       const files: string[] = (await readZip(archive, { maxFiles: 10, maxBytes: 100_000 })).map(({ path }) => path);
-      const content: FlowContent = await readFlowContent(archive, new Map([["ERP_Host", "erp.acme.example"]]));
+      const parameters = new Map(${JSON.stringify([...PARAMETERS])} as Array<[string, string]>);
+      const content: FlowContent = await readFlowContent(archive, parameters);
       const channels: readonly Channel[] = content.channels ?? [];
       const isSecret: boolean = namesSecret("ERP_Password");
       // @ts-expect-error A hash is a text. Without types this would pass.
@@ -144,7 +183,7 @@ describe("a program that imports the package", () => {
 
     const { content, ...rest } = JSON.parse(run(process.execPath, ["program.mts"])) as { content: object };
     expect(content).toEqual(CONTENT);
-    expect(rest).toMatchObject({ files: FILES.map((file) => file.path), channels: 1, isSecret: true });
+    expect(rest).toMatchObject({ files: FILES.map((file) => file.path), channels: 2, isSecret: true });
   });
 
   it("finds both files in the package that gets published", () => {

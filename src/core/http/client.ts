@@ -14,7 +14,7 @@ import { SapApiError, ToolInputError } from "../errors.js";
 import { redactUrl, sanitizeHeaders } from "../redaction.js";
 import { createAuthProvider, OAuth2ClientCredentialsProvider, type AuthProvider } from "./auth.js";
 import { toApiResponse, transportError } from "./response.js";
-import { RequestVerbs, ScopedClient } from "./verbs.js";
+import { OPTIONAL_READS_MS, RequestVerbs, ScopedClient } from "./verbs.js";
 import { CsrfTokens, type ServiceCsrf } from "./csrf.js";
 import {
   Bulkhead,
@@ -72,7 +72,6 @@ interface AttemptPlan {
   readonly url: string;
   /** Whether it may be sent again after a failure that could pass. */
   readonly repeatable: boolean;
-  readonly timeoutMs: number;
   /** CSRF token of the service a write goes to; undefined for reads and services without one. */
   readonly csrf?: ServiceCsrf;
   readonly isBinary: boolean;
@@ -89,9 +88,6 @@ interface RetryState {
 
 /** Without a list of services, the base URL is the only one and hands out the token. */
 const ONE_SERVICE = [{ root: "", csrf: "fetch" }] as const;
-
-/** Longest wait for a read that the call can do without. */
-const OPTIONAL_READ_TIMEOUT_MS = 10_000;
 
 /** Pause after a 429 that names no Retry-After. */
 const DEFAULT_THROTTLE_PAUSE_MS = 1_000;
@@ -211,9 +207,10 @@ export class SapApiClient extends RequestVerbs {
   async request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
     const method = (options.method ?? "GET").toUpperCase() as HttpMethod;
     const url = this.urlOf({ ...options, method });
+    const { canFail = false } = options;
     let release: () => void;
     try {
-      release = await this.bulkhead.acquire(options.signal);
+      release = await this.bulkhead.acquire(options.signal, canFail);
     } catch (err) {
       if (err instanceof BulkheadRejectedError) {
         throw new SapApiError({
@@ -228,9 +225,8 @@ export class SapApiClient extends RequestVerbs {
       throw err;
     }
     try {
-      const { canFail = false } = options;
       // After an outage a single request is the trial. That is for one that the call can't do without.
-      if (canFail ? this.breaker.state === "open" : !this.breaker.tryAcquire()) {
+      if (canFail ? this.breaker.state !== "closed" : !this.breaker.tryAcquire()) {
         throw new SapApiError({
           message: `SAP service unavailable: circuit open after repeated failures (retry in ${Math.ceil(this.breaker.retryInMs() / 1000)}s)`,
           status: 503,
@@ -241,6 +237,7 @@ export class SapApiClient extends RequestVerbs {
           retryAfterMs: this.breaker.retryInMs(),
         });
       }
+      if (canFail) return await this.execute<T>(options, method, url);
       let outcome: "success" | "failure" | "neutral" = "neutral";
       try {
         const response = await this.execute<T>(options, method, url);
@@ -257,8 +254,8 @@ export class SapApiClient extends RequestVerbs {
         throw err;
       } finally {
         if (outcome === "success") this.breaker.onSuccess();
-        else if (!canFail && outcome === "failure") this.breaker.onFailure();
-        else if (!canFail) this.breaker.onNeutral();
+        else if (outcome === "failure") this.breaker.onFailure();
+        else this.breaker.onNeutral();
       }
     } finally {
       release();
@@ -308,7 +305,6 @@ export class SapApiClient extends RequestVerbs {
       method,
       url,
       repeatable: (method === "GET" || method === "HEAD") && !options.canFail,
-      timeoutMs: options.canFail ? Math.min(this.timeoutMs, OPTIONAL_READ_TIMEOUT_MS) : this.timeoutMs,
       csrf: MUTATING.has(method) && !options.skipCsrf ? this.csrf.forUrl(url) : undefined,
       isBinary: options.responseType === "binary",
       maxBytes: Math.min(options.maxResponseBytes ?? this.maxResponseBytes, this.maxResponseBytes),
@@ -324,7 +320,7 @@ export class SapApiClient extends RequestVerbs {
       this.log("debug", `HTTP ${method} ${redactUrl(url)} [Headers: ${JSON.stringify(sanitizeHeaders(headers))}]`);
 
       try {
-        await this.limiter.acquire(options.signal);
+        await this.limiter.acquire(options.signal, options.canFail ? OPTIONAL_READS_MS : undefined);
       } catch (err) {
         if (!(err instanceof RateLimitExceededError)) throw err;
         throw new SapApiError({
@@ -387,7 +383,7 @@ export class SapApiClient extends RequestVerbs {
           const attempt = await fetchAttempt({
             url: plan.url,
             init: { method: plan.method, headers, body },
-            timeoutMs: plan.timeoutMs,
+            timeoutMs: this.timeoutMs,
             signal,
             read: "body",
             maxBytes: plan.maxBytes,
