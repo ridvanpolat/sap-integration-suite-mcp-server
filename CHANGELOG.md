@@ -23,8 +23,9 @@ All notable changes to this project are documented in this file. The format foll
   before the window are in `RETRY` and in `PROCESSING` now, and which of them started first
   ([runbook](docs/operations.md#what-the-message-diagnostics-rest-on)).
   *Migrate*: the counts, the failure rate and the verdict are the same as before. Each report takes two more requests to
-  SAP. If SAP doesn't answer one of them, that part is `null` and the report comes all the same. A snapshot of
-  `tools/list` differs in the description and the output schema of this tool.
+  SAP, after the others. If SAP refuses one of them, or takes too long, that part is `null` and the report comes all the
+  same. For a window without messages, the note of this tool and of `sap_cpi_summarize_failures` now says that none
+  *started* in it. A snapshot of `tools/list` differs in the description and the output schema of this tool.
 
 ### Fixed
 
