@@ -468,7 +468,8 @@ export async function runToolCall<S extends ToolShape>(
             requestId,
           });
         }
-        return isQuestion(answer) ? answer : withStructuredError(answer, policy, context.requests.changes > 0);
+        const once = context.requests.changes > 0 || approval !== undefined;
+        return isQuestion(answer) ? answer : withStructuredError(answer, policy, once);
       },
     );
   } finally {

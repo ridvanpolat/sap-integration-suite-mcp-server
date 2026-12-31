@@ -146,6 +146,9 @@ const PAYLOAD_KEYS =
 const SECRET_WORD =
   "(?:password|passwd|passphrase|pwd|secret|token|api[-_]?key|access[-_]?key|account[-_]?key|private[-_]?key)";
 
+/** "unexpected token:" of a compiler, which goes on with a sign or a word of the code. Other tokens look different. */
+const OF_COMPILER = /(?<=\bunexpected )token\s?:\s{0,5}(?:[^\w\s"']{1,3}(?!\S)|[a-z]{1,30}(?!\.?[\w~+/=-]))/.source;
+
 /** A text in quotes, or what a cut has left of one. */
 const quotation = (quote: string) => `${quote}(?:[^${quote}\\\\]|\\\\[^]?)*(?:${quote}|$)`;
 
@@ -161,8 +164,7 @@ const CREDENTIAL_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
   [/(^|[\s"'])[^\s/:@"']{1,200}:[^\s/@"']{1,200}@/g, "$1…@"],
   [
     new RegExp(
-      // After "unexpected token:" a compiler names a sign or a word of the code.
-      `((?:^|[^\\w.-])(?!(?<=\\bunexpected )token\\s?:)[\\w.-]{0,64}${SECRET_WORD}["']?\\s{0,5}[=:]\\s{0,5})(${quotation('"')}|${quotation("'")}|[^\\s;,&"']+)`,
+      `((?:^|[^\\w.-])(?!${OF_COMPILER})[\\w.-]{0,64}${SECRET_WORD}["']?\\s{0,5}[=:]\\s{0,5})(${quotation('"')}|${quotation("'")}|[^\\s;,&"']+)`,
       "gi",
     ),
     `$1${REDACTED}`,

@@ -139,6 +139,8 @@ export interface StructuredError {
   readonly message?: string;
   /** A message that repeats words of SAP or of the caller. */
   readonly untrusted?: { readonly message: string };
+  /** What to do, in this server's words, next to either of the two. */
+  readonly advice?: string;
 }
 
 const MAX_MESSAGE_CHARS = 500;
@@ -167,11 +169,10 @@ export function errorResult(code: ErrorCode, message: string, details: ErrorDeta
 /** The error with a sentence of this server about what to do, which stands apart from the words of others. */
 export function withAdvice(error: McpToolResult, advice: string): McpToolResult {
   const [{ text = "" } = {}, ...more] = error.content;
-  const { message, ...rest } = (error.structuredContent ?? {}) as Partial<StructuredError>;
   return {
     ...error,
     content: [{ type: "text", text: `${text}\n${advice}` }, ...more],
-    structuredContent: { ...rest, message: message ? `${message} ${advice}` : advice },
+    structuredContent: { ...error.structuredContent, advice },
   };
 }
 

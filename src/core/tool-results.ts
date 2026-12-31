@@ -90,16 +90,12 @@ export function success(
 }
 
 /** An error names the deployment and says whether the call can be sent again; other results stay as they are. */
-export function withStructuredError(
-  result: CallToolResult,
-  policy: ToolPolicy,
-  mayHaveChanged: boolean,
-): CallToolResult {
+export function withStructuredError(result: CallToolResult, policy: ToolPolicy, once: boolean): CallToolResult {
   if (!result.isError || !result.structuredContent) return result;
   if (policy.structuredResults === "off") return { ...result, structuredContent: undefined };
   return {
     ...result,
-    structuredContent: structuredError(result as McpToolResult, policy.source ?? {}, mayHaveChanged),
+    structuredContent: structuredError(result as McpToolResult, policy.source ?? {}, once),
   };
 }
 

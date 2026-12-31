@@ -260,12 +260,12 @@ export function commonShape(data: unknown, more: { hasMore?: boolean; total?: nu
 }
 
 /**
- * The structured form of an error. A change that SAP may have carried out isn't sent again, whatever
- * the failure was.
+ * The structured form of an error. `once`: the same call can't work again, whatever the failure was, because SAP may
+ * have carried out the change, or because the approval is used up.
  */
-export function structuredError(result: McpToolResult, source: ResultSource, mayHaveChanged: boolean): object {
+export function structuredError(result: McpToolResult, source: ResultSource, once: boolean): object {
   const { error_code, retryable, retry_after_seconds, ...message } = result.structuredContent as StructuredError;
-  const again = retryable && !mayHaveChanged;
+  const again = retryable && !once;
   return {
     source,
     error_code,

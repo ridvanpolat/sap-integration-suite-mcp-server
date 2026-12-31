@@ -130,9 +130,11 @@ const partsOf = (version: string) =>
     .map(Number)
     .join(".");
 
-/** Whether these are two numbers, and not of the same version. Nobody can tell for a name such as `active`. */
-export const areOtherVersions = (one: string, other: string | undefined): boolean =>
-  other !== undefined && NUMBER.test(one) && NUMBER.test(other) && partsOf(one) !== partsOf(other);
+/** Whether these are numbers of the same version. Undefined when one is none, such as `active`, which can be any. */
+export const isSameVersion = (one: string | undefined, other: string | undefined): boolean | undefined =>
+  NUMBER.test(one ?? "") && NUMBER.test(other ?? "") ? partsOf(String(one)) === partsOf(String(other)) : undefined;
+
+export const areOtherVersions = (one: string, other: string | undefined) => isSameVersion(one, other) === false;
 
 /**
  * The types that SAP calls resources, by their usual endings, and JSON and XML files next to them. The parameters of a

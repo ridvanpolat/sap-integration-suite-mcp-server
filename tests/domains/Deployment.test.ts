@@ -14,7 +14,7 @@ import { readLatestCheck, readToDeploy } from "../../src/domains/CloudIntegratio
 import type { StubResponder } from "../characterization/harness.js";
 import { connectAudited, type Audited } from "../support/audit-records.js";
 import { sapError } from "../support/sap-message-log.js";
-import { closed, problemsOf, trustedPart } from "../support/structured-results.js";
+import { closed, problemsOf, STRICT_ENVELOPE, trustedPart } from "../support/structured-results.js";
 import { documentedRequests } from "../support/tool-reference.js";
 import { zipOf } from "../support/zip.js";
 
@@ -273,9 +273,18 @@ describe("a deployment", () => {
     expect(item).not.toHaveProperty("guidelines");
   });
 
-  it("knows the number that the call names, also when SAP doesn't show the version", async () => {
-    const { item } = await deploy({ saved: () => sapError(403) }, { version: "1.0.5" });
-    expect(item.untrusted["version"]).toBe("1.0.5");
+  it.each([
+    ["1.0.5", 403],
+    ["1.0.5", 404],
+    ["whatever-I-say", 403],
+  ])("doesn't pass what the call names off as SAP's number: %s, and SAP answers %i", async (version, status) => {
+    const { item, basis } = await deploy({ saved: () => sapError(status) }, { version });
+    expect(item.untrusted).not.toHaveProperty("version");
+    expect(basis?.notes).toContainEqual(expect.stringMatching(/^The number of the version isn't known: UPSTREAM_/));
+    // The record has it as an argument of the call.
+    const executed = s.output.records().at(-1);
+    expect(executed).toMatchObject({ targets: { version } });
+    expect(executed?.["targets"]).not.toHaveProperty("saved_version");
   });
 
   it.each([{}, { Version: "" }, { Version: null }, { Version: 7 }])(
@@ -337,6 +346,10 @@ describe("a deployment", () => {
     const advice = `SAP may have started this deployment (version 1.0.7, content hash ${HASH}) all the same.`;
     expect(content[0]?.text).toContain(advice);
     expect(structuredContent).toMatchObject({ error_code: code, retryable: false });
+    // The advice is no part of SAP's words, and has its place in the published schema.
+    expect(structuredContent?.["advice"]).toContain(advice);
+    expect(JSON.stringify(structuredContent?.["untrusted"])).not.toContain("SAP may have started");
+    expect(problemsOf(STRICT_ENVELOPE, structuredContent)).toBeUndefined();
     // It has been sent once, and nothing is read for a result that there isn't.
     expect(requests().slice(2)).toEqual([expect.stringMatching(/^POST /)]);
     expect(s.output.records().at(-1)).toMatchObject({ targets: { content_hash: HASH }, outcome: "unknown" });
@@ -391,7 +404,7 @@ describe("what is read around a deployment", () => {
   };
 
   it("has a note for a refusal of SAP, and before the deployment none for a mistake of this program", async () => {
-    await expect(readToDeploy(failing(new TypeError("a mistake")), artifact)).rejects.toThrow("a mistake");
+    await expect(readToDeploy(failing(new TypeError("a mistake")), artifact, false)).rejects.toThrow("a mistake");
   });
 
   it.each([
@@ -518,6 +531,17 @@ describe("a deployment of what the caller has read", () => {
     expect(executed).toMatchObject({ outcome: "error" });
   });
 
+  it.each<[string, Sap]>([
+    ["the content", { archive: () => sapError(503) }],
+    ["the version", { saved: () => sapError(503) }],
+  ])("doesn't start when SAP can't show %s just now, and can be sent again", async (_what, sap) => {
+    s.recorder.respondWith(sapWith(sap));
+    const { structuredContent } = await s.call(TOOL, { ...DEPLOY, expectedContentHash: HASH });
+    expect(structuredContent).toMatchObject({ error_code: "UPSTREAM_UNAVAILABLE", retryable: true });
+    expect(posts(s.recorder.calls)).toEqual([]);
+    await deploy({}, { expectedContentHash: HASH });
+  });
+
   it("doesn't start for a number that SAP doesn't have, and the error names the one that there is", async () => {
     // SAP keeps the current version only, and answers 404 to any other number.
     const sap = sapWith();
@@ -540,7 +564,7 @@ describe("a deployment of what the caller has read", () => {
 
 describe("a deployment that a person has approved", () => {
   /** SAP whose flow is another one from the third time on that it is read: for the question, after it, and to deploy. */
-  async function deployed(later: Sap, before: Sap = {}) {
+  async function deployed(later: Sap, before: Sap = {}, args: Fields = {}) {
     const own = await connectAudited({
       env: { MCP_APPROVAL: "confirm", MCP_STATE_KEY: "k".repeat(32), SAP_RETRY_MAX_ATTEMPTS: "1" },
       onQuestion: () => ({ action: "accept", content: {} }),
@@ -552,7 +576,9 @@ describe("a deployment that a person has approved", () => {
       return (times > 2 ? last : first)(request);
     });
     try {
-      const { isError = false, structuredContent } = await own.call(TOOL, DEPLOY);
+      const { isError = false, structuredContent } = await own.call(TOOL, { ...DEPLOY, ...args });
+      // The approval is used up, so the same call never works again.
+      expect(structuredContent?.["retryable"] ?? false).toBe(false);
       return { isError, code: structuredContent?.["error_code"], sent: posts(own.recorder.calls).length };
     } finally {
       await own.close();
@@ -573,10 +599,27 @@ describe("a deployment that a person has approved", () => {
     expect(await deployed(before, before)).toEqual({ isError: false, code: undefined, sent: 1 });
   });
 
-  it("is sent when nothing has changed, and also when SAP shows nothing the last time", async () => {
-    expect(await deployed({})).toEqual({ isError: false, code: undefined, sent: 1 });
-    const forbidden = () => sapError(403);
-    expect(await deployed({ saved: forbidden, archive: forbidden })).toMatchObject({ isError: false, sent: 1 });
+  const NOWHERE: Sap = { saved: () => sapError(404), archive: () => sapError(404) };
+  it("isn't sent when the flow is there only since then, or not any more", async () => {
+    expect(await deployed({}, NOWHERE)).toEqual({ isError: true, code: "PLAN_STALE", sent: 0 });
+    expect(await deployed(NOWHERE)).toEqual({ isError: true, code: "PLAN_STALE", sent: 0 });
+  });
+
+  it.each<[string, Fields, Sap]>([
+    ["as it was approved", {}, {}],
+    ["under another name of the version that the call names", { version: "Active" }, {}],
+    ["not there, as before", {}, NOWHERE],
+  ])("is sent when the flow is %s", async (_what, args, sap) => {
+    expect(await deployed(sap, sap, args)).toEqual({ isError: false, code: undefined, sent: 1 });
+  });
+
+  it.each<[string, Sap, string]>([
+    ["refuses to show the version", { saved: () => sapError(403) }, "NOT_AVAILABLE"],
+    ["refuses to show the content", { archive: () => sapError(403) }, "NOT_AVAILABLE"],
+    ["can't show the version just now", { saved: () => sapError(503) }, "UPSTREAM_UNAVAILABLE"],
+    ["can't show the content just now", { archive: () => sapError(503) }, "UPSTREAM_UNAVAILABLE"],
+  ])("isn't sent when SAP %s the last time, because nobody could tell what it is", async (_what, later, code) => {
+    expect(await deployed(later)).toEqual({ isError: true, code, sent: 0 });
   });
 });
 

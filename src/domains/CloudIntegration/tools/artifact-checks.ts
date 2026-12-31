@@ -7,12 +7,12 @@
 
 import { z } from "zod";
 import { usedBy } from "../../../core/agent-audit/identifiers.js";
-import type { SapClient } from "../../../core/apiClient.js";
+import type { RequestOptions, SapClient } from "../../../core/apiClient.js";
 import { SapApiError, ToolInputError } from "../../../core/errors.js";
 import { odataString } from "../../../core/odata.js";
 import { idIn } from "../../../core/results.js";
 import { defineTool } from "../../../core/tools.js";
-import { areOtherVersions, artifactName, artifactPath, type SavedArtifact } from "./artifact-files.js";
+import { artifactName, artifactPath, isSameVersion, type SavedArtifact } from "./artifact-files.js";
 import { ACTIONS, checkOutput, checkResult, type CheckResult } from "./check-output.js";
 import { CHECKED, guidelineChecks, guidelinesOf, sapText } from "./guidelines.js";
 
@@ -33,19 +33,22 @@ function wordsOf(data: unknown): string {
   return typeof data === "string" ? data : JSON.stringify(data);
 }
 
-/** An opening tag of XML with a text after it. */
-const NAMED_TEXT = /<([\w:.-]{1,100})(?:\s[^<>]{0,200})?>(?=\s*[^\s<])/g;
+const withoutSecrets = (_name: string, value: unknown) => (typeof value === "string" ? (sapText(value) ?? "") : value);
 
-/** Its lines that have a text. Of an object, each field is one, with its name, and so is each element of XML. */
-function linesOf(data: unknown, name = ""): string[] {
-  if (typeof data === "object" && data !== null) {
-    return Object.entries(data).flatMap(([field, value]) => linesOf(value, Array.isArray(data) ? name : field));
+/** Starts a check and returns SAP's answer. SAP can quote a line of a script in an error as well. */
+async function send(client: SapClient, path: string, artifact: CheckedArtifact, isAnswer?: RequestOptions["isAnswer"]) {
+  try {
+    const query = versionQuery(artifact);
+    return (await client.request<unknown>({ method: "POST", path, query, responseType: "text", isAnswer })).data;
+  } catch (error) {
+    if (!(error instanceof SapApiError)) throw error;
+    const { message, responseBody = null } = error;
+    throw new SapApiError({
+      ...error,
+      message: sapText(message) ?? "",
+      responseBody: JSON.parse(JSON.stringify(responseBody), withoutSecrets),
+    });
   }
-  const lines = wordsOf(data)
-    .replace(NAMED_TEXT, "\n$1: ")
-    .split(/\r?\n|<[^<>]{1,200}>/)
-    .filter((line) => line.trim() !== "");
-  return name === "" ? lines : lines.map((line) => `${name}: ${line}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -55,20 +58,30 @@ function linesOf(data: unknown, name = ""): string[] {
 const MAX_ANSWER = 10_000;
 const UNCLEAR = "SAP's answer doesn't say clearly whether the check has passed. Read it.";
 
-/** SAP documents "Check execution result: Passed or Failed" and error details after it, and gives no example. */
-const RESULT = /check execution result\s*:\s*/i;
-const FAILED = new RegExp(`${RESULT.source}["']?fail`, "i");
-/** Nothing may follow on the line, such as "with errors". */
-const PASSED = new RegExp(`${RESULT.source}["']?passed["'.!]{0,3}\\s*$`, "i");
-/** What a check that has passed has no reason to speak of, also in the name of a field. */
-const DOUBT = /error|fail|exception|invalid|abort|cancel|\bnot\b|\bfalse\b/i;
+/**
+ * SAP documents "Check execution result: Passed or Failed" and error details after it. On a tenant, a flow that passed
+ * had the first three words and "Passed", and nothing else.
+ */
+const RESULT = "check execution result";
+const FAILED = new RegExp(`${RESULT}\\s*:\\s*["']?fail`, "i");
+const PASSED = new RegExp(`^["']?${RESULT}\\s*:\\s*["']?passed["'.!]{0,3}$`, "i");
 
-/** `passed` only if SAP says exactly that, each time it names a result, and nothing against it. */
+/** The lines of an answer, and of every text in it. The three words can be the name of a field as well. */
+function linesOf(data: unknown, name = ""): string[] {
+  if (typeof data === "object" && data !== null) {
+    return Object.entries(data).flatMap(([field, value]) => linesOf(value, Array.isArray(data) ? name : field));
+  }
+  const lines = wordsOf(data)
+    .split(/\r?\n|<[^<>]{1,200}>/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  return name.toLowerCase() === RESULT ? lines.map((line) => `${name}: ${line}`) : lines;
+}
+
+/** `passed` only if SAP says that and nothing else. Whatever comes with it could speak against it. */
 function outcomeOf(lines: readonly string[]): "passed" | "failed" | "unknown" {
   if (lines.some((line) => FAILED.test(line))) return "failed";
-  const results = lines.filter((line) => RESULT.test(line));
-  const isClear = results.length > 0 && results.every((line) => PASSED.test(line));
-  return isClear && !lines.some((line) => DOUBT.test(line)) ? "passed" : "unknown";
+  return lines.length > 0 && lines.every((line) => PASSED.test(line)) ? "passed" : "unknown";
 }
 
 async function validate(client: SapClient, artifact: CheckedArtifact): Promise<CheckResult> {
@@ -77,8 +90,7 @@ async function validate(client: SapClient, artifact: CheckedArtifact): Promise<C
       "SAP validates integration flows only. check_guidelines works for script collections too.",
     );
   }
-  const query = versionQuery(artifact);
-  const { data } = await client.request<unknown>({ method: "POST", path: VALIDATE, query, responseType: "text" });
+  const data = await send(client, VALIDATE, artifact);
   const outcome = outcomeOf(linesOf(data));
   return { outcome, answer: sapText(wordsOf(data), MAX_ANSWER), ...(outcome === "unknown" && { notes: [UNCLEAR] }) };
 }
@@ -97,6 +109,9 @@ const NO_SUCH_CHECK =
   "SAP has no result with this executionId for this artifact, or none yet. Without it you get the latest one.";
 const OTHER_VERSION =
   "This check was of another version than the one that the call names; checkedVersion has its number.";
+const OLDER_VERSION =
+  "This check was of another version than the one that is saved now; checkedVersion has its number.";
+const NOT_COMPARED = "Whether this check was of the version that is saved now isn't known.";
 
 /** SAP answers with status 500 then, which is no failure of the service. */
 const isNotActivated = (error: unknown) =>
@@ -104,13 +119,7 @@ const isNotActivated = (error: unknown) =>
 
 async function checkGuidelines(client: SapClient, artifact: CheckedArtifact): Promise<CheckResult> {
   try {
-    const { data } = await client.request<unknown>({
-      method: "POST",
-      path: CHECK_GUIDELINES[artifact.type],
-      query: versionQuery(artifact),
-      responseType: "text",
-      isAnswer: isNotActivated,
-    });
+    const data = await send(client, CHECK_GUIDELINES[artifact.type], artifact, isNotActivated);
     const id = idIn(data, "ExecutionId");
     return { outcome: "started", check: { id }, notes: [id ? BY_ID : BY_TIME], answer: sapText(wordsOf(data)) };
   } catch (error) {
@@ -119,15 +128,31 @@ async function checkGuidelines(client: SapClient, artifact: CheckedArtifact): Pr
   }
 }
 
+/** SAP's number of the current version. Undefined when SAP doesn't say it. */
+async function currentVersion(client: SapClient, saved: string): Promise<string | undefined> {
+  try {
+    const { data } = await client.get<{ readonly Version?: unknown } | null>(saved);
+    return typeof data?.Version === "string" ? data.Version : undefined;
+  } catch (error) {
+    if (!(error instanceof SapApiError)) throw error;
+    return undefined;
+  }
+}
+
 async function guidelineResults(client: SapClient, artifact: CheckedArtifact, wanted?: string): Promise<CheckResult> {
   const saved = artifactPath(artifact);
-  const checks = await guidelineChecks(client, saved);
+  const isCurrent = artifact.version === "active";
+  const [checks, version] = await Promise.all([
+    guidelineChecks(client, saved),
+    isCurrent ? currentVersion(client, saved) : artifact.version,
+  ]);
   const check = checks.find(({ id }) => id !== undefined && (wanted === undefined || id === wanted));
   if (check?.id === undefined) {
     return { outcome: "not_found", notes: [wanted === undefined ? NO_CHECK : NO_SUCH_CHECK] };
   }
-  const notes = areOtherVersions(artifact.version, check.version) ? [OTHER_VERSION] : undefined;
-  return { outcome: "found", check, guidelines: await guidelinesOf(client, saved, check.id), notes };
+  const isSame = isSameVersion(version, check.version);
+  const note = isSame === false ? (isCurrent ? OLDER_VERSION : OTHER_VERSION) : isSame ? undefined : NOT_COMPARED;
+  return { outcome: "found", check, guidelines: await guidelinesOf(client, saved, check.id), notes: note && [note] };
 }
 
 // ---------------------------------------------------------------------------
@@ -171,7 +196,10 @@ export const artifactCheckTools = [
       version: "targets.version",
       executionId: usedBy({ action: ["guideline_results"] }, "targets.execution"),
     },
-    sapRequests: { "`validate` or `check_guidelines`": "1", "`guideline_results`": "2, or 1 if there is no check" },
+    sapRequests: {
+      "`validate` or `check_guidelines`": "1",
+      "`guideline_results`": "3, or 2 if there is no check; one less if the call names a version",
+    },
     handler: async (args, ctx) => {
       const { action, artifactId: id, version, artifactType: type, executionId } = args;
       const artifact = { type, id, version };

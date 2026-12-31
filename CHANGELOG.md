@@ -51,8 +51,9 @@ Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-over.md#wh
 - **What a deployment has deployed**: the result of `sap_cpi_manage_designtime_artifact` with `deploy` names the version
   that `active` stood for, the hash of its content, the ID of the task and the latest check of the design guidelines.
   Audit records have the first three. The plan of a deployment and the question about one name the latest check, or say
-  that there is none. If SAP's answer to a deployment leaves open whether it has started, the error says so. While SAP
-  blocks the download of integration content (SAP Note 3869706), there is no hash, and a note says why.
+  that there is none. If SAP's answer to a deployment leaves open whether it has started, the error says so, in the
+  structured form as `advice`, a new field of errors. While SAP blocks the download of integration content (SAP Note
+  3869706), there is no hash, and a note says why.
   *Migrate*: the tool has an output schema now, and the one of `sap_plan_change` has the new field `guidelines`, so a
   snapshot of `tools/list` differs. Every action of the tool returns SAP's answer in `structuredContent` too, under
   `untrusted`. A client that gives its model only this form then shows it in place of the text. The text of a deployment
@@ -64,10 +65,12 @@ Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-over.md#wh
   what it doesn't know.
 - **A deployment is compared with what was read or approved**: with the new argument `expectedContentHash`,
   `sap_cpi_manage_designtime_artifact` deploys an integration flow only if its content is still the one that the caller
-  has read. A deployment with an approval compares the version and the content once more right before it starts.
+  has read. A deployment with an approval compares the version and the content once more right before it starts, and
+  doesn't start if SAP doesn't show them.
   *Migrate*: the argument is optional. A client that uses it can get the new code `CONTENT_CHANGED`, or `NOT_AVAILABLE`,
   which it is for every flow while the block lasts. With an approval, `PLAN_STALE` also comes when SAP has changed after
-  the server has checked the approval.
+  the server has checked the approval, and `NOT_AVAILABLE` or an error of SAP when that can't be compared. The approval
+  is used up then.
 
 ### Changed
 
@@ -78,9 +81,16 @@ Cloud Foundry ([what it has shown](docs/adr/0024-checking-and-handing-over.md#wh
   before.
 - If SAP sends an archive that can't be read, the plan of a deployment says so with the same code and another text.
   *Migrate*: nothing.
+- **`--check` stays `ok` when only something optional fails**: if SAP answers with an error to the read for an
+  `optional` permission, such as the state of External Logging, it is in `notChecked` now, with the reason. The tools
+  work without it. If the role is missing, it is in `missingRoles` as before.
+  *Migrate*: the exit code is 0 then, and was 1. Refused credentials and a wrong address still make it 1.
 
 ### Fixed
 
+- **An error after an approval is used up isn't `retryable`**: if SAP can't be reached when an approved change starts, the
+  error said that the same call can work later. It can't, because an approval counts once.
+  *Migrate*: get a new plan and a new approval after such an error.
 - **A port that another program has**: if something else already listened on `PORT`, the server logged
   `server.listening` all the same. Then it ended with exit code 0, or with a metrics port ran on without serving
   anybody, while clients talked to the other program. Now it ends with exit code 1, and the error names the port, the

@@ -145,18 +145,18 @@ MCP_ALLOWED_TOOLS=sap_cpi_summarize_failures,sap_cpi_get_process_health,sap_cpi_
 | `confirm` | the client asks its user, who says yes | people at an interactive client |
 | `grant` | an approval signed by an issuer that you trust | agents, production |
 
-**Planning.** In every mode, `sap_plan_change` takes the tool and the arguments of a change and only reads: what is
-in SAP now, what the change would touch, and a `digest` that stands for exactly this change in this state. It also
-shows the request that would go to SAP, with what the tool adds by itself, and names the arguments that the action
-doesn't use. For a deployment it has the latest check of [the design
+**Planning.** In every mode, `sap_plan_change` takes the tool and the arguments of a change and only reads: what is in
+SAP now, what the change would touch, and a `digest` that stands for exactly this change in this state. It also shows
+the request that would go to SAP, with what the tool adds by itself, and names the arguments that the action doesn't
+use. For a deployment it has the latest check of [the design
 guidelines](#checks-before-a-deployment-and-what-to-register-after-it), or says that there is none. If the change or the
 state is another one when the change runs, nothing is changed: `[APPROVAL_INVALID]` for another change, `[PLAN_STALE]`
-for another state. A deployment compares the version and the content once more right before it starts. So the service
-key also needs the roles for reading what it changes; the [role tables](#roles-at-sap) and
-[`--check`](#checking-a-deployment) name them. A read-only deployment can plan for one that changes, if both have the
-same `MCP_TENANT` and the same SAP address. Run the same version of the server in both. Keep a plan confidential if it
-says that arguments are masked: a short secret can be guessed from the digest. Secrets are found by the name of their
-field, so one in an address or inside a text is shown.
+for another state. A deployment compares the version and the content once more right before it starts, and doesn't start
+if SAP doesn't show them. So the service key also needs the roles for reading what it changes; the [role
+tables](#roles-at-sap) and [`--check`](#checking-a-deployment) name them. A read-only deployment can plan for one that
+changes, if both have the same `MCP_TENANT` and the same SAP address. Run the same version of the server in both. Keep a
+plan confidential if it says that arguments are masked: a short secret can be guessed from the digest. Secrets are found
+by the name of their field, so one in an address or inside a text is shown.
 
 **What can't be approved.** With `confirm` and `grant`, the deployment of a flow whose content the server can't read is
 refused, because nobody could tell what gets deployed. **At present that is every flow**, because
@@ -274,7 +274,7 @@ Because of the block the tool has not read the content of a tenant yet
 
 | Action | Returns |
 |---|---|
-| `validate` | whether SAP can build an integration flow: `passed`, `failed`, or `unknown` if SAP's text says neither clearly. That text is always in the result |
+| `validate` | whether SAP can build an integration flow: `passed`, `failed`, or `unknown` if SAP's text says neither clearly, or says more than that it has passed. That text is always in the result |
 | `check_guidelines` | `started`: SAP checks an integration flow or a script collection against its design guidelines, with an `execution_id` if SAP's answer has one. `not_activated` if none is active on the tenant |
 | `guideline_results` | what the latest check has found, or an earlier one named by `executionId`: how many guidelines are met and not met, by severity, and those that need a look |
 
@@ -283,7 +283,8 @@ Because of the block the tool has not read the content of a tenant yet
 - **None of these checks stops a deployment.** SAP also deploys a flow that doesn't meet a guideline. The plan of a
   deployment and the question of `confirm` name the latest check of the version that gets deployed, or say that there is
   none, so whoever [approves it](#changes-with-approval) can decide. SAP keeps the number of the version with a check,
-  and a flow can change without a new one.
+  and a flow can change without a new one. `guideline_results` has a note if the check was of another version than the
+  one that is saved now.
 - `check_guidelines` leaves its result with the artifact, as if somebody had started the check in SAP's editor. If a
   caller who only reads shouldn't do that, leave the action out with [`MCP_ALLOWED_TOOLS`](#offering-only-some-tools).
 - A guideline that isn't met can be skipped in SAP, with a reason. That is for a person to do, so this server can't. The
@@ -316,8 +317,10 @@ the registration of a change needs:
   role `WorkspacePackagesRead` too, and then the result names only the artifact and the task. None of these reads is
   sent again after a failure. Those before the deployment get ten seconds together, and the check after it gets ten
   more. If SAP answers one with 429, the deployment waits as long as SAP asks for, or ends with
-  `[UPSTREAM_RATE_LIMITED]` if that is longer than `SAP_TIMEOUT_MS`. With `expectedContentHash`, the version and the
-  content are read like everything else, because the comparison needs them.
+  `[UPSTREAM_RATE_LIMITED]` if that is longer than `SAP_TIMEOUT_MS`.
+- **With `expectedContentHash` or an [approval](#changes-with-approval), nothing is deployed unless SAP shows the version
+  and the content**, because they have to be compared. They are read like everything else then, and an error of SAP ends
+  the call.
 - If SAP's answer leaves open whether the deployment has started, the error says so, with the version and the hash. Look
   at what runs before you deploy again.
 - **`SUCCESS` from `deploy_status` doesn't say that the flow has started.** On a test tenant it still had the status
@@ -373,14 +376,16 @@ An error has the same `source` and says whether to try again:
 }
 ```
 
-Send a call again only when `retryable` is true, and not before `retry_after_seconds` have passed. It is
-false for a change that SAP may have carried out, for example after a timeout: look first whether it did.
+Send a call again only when `retryable` is true, and not before `retry_after_seconds` have passed. It is false for a
+change that SAP may have carried out, for example after a timeout: look first whether it did. It is also false once the
+[approval](#changes-with-approval) of a change is used up. If this server knows what to do about an error of SAP,
+`advice` says it.
 
 `MCP_STRUCTURED_RESULTS` decides which results have this form:
 
 | Value | Structured |
 |---|---|
-| `declared` (default) | the tools that publish an output schema (the diagnostic tools, and every tool added since 3.3), and every error |
+| `declared` (default) | the tools that publish an output schema (the diagnostic tools, `sap_cpi_manage_designtime_artifact`, and every tool added since 3.3), and every error |
 | `all` | every tool. The other tools put what SAP returned, under SAP's names, into `items[].untrusted` or `item.untrusted` |
 | `off` | nothing |
 
@@ -480,7 +485,7 @@ on stderr.
 | `unsafe` | settings that reduce protection. They don't change the exit code |
 | `certificates` | when each [client certificate](#credentials-from-files) ends, and whether that is soon. One that has expired or isn't valid yet is in `failed` as well. Missing without certificates |
 | `notOnTenant` | what SAP doesn't offer on this tenant, such as log files, External Logging or JMS queues. The tools say so when they are called |
-| `notChecked` | permissions that only a change or the reading of a message would show |
+| `notChecked` | permissions that only a change or the reading of a message would show, and what is `optional` and couldn't be read because of an error of SAP: the tools work without it |
 | `works` | permissions whose read SAP answered |
 
 The check has run against a test tenant on Cloud Foundry, for Cloud Integration. For the other services it hasn't yet.
@@ -1000,7 +1005,7 @@ The CI container job scans the image with Trivy and produces a CycloneDX SBOM ar
 | `[NOT_AVAILABLE]` "SAP blocks the download of integration content", also for the plan of a deployment | a restriction that SAP has set. It names security as the reason, not a missing role | SAP Note 3869706 says how to ask for temporary access. Until then look at the content in SAP's editor. A deployment that needs an [approval](#changes-with-approval) has to be made in SAP's web interface |
 | `sap_cpi_read_artifact_content` answers with an error of SAP | SAP hands out no content of packages that can only be configured, or the key lacks `WorkspacePackagesRead` | look at the package in SAP's web interface, and check the [roles](#roles-at-sap) |
 | Tool result `[CONTENT_CHANGED]` | the integration flow has another content than the one with `expectedContentHash`: somebody has changed it since the caller read it | intended. Read the artifact again and decide again. If it happens every time, SAP exports the artifact differently each time; please open an issue |
-| `sap_cpi_check_artifact` answers `unknown` for `validate` | SAP's text doesn't say clearly that the check has passed, or it also speaks of errors | read `untrusted.answer`, and please open an issue with its wording, without the names in it |
+| `sap_cpi_check_artifact` answers `unknown` for `validate` | SAP's text doesn't say clearly that the check has passed, or says something else as well | read `untrusted.answer`, and please open an issue with its wording, without the names in it |
 | `sap_cpi_check_artifact` answers `[UPSTREAM_FORBIDDEN]` for `validate` | SAP asks for the role `WorkspaceArtifactsDeploy`, although a validation deploys nothing | add the role if the key may deploy. Otherwise leave out the action |
 | `guideline_results` answers `not_found`, or with an old `checked_at` | nobody has checked the artifact, or SAP isn't done yet | start `check_guidelines` and ask again a little later |
 | `content_hash` is `null` after a deployment | `basis.notes` says why: SAP blocks the download (SAP Note 3869706), SAP hands out no content of packages that can only be configured, the key lacks `WorkspacePackagesRead`, or the archive that SAP sent names another version | the deployment has started all the same; `deploy_status` says how it went |

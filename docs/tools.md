@@ -968,7 +968,7 @@ Checks a saved integration flow or script collection and changes nothing in it. 
 | One call | Requests to SAP |
 |---|---|
 | `validate` or `check_guidelines` | 1 |
-| `guideline_results` | 2, or 1 if there is no check |
+| `guideline_results` | 3, or 2 if there is no check; one less if the call names a version |
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

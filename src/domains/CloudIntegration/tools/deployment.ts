@@ -11,7 +11,14 @@ import { z } from "zod";
 import { OptionalReads, type SapClient } from "../../../core/apiClient.js";
 import { STATE_CHANGED, type ChangeState } from "../../../core/change-plan/state.js";
 import { CONTENT_HASH } from "../../../core/content-hash.js";
-import { errorCodeOf, SapApiError, toErrorResult, ToolInputError, type McpToolResult } from "../../../core/errors.js";
+import {
+  canPass,
+  errorCodeOf,
+  SapApiError,
+  toErrorResult,
+  ToolInputError,
+  type McpToolResult,
+} from "../../../core/errors.js";
 import { odataString } from "../../../core/odata.js";
 import {
   asReturned,
@@ -70,10 +77,12 @@ export const artifactOutput = toolOutputSchema(
 export const shownCheck = (check: GuidelineCheck | undefined) =>
   check && compact({ status: sapCode(check.status), checked_at: iso(check.checkedAt) });
 
-/** What is about to be deployed. */
+/** What is about to be deployed, as far as SAP says it. */
 interface ToDeploy {
   readonly artifact: SavedArtifact;
-  /** The number of the version, also when the call says `active`. */
+  /** False when SAP says that it has no such version. Undefined when it says nothing. */
+  readonly exists?: boolean | undefined;
+  /** SAP's number. What the call names can be anything. */
   readonly version?: string | undefined;
   /** Of the content, if that is what SAP deploys as far as anybody can see. */
   readonly hash?: string | undefined;
@@ -96,51 +105,57 @@ const OTHER_ANSWER = `SAP's answer, which is here as SAP sent it, has nothing th
 const NO_STATUS = "SAP's answer has no status as SAP documents them, such as SUCCESS.";
 const DEPLOYED = `SAP has deployed it, which doesn't say that it has started. ${WHAT_RUNS}`;
 
-/** What SAP answers, or a note when it refuses. SAP can deploy what it doesn't show, so that stops nothing. */
-async function orNote<T>(
-  read: Promise<T>,
-  notes: string[],
-  note: (error: SapApiError | ToolInputError) => string,
-): Promise<T | undefined> {
-  try {
-    return await read;
-  } catch (error) {
-    if (!(error instanceof SapApiError || error instanceof ToolInputError)) throw error;
-    notes.push(note(error));
-    return undefined;
-  }
-}
+type Refusal = SapApiError | ToolInputError;
 
 /** Only SAP's own errors can hold words of others. */
-function whyNoHash(error: SapApiError | ToolInputError): string {
+function whyNoHash(error: Refusal): string {
   if (error instanceof ToolInputError) return `${NO_HASH} ${error.message}`;
   return error.status === 400 ? NOT_HANDED_OUT : `${NO_HASH} ${error.code}.`;
 }
 
 const asText = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
 
-/** Reads it right before the deployment. */
-export async function readToDeploy(client: SapClient, artifact: SavedArtifact): Promise<ToDeploy> {
+/**
+ * Reads it right before the deployment. SAP can deploy what it doesn't show, so a refusal gives a note. If the read is
+ * `needed`, a failure that passes ends the call instead.
+ */
+export async function readToDeploy(client: SapClient, artifact: SavedArtifact, needed: boolean): Promise<ToDeploy> {
   const notes: string[] = [];
+  let exists: boolean | undefined;
+  const orNote = async <T>(read: Promise<T>, note: (error: Refusal) => string): Promise<T | undefined> => {
+    try {
+      return await read;
+    } catch (error) {
+      if (!(error instanceof SapApiError || error instanceof ToolInputError)) throw error;
+      if (needed && canPass(error)) throw error;
+      notes.push(note(error));
+      return undefined;
+    }
+  };
   const [row, content] = await Promise.all([
-    orNote(client.get<Row | null>(artifactPath(artifact)), notes, ({ code }) => `${NO_NUMBER} ${code}.`),
-    orNote(readArtifact(client, artifact), notes, whyNoHash),
+    orNote(client.get<Row | null>(artifactPath(artifact)), (error) => {
+      if (error instanceof SapApiError && error.status === 404) exists = false;
+      return `${NO_NUMBER} ${error.code}.`;
+    }),
+    orNote(readArtifact(client, artifact), whyNoHash),
   ]);
-  const named = artifact.version === "active" ? undefined : artifact.version;
-  const number = asText(row?.data?.["Version"]);
-  if (row && number === undefined) notes.push(`${NO_NUMBER} SAP's answer doesn't have it.`);
-  if (named !== undefined && areOtherVersions(named, number)) notes.push(OTHER_NUMBER);
-  const version = number ?? named;
-  const isOther = version !== undefined && content !== undefined && areOtherVersions(version, versionIn(content.files));
+  if (row) exists = true;
+  const version = asText(row?.data?.["Version"]);
+  if (row && version === undefined) notes.push(`${NO_NUMBER} SAP's answer doesn't have it.`);
+  if (areOtherVersions(artifact.version, version)) notes.push(OTHER_NUMBER);
+  const isOther = content !== undefined && areOtherVersions(version ?? artifact.version, versionIn(content.files));
   if (isOther) notes.push(OTHER_ARCHIVE);
   else if (content && content.hash === undefined) notes.push(CONTROL_CHARACTER);
   const archive = content?.hash;
-  return { artifact, version, hash: isOther ? undefined : archive, archive, notes: notes.sort() };
+  return { artifact, exists, version, hash: isOther ? undefined : archive, archive, notes: notes.sort() };
 }
 
 const OTHER_CONTENT =
   "The integration flow has another content now than the one of expectedContentHash, so nothing was deployed. Read it again, and decide again.";
 const NOT_COMPARED = "Nothing was deployed, because the content can't be compared with expectedContentHash.";
+const NOT_APPROVED =
+  "Nothing was deployed, because SAP doesn't show any more what was approved. It needs a new plan and a new approval.";
+const notCompared = (...texts: readonly string[]) => new ToolInputError(texts.join(" "), "NOT_AVAILABLE");
 
 interface Known {
   /** What the caller has read. */
@@ -149,17 +164,16 @@ interface Known {
   readonly approved: ChangeState | undefined;
 }
 
-/** Refuses to deploy something else than what the caller has read or somebody has approved, as far as SAP shows it. */
-function refuseOther({ version, hash, archive, notes }: ToDeploy, { expected, approved }: Known): void {
-  if (expected !== undefined && hash === undefined) {
-    throw new ToolInputError([NOT_COMPARED, ...notes].join(" "), "NOT_AVAILABLE");
-  }
+/** Refuses what isn't the content that the caller has read or somebody has approved, and what can't be compared. */
+function refuseOther({ exists, version, hash, archive, notes }: ToDeploy, { expected, approved }: Known): void {
+  if (expected !== undefined && hash === undefined) throw notCompared(NOT_COMPARED, ...notes);
   if (expected !== undefined && hash !== expected) throw new ToolInputError(OTHER_CONTENT, "CONTENT_CHANGED");
-  // What SAP didn't show just now was as approved a moment ago.
-  const isOther = (now: string | undefined, then: unknown) => now !== undefined && then !== undefined && now !== then;
-  if (isOther(archive, approved?.content_hash) || isOther(version, approved?.untrusted?.["saved_version"])) {
-    throw new ToolInputError(STATE_CHANGED, "PLAN_STALE");
-  }
+  if (!approved) return;
+  const before = { version: asText(approved.untrusted?.["saved_version"]), archive: approved.content_hash };
+  if (exists === approved.exists && version === before.version && archive === before.archive) return;
+  const isHidden = (version === undefined && before.version) || (archive === undefined && before.archive);
+  if (exists === undefined || (exists && isHidden)) throw notCompared(NOT_APPROVED, ...notes);
+  throw new ToolInputError(STATE_CHANGED, "PLAN_STALE");
 }
 
 /** What to do when SAP's answer to a deployment is an error, and it may have started all the same. */
@@ -221,8 +235,9 @@ export async function deploy(
   ctx: ToolContext,
 ): Promise<McpToolResult> {
   const { client, approvedState: approved } = ctx;
-  // It works without what is read around it, unless it is for a plan or to be compared with something.
-  const found = await readToDeploy(ctx.isPlan || expected !== undefined ? client : new OptionalReads(client), flow);
+  // It works without what is read around it, unless that is for a plan or to be compared with something.
+  const needed = ctx.isPlan || expected !== undefined || approved !== undefined;
+  const found = await readToDeploy(needed ? client : new OptionalReads(client), flow, needed);
   refuseOther(found, { expected, approved });
   ctx.record({ "targets.saved_version": found.version, "targets.content_hash": found.hash });
   let sent: unknown;

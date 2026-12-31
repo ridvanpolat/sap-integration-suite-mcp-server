@@ -220,10 +220,11 @@ it doesn't start.
 Between steps 5 and 7 somebody else can still change the object. SAP documents a condition on the request (`If-Match`)
 for some objects of API Management only. The gap lasts as long as the record and, if they are due, new tokens take. A
 tool that sends back what it has read reads it once more in this gap, so it then sends that change along. The deployment
-of an integration flow reads the version and the content once more too, for its result, and ends with `PLAN_STALE` if
-they aren't the approved ones any more ([ADR 0024](0024-checking-and-handing-over.md)).
+of an integration flow reads the version and the content once more too, and doesn't start if they aren't the approved
+ones any more (`PLAN_STALE`) or SAP doesn't show them ([ADR 0024](0024-checking-and-handing-over.md)).
 
-None of the four new codes is `retryable`: the same call never works later. The message says what is needed instead.
+None of the four new codes is `retryable`: the same call never works later. The message says what is needed instead. Nor
+is any other error once the approval is used up.
 
 ### 7. Records
 

@@ -91,8 +91,7 @@ describe("validate", () => {
     // SAP's definition says JSON and describes a text.
     [PASSED, "application/json", "passed"],
     [JSON.stringify({ d: { Result: PASSED } }), "application/json", "passed"],
-    ["check execution result : PASSED.\n2 hints", "text/plain", "passed"],
-    [`${PASSED}\nWarnings: 2`, "text/plain", "passed"],
+    ["check execution result : PASSED.\n", "text/plain", "passed"],
     ["Check execution result: Failed\nenrich.groovy, line 3: unexpected token", "text/plain", "failed"],
     ["Check execution result: Failed with 2 errors", "text/plain", "failed"],
     [`${PASSED}\nCheck execution result: Failed`, "text/plain", "failed"],
@@ -110,7 +109,12 @@ describe("validate", () => {
     [`${PASSED} (3 errors)`, "text/plain", "unknown"],
     [`${PASSED}; Failed: 2`, "text/plain", "unknown"],
     ["Check execution result: Passed/Failed", "text/plain", "unknown"],
-    // Or something that speaks against it stands elsewhere.
+    // Or something else stands next to it, which could speak against it.
+    [`${PASSED}\n2 hints`, "text/plain", "unknown"],
+    [`${PASSED}\nCannot resolve class com.acme.Enricher`, "text/plain", "unknown"],
+    [`${PASSED}\nTimeout after 2 of 3 steps`, "text/plain", "unknown"],
+    [JSON.stringify([PASSED, "Check skipped"]), "application/json", "unknown"],
+    [JSON.stringify({ Result: PASSED, Status: "Rejected" }), "application/json", "unknown"],
     [`${PASSED}<br/>Errors in 2 scripts`, "text/plain", "unknown"],
     [`${PASSED}\nError: enrich.groovy, line 3: unexpected token`, "text/plain", "unknown"],
     [`${PASSED}\njava.lang.IllegalStateException`, "text/plain", "unknown"],
@@ -193,6 +197,21 @@ describe("validate", () => {
   it("takes no web page for an answer", async () => {
     sapAnswers(() => answered("<html><body>Log on. Check execution result: Passed</body></html>", "text/html"));
     expect((await refusal({ action: "validate" })).text).toContain("[UPSTREAM_INVALID_RESPONSE]");
+  });
+
+  it.each(["validate", "check_guidelines"])("masks a secret in an error of SAP too: %s", async (action) => {
+    const quoted = 'enrich.groovy, line 3: def password = "acme4711"';
+    const json = { "content-type": "application/json" };
+    for (const answer of [
+      () => sapError(400, quoted),
+      () => new Response(quoted, { status: 500 }),
+      () => new Response(JSON.stringify({ errors: [{ detail: quoted }] }), { status: 400, headers: json }),
+    ]) {
+      sapAnswers(answer);
+      const { text, error } = await refusal({ action });
+      expect(text).toContain("def password");
+      expect(text + JSON.stringify(error)).not.toContain("acme4711");
+    }
   });
 
   it("can be sent again after a failure, because it is no change", async () => {
@@ -337,9 +356,11 @@ const withChecks =
     guidelines: unknown,
     form: "example" | "schema" | "list" = "schema",
     checks: ReadonlyArray<ReturnType<typeof run> | null> = [run(EARLIER, 5, "PASS"), run(LATEST, 0)],
+    saved: () => Response = () => Response.json({ d: { Version: "1.0.7" } }),
   ) =>
   ({ url }: { readonly url: URL }) => {
     const path = decodeURIComponent(url.pathname);
+    if (/Version='[^']+'\)$/.test(path)) return saved();
     if (path.endsWith("/DesignGuidelineExecutionResults")) return Response.json({ d: { results: checks } });
     const [, id] = /\/DesignGuidelineExecutionResults\('([^']+)'\)$/.exec(path) ?? [];
     const found = checks.find((one) => one?.ExecutionId === id);
@@ -442,13 +463,18 @@ describe("guideline_results", () => {
     expect(text).not.toContain("acme4711");
   });
 
-  it("goes by the time of the checks and not by their order, and sends two requests", async () => {
+  it("goes by the time of the checks and not by their order, and sends three requests", async () => {
     const untimed = { ...run("c311174e95564c0ead17ee319c24bbe7", 0), ExecutionTime: "" };
     const checks = [untimed, run(LATEST, 0), run(EARLIER, 5), run(null, -1), null];
     sapAnswers(withChecks([guideline("MET_1")], "schema", checks));
     expect((await check({ action: "guideline_results" })).item.execution_id).toBe(LATEST);
-    const list = "IntegrationDesigntimeArtifacts(Id='acme_orders',Version='active')/DesignGuidelineExecutionResults";
-    expect(requests()).toEqual([`GET ${list}`, `GET ${list}('${LATEST}')?$expand=DesignGuidelines`]);
+    const saved = "IntegrationDesigntimeArtifacts(Id='acme_orders',Version='active')";
+    const list = `${saved}/DesignGuidelineExecutionResults`;
+    expect(requests().sort()).toEqual([
+      `GET ${saved}`,
+      `GET ${list}`,
+      `GET ${list}('${LATEST}')?$expand=DesignGuidelines`,
+    ]);
   });
 
   it("returns an earlier check when it is named, also of a script collection", async () => {
@@ -472,6 +498,21 @@ describe("guideline_results", () => {
     expect(item.notes).toEqual([expect.stringContaining("another version than the one that the call names")]);
   });
 
+  const OLDER = "another version than the one that is saved now";
+  const UNKNOWN = "isn't known";
+  it.each<[string, () => Response, string | undefined]>([
+    ["the version that it was of", () => Response.json({ d: { Version: "1.0.7" } }), undefined],
+    ["a later version", () => Response.json({ d: { Version: "1.0.8" } }), OLDER],
+    ["a draft", () => Response.json({ d: { Version: "Active" } }), UNKNOWN],
+    ["no version", () => Response.json({ d: {} }), UNKNOWN],
+    ["an error", () => sapError(403), UNKNOWN],
+  ])("says whether the check was of what is saved now, when SAP names %s", async (_what, saved, note) => {
+    sapAnswers(withChecks([guideline("MET_1")], "schema", [run(LATEST, 0)], saved));
+    const { item } = await check({ action: "guideline_results" });
+    expect(item).toMatchObject({ outcome: "found", untrusted: { checked_version: "1.0.7" } });
+    expect(item.notes).toEqual(note && [expect.stringContaining(note)]);
+  });
+
   it("counts a guideline that SAP gives no ID", async () => {
     const [name, compliance] = [{ GuidelineName: "Keep it readable" }, { Compliance: "Non-Compliant" }];
     sapAnswers(withChecks([name, compliance]));
@@ -488,7 +529,7 @@ describe("guideline_results", () => {
     const { item } = await check({ action: "guideline_results", ...args });
     expect(item).toMatchObject({ outcome: "not_found", notes: [expect.stringContaining(note)] });
     expect(item).not.toHaveProperty("counts");
-    expect(requests()).toHaveLength(1);
+    expect(requests()).toHaveLength(2);
   });
 
   it.each([[[]], [undefined], ["none"]])("takes no guideline at all for no good result: %j", async (guidelines) => {
@@ -591,7 +632,7 @@ describe("a check changes nothing", () => {
   it("and sends as many requests as the reference says", () => {
     expect(documentedRequests(TOOL)).toEqual({
       "`validate` or `check_guidelines`": "1",
-      "`guideline_results`": "2, or 1 if there is no check",
+      "`guideline_results`": "3, or 2 if there is no check; one less if the call names a version",
     });
   });
 });
