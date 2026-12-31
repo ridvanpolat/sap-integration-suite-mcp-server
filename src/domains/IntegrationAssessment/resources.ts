@@ -12,6 +12,7 @@ export const resources: ResourceDefinition[] = [
     name: "ia-applications",
     uri: "sap://ia/applications",
     label: "IA applications",
+    sameAs: ["sap_ia_query_entities"],
     load: async (client) => {
       const path = resolveIaPath("Application", IA_PATHS.ENTITIES);
       const res = await client.get(`${path}?$top=50&$expand=Vendor`);
@@ -23,6 +24,7 @@ export const resources: ResourceDefinition[] = [
     name: "ia-technologies",
     uri: "sap://ia/technologies",
     label: "IA technologies",
+    sameAs: ["sap_ia_query_entities"],
     load: async (client) => {
       const path = resolveIaPath("Technology", IA_PATHS.ENTITIES);
       const res = await client.get(`${path}?$top=50&$expand=TechnologyStyles,TechnologyDomains`);
@@ -34,6 +36,7 @@ export const resources: ResourceDefinition[] = [
     name: "ia-requests",
     uri: "sap://ia/requests",
     label: "IA requests",
+    sameAs: ["sap_ia_query_entities"],
     load: async (client) => {
       const path = resolveIaPath("Request", IA_PATHS.ENTITIES);
       const res = await client.get(`${path}?$top=20&$expand=RequestLineItems`);
@@ -45,6 +48,7 @@ export const resources: ResourceDefinition[] = [
     name: "ia-patterns",
     uri: "sap://ia/patterns",
     label: "IA integration patterns",
+    sameAs: ["sap_ia_query_entities"],
     load: async (client) => {
       const path = resolveIaPath("IntegrationPattern", IA_PATHS.ENTITIES);
       const res = await client.get(`${path}?$top=50&$expand=Domain,Style`);

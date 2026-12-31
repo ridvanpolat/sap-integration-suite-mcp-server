@@ -6,18 +6,24 @@
  * the opt-in export tool. Importing this module has no side effects.
  */
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, type Transport } from "@modelcontextprotocol/server";
 import { loadEnvConfig, type EnvConfig } from "./config/env.js";
-import { registerActiveDomains } from "./core/registry.js";
+import { registerActiveDomains, toolsToPlan } from "./core/registry.js";
 import { EXPORT_TOOL_NAME, registerExportTool } from "./core/export.js";
+import { registerPlanTool } from "./core/change-plan/plan-tool.js";
 import { DEFAULT_SCOPES, type ScopeNames } from "./core/access.js";
+import { assertToolsExist } from "./core/allowed-tools.js";
+import type { ApprovalGate } from "./core/approval/gate.js";
+import type { AgentAudit } from "./core/agent-audit/agent-audit.js";
+import { auditUnofferedCalls, recordUnreachableCalls } from "./core/refused-calls.js";
 import type { ToolPolicy } from "./core/tools.js";
 import { Bulkhead } from "./core/http/resilience.js";
-import { createRuntime, type Runtime } from "./runtime.js";
+import { createRuntime, toolTelemetry, type Runtime } from "./runtime.js";
 import {
   createLogger as createStructuredLogger,
   legacyLogFunction,
   sanitizeLogValue,
+  sdkDiagnostics,
   type LogFields,
   type Logger,
   type LogLevel,
@@ -38,7 +44,8 @@ export type LegacyLogger = LegacyLoggerType;
  * Lifecycle events (`server.*`) and warnings are also forwarded to the MCP
  * client through `notifications/message` while connected — best effort, as
  * MCP Logging is deprecated in the 2026-07-28 revision. Tool-call records and
- * audit records are never forwarded.
+ * audit records are never forwarded. Over Streamable HTTP a session has written all
+ * of these lines before its client is connected, so none reaches it.
  */
 export function createSessionLogger(server: McpServer, base: Logger): Logger {
   const forward = (level: LogLevel, event: string, fields: LogFields | undefined) => {
@@ -83,6 +90,41 @@ export function createLogger(
 // ---------------------------------------------------------------------------
 // Server Factory
 // ---------------------------------------------------------------------------
+
+/** Whoever only observes a message must never affect how it is handled, nor what another one writes about it. */
+function observe(write: () => void): void {
+  try {
+    write();
+  } catch {
+    // There is nobody to tell.
+  }
+}
+
+/**
+ * McpServer that also records calls to tools and actions it does not offer to its caller. The
+ * protocol layer refuses such a call before any tool code runs; the record keeps it auditable.
+ */
+class SapMcpServer extends McpServer {
+  agentAudit?: AgentAudit;
+  /** Names the calls of a transport without a session. */
+  fallbackSessionId?: string;
+
+  override async connect(transport: Transport): Promise<void> {
+    // A handler set before connect() is called by the protocol layer for every incoming message.
+    const previous = transport.onmessage;
+    transport.onmessage = (message, extra) => {
+      previous?.(message, extra);
+      const { authInfo } = extra ?? {};
+      const { sessionId } = transport;
+      const { agentAudit, fallbackSessionId } = this;
+      observe(() => auditUnofferedCalls(this, message, authInfo, sessionId));
+      if (!agentAudit) return;
+      observe(() => recordUnreachableCalls(this, agentAudit, message, { authInfo, sessionId, fallbackSessionId }));
+    };
+    await super.connect(transport);
+  }
+}
+
 export interface CreateServerOptions {
   /** Process-level runtime; created from `config` (or the environment) when absent. */
   runtime?: Runtime;
@@ -96,19 +138,34 @@ export interface CreateServerOptions {
   scopes?: ScopeNames;
   /** Identifier of a request served without a transport session (stateless HTTP). */
   sessionId?: string;
+  /** Scopes of the caller the server is built for; they shape the tool list (MCP_TOOL_VISIBILITY). */
+  grantedScopes?: readonly string[];
 }
 
 /** Builds the per-server tool policy from configuration and transport options. */
 export function buildToolPolicy(
   config: EnvConfig,
-  options: Pick<CreateServerOptions, "enforceScopes" | "scopes" | "sessionId"> = {},
+  options: Pick<CreateServerOptions, "enforceScopes" | "scopes" | "sessionId" | "grantedScopes"> & {
+    readonly approval?: ApprovalGate | undefined;
+  } = {},
 ): ToolPolicy {
+  if (config.approval.mode !== "off" && !options.approval) {
+    throw new Error("MCP_APPROVAL asks for approvals, and nothing here can check them");
+  }
   return {
     profile: config.toolProfile,
     enforceScopes: options.enforceScopes ?? false,
     scopes: options.scopes ?? DEFAULT_SCOPES,
     redactSecrets: config.redactSecrets,
+    payloadAccess: config.payloadAccess,
+    content: config.content,
+    visibility: config.toolVisibility,
+    allowedTools: config.allowedTools,
+    grantedScopes: options.grantedScopes,
     maxResultBytes: config.maxResultBytes,
+    structuredResults: config.structuredResults,
+    source: config.deployment,
+    approval: options.approval,
     // One limiter per server instance, i.e. per MCP session.
     concurrency:
       config.maxConcurrentToolCalls > 0
@@ -121,41 +178,47 @@ export function buildToolPolicy(
 /**
  * Creates a configured, un-connected McpServer for one session. Domains are
  * registered from the runtime; a domain that fails to register is skipped.
+ * Rejects when MCP_ALLOWED_TOOLS names a tool that doesn't exist.
  */
 export async function createServer(options: CreateServerOptions = {}): Promise<McpServer> {
   const runtime = options.runtime ?? createRuntime(options.config ?? loadEnvConfig());
   const config = runtime.config;
+  await assertToolsExist(config);
 
-  const server = new McpServer(
+  const server = new SapMcpServer(
     { name: options.name ?? "sap-integration-suite", version: options.version ?? packageVersion() },
-    { capabilities: { logging: {} } },
+    { capabilities: { logging: {} }, logger: sdkDiagnostics(runtime.logger) },
   );
-  const log = legacyLogFunction(createSessionLogger(server, runtime.logger), "server.lifecycle");
+  server.agentAudit = runtime.agentAudit;
+  server.fallbackSessionId = options.sessionId;
+  const lifecycle = legacyLogFunction(createSessionLogger(server, runtime.logger), "server.lifecycle");
+  // A server built for a single request (stateless and 2026-07-28 HTTP) would repeat its
+  // registration lines with every request: they are written at debug level instead.
+  const perRequest = options.sessionId !== undefined;
+  const log: LegacyLogger = (level, message) => lifecycle(perRequest && level === "info" ? "debug" : level, message);
 
   if (runtime.domains.length === 0) {
     log("warn", "No SAP domains are configured. Set at least one SAP_*_URL variable in your .env file.");
   }
 
-  const policy = buildToolPolicy(config, options);
+  const policy = buildToolPolicy(config, { ...options, approval: runtime.approval });
   await registerActiveDomains(server, runtime, policy, log);
+  registerPlanTool(server, await toolsToPlan(runtime), { policy, config, telemetry: toolTelemetry(runtime) });
   if (config.toolProfile === "read-only") {
     log("info", "Tool profile: read-only (write and destructive tool calls are rejected)");
   }
+  if (config.approval.mode !== "off") log("info", `Approvals: every change needs one (${config.approval.mode})`);
+  if (config.allowedTools) log("info", `Tools: only the ${config.allowedTools.size} in MCP_ALLOWED_TOOLS`);
 
   if (config.exportTool.enabled && runtime.domains.length > 0) {
-    registerExportTool(
+    const registered = registerExportTool(
       server,
       config,
       runtime.domains.map((d) => d.entry.key),
       log,
       {
         policy,
-        telemetry: {
-          logger: runtime.logger,
-          metrics: runtime.instruments,
-          audit: runtime.audit,
-          lifecycle: runtime.lifecycle,
-        },
+        telemetry: toolTelemetry(runtime),
         clientFactory: (key) => {
           const domain = runtime.domain(key);
           if (!domain) throw new Error(`Domain "${key}" is not configured`);
@@ -163,7 +226,7 @@ export async function createServer(options: CreateServerOptions = {}): Promise<M
         },
       },
     );
-    log("info", `Registered ${EXPORT_TOOL_NAME} (read-only export tool for automated pipelines)`);
+    if (registered) log("info", `Registered ${EXPORT_TOOL_NAME} (read-only export tool for automated pipelines)`);
   }
 
   return server;

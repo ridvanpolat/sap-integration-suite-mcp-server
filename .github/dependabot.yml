@@ -1,7 +1,8 @@
 # Weekly dependency updates: npm (minor and patch grouped), GitHub Actions (SHA pins, one pull
-# request) and the digest of the container base image.
-# npm packages and actions are proposed only once a release is 7 days old, which leaves time for a
-# compromised release to be found and withdrawn. The base image keeps Dependabot's default of 3
+# request), the Python SDK of one test, the Collector of one example and the digest of the container
+# base image.
+# Packages, actions and the Collector are proposed only once a release is 7 days old, which leaves time
+# for a compromised release to be found and withdrawn. The base image keeps Dependabot's default of 3
 # days, because its new digests carry Node.js and Alpine security fixes. Security updates are never
 # delayed.
 version: 2
@@ -30,6 +31,13 @@ updates:
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "@opentelemetry/*"
         update-types: ["version-update:semver-major"]
+      # `typescript` is an alias of the TypeScript 6 API for typescript-eslint and
+      # `@typescript/native` one of the TypeScript 7 compiler: a new major of either needs a spike
+      # and typescript-eslint support first (docs/adr/0014).
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@typescript/native"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -40,6 +48,20 @@ updates:
       # The CodeQL steps only work with the same version of the action.
       actions:
         patterns: ["*"]
+  # requirements.in names the SDK; pip-compile makes requirements.txt from it, with all hashes.
+  - package-ecosystem: pip
+    directory: /tests/python
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  # The OpenTelemetry Collector of the example. CI runs it (job "Collector example").
+  - package-ecosystem: docker-compose
+    directory: /deploy/opentelemetry-collector
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: docker
     directory: /
     schedule:

@@ -1,9 +1,8 @@
 /**
  * tests/support/spawn-entry.ts
  *
- * Launches a server entry point (src/index.ts, src/streamable-http.ts) as a
- * child process through tsx, so the transports are tested exactly as an
- * operator runs them.
+ * Launches the server (src/streamable-http.ts) as a child process through tsx,
+ * so it is tested exactly as an operator runs it, and connects clients to it.
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
@@ -11,7 +10,9 @@ import { createServer } from "node:net";
 import { devNull } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
+const ENTRY = "src/streamable-http.ts";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** Environment keys removed from the child so the developer's shell cannot leak in. */
@@ -43,9 +44,8 @@ export interface SpawnedEntry {
 }
 
 export async function spawnEntry(
-  entry: "src/index.ts" | "src/streamable-http.ts",
   env: Record<string, string>,
-  options: { port?: number } = {},
+  options: { port?: number; args?: readonly string[] } = {},
 ): Promise<SpawnedEntry> {
   const port = options.port ?? (await freePort());
   const childEnv: Record<string, string> = {};
@@ -57,7 +57,7 @@ export async function spawnEntry(
   }
   Object.assign(childEnv, { PORT: String(port), NODE_ENV: "production", DOTENV_CONFIG_PATH: devNull }, env);
 
-  const child = spawn(process.execPath, ["--import", "tsx", entry], {
+  const child = spawn(process.execPath, ["--import", "tsx", ENTRY, ...(options.args ?? [])], {
     cwd: REPO_ROOT,
     env: childEnv,
     stdio: ["pipe", "pipe", "pipe"],
@@ -112,4 +112,31 @@ export async function spawnEntry(
       }
     },
   };
+}
+
+/** Resolves once the server listens, whatever its log level. */
+export async function listening({ baseUrl, exited, stderr }: SpawnedEntry): Promise<void> {
+  let ended = false;
+  void exited.then(() => (ended = true));
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const answer = await fetch(`${baseUrl}/livez`).catch(() => undefined);
+    await answer?.body?.cancel();
+    if (answer?.ok) return;
+    if (ended || Date.now() > deadline) throw new Error(`The server doesn't listen:\n${stderr()}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+/** Connects a client once the server listens. Without a token it doesn't sign in. */
+export async function connectClient(
+  entry: SpawnedEntry,
+  token?: string,
+  client = new Client({ name: "tests", version: "1" }),
+): Promise<Client> {
+  await listening(entry);
+  const headers: Record<string, string> = token === undefined ? {} : { Authorization: `Bearer ${token}` };
+  const url = new URL(`${entry.baseUrl}/mcp`);
+  await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
+  return client;
 }

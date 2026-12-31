@@ -1,0 +1,98 @@
+{
+  "tool": "sap_cpi_list_ended_messages",
+  "arguments": {
+    "cursor": "WzEsMTc2NzIyNDQwMDAwMCwxNzY3MjI1MzAwMDAwLDE3NjcyMjUwMDEwMDBd",
+    "top": 4,
+    "headerNames": ["OrderNumber"],
+    "errorTexts": 2
+  },
+  "structuredContent": {
+    "source": {
+      "customer": "acme",
+      "tenant": "acme-test",
+      "landscape": "test"
+    },
+    "summary": {
+      "window": {
+        "from": "2025-12-31T23:40:00.000Z",
+        "to": "2025-12-31T23:55:00.000Z",
+        "hours": 0.25
+      },
+      "covered": {
+        "from": "2025-12-31T23:50:01.000Z",
+        "to": "2025-12-31T23:55:00.000Z"
+      }
+    },
+    "items": [
+      {
+        "message_guid": "AGOrdersFailed--------000017",
+        "status": "FAILED",
+        "started_at": "2025-12-31T23:50:00.000Z",
+        "ended_at": "2025-12-31T23:50:01.000Z",
+        "error_read": true,
+        "custom_headers_read": true,
+        "fingerprint": "e14fa50c08cd",
+        "fingerprint_format": "error-fingerprint/v1",
+        "untrusted": {
+          "integration_flow_id": "acme_orders",
+          "application_message_id": "PO-4708",
+          "application_message_type": "Orders",
+          "sender": "SHOP",
+          "receiver": "ERP",
+          "error": "org.apache.camel.component.ahc.AhcOperationFailedException: HTTP operation failed invoking https://erp.acme.example/orders with statusCode: 503, The MPL ID for the failed message is : AGOrdersFailed--------000017",
+          "custom_headers": [
+            {
+              "name": "OrderNumber",
+              "value": "PO-4708"
+            }
+          ]
+        }
+      },
+      {
+        "message_guid": "AGShop----------------000002",
+        "status": "COMPLETED",
+        "started_at": "2025-12-31T23:52:59.400Z",
+        "ended_at": "2025-12-31T23:53:00.800Z",
+        "custom_headers_read": true,
+        "untrusted": {
+          "integration_flow_id": "acme_shop",
+          "correlation_id": "AGacme-correlation-000000002"
+        }
+      },
+      {
+        "message_guid": "AGOrdersFailed--------000018",
+        "status": "FAILED",
+        "started_at": "2025-12-31T23:53:00.000Z",
+        "ended_at": "2025-12-31T23:53:01.000Z",
+        "error_read": true,
+        "custom_headers_read": true,
+        "fingerprint": "e14fa50c08cd",
+        "fingerprint_format": "error-fingerprint/v1",
+        "untrusted": {
+          "integration_flow_id": "acme_orders",
+          "application_message_id": "PO-4709",
+          "application_message_type": "Orders",
+          "correlation_id": "AGacme-correlation-000000002",
+          "predecessor_message_guid": "AGShop----------------000002",
+          "sender": "SHOP",
+          "receiver": "ERP",
+          "error": "org.apache.camel.component.ahc.AhcOperationFailedException: HTTP operation failed invoking https://erp.acme.example/orders with statusCode: 503, The MPL ID for the failed message is : AGOrdersFailed--------000018",
+          "custom_headers": [
+            {
+              "name": "OrderNumber",
+              "value": "PO-4709"
+            }
+          ]
+        }
+      }
+    ],
+    "page": {
+      "truncated": false,
+      "returned": 3
+    },
+    "basis": {
+      "log_levels": ["INFO"],
+      "external_logging": "inactive"
+    }
+  }
+}

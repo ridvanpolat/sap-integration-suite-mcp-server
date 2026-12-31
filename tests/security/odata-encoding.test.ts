@@ -41,16 +41,14 @@ describe("S2: key predicates cannot escape the addressed entity", () => {
     for (const p of paths) expect(p.startsWith("/api/v1/IntegrationPackages(")).toBe(true);
   });
 
-  it("EIC alternative-partner keys are encoded (hexid traversal reproduced in the review)", async () => {
-    const { paths, api } = await call("sap_eic_manage_partner_directory", {
-      action: "delete_alternative_partner",
-      hexagency: "A",
-      hexscheme: "S",
-      hexid: "1')/../Partners('V",
-    });
-    expect(api).toHaveLength(1);
-    expect(api[0]?.method).toBe("DELETE");
-    expect(paths[0]?.startsWith("/api/v1/AlternativePartners(")).toBe(true);
+  it("EIC alternative-partner keys must be hex (hexid traversal reproduced in the review)", async () => {
+    const key = { action: "get_alternative_partner", hexagency: "41", hexscheme: "53" };
+    const crafted = await call("sap_eic_manage_partner_directory", { ...key, hexid: "1')/../Partners('V" });
+    expect(crafted.result.isError).toBe(true);
+    expect(crafted.api).toEqual([]);
+
+    const { paths } = await call("sap_eic_manage_partner_directory", { ...key, hexid: "4944" });
+    expect(paths).toEqual(["/local/api/v1/AlternativePartners(Hexagency='41',Hexscheme='53',Hexid='4944')"]);
   });
 
   it("IA keys wrapped in parentheses cannot traverse to another API", async () => {
@@ -61,6 +59,15 @@ describe("S2: key predicates cannot escape the addressed entity", () => {
     });
     for (const p of paths) expect(p.startsWith("/intas/entities/v1/Application(")).toBe(true);
   });
+
+  it.each(["../../management/v1/ExportContent", "RequestLineItems/../../Vendor", "RequestLineItems('1')", "$count"])(
+    "an IA navigation property is one of SAP's names, not a path (%s)",
+    async (navigationProperty) => {
+      const { result, api } = await call("sap_ia_get_entity", { entity: "Request", id: "1", navigationProperty });
+      expect(result.isError).toBe(true);
+      expect(api).toEqual([]);
+    },
+  );
 
   it("single quotes inside key values are doubled, so composite keys cannot be injected", async () => {
     const { api } = await call("sap_cpi_manage_designtime_artifact", {
@@ -78,7 +85,7 @@ describe("S2: key predicates cannot escape the addressed entity", () => {
       action: "get_authorized_user",
       user: "a',Pid='b",
     });
-    expect(paths[0]).toBe("/api/v1/AuthorizedUsers('a'',Pid=''b')");
+    expect(paths[0]).toBe("/local/api/v1/AuthorizedUsers('a'',Pid=''b')");
   });
 
   it("documented composite predicates keep working", async () => {
@@ -109,20 +116,25 @@ describe("S3: OData $filter literals are escaped", () => {
   });
 
   it.each([
-    [
-      "sap_cpi_manage_data_store",
-      { storeType: "data_store", action: "list_entries", dataStoreName: "D'S" },
-      "DataStoreName eq 'D''S'",
-    ],
-    [
-      "sap_cpi_manage_data_store",
-      { storeType: "variable", action: "list_entries", integrationFlow: "F'1" },
-      "IntegrationFlow eq 'F''1'",
-    ],
-    ["sap_cpi_manage_partner_directory", { category: "partners", action: "list", pid: "P'1" }, "Pid eq 'P''1'"],
+    ["sap_cpi_manage_partner_directory", { category: "authorized_users", action: "list", pid: "P'1" }, "Pid eq 'P''1'"],
+    ["sap_cpi_manage_partner_directory", { category: "parameters", action: "list", pid: "P'1" }, "Pid eq 'P''1'"],
     ["sap_apim_get_analytics", { metric: "traffic_summary", apiProxy: "Proxy'1" }, "ApiProxy eq 'Proxy''1'"],
   ])("%s escapes literals in generated filters", async (tool, args, expected) => {
     const { api } = await call(tool, args);
     expect(filterOf(api[0]?.url ?? "https://x")).toBe(expected);
+  });
+
+  // SAP supports no $filter on these lists (ADR 0015): the names never reach SAP, or only as a key.
+  it.each([
+    [{ storeType: "data_store", action: "list_entries", dataStoreName: "D'S" }, "/api/v1/DataStoreEntries"],
+    [{ storeType: "variable", action: "list_entries", integrationFlow: "F'1" }, "/api/v1/Variables"],
+    [
+      { storeType: "data_store", action: "list_entries", dataStoreName: "D'S", integrationFlow: "F'1" },
+      "/api/v1/DataStores(DataStoreName='D''S',IntegrationFlow='F''1',Type='')/Entries",
+    ],
+  ])("sap_cpi_manage_data_store sends no filter for %o", async (args, path) => {
+    const { api, paths } = await call("sap_cpi_manage_data_store", args);
+    expect(paths).toEqual([path]);
+    expect(filterOf(api[0]?.url ?? "https://x")).toBeNull();
   });
 });

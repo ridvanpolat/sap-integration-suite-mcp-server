@@ -4,10 +4,19 @@
  * sap_oc_manage_connector, sap_oc_manage_instance.
  */
 
-import { z } from "zod/v3";
+import { usedBy } from "../../../core/agent-audit/identifiers.js";
+import { z } from "zod";
+import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
-import { resolveOcPath } from "../shared.js";
+import { listOf } from "../../../core/schema.js";
+import { NEW_OBJECT, resolveOcPath } from "../shared.js";
+
+/** A connector instance without what its own checks and refreshes write into it. */
+const instanceState = target({
+  at: ({ instanceId }) => resolveOcPath(`instances/${String(instanceId)}`),
+  without: ["consecutiveRefreshFailureCount", "lastHeartbeatCheckTime"],
+});
 
 export const connectorsTools = [
   defineTool({
@@ -42,6 +51,14 @@ export const connectorsTools = [
         .optional()
         .describe("Max number of records to return (1-50, defaults to 20)"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
+    },
+    identifiers: {
+      keyOrId: usedBy(
+        { action: ["get", "get_metadata", "get_objects", "get_object_metadata", "get_docs"] },
+        "targets.connector",
+      ),
+      objectName: usedBy({ action: ["get_object_metadata"] }, "targets.object_name"),
+      hub: usedBy({ action: ["list"] }, "targets.hub"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
@@ -111,6 +128,14 @@ export const connectorsTools = [
         delete: "destructive",
       },
     },
+    changes: {
+      create: NEW_OBJECT,
+      update: instanceState,
+      enable: instanceState,
+      disable: instanceState,
+      validate: instanceState,
+      delete: instanceState,
+    },
     openWorld: true,
     inputSchema: {
       action: z
@@ -127,14 +152,15 @@ export const connectorsTools = [
         .optional()
         .describe("Connector element key (e.g. 'salesforce', 'hubspot') — required for create"),
       configuration: z
-        .record(z.unknown())
+        .record(z.string(), z.unknown())
         .optional()
         .describe("Configuration properties map for the connector instance (e.g. oauth.api.key, oauth.api.secret)"),
-      tags: z.array(z.string()).optional().describe("Tags associated with the instance"),
+      tags: listOf(z.string()).optional().describe("Tags associated with the instance"),
       where: z.string().optional().describe("CEQL search filter (e.g. \"name='SFDC Production' or valid=true\")"),
       pageSize: z.number().int().min(1).max(50).optional().describe("Max number of instances to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
+    identifiers: { instanceId: "targets.instance_id", elementKey: usedBy({ action: ["create"] }, "targets.connector") },
     handler: async (args, ctx) => {
       const client = ctx.client;
 

@@ -1,0 +1,82 @@
+{
+  "tool": "sap_cpi_get_process_health",
+  "arguments": {
+    "integrationFlowId": "acme_router",
+    "messageFilter": {
+      "customHeader": {
+        "name": "Interface",
+        "value": "ORDERS"
+      }
+    }
+  },
+  "structuredContent": {
+    "source": {
+      "customer": "acme",
+      "tenant": "acme-test",
+      "landscape": "test"
+    },
+    "item": {
+      "verdict": "degraded",
+      "deployment": {
+        "status": "STARTED",
+        "type": "INTEGRATION_FLOW",
+        "deployed_at": "2025-12-23T16:00:00.000Z",
+        "untrusted": {
+          "version": "2.1.0"
+        }
+      },
+      "window": {
+        "from": "2025-12-31T00:00:00.000Z",
+        "to": "2026-01-01T00:00:00.000Z",
+        "hours": 24
+      },
+      "messages": {
+        "completed": 30,
+        "failed": 6,
+        "retry": 0,
+        "escalated": 0,
+        "processing": 0,
+        "total": 36
+      },
+      "failure_rate": 0.1667,
+      "last_failure": {
+        "message_guid": "AGRouterOrders--------000036",
+        "status": "FAILED",
+        "at": "2025-12-31T22:56:16.000Z",
+        "fingerprint": "e14fa50c08cd",
+        "fingerprint_format": "error-fingerprint/v1",
+        "untrusted": {
+          "application_message_id": "PO-8135",
+          "error": "org.apache.camel.component.ahc.AhcOperationFailedException: HTTP operation failed invoking https://erp.acme.example/orders with statusCode: 503, The MPL ID for the failed message is : AGRouterOrders--------000036"
+        }
+      },
+      "newest_error": {
+        "message_guid": "AGRouterOrders--------000036",
+        "status": "FAILED",
+        "at": "2025-12-31T22:56:16.000Z",
+        "completed_since": 0
+      },
+      "last_completed_at": "2025-12-31T21:03:46.000Z",
+      "errors_since_last_completed": 6,
+      "older_unfinished": {
+        "retry": {
+          "messages": 0
+        },
+        "processing": {
+          "messages": 0
+        }
+      },
+      "untrusted": {
+        "integration_flow_id": "acme_router"
+      }
+    },
+    "basis": {
+      "log_levels": ["INFO"],
+      "external_logging": "inactive",
+      "notes": [
+        "Only the messages that fit messageFilter are counted and shown. A message has these values once the integration flow has set them, so one that failed before that isn't among them."
+      ],
+      "filtered_by": ["custom_header"]
+    }
+  }
+}

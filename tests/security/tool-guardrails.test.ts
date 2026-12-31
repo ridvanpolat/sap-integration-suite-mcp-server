@@ -10,6 +10,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { classifyAccess } from "../../src/core/access.js";
 import { messagingTools } from "../../src/domains/EventMesh/tools/messaging.js";
 import { connectHarness, CHARACTERIZATION_ENV, type ConnectedHarness } from "../characterization/harness.js";
+import { expectRefused } from "../support/refused.js";
 
 let h: ConnectedHarness | undefined;
 
@@ -25,6 +26,15 @@ const READ_ONLY_TOOLS = [
   "sap_cpi_get_message_processing_logs",
   "sap_cpi_manage_security_material",
   "sap_cpi_manage_partner_directory",
+  "sap_cpi_find_messages_by_business_key",
+  "sap_cpi_summarize_failures",
+  "sap_cpi_get_process_health",
+  "sap_cpi_check_expiring_security_material",
+  "sap_cpi_get_inbound_access_log",
+  "sap_cpi_describe_integration_flow",
+  "sap_cpi_list_recent_changes",
+  "sap_cpi_list_ended_messages",
+  "sap_cpi_read_artifact_content",
   "sap_apim_query_entities",
   "sap_apim_manage_application",
   "sap_apim_get_analytics",
@@ -39,6 +49,7 @@ const READ_ONLY_TOOLS = [
   "sap_eic_manage_message_store",
   "sap_eic_manage_data_stores",
   "sap_export_get",
+  "sap_plan_change",
 ];
 
 /** Tools exposing at least one action that deletes, overwrites or disrupts state. */
@@ -47,6 +58,7 @@ const DESTRUCTIVE_TOOLS = [
   "sap_cpi_manage_designtime_artifact",
   "sap_cpi_manage_runtime_artifact",
   "sap_cpi_manage_data_store",
+  "sap_cpi_manage_messaging_queues",
   "sap_apim_manage_proxy",
   "sap_apim_manage_product",
   "sap_apim_manage_provider",
@@ -79,7 +91,7 @@ describe("S4: tool annotations", () => {
   it("every tool declares readOnlyHint, destructiveHint and openWorldHint", async () => {
     h = await connectHarness();
     const { tools } = await h.client.listTools();
-    expect(tools).toHaveLength(47);
+    expect(tools).toHaveLength(58);
     for (const tool of tools) {
       expect(tool.annotations, tool.name).toBeDefined();
       expect(typeof tool.annotations?.readOnlyHint, tool.name).toBe("boolean");
@@ -105,7 +117,7 @@ describe("S4: tool annotations", () => {
 });
 
 describe("S4: read-only profile (MCP_TOOL_PROFILE=read-only)", () => {
-  it.each([
+  const FORBIDDEN_CALLS: Array<[string, Record<string, unknown>]> = [
     ["sap_cpi_manage_package", { action: "delete", packageId: "P1" }],
     ["sap_cpi_manage_designtime_artifact", { action: "deploy", artifactId: "F1" }],
     ["sap_cpi_manage_runtime_artifact", { action: "undeploy", artifactId: "F1" }],
@@ -116,8 +128,18 @@ describe("S4: read-only profile (MCP_TOOL_PROFILE=read-only)", () => {
     ["sap_em_publish_message", { destinationType: "topic", destination: "a/b", payload: { x: 1 } }],
     ["sap_eic_manage_component", { action: "restart", componentId: "WORKER" }],
     ["sap_oc_manage_formula", { action: "execute", instanceId: 7 }],
-  ])("rejects %s %j before any upstream request", async (name, args) => {
+  ];
+
+  // Since ADR 0013 these tools and actions are not offered in the read-only profile, so the
+  // protocol layer refuses the call; with every tool listed, the pipeline refuses it by code.
+  it.each(FORBIDDEN_CALLS)("rejects %s %j before any upstream request", async (name, args) => {
     h = await connectHarness({ ...CHARACTERIZATION_ENV, MCP_TOOL_PROFILE: "read-only" });
+    await expectRefused(h.client.callTool({ name, arguments: args }));
+    expect(h.recorder.calls).toHaveLength(0);
+  });
+
+  it.each(FORBIDDEN_CALLS)("with every tool listed, rejects %s %j with FORBIDDEN_BY_PROFILE", async (name, args) => {
+    h = await connectHarness({ ...CHARACTERIZATION_ENV, MCP_TOOL_PROFILE: "read-only", MCP_TOOL_VISIBILITY: "all" });
     const result = await h.client.callTool({ name, arguments: args });
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain("FORBIDDEN_BY_PROFILE");

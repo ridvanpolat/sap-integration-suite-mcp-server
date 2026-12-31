@@ -4,10 +4,9 @@
  * sap_ia_query_entities, sap_ia_get_entity.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
-import { odataNavigationPath } from "../../../core/odata.js";
-import { IA_PATHS, resolveIaPath, formatEntityKey, IaQueryableEntities } from "../shared.js";
+import { IA_PATHS, resolveIaPath, formatEntityKey, IaQueryableEntities, navigationSegment } from "../shared.js";
 
 export const catalogTools = [
   defineTool({
@@ -38,6 +37,7 @@ export const catalogTools = [
       inlinecount: z.enum(["allpages", "none"]).optional().describe("Include total count in OData inlinecount"),
       skiptoken: z.string().optional().describe("OData $skiptoken pagination cursor"),
     },
+    identifiers: { entity: "targets.entity" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const query: Record<string, string | number | undefined> = {};
@@ -53,7 +53,7 @@ export const catalogTools = [
 
       const path = resolveIaPath(args.entity, IA_PATHS.ENTITIES);
       const res = await client.get(path, query);
-      return ctx.ok(res.data, res.hasMore);
+      return ctx.ok(res.data, res);
     },
   }),
   defineTool({
@@ -73,13 +73,14 @@ export const catalogTools = [
       select: z.string().optional().describe("OData $select comma-separated property names"),
       expand: z.string().optional().describe("OData $expand navigation property names"),
     },
+    identifiers: { entity: "targets.entity", id: "targets.id" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const key = formatEntityKey(args.id);
       let path = resolveIaPath(`${args.entity}${key}`, IA_PATHS.ENTITIES);
 
       if (args.navigationProperty) {
-        path += `/${odataNavigationPath(args.navigationProperty)}`;
+        path += navigationSegment(args.entity, args.navigationProperty);
       }
 
       const query: Record<string, string | undefined> = {};

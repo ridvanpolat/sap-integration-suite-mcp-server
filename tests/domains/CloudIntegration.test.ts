@@ -16,8 +16,9 @@
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { setupServer } from "msw/node";
-import { http, HttpResponse } from "msw";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { STRICT_MSW } from "../support/msw.js";
+import { http, HttpResponse } from "msw/http";
+import { McpServer } from "@modelcontextprotocol/server";
 
 import CloudIntegrationDomain from "../../src/domains/CloudIntegration/index.js";
 import { createDomainContext } from "../../src/core/domain.js";
@@ -29,7 +30,7 @@ const BASE_URL = "https://tenant-tmn.hci.eu10.hana.ondemand.com";
 
 const server = setupServer();
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen(STRICT_MSW));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
@@ -218,6 +219,22 @@ describe("Cloud Integration Tools & Resources Execution", () => {
       expect(result.isError).toBe(false);
       expect(result.content[0].text).toContain("task_12345");
     });
+
+    it("reads how a deployment went, by the task ID that deploy returned", async () => {
+      server.use(
+        http.get(requestTo(BASE_URL, `/api/v1/BuildAndDeployStatus\\(TaskId='task_12345'\\)$`), () =>
+          HttpResponse.json({ d: { TaskId: "task_12345", Status: "FAIL_ON_LICENSE_ERROR" } }),
+        ),
+      );
+      const deployStatus = (args: object) =>
+        callTool("sap_cpi_manage_designtime_artifact", { action: "deploy_status", ...args });
+
+      const result = await deployStatus({ taskId: "task_12345" });
+      expect(JSON.parse(result.content[0].text)).toMatchObject({ Status: "FAIL_ON_LICENSE_ERROR" });
+
+      const refused = await deployStatus({ artifactId: "Flow_OrderProcessing" });
+      expect(refused.content[0].text).toBe("[INVALID_REQUEST] taskId is required for deploy_status: deploy returns it");
+    });
   });
 
   // -------------------------------------------------------------------------
@@ -334,7 +351,10 @@ describe("Cloud Integration Tools & Resources Execution", () => {
           });
         }),
         http.delete(
-          requestTo(BASE_URL, `/api/v1/DataStoreEntries\\(DataStoreName='OrderStore',Id='entry-999'\\)`),
+          requestTo(
+            BASE_URL,
+            `/api/v1/DataStoreEntries\\(Id='entry-999',DataStoreName='OrderStore',IntegrationFlow='OrderFlow',Type=''\\)$`,
+          ),
           () => new HttpResponse(null, { status: 204 }),
         ),
       );
@@ -350,6 +370,7 @@ describe("Cloud Integration Tools & Resources Execution", () => {
         storeType: "data_store",
         action: "delete_entry",
         dataStoreName: "OrderStore",
+        integrationFlow: "OrderFlow",
         entryId: "entry-999",
       });
       expect(delRes.isError).toBe(false);
@@ -363,22 +384,28 @@ describe("Cloud Integration Tools & Resources Execution", () => {
   describe("sap_cpi_manage_security_material", () => {
     it("lists Keystore entries and retrieves a specific alias", async () => {
       server.use(
-        http.get(`${BASE_URL}/api/v1/KeystoreEntries`, () => {
+        http.get(`${BASE_URL}/api/v1/KeystoreEntries`, ({ request }) => {
+          expect(new URL(request.url).searchParams.get("keystoreName")).toBe("system");
           return HttpResponse.json({
             d: {
               results: [{ Alias: "sap_backend_cert" }],
             },
           });
         }),
-        http.get(requestTo(BASE_URL, `/api/v1/KeystoreEntries\\('sap_backend_cert'\\)`), () => {
-          return HttpResponse.json({
-            d: {
-              Alias: "sap_backend_cert",
-              ValidNotAfter: "2027-12-31T23:59:59Z",
-              SubjectDN: "CN=sap-backend.internal",
-            },
-          });
-        }),
+        // SAP takes the alias in hex form, and the name of the keystore (ADR 0015).
+        http.get(
+          requestTo(BASE_URL, `/api/v1/KeystoreEntries\\('7361705F6261636B656E645F63657274'\\)$`),
+          ({ request }) => {
+            expect(new URL(request.url).searchParams.get("keystoreName")).toBe("system");
+            return HttpResponse.json({
+              d: {
+                Alias: "sap_backend_cert",
+                ValidNotAfter: "2027-12-31T23:59:59Z",
+                SubjectDN: "CN=sap-backend.internal",
+              },
+            });
+          },
+        ),
       );
 
       const listRes = await callTool("sap_cpi_manage_security_material", {
@@ -404,7 +431,7 @@ describe("Cloud Integration Tools & Resources Execution", () => {
   describe("sap_cpi_manage_partner_directory", () => {
     it("lists and gets partner directory parameters", async () => {
       server.use(
-        http.get(`${BASE_URL}/api/v1/Parameters`, ({ request }) => {
+        http.get(`${BASE_URL}/api/v1/StringParameters`, ({ request }) => {
           const url = new URL(request.url);
           expect(url.searchParams.get("$filter")).toBe("Pid eq 'PARTNER_ACME'");
           return HttpResponse.json({
@@ -455,15 +482,15 @@ describe("Cloud Integration Tools & Resources Execution", () => {
       expect(resourceResult.contents[0].text).toContain("Package One");
     });
 
-    it("registers prompts for troubleshooting and inspection", () => {
-      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> })
+    it("registers prompts for troubleshooting and inspection", async () => {
+      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { handler: Function }> })
         ._registeredPrompts;
 
       expect(registeredPrompts["cpi-troubleshoot-failed-messages"]).toBeDefined();
       expect(registeredPrompts["cpi-audit-security-artifacts"]).toBeDefined();
       expect(registeredPrompts["cpi-inspect-package"]).toBeDefined();
 
-      const promptResult = registeredPrompts["cpi-troubleshoot-failed-messages"]!.callback({
+      const promptResult = await registeredPrompts["cpi-troubleshoot-failed-messages"]!.handler({
         messageGuid: "failed-msg-123",
       });
 

@@ -4,10 +4,18 @@
  * sap_oc_manage_hub, sap_oc_manage_job, sap_oc_get_usage_analytics.
  */
 
-import { z } from "zod/v3";
+import { usedBy } from "../../../core/agent-audit/identifiers.js";
+import { z } from "zod";
+import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
-import { resolveOcPath } from "../shared.js";
+import { pageQuery, resolveOcPath } from "../shared.js";
+
+/** A job without the times that its schedule sets. */
+const jobState = target({
+  at: ({ jobId }) => resolveOcPath(`jobs/${pathSegment(String(jobId))}`),
+  without: ["nextFireTime", "previousFireTime", "startTime"],
+});
 
 export const operationsTools = [
   defineTool({
@@ -24,6 +32,7 @@ export const operationsTools = [
       pageSize: z.number().int().min(1).max(50).optional().describe("Max number of records to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
+    identifiers: { hubKey: usedBy({ action: ["get", "list_elements"] }, "targets.hub") },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const query: Record<string, string | number | undefined> = {};
@@ -71,6 +80,7 @@ export const operationsTools = [
         delete: "destructive",
       },
     },
+    changes: { enable: jobState, disable: jobState, delete: jobState },
     inputSchema: {
       action: z
         .enum([
@@ -88,19 +98,18 @@ export const operationsTools = [
       pageSize: z.number().int().min(1).max(50).optional().describe("Max number of records to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
+    identifiers: {
+      jobId: usedBy({ action: ["get", "list_history", "enable", "disable", "delete"] }, "targets.job_id"),
+    },
     handler: async (args, ctx) => {
       const client = ctx.client;
-      const query: Record<string, string | number | undefined> = {};
-      if (args.pageSize !== undefined) query["pageSize"] = args.pageSize;
-      if (args.nextPage) query["nextPage"] = args.nextPage;
-
       if (args.action === "list") {
-        const res = await client.get(resolveOcPath("jobs"), query);
+        const res = await client.get(resolveOcPath("jobs"), pageQuery(args));
         return ctx.ok(res.data, res.hasMore);
       }
 
       if (args.action === "list_executions") {
-        const res = await client.get(resolveOcPath("jobs/executions"), query);
+        const res = await client.get(resolveOcPath("jobs/executions"), pageQuery(args));
         return ctx.ok(res.data, res.hasMore);
       }
 
@@ -121,7 +130,7 @@ export const operationsTools = [
           return ctx.ok(res.data);
         }
         case "list_history": {
-          const res = await client.get(resolveOcPath(`jobs/${encodedId}/history`), query);
+          const res = await client.get(resolveOcPath(`jobs/${encodedId}/history`), pageQuery(args));
           return ctx.ok(res.data, res.hasMore);
         }
         case "enable": {
@@ -150,8 +159,14 @@ export const operationsTools = [
       category: z
         .enum(["usage", "activity", "statuses", "times", "audit_logs"])
         .describe("Analytics category to retrieve"),
-      from: z.string().optional().describe("Start date/time (ISO 8601 or YYYY-MM-DD)"),
-      to: z.string().optional().describe("End date/time (ISO 8601 or YYYY-MM-DD)"),
+      from: z
+        .string()
+        .optional()
+        .describe("Start date/time (ISO 8601 or YYYY-MM-DD); required for activity, statuses and times"),
+      to: z
+        .string()
+        .optional()
+        .describe("End date/time (ISO 8601 or YYYY-MM-DD); required for activity, statuses and times"),
       status: z.enum(["SUCCESS", "FAILED"]).optional().describe("Filter usage logs by status (SUCCESS or FAILED)"),
       hub: z.string().optional().describe("Filter usage logs by hub key (e.g. 'crm')"),
       interval: z
@@ -161,7 +176,14 @@ export const operationsTools = [
       pageSize: z.number().int().min(1).max(50).optional().describe("Max number of records to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
     },
+    identifiers: { hub: usedBy({ category: ["usage"] }, "targets.hub") },
     handler: async (args, ctx) => {
+      if (["activity", "statuses", "times"].includes(args.category) && !(args.from && args.to)) {
+        return ctx.fail(
+          "INVALID_REQUEST",
+          `from and to are required for ${args.category}: SAP reports a time range only`,
+        );
+      }
       const client = ctx.client;
       const query: Record<string, string | number | undefined> = {};
       if (args.from) query["from"] = args.from;

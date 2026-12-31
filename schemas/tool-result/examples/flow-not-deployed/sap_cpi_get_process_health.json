@@ -1,0 +1,56 @@
+{
+  "tool": "sap_cpi_get_process_health",
+  "arguments": {
+    "integrationFlowId": "acme_returns"
+  },
+  "structuredContent": {
+    "source": {
+      "customer": "acme",
+      "tenant": "acme-test",
+      "landscape": "test"
+    },
+    "item": {
+      "verdict": "not_deployed",
+      "deployment": {
+        "status": "NOT_DEPLOYED",
+        "untrusted": {}
+      },
+      "window": {
+        "from": "2025-12-31T00:00:00.000Z",
+        "to": "2026-01-01T00:00:00.000Z",
+        "hours": 24
+      },
+      "messages": {
+        "completed": 0,
+        "failed": 0,
+        "retry": 0,
+        "escalated": 0,
+        "processing": 0,
+        "total": 0
+      },
+      "failure_rate": null,
+      "older_unfinished": {
+        "retry": {
+          "messages": 3,
+          "oldest": {
+            "message_guid": "AGReturns-------------000001",
+            "started_at": "2025-12-24T22:00:00.000Z",
+            "ended_at": "2025-12-26T00:00:00.000Z"
+          }
+        },
+        "processing": {
+          "messages": 0
+        }
+      },
+      "untrusted": {
+        "integration_flow_id": "acme_returns"
+      }
+    },
+    "basis": {
+      "external_logging": "inactive",
+      "notes": [
+        "SAP's log holds no message for this selection. Either none ran, or it wasn't logged: at log level NONE SAP keeps no message, at ERROR failed ones only, and External Logging can store messages outside SAP."
+      ]
+    }
+  }
+}

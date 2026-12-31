@@ -2,7 +2,7 @@
  * src/core/http/resilience.ts
  *
  * Retry policy (exponential backoff with full jitter, Retry-After), circuit
- * breaker and bulkhead used by the SAP client (docs/adr/0005).
+ * breaker, bulkhead and request rate limiter used by the SAP client (docs/adr/0005).
  */
 
 import { RequestCancelledError } from "./transport.js";
@@ -78,6 +78,9 @@ export function raceSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promis
   });
 }
 
+/** Goes on evenly. The system clock can be set back, and a wait would last until it has caught up. */
+const steadyClock = () => performance.now();
+
 // ---------------------------------------------------------------------------
 // Circuit breaker
 // ---------------------------------------------------------------------------
@@ -101,7 +104,7 @@ export class CircuitBreaker {
   private readonly now: () => number;
 
   constructor(private readonly options: CircuitBreakerOptions) {
-    this.now = options.now ?? Date.now;
+    this.now = options.now ?? steadyClock;
   }
 
   get state(): CircuitState {
@@ -220,5 +223,102 @@ export class Bulkhead {
       if (next) next.resolve();
       else this.active--;
     };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rate limiter
+// ---------------------------------------------------------------------------
+
+/** The wait for a request slot would exceed the allowed time. */
+export class RateLimitExceededError extends Error {
+  constructor(
+    readonly retryInMs: number,
+    /** True when SAP's own Retry-After caused the wait. */
+    readonly upstream: boolean,
+  ) {
+    super(
+      upstream
+        ? `SAP is throttling this service (Retry-After); retry in ${Math.ceil(retryInMs / 1000)}s`
+        : `Request rate limit for this SAP service reached (SAP_RATE_LIMIT_PER_MINUTE); retry in ${Math.ceil(retryInMs / 1000)}s`,
+    );
+    this.name = "RateLimitExceededError";
+  }
+}
+
+export interface RateLimiterOptions {
+  /** Sustained requests per minute; 0 disables the limit (a pause still applies). */
+  readonly perMinute: number;
+  /** Requests that may be sent at once before the rate applies. */
+  readonly burst: number;
+  /** Longest wait for a slot; a longer wait is refused instead. */
+  readonly maxWaitMs: number;
+  readonly now?: () => number;
+  readonly onEvent?: (event: "delayed" | "rejected" | "paused") => void;
+}
+
+/** Longest pause accepted from a Retry-After header. */
+export const MAX_RATE_LIMIT_PAUSE_MS = 5 * 60_000;
+
+/**
+ * Limits the request rate towards one SAP service (generic cell rate algorithm: a burst, then one
+ * request per interval). Requests wait for their slot in order. `pause()` holds every request back
+ * after SAP answered 429, so that a throttled tenant is not called again before it allows it. The clock
+ * of the slots stands still in a pause: everybody waits longer by its length, and no burst builds up.
+ */
+export class RateLimiter {
+  /** Time at which the next request's slot begins, on the clock of the slots. */
+  private nextSlot = 0;
+  private pausedUntil = 0;
+  /** Length of all pauses, by which the clock of the slots is behind. */
+  private pausedMs = 0;
+  private readonly intervalMs: number;
+  private readonly toleranceMs: number;
+  private readonly now: () => number;
+
+  constructor(private readonly options: RateLimiterOptions) {
+    this.intervalMs = options.perMinute > 0 ? 60_000 / options.perMinute : 0;
+    this.toleranceMs = this.intervalMs * Math.max(0, options.burst - 1);
+    this.now = options.now ?? steadyClock;
+  }
+
+  /** Waits for a request slot; throws RateLimitExceededError when the wait would be too long. */
+  async acquire(signal?: AbortSignal): Promise<void> {
+    const now = this.now();
+    const latest = now + this.options.maxWaitMs;
+    const pauseLeft = Math.max(0, this.pausedUntil - now);
+    const slot = Math.max(this.nextSlot, now + pauseLeft - this.pausedMs);
+    const dueWithoutPause = slot - this.toleranceMs + this.pausedMs - pauseLeft;
+    let wait = this.waitFor(slot, latest, dueWithoutPause);
+    if (this.intervalMs > 0) this.nextSlot = slot + this.intervalMs;
+    if (wait > 0) this.options.onEvent?.("delayed");
+    while (wait > 0) {
+      const { pausedMs } = this;
+      await sleep(wait, signal);
+      // Only a pause that began in the meantime makes this request wait longer.
+      wait = this.pausedMs === pausedMs ? 0 : this.waitFor(slot, latest, dueWithoutPause);
+    }
+  }
+
+  private waitFor(slot: number, latest: number, dueWithoutPause: number): number {
+    const due = Math.max(slot - this.toleranceMs + this.pausedMs, this.pausedUntil);
+    const wait = due - this.now();
+    if (due > latest) {
+      this.options.onEvent?.("rejected");
+      // SAP is the reason also if only the pause and the line together are too long: "raise the limit" would be wrong.
+      throw new RateLimitExceededError(wait, this.pausedUntil > latest || dueWithoutPause <= latest);
+    }
+    return wait;
+  }
+
+  /** Holds every request back for `ms` (bounded), e.g. for the Retry-After of a 429. */
+  pause(ms: number): void {
+    const now = this.now();
+    const until = now + Math.min(Math.max(0, ms), MAX_RATE_LIMIT_PAUSE_MS);
+    if (until > this.pausedUntil) {
+      this.pausedMs += until - Math.max(now, this.pausedUntil);
+      this.pausedUntil = until;
+      this.options.onEvent?.("paused");
+    }
   }
 }

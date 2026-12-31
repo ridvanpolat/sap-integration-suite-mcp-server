@@ -1,15 +1,17 @@
 # ADR 0004 — Scale-out model and session store
 
 - Status: **Accepted** — owner decision of 2026-12-19: option B, opt-in (`MCP_STATELESS=true`)
-  since 2.1.0; A stays the default; C rejected.
+  since 2.1.0; A stays the default; C rejected. Since the move to MCP 2026-07-28
+  ([ADR 0012](0012-major-dependency-upgrades.md)) this record applies to clients of the earlier
+  revisions only: requests of 2026-07-28 have no session and are always served as in option B.
 - Findings: SC1, SC3
 
 ## Context
 
 Streamable HTTP sessions live in process memory. A request carrying an `Mcp-Session-Id`
 created by another replica fails with 404. The current MCP revision (2026-07-28) removes
-protocol-level sessions and the `initialize` handshake entirely; the installed SDK (1.32.x)
-implements 2025-11-25, where sessions are optional ("stateless mode", `sessionIdGenerator:
+protocol-level sessions and the `initialize` handshake entirely; the SDK installed when this was
+decided (1.32.x) implemented 2025-11-25, where sessions are optional ("stateless mode", `sessionIdGenerator:
 undefined`). This server uses no server-initiated requests (sampling, elicitation, roots), so
 nothing it does requires a session beyond request/response.
 

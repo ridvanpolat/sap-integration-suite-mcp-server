@@ -4,10 +4,19 @@
  * sap_oc_manage_vdr.
  */
 
-import { z } from "zod/v3";
+import { usedBy } from "../../../core/agent-audit/identifiers.js";
+import { z } from "zod";
+import { OTHER_FIELDS_UNKNOWN, target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
-import { resolveOcPath } from "../shared.js";
+import { listOf } from "../../../core/schema.js";
+import { NEW_OBJECT, resolveOcPath } from "../shared.js";
+
+/** For a call that makes something from a VDR, or for one. */
+const vdrState = target({
+  at: ({ vdrId }) => resolveOcPath(`vdrs/${pathSegment(String(vdrId))}`),
+  object: "the VDR",
+});
 
 export const vdrsTools = [
   defineTool({
@@ -28,6 +37,14 @@ export const vdrsTools = [
         delete: "destructive",
         delete_transformation: "destructive",
       },
+    },
+    changes: {
+      create: NEW_OBJECT,
+      update: target({ note: OTHER_FIELDS_UNKNOWN }),
+      delete: target(),
+      clone: vdrState,
+      create_transformation: vdrState,
+      delete_transformation: target(),
     },
     inputSchema: {
       action: z
@@ -55,15 +72,39 @@ export const vdrsTools = [
         .optional()
         .describe("Canonical object name (e.g. 'my-contacts', 'my-orders') — required for create or export"),
       transformationId: z.string().optional().describe("Transformation ID (required for delete_transformation)"),
-      targetVdrName: z.string().optional().describe("Target VDR name when cloning"),
-      fields: z.array(z.record(z.unknown())).optional().describe("Field definitions list for VDR creation/update"),
+      targetVdrName: z
+        .string()
+        .optional()
+        .describe("Target VDR name when cloning (the vdrId with _clone at its end if you leave it out)"),
+      fields: listOf(z.record(z.string(), z.unknown()))
+        .optional()
+        .describe("Field definitions list for VDR creation/update"),
       transformationPayload: z
-        .record(z.unknown())
+        .record(z.string(), z.unknown())
         .optional()
         .describe("Transformation payload mapping vendor fields to VDR fields"),
       where: z.string().optional().describe("CEQL search filter"),
       pageSize: z.number().int().min(1).max(50).optional().describe("Max number of records to return"),
       nextPage: z.string().optional().describe("Pagination cursor token"),
+    },
+    identifiers: {
+      vdrId: usedBy(
+        {
+          action: [
+            "get",
+            "update",
+            "delete",
+            "clone",
+            "list_transformations",
+            "create_transformation",
+            "delete_transformation",
+          ],
+        },
+        "targets.vdr_id",
+      ),
+      vdrName: usedBy({ action: ["create", "update", "export"] }, "targets.vdr_name"),
+      transformationId: usedBy({ action: ["delete_transformation"] }, "targets.transformation_id"),
+      targetVdrName: usedBy({ action: ["clone"] }, "targets.target_vdr_name"),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;

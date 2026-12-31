@@ -4,10 +4,28 @@
  * sap_em_manage_webhook_subscription, sap_em_manage_webhook_credentials.
  */
 
-import { z } from "zod/v3";
+import { hostIn, usedBy, type Arguments } from "../../../core/agent-audit/identifiers.js";
+import { z } from "zod";
+import { target } from "../../../core/change-plan/state.js";
 import { defineTool } from "../../../core/tools.js";
 import { pathSegment } from "../../../core/odata.js";
 import { EM_PATHS, resolveEmPath, checkWebhookEndpoint } from "../shared.js";
+
+/** A webhook subscription without what Event Mesh sets when it can't reach the endpoint. */
+const subscription = {
+  at: ({ subscriptionName }: Arguments) =>
+    resolveEmPath(`subscriptions/${pathSegment(String(subscriptionName))}`, EM_PATHS.MGMT),
+  without: [
+    "handshakeStatus",
+    "subscriptionStatusReason",
+    "lastSuccessfulDelivery",
+    "lastFailedDelivery",
+    "lastFailedDeliveryReason",
+  ],
+};
+const subscriptionState = target({ ...subscription, impact: { status: "subscriptionStatus" } });
+/** Whether it is paused is what a pause or a resumption changes. */
+const pausedState = target(subscription);
 
 export const webhooksTools = [
   defineTool({
@@ -24,6 +42,12 @@ export const webhooksTools = [
         handshake: "write",
         delete: "destructive",
       },
+    },
+    changes: {
+      create: subscriptionState,
+      update_state: pausedState,
+      handshake: subscriptionState,
+      delete: subscriptionState,
     },
     openWorld: true,
     inputSchema: {
@@ -55,6 +79,14 @@ export const webhooksTools = [
         .default(false)
         .describe("Exempt webhook endpoint from handshake validation"),
     },
+    identifiers: {
+      subscriptionName: usedBy(
+        { action: ["get", "create", "update_state", "handshake", "delete"] },
+        "targets.subscription_name",
+      ),
+      queueName: usedBy({ action: ["list", "create"] }, "targets.queue_name"),
+      webhookUrl: usedBy({ action: ["create"] }, hostIn("targets.webhook_host")),
+    },
     handler: async (args, ctx) => {
       const client = ctx.client;
 
@@ -71,7 +103,7 @@ export const webhooksTools = [
           return ctx.fail("INVALID_REQUEST", "subscriptionName, queueName, and webhookUrl are required for create");
         }
         const rejection = checkWebhookEndpoint(args.webhookUrl, ctx.config?.emWebhookAllowedHosts ?? []);
-        if (rejection) return ctx.fail("INVALID_REQUEST", rejection);
+        if (rejection) return ctx.fail("INVALID_REQUEST", rejection, { quoted: true });
         const payload = {
           name: args.subscriptionName,
           address: args.queueName,
@@ -126,6 +158,7 @@ export const webhooksTools = [
     name: "sap_em_manage_webhook_credentials",
     description: "Inspect, review status, or delete webhook credentials stored in Event Mesh.",
     access: { field: "action", actions: { list: "read", get: "read", get_status: "read", delete: "destructive" } },
+    changes: { delete: target() },
     idempotent: true,
     inputSchema: {
       action: z.enum(["list", "get", "get_status", "delete"]).describe("Credential management action to perform"),
@@ -134,6 +167,7 @@ export const webhooksTools = [
         .optional()
         .describe("Name of the credential reference (required for get, get_status, delete)"),
     },
+    identifiers: { credentialName: usedBy({ action: ["get", "get_status", "delete"] }, "targets.credential_name") },
     handler: async (args, ctx) => {
       const client = ctx.client;
 

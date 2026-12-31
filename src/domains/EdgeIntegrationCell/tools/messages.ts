@@ -4,10 +4,50 @@
  * sap_eic_get_message_processing_logs, sap_eic_manage_message_store, sap_eic_manage_messaging_queues.
  */
 
-import { z } from "zod/v3";
+import { sapObject, usedBy } from "../../../core/agent-audit/identifiers.js";
+import { z } from "zod";
+import { messageState, moveState, queueState } from "../../../core/change-plan/jms.js";
+import { ToolInputError } from "../../../core/errors.js";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
+import { listOf } from "../../../core/schema.js";
 import { EIC_PATHS } from "../shared.js";
+
+interface SelectionArgs {
+  readonly jmsMessageId?: string;
+  readonly messageIds?: readonly string[];
+  readonly correlationId?: string;
+  readonly mplId?: string;
+  readonly sender?: string;
+  readonly receiver?: string;
+}
+
+/**
+ * The messages that a move or a retry is about, as SAP takes them: by ID, or by filters
+ * (specs/EdgeIntegrationCell/sap-int-eic-message-store-v1.yaml). Without either SAP takes the whole
+ * queue, so a limit that can't be sent on refuses the call instead of getting lost.
+ */
+function selectionOf(args: SelectionArgs): Record<string, unknown> {
+  const { jmsMessageId, correlationId, mplId, sender, receiver } = args;
+  const messageIds = args.messageIds?.filter(Boolean);
+  const ids = { ...(messageIds?.length && { jmsMessageIds: messageIds }), ...(jmsMessageId && { jmsMessageId }) };
+  const filters = Object.fromEntries(
+    Object.entries({ correlationId, mplId, sender, receiver }).filter(([, value]) => value),
+  );
+  const [byId, byFilter] = [ids, filters].map((way) => Object.keys(way).length > 0);
+  if (byId && byFilter) {
+    throw new ToolInputError(
+      "Name the messages either by ID (jmsMessageId, messageIds) or by filters (correlationId, mplId, sender, receiver): SAP doesn't take both. Nothing was sent.",
+    );
+  }
+  const given = [jmsMessageId, args.messageIds, correlationId, mplId, sender, receiver];
+  if (!byId && !byFilter && given.some((value) => value !== undefined)) {
+    throw new ToolInputError(
+      "The message ID or filter is empty, and SAP would take the call for the whole queue. Give it a value, or leave it out if the whole queue is meant. Nothing was sent.",
+    );
+  }
+  return { ...ids, ...filters };
+}
 
 export const messagesTools = [
   defineTool({
@@ -38,6 +78,21 @@ export const messagesTools = [
       inlinecount: z.enum(["allpages", "none"]).optional().describe("Include total count in inlinecount"),
       rawValue: z.boolean().optional().describe("Retrieve raw error text via $value endpoint"),
     },
+    identifiers: {
+      messageGuid: usedBy(
+        {
+          action: [
+            "get",
+            "error_information",
+            "adapter_attributes",
+            "custom_header_properties",
+            "attachments",
+            "message_store_entries",
+          ],
+        },
+        sapObject.message,
+      ),
+    },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const q: Record<string, string | number | undefined> = {};
@@ -55,7 +110,7 @@ export const messagesTools = [
       switch (args.action) {
         case "list": {
           const res = await client.get(`${base}/MessageProcessingLogs`, q);
-          return ctx.ok(res.data, res.hasMore);
+          return ctx.ok(res.data, res);
         }
         case "count":
           return ctx.ok((await client.get(`${base}/MessageProcessingLogs/$count`, q)).data);
@@ -90,7 +145,10 @@ export const messagesTools = [
     name: "sap_eic_manage_message_store",
     description:
       "Inspect persisted message store entries, payloads ($value), attachments, and properties in Edge Integration Cell.",
-    access: { level: "read" },
+    access: {
+      level: "read",
+      payload: { field: "action", values: ["get_entry_payload", "get_attachment_payload"] },
+    },
     inputSchema: {
       action: z
         .enum([
@@ -108,6 +166,20 @@ export const messagesTools = [
       entryId: z.string().optional().describe("Message Store Entry ID"),
       attachmentId: z.string().optional().describe("Message Store Attachment ID"),
       propertyName: z.string().optional().describe("Property name for entry or attachment"),
+    },
+    identifiers: {
+      entryId: usedBy(
+        {
+          action: ["get_entry", "get_entry_payload", "list_entry_properties", "get_entry_property", "list_attachments"],
+        },
+        "targets.entry_id",
+      ),
+      attachmentId: usedBy(
+        {
+          action: ["get_attachment", "get_attachment_payload", "list_attachment_properties", "get_attachment_property"],
+        },
+        "targets.attachment_id",
+      ),
     },
     handler: async (args, ctx) => {
       const client = ctx.client;
@@ -173,6 +245,13 @@ export const messagesTools = [
         delete_queue: "destructive",
         delete_message: "destructive",
       },
+      payload: { field: "action", values: ["get_message_payload"] },
+    },
+    changes: {
+      move_messages: moveState(EIC_PATHS.LOCAL_CORE),
+      retry_messages: queueState(EIC_PATHS.LOCAL_CORE),
+      delete_queue: queueState(EIC_PATHS.LOCAL_CORE),
+      delete_message: messageState,
     },
     inputSchema: {
       action: z
@@ -194,7 +273,7 @@ export const messagesTools = [
       forceDelete: z.boolean().optional().describe("Force queue deletion"),
       sourceQueue: z.string().optional().describe("Source queue name"),
       targetQueue: z.string().optional().describe("Target queue name"),
-      messageIds: z.array(z.string()).optional().describe("Array of JMS message IDs"),
+      messageIds: listOf(z.string()).optional().describe("Array of JMS message IDs"),
       correlationId: z.string().optional().describe("Correlation ID filter"),
       sender: z.string().optional().describe("Sender filter"),
       receiver: z.string().optional().describe("Receiver filter"),
@@ -202,11 +281,53 @@ export const messagesTools = [
       pageSize: z.number().int().min(1).max(50).optional().describe("Capped page size"),
       expand: z.string().optional().describe("OData expand property"),
     },
+    identifiers: {
+      queueName: usedBy(
+        {
+          action: [
+            "get_queue",
+            "delete_queue",
+            "list_messages",
+            "get_message",
+            "delete_message",
+            "get_message_payload",
+            "retry_messages",
+          ],
+        },
+        "targets.queue_name",
+      ),
+      jmsMessageId: usedBy(
+        {
+          action: [
+            "list_messages",
+            "get_message",
+            "delete_message",
+            "get_message_payload",
+            "move_messages",
+            "retry_messages",
+          ],
+        },
+        "targets.jms_message_id",
+      ),
+      sourceQueue: usedBy({ action: ["move_messages"] }, "targets.source_queue_name"),
+      targetQueue: usedBy({ action: ["move_messages"] }, "targets.target_queue_name"),
+      messageIds: usedBy({ action: ["move_messages", "retry_messages"] }, "targets.jms_message_ids"),
+      mplId: usedBy({ action: ["list_messages", "move_messages", "retry_messages"] }, sapObject.message),
+      correlationId: usedBy({ action: ["list_messages", "move_messages", "retry_messages"] }, sapObject.correlation),
+    },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const base = EIC_PATHS.LOCAL_CORE;
+
+      if (args.action === "move_messages") {
+        if (!args.sourceQueue || !args.targetQueue)
+          return ctx.fail("INVALID_REQUEST", "sourceQueue and targetQueue required");
+        const body = { sourceQueue: args.sourceQueue, targetQueue: args.targetQueue, ...selectionOf(args) };
+        return ctx.ok((await client.post(`${base}/MoveMessagingMessages`, body)).data);
+      }
+
       const qName = args.queueName ?? "";
-      const jmsId = args.jmsMessageId ?? "";
+      const messageKey = () => odataKey({ jmsMessageId: args.jmsMessageId ?? "", queueName: qName });
 
       switch (args.action) {
         case "broker_status": {
@@ -239,33 +360,18 @@ export const messagesTools = [
           return ctx.ok(res.data, res.hasMore);
         }
         case "get_message":
-          if (!qName || !jmsId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
-          return ctx.ok(
-            (await client.get(`${base}/MessagingMessages${odataKey({ jmsMessageId: jmsId, queueName: qName })}`)).data,
-          );
+          if (!qName || !args.jmsMessageId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
+          return ctx.ok((await client.get(`${base}/MessagingMessages${messageKey()}`)).data);
         case "delete_message":
-          if (!qName || !jmsId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
-          await client.delete(`${base}/MessagingMessages${odataKey({ jmsMessageId: jmsId, queueName: qName })}`);
+          if (!qName || !args.jmsMessageId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
+          await client.delete(`${base}/MessagingMessages${messageKey()}`);
           return ctx.ok({ success: true, deletedMessageId: args.jmsMessageId });
         case "get_message_payload":
-          if (!qName || !jmsId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
-          return ctx.ok(
-            (await client.get(`${base}/MessagingMessages${odataKey({ jmsMessageId: jmsId, queueName: qName })}/$value`))
-              .data,
-          );
-        case "move_messages": {
-          if (!args.sourceQueue || !args.targetQueue)
-            return ctx.fail("INVALID_REQUEST", "sourceQueue and targetQueue required");
-          const body: Record<string, unknown> = { sourceQueue: args.sourceQueue, targetQueue: args.targetQueue };
-          if (args.messageIds) body["jmsMessageIds"] = args.messageIds;
-          if (args.jmsMessageId) body["jmsMessageId"] = args.jmsMessageId;
-          return ctx.ok((await client.post(`${base}/MoveMessagingMessages`, body)).data);
-        }
+          if (!qName || !args.jmsMessageId) return ctx.fail("INVALID_REQUEST", "queueName and jmsMessageId required");
+          return ctx.ok((await client.get(`${base}/MessagingMessages${messageKey()}/$value`)).data);
         case "retry_messages": {
           if (!args.queueName) return ctx.fail("INVALID_REQUEST", "queueName is required");
-          const body: Record<string, unknown> = { queueName: args.queueName };
-          if (args.messageIds) body["jmsMessageIds"] = args.messageIds;
-          if (args.jmsMessageId) body["jmsMessageId"] = args.jmsMessageId;
+          const body = { queueName: args.queueName, ...selectionOf(args) };
           return ctx.ok((await client.post(`${base}/RetryMessagingMessages`, body)).data);
         }
       }

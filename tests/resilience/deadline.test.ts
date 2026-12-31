@@ -6,8 +6,9 @@
  * token call. Runs against the local stub SAP server on 127.0.0.1.
  */
 
-import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { createApiClient } from "../../src/core/apiClient.js";
+import { fetchAttempt } from "../../src/core/http/transport.js";
 import { startStubSap, type StubSap } from "../support/stub-sap.js";
 
 let stub: StubSap;
@@ -54,5 +55,41 @@ describe("R1: deadlines cover headers and body", () => {
     expect(outcome.settled).toBe(true);
     expect(outcome.error).toBeInstanceOf(Error);
     expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("fails a call whose connection ignores the end of the deadline or the caller's cancellation", async () => {
+    const deaf = createApiClient({
+      baseUrl: "https://acme.example.test",
+      timeoutMs: 100,
+      csrfEnabled: false,
+      fetch: () => new Promise(() => undefined),
+    });
+    const late = await settleWithin(deaf.get("/api/v1/IntegrationPackages"), 1_000);
+    expect(late).toMatchObject({ settled: true, error: { code: "UPSTREAM_TIMEOUT" } });
+    const controller = new AbortController();
+    const patient = createApiClient({
+      baseUrl: "https://acme.example.test",
+      csrfEnabled: false,
+      fetch: () => new Promise(() => undefined),
+    }).withContext({ signal: controller.signal });
+    setTimeout(() => controller.abort(), 50);
+    const cancelled = await settleWithin(patient.get("/api/v1/IntegrationPackages"), 1_000);
+    expect(cancelled.settled).toBe(true);
+  });
+
+  it("fails a call whose body takes no notice of the deadline, and throws away what comes later", async () => {
+    const attempt = (fetchImpl: () => Promise<Response>) => {
+      const options = { url: "https://acme.example.test", init: {}, timeoutMs: 50, maxBytes: 1024, fetchImpl } as const;
+      return settleWithin(fetchAttempt({ ...options, read: "body" }), 1_000);
+    };
+    const endless = () => new Response(new ReadableStream({ pull: () => new Promise(() => undefined) }));
+    const late = { settled: true, error: { name: "DeadlineExceededError" } };
+    expect(await attempt(() => Promise.resolve(endless()))).toMatchObject(late);
+    // A body that nobody reads would keep its connection.
+    const cancel = vi.fn();
+    const answer = new Response(new ReadableStream({ cancel }));
+    expect(await attempt(() => new Promise((resolve) => setTimeout(() => resolve(answer), 100)))).toMatchObject(late);
+    expect(cancel).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
   });
 });

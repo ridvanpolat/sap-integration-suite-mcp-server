@@ -4,9 +4,9 @@
  * sap_eic_query_entities.
  */
 
-import { z } from "zod/v3";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
-import { EIC_PATHS, EicQueryableEntities } from "../shared.js";
+import { EIC_PATHS, EicQueryableEntities, partnerDirectoryRoot } from "../shared.js";
 
 export const catalogTools = [
   defineTool({
@@ -40,6 +40,7 @@ export const catalogTools = [
       inlinecount: z.enum(["allpages", "none"]).optional().describe("Include total count in OData v2 inlinecount"),
       count: z.boolean().optional().describe("OData v4 $count parameter to include total record count"),
     },
+    identifiers: { entity: "targets.entity" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const query: Record<string, string | number | boolean | undefined> = {};
@@ -64,7 +65,7 @@ export const catalogTools = [
         case "BinaryParameters":
         case "StringParameters":
         case "Partners":
-          basePath = EIC_PATHS.PARTNER_DIRECTORY;
+          basePath = partnerDirectoryRoot(ctx.config);
           break;
         default:
           basePath = EIC_PATHS.LOCAL_CORE;
@@ -73,7 +74,7 @@ export const catalogTools = [
 
       const path = `${basePath}/${args.entity}`;
       const res = await client.get(path, query);
-      return ctx.ok(res.data, res.hasMore);
+      return ctx.ok(res.data, res);
     },
   }),
 ];

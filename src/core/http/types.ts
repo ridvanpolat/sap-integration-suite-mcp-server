@@ -4,6 +4,7 @@
  * Public types of the SAP API client.
  */
 
+import type { SapService } from "../domains.js";
 import type { DomainAuthConfig } from "./auth.js";
 import type { CircuitState, RetryPolicy } from "./resilience.js";
 import type { FetchLike } from "./transport.js";
@@ -21,8 +22,16 @@ export interface ClientTelemetry {
     method: string;
     outcome: number | "timeout" | "network" | "cancelled" | "too_large";
     durationMs: number;
+    /** Path with masked query values. */
+    path: string;
+    /** 1 for the first attempt of a request. */
+    attempt: number;
+    /** Identifiers of the tool call that issued the request (caller, correlation and trace ids). */
+    log?: Readonly<Record<string, unknown>>;
   }): void;
   onRetry?(reason: "status" | "network" | "unauthorized" | "csrf"): void;
+  /** The request rate limit delayed or refused a request, or SAP's Retry-After paused the domain. */
+  onRateLimit?(event: "delayed" | "rejected" | "paused"): void;
   onCircuitStateChange?(state: CircuitState): void;
   onTokenRefresh?(outcome: "success" | "failure"): void;
   onCsrfRefresh?(outcome: "success" | "failure"): void;
@@ -35,8 +44,12 @@ export interface ApiClientOptions {
   auth?: DomainAuthConfig;
   /** CSRF handshake for mutating requests (default true). */
   csrfEnabled?: boolean;
-  /** Path for the CSRF handshake (default "/"). */
-  csrfFetchPath?: string;
+  /**
+   * Published services behind the base URL, each with its own CSRF token. The part of the base URL
+   * that belongs to one of them is removed, so every service is reached from the same configuration.
+   * Default: one service at the base URL.
+   */
+  services?: readonly SapService[];
   /** Collection items returned before truncation (context window guard). */
   maxResults?: number;
   /** Deadline per attempt covering headers and body (default 30 000 ms). */
@@ -50,6 +63,8 @@ export interface ApiClientOptions {
   bulkhead?: { maxConcurrent: number; maxQueue: number };
   /** Upper bound for any response body (default 16 MiB). */
   maxResponseBytes?: number;
+  /** Requests per minute to this SAP service with a burst allowance; perMinute 0 disables the limit. */
+  rateLimit?: { perMinute: number; burst: number };
   telemetry?: ClientTelemetry;
 }
 
@@ -61,13 +76,41 @@ export interface RequestOptions {
   body?: unknown;
   skipCsrf?: boolean;
   skipUnwrap?: boolean;
-  /** "binary": successful bodies are returned as a base64 BinaryPayload. */
-  responseType?: "auto" | "binary";
+  /**
+   * "binary": successful bodies are returned as a base64 BinaryPayload.
+   * "content": the body is something SAP passes on, such as a message. It is returned as it is: HTML is
+   * no error page, and nothing is taken out of a JSON envelope. Paths ending in `$value` always work so.
+   */
+  responseType?: "auto" | "binary" | "content";
   /** Per-request body limit (tightens the client limit). */
   maxResponseBytes?: number;
   /** Cancels the request (MCP cancellation, client disconnect). */
   signal?: AbortSignal;
+  /** Identifiers for the request log; never sent to SAP. */
+  log?: Readonly<Record<string, unknown>>;
+  requests?: RequestCounter;
+  /** The change inside this request, where SAP takes it only in an envelope. A plan shows it (ADR 0021). */
+  carries?: { readonly method: HttpMethod; readonly path: string; readonly body: unknown };
+  /**
+   * A read that the call can do without. It is sent once and waits for 10 seconds at most, and when it fails, that isn't
+   * counted as a failure of the service. So it can't keep SAP from getting the request that matters (ADR 0005).
+   */
+  canFail?: boolean;
 }
+
+/** The requests of one tool call or resource read. Those for tokens are not among them. */
+export interface RequestCounter {
+  /** Sent, of any kind. */
+  sent: number;
+  /** Sent to change something, and not refused with 429. */
+  changes: number;
+  /** Of these changes, the ones that SAP refused with another 4xx. */
+  refused: number;
+  /** The OAuth2 client whose token the last request carried. */
+  clientId?: string | undefined;
+}
+
+export const noRequests = (): RequestCounter => ({ sent: 0, changes: 0, refused: 0 });
 
 export interface ApiResponse<T = unknown> {
   status: number;
@@ -116,4 +159,10 @@ export interface SapClient {
 export interface RequestContext {
   readonly signal?: AbortSignal;
   readonly headers?: Readonly<Record<string, string>>;
+  /** Identifiers of the tool call for the request log; never sent to SAP. */
+  readonly log?: Readonly<Record<string, unknown>>;
+  /** Shared by all requests of the tool call. */
+  readonly requests?: RequestCounter;
+  /** The call is classed as reading, so nothing but GET leaves the server. */
+  readonly readOnly?: boolean;
 }

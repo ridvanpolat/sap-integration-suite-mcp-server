@@ -88,6 +88,10 @@ const SENSITIVE_SUFFIXES = ["secret", "password", "passphrase", "privatekey", "a
 const NON_SECRET_TOKEN_KEYS =
   /(tokenurl|tokenendpoint|tokentype|tokenexpiry|tokenexpiresat|tokenexpiration|tokenlifetime|tokenvalidity|skiptoken|pagetoken|nexttoken|continuationtoken|cursortoken)$/;
 
+/** Names that denote a secret most of the time. Results show such fields, and plans don't (`strict`). */
+const STRICT_KEYS =
+  /(?:secret|access|account|shared|signing|encryption)key$|(?:secrets|tokens|passwords)$|^(?:pass|jwt|assertion|signature)$/;
+
 function normalizeKey(key: string): string {
   return key.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
@@ -106,6 +110,8 @@ export interface RedactOptions {
   enabled?: boolean;
   /** Additional property names (exact, case-insensitive) to mask, e.g. KVM `value`. */
   extraKeys?: readonly string[];
+  /** Mask more names, for something that is made to be passed on. A number or a boolean is no secret. */
+  strict?: boolean;
 }
 
 const MAX_DEPTH = 64;
@@ -114,18 +120,112 @@ const MAX_DEPTH = 64;
 export function redactSensitive<T>(value: T, options: RedactOptions = {}): T {
   if (options.enabled === false) return value;
   const extra = new Set((options.extraKeys ?? []).map((k) => normalizeKey(k)));
+  const isStrict = (key: string, child: unknown) =>
+    options.strict === true &&
+    typeof child !== "number" &&
+    typeof child !== "boolean" &&
+    STRICT_KEYS.test(normalizeKey(key));
   const walk = (node: unknown, depth: number): unknown => {
     if (depth > MAX_DEPTH || node === null || typeof node !== "object") return node;
     if (Array.isArray(node)) return node.map((item) => walk(item, depth + 1));
-    const out: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(node as Record<string, unknown>)) {
-      const masked =
-        (isSensitiveKey(key) || extra.has(normalizeKey(key))) && child !== null && child !== undefined && child !== "";
-      out[key] = masked ? REDACTED : walk(child, depth + 1);
-    }
-    return out;
+    // `fromEntries` keeps a field with the name `__proto__`; an assignment would drop it without a trace.
+    return Object.fromEntries(
+      Object.entries(node).map(([key, child]: [string, unknown]) => {
+        const sensitive = isSensitiveKey(key) || extra.has(normalizeKey(key)) || isStrict(key, child);
+        const masked = sensitive && child !== null && child !== undefined && child !== "";
+        return [key, masked ? REDACTED : walk(child, depth + 1)];
+      }),
+    );
   };
   return walk(value, 0) as T;
+}
+
+const PAYLOAD_KEYS =
+  /^(payload|body|content|data|value|configuration|config|fields|steps|triggers?|parameters|schedule|transformationPayload|contentZipBase64|cloudEventOptions|description|filter|where|select|expand|orderBy|query)$/i;
+
+const SECRET_WORD =
+  "(?:password|passwd|passphrase|pwd|secret|token|api[-_]?key|access[-_]?key|account[-_]?key|private[-_]?key)";
+
+/** A text in quotes, or what a cut has left of one. */
+const quotation = (quote: string) => `${quote}(?:[^${quote}\\\\]|\\\\[^]?)*(?:${quote}|$)`;
+
+/**
+ * Forms that a credential takes inside a longer text. The text is untrusted, so what stands before a credential is
+ * bounded. The credential itself mostly isn't, and some patterns take memory for each of its characters, so whoever
+ * has a text of any length cuts it first.
+ */
+const CREDENTIAL_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/-----BEGIN [A-Z ]{1,40}-----[^]*/, REDACTED],
+  // The user part of a URL, and one in front of a host without a scheme.
+  [/([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s/?#@]{1,500}@/gi, "$1…@"],
+  [/(^|[\s"'])[^\s/:@"']{1,200}:[^\s/@"']{1,200}@/g, "$1…@"],
+  [
+    new RegExp(
+      `((?:^|[^\\w.-])[\\w.-]{0,64}${SECRET_WORD}["']?\\s{0,5}[=:]\\s{0,5})(${quotation('"')}|${quotation("'")}|[^\\s;,&"']+)`,
+      "gi",
+    ),
+    `$1${REDACTED}`,
+  ],
+  // With a digit, a sign or a capital inside a word: "Basic Authentication" is no credential.
+  [
+    /\b([Bb]asic|BASIC|[Bb]earer|BEARER)\s{1,5}(?=[A-Za-z]{0,200}(?:[0-9+/=._~-]|[a-z][A-Z]))[A-Za-z0-9+/=._~-]{8,}/g,
+    `$1 ${REDACTED}`,
+  ],
+  [/(?<![\w-])eyJ[\w-]{5,}\.[\w-]{5,}(?:\.[\w-]*)?/g, REDACTED],
+];
+
+/** Masks the query of a URL, and of a path at the beginning. A question mark elsewhere can be an expression. */
+function maskQuery(word: string, offset: number): string {
+  const query = word.indexOf("?");
+  if (query < 0 || query === word.length - 1) return word;
+  const address = word.slice(0, query);
+  return address.includes("://") || (offset === 0 && word.startsWith("/")) ? `${address}?…` : word;
+}
+
+/** Masks what looks like a credential in a text that somebody else wrote. It finds the usual forms, not all. */
+export function maskCredentials(text: string): string {
+  const withoutQueries = text.replace(/[^\s"']+/g, maskQuery);
+  return CREDENTIAL_FORMS.reduce((masked, [form, by]) => masked.replace(form, by), withoutQueries);
+}
+
+/**
+ * Credentials as headers and cookies hold them. They are masked in every text of the log. One that was cut before
+ * keeps the sign for it, the last character.
+ */
+const LOGGED_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, `$1 ${REDACTED}`],
+  [/\bUser\s+[^,\s]{8,},\s*Organization\s+(?:(?!…$)[^,\s]){8,}/g, `User ${REDACTED}, Organization ${REDACTED}`],
+  [/\b(JSESSIONID|__VCAP_ID__|SAP_SESSIONID_[A-Z0-9_]+)=(?:(?!…$)[^;\s"])+/g, `$1=${REDACTED}`],
+];
+
+/** No line of the log shows more of a text, and the patterns take memory for each of its characters. */
+const MAX_LOGGED = 20_000;
+
+/** What a cut at that length leaves of a credential can be too little for the patterns above. */
+const UNFINISHED = /\b(Bearer|Basic|User)\s+(?:\S+\s+){0,2}\S*$/i;
+
+export const cutText = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
+
+/** A text for the log. Its credentials are masked before it is cut, because no pattern finds a part of one. */
+export function loggedText(text: string, max = MAX_LOGGED): string {
+  const isLong = text.length > MAX_LOGGED;
+  const start = isLong ? text.slice(0, MAX_LOGGED).replace(UNFINISHED, `$1 ${REDACTED}`) : text;
+  const masked = LOGGED_FORMS.reduce((out, [form, by]) => out.replace(form, by), start);
+  return isLong || masked.length > max ? `${masked.slice(0, max)}…` : masked;
+}
+
+const shortTarget = (value: unknown) => (typeof value === "string" ? loggedText(value, 200) : value);
+
+/** Target identifiers for `audit` events: primitive identifiers only, never payloads or secrets. */
+export function auditTargets(args: Readonly<Record<string, unknown>>, dispatchField?: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(args)) {
+    if (key === dispatchField || PAYLOAD_KEYS.test(key) || isSensitiveKey(key)) continue;
+    if (["string", "number", "boolean"].includes(typeof value)) out[key] = shortTarget(value);
+    else if (Array.isArray(value) && value.every((v) => typeof v === "string" || typeof v === "number"))
+      out[key] = value.slice(0, 10).map(shortTarget);
+  }
+  return out;
 }
 
 /** Truncates text to `max` characters, marking the cut. */

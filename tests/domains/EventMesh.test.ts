@@ -14,11 +14,13 @@
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { setupServer } from "msw/node";
-import { http, HttpResponse } from "msw";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { STRICT_MSW } from "../support/msw.js";
+import { http, HttpResponse } from "msw/http";
+import { McpServer } from "@modelcontextprotocol/server";
 
 import EventMeshDomain, { EM_PATHS } from "../../src/domains/EventMesh/index.js";
 import { createDomainContext } from "../../src/core/domain.js";
+import { DEFAULT_TOOL_POLICY } from "../../src/core/tools.js";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { createApiClient } from "../../src/core/apiClient.js";
 import { requestTo } from "../support/request-to.js";
@@ -27,7 +29,7 @@ const BASE_URL = "https://tenant-eventmesh.eu10.hana.ondemand.com";
 
 const server = setupServer();
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen(STRICT_MSW));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
@@ -55,7 +57,12 @@ describe("Event Mesh Tools & Resources Execution", () => {
       version: "1.0.0",
     });
 
-    const ctx = createDomainContext({ client: testClient, config: parseEnvConfig({}) });
+    // Consuming returns the message body, which needs payload access (off by default).
+    const ctx = createDomainContext({
+      client: testClient,
+      config: parseEnvConfig({}),
+      policy: { ...DEFAULT_TOOL_POLICY, payloadAccess: true },
+    });
     EventMeshDomain.registerTools(mcpServer, ctx);
     EventMeshDomain.registerResources(mcpServer, ctx);
     EventMeshDomain.registerPrompts(mcpServer);
@@ -329,6 +336,28 @@ describe("Event Mesh Tools & Resources Execution", () => {
     });
   });
 
+  it.each([
+    ["an HTML page", "text/html", "<html><body>Order 4711</body></html>"],
+    ["a text that quotes HTML", "text/plain", "Mail body: <html>Order 4711</html>"],
+    ["broken JSON", "application/json", '{"order": 47'],
+  ])("sap_em_consume_message returns %s as the payload", async (_what, contentType, body) => {
+    const headers = { "Content-Type": contentType, "x-message-id": "msg-1" };
+    const queue = `${EM_PATHS.MESSAGING}/queues/inbox/messages`;
+    server.use(
+      http.post(requestTo(BASE_URL, `${queue}/consumption$`), () => new HttpResponse(body, { headers })),
+      http.post(requestTo(BASE_URL, `${queue}/msg-1/acknowledgement$`), () => new HttpResponse(null, { status: 204 })),
+    );
+    const res = await callTool("sap_em_consume_message", { queueName: "inbox", autoAcknowledge: true });
+    expect(JSON.parse(res.content[0].text)).toMatchObject({ acknowledgement: "acknowledged", payload: body });
+  });
+
+  it("sap_em_consume_message returns a JSON message whole, also with a list named `value`", async () => {
+    const message = { value: Array.from({ length: 80 }, (_, i) => i), total: 80 };
+    server.use(http.post(`${BASE_URL}/*`, () => HttpResponse.json(message)));
+    const res = await callTool("sap_em_consume_message", { queueName: "inbox" });
+    expect(JSON.parse(res.content[0].text)).toMatchObject({ payload: message });
+  });
+
   // -------------------------------------------------------------------------
   // 4b. sap_em_acknowledge_message
   // -------------------------------------------------------------------------
@@ -508,14 +537,14 @@ describe("Event Mesh Tools & Resources Execution", () => {
       expect(resourceResult.contents[0].text).toContain("queue1");
     });
 
-    it("registers troubleshooting prompts", () => {
-      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> })
+    it("registers troubleshooting prompts", async () => {
+      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { handler: Function }> })
         ._registeredPrompts;
 
       expect(registeredPrompts["em-troubleshoot-queue"]).toBeDefined();
       expect(registeredPrompts["em-audit-webhook-subscriptions"]).toBeDefined();
 
-      const promptResult = registeredPrompts["em-troubleshoot-queue"]!.callback({
+      const promptResult = await registeredPrompts["em-troubleshoot-queue"]!.handler({
         queueName: "sales/queue",
       });
 

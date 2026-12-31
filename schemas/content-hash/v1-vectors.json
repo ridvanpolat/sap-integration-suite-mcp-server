@@ -1,0 +1,203 @@
+{
+  "format": "content-hash/v1",
+  "vectors": [
+    {
+      "name": "no files",
+      "why": "An archive that holds only directories.",
+      "files": [],
+      "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "one file",
+      "why": "The list has one line.",
+      "files": [
+        {
+          "path": "META-INF/MANIFEST.MF",
+          "base64": "TWFuaWZlc3QtVmVyc2lvbjogMS4wDQpCdW5kbGUtU3ltYm9saWNOYW1lOiBhY21lX29yZGVycw0KQnVuZGxlLVZlcnNpb246IDEuMC41DQo="
+        }
+      ],
+      "hash": "451323e768190ec2c3410ddb4f3388cad883c97c9ea220856072bd7b968fa899"
+    },
+    {
+      "name": "three files",
+      "why": "A flow with a manifest, parameters and a model.",
+      "files": [
+        {
+          "path": "META-INF/MANIFEST.MF",
+          "base64": "TWFuaWZlc3QtVmVyc2lvbjogMS4wDQpCdW5kbGUtU3ltYm9saWNOYW1lOiBhY21lX29yZGVycw0KQnVuZGxlLVZlcnNpb246IDEuMC41DQo="
+        },
+        {
+          "path": "src/main/resources/parameters.prop",
+          "base64": "UmVjZWl2ZXJfSG9zdD1lcnAuYWNtZS5leGFtcGxlClF1ZXVlPW9yZGVycwo="
+        },
+        {
+          "path": "src/main/resources/scenarioflows/integrationflow/acme_orders.iflw",
+          "base64": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz48ZGVmaW5pdGlvbnMvPg=="
+        }
+      ],
+      "hash": "42f5c1db242d7f9d01c77531358b1a186403b46a2a188c1d5a5e7105d9cc823b"
+    },
+    {
+      "name": "other order",
+      "why": "The order of the files in the archive doesn't count: the hash of \"three files\".",
+      "files": [
+        {
+          "path": "src/main/resources/scenarioflows/integrationflow/acme_orders.iflw",
+          "base64": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz48ZGVmaW5pdGlvbnMvPg=="
+        },
+        {
+          "path": "META-INF/MANIFEST.MF",
+          "base64": "TWFuaWZlc3QtVmVyc2lvbjogMS4wDQpCdW5kbGUtU3ltYm9saWNOYW1lOiBhY21lX29yZGVycw0KQnVuZGxlLVZlcnNpb246IDEuMC41DQo="
+        },
+        {
+          "path": "src/main/resources/parameters.prop",
+          "base64": "UmVjZWl2ZXJfSG9zdD1lcnAuYWNtZS5leGFtcGxlClF1ZXVlPW9yZGVycwo="
+        }
+      ],
+      "hash": "42f5c1db242d7f9d01c77531358b1a186403b46a2a188c1d5a5e7105d9cc823b"
+    },
+    {
+      "name": "saved in December",
+      "why": "A date line doesn't count: the hash of \"three files\".",
+      "files": [
+        {
+          "path": "META-INF/MANIFEST.MF",
+          "base64": "TWFuaWZlc3QtVmVyc2lvbjogMS4wDQpCdW5kbGUtU3ltYm9saWNOYW1lOiBhY21lX29yZGVycw0KQnVuZGxlLVZlcnNpb246IDEuMC41DQo="
+        },
+        {
+          "path": "src/main/resources/parameters.prop",
+          "base64": "I1N1biBEZWMgMjIgMTM6NDA6MzUgVVRDIDIwMTkKUmVjZWl2ZXJfSG9zdD1lcnAuYWNtZS5leGFtcGxlClF1ZXVlPW9yZGVycwo="
+        },
+        {
+          "path": "src/main/resources/scenarioflows/integrationflow/acme_orders.iflw",
+          "base64": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz48ZGVmaW5pdGlvbnMvPg=="
+        }
+      ],
+      "hash": "42f5c1db242d7f9d01c77531358b1a186403b46a2a188c1d5a5e7105d9cc823b"
+    },
+    {
+      "name": "saved in July",
+      "why": "Another date, zone and line end, and still the hash of \"three files\".",
+      "files": [
+        {
+          "path": "META-INF/MANIFEST.MF",
+          "base64": "TWFuaWZlc3QtVmVyc2lvbjogMS4wDQpCdW5kbGUtU3ltYm9saWNOYW1lOiBhY21lX29yZGVycw0KQnVuZGxlLVZlcnNpb246IDEuMC41DQo="
+        },
+        {
+          "path": "src/main/resources/parameters.prop",
+          "base64": "I0ZyaSBKdWwgMDMgMDU6MDI6MDEgR01UKzAyOjAwIDIwMjYNClJlY2VpdmVyX0hvc3Q9ZXJwLmFjbWUuZXhhbXBsZQpRdWV1ZT1vcmRlcnMK"
+        },
+        {
+          "path": "src/main/resources/scenarioflows/integrationflow/acme_orders.iflw",
+          "base64": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz48ZGVmaW5pdGlvbnMvPg=="
+        }
+      ],
+      "hash": "42f5c1db242d7f9d01c77531358b1a186403b46a2a188c1d5a5e7105d9cc823b"
+    },
+    {
+      "name": "date at the end",
+      "why": "The last line has no line end, and still the hash of \"three files\".",
+      "files": [
+        {
+          "path": "META-INF/MANIFEST.MF",
+          "base64": "TWFuaWZlc3QtVmVyc2lvbjogMS4wDQpCdW5kbGUtU3ltYm9saWNOYW1lOiBhY21lX29yZGVycw0KQnVuZGxlLVZlcnNpb246IDEuMC41DQo="
+        },
+        {
+          "path": "src/main/resources/parameters.prop",
+          "base64": "UmVjZWl2ZXJfSG9zdD1lcnAuYWNtZS5leGFtcGxlClF1ZXVlPW9yZGVycwojRnJpIEp1bCAwMyAwNTowMjowMSBDRVNUIDIwMjY="
+        },
+        {
+          "path": "src/main/resources/scenarioflows/integrationflow/acme_orders.iflw",
+          "base64": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz48ZGVmaW5pdGlvbnMvPg=="
+        }
+      ],
+      "hash": "42f5c1db242d7f9d01c77531358b1a186403b46a2a188c1d5a5e7105d9cc823b"
+    },
+    {
+      "name": "another comment",
+      "why": "A comment by a person counts, and so do dates in another form.",
+      "files": [
+        {
+          "path": "META-INF/MANIFEST.MF",
+          "base64": "TWFuaWZlc3QtVmVyc2lvbjogMS4wDQpCdW5kbGUtU3ltYm9saWNOYW1lOiBhY21lX29yZGVycw0KQnVuZGxlLVZlcnNpb246IDEuMC41DQo="
+        },
+        {
+          "path": "src/main/resources/parameters.prop",
+          "base64": "I1N0b3JlIHBhcmFtZXRlcnMKIyBTdW4gRGVjIDIyIDEzOjQwOjM1IFVUQyAyMDE5CiNTdW4gRGVjIDIyIDIwMTkKI3N1biBkZWMgMjIgMTM6NDA6MzUgVVRDIDIwMTkKUmVjZWl2ZXJfSG9zdD1lcnAuYWNtZS5leGFtcGxlClF1ZXVlPW9yZGVycwo="
+        },
+        {
+          "path": "src/main/resources/scenarioflows/integrationflow/acme_orders.iflw",
+          "base64": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz48ZGVmaW5pdGlvbnMvPg=="
+        }
+      ],
+      "hash": "8a50965d720721a47cec14f78826a505c5af6a69cb497a8102fb13a9e2c3ed00"
+    },
+    {
+      "name": "date line elsewhere",
+      "why": "Only .prop and .properties files are searched for date lines.",
+      "files": [
+        {
+          "path": "src/main/resources/script/acme.gsh",
+          "base64": "I1N1biBEZWMgMjIgMTM6NDA6MzUgVVRDIDIwMTkK"
+        }
+      ],
+      "hash": "8e10acd277e562ffb5eb6cb20ece17ee9d73b827b454426968156746829874b9"
+    },
+    {
+      "name": "properties",
+      "why": "A file named .properties is searched too: the hash of the same file without its first line.",
+      "files": [
+        {
+          "path": "acme.properties",
+          "base64": "I1N1biBEZWMgMjIgMTM6NDA6MzUgVVRDIDIwMTkKYT3kCg=="
+        }
+      ],
+      "hash": "ef413d7201fe19c63239c8c473922bf28b0ec6e10c295d327b56a142f4460698"
+    },
+    {
+      "name": "properties without a date",
+      "why": "The bytes that aren't ASCII stay as they are, whatever their encoding.",
+      "files": [
+        {
+          "path": "acme.properties",
+          "base64": "YT3kCg=="
+        }
+      ],
+      "hash": "ef413d7201fe19c63239c8c473922bf28b0ec6e10c295d327b56a142f4460698"
+    },
+    {
+      "name": "paths beyond ASCII",
+      "why": "Paths are sorted by their bytes in UTF-8: U+FF5E stands before U+1F600. Sorting by UTF-16 units gives another hash.",
+      "files": [
+        {
+          "path": "\ud83d\ude00.txt",
+          "base64": "Mg=="
+        },
+        {
+          "path": "\uff5e.txt",
+          "base64": "MQ=="
+        },
+        {
+          "path": "Z.txt",
+          "base64": "Mw=="
+        },
+        {
+          "path": "a.txt",
+          "base64": "NA=="
+        }
+      ],
+      "hash": "4b2f123334798e27462f6c172e244fd38a33a240a6ced87d1471d964e357f2f1"
+    },
+    {
+      "name": "control character in a path",
+      "why": "There is no hash: such a path could look like two lines.",
+      "files": [
+        {
+          "path": "a\nb.txt",
+          "base64": ""
+        }
+      ],
+      "hash": null
+    }
+  ]
+}

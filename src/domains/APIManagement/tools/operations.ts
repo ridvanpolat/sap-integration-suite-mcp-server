@@ -4,7 +4,8 @@
  * sap_apim_get_analytics, sap_apim_manage_certificate_store.
  */
 
-import { z } from "zod/v3";
+import { usedBy } from "../../../core/agent-audit/identifiers.js";
+import { z } from "zod";
 import { defineTool } from "../../../core/tools.js";
 import { odataAnd, odataEq, odataKey } from "../../../core/odata.js";
 import { APIM_PATHS, resolvePath } from "../shared.js";
@@ -21,7 +22,14 @@ export const operationsTools = [
         .describe("Type of analytics metric report to retrieve"),
       apiProxy: z.string().optional().describe("Filter analytics by specific API Proxy name"),
       top: z.number().int().min(1).max(50).optional().default(20).describe("Max number of analytic records to return"),
+      timeZone: z
+        .string()
+        .min(1)
+        .max(64)
+        .optional()
+        .describe("Time zone of the year, month, day and hour in the records (defaults to UTC)"),
     },
+    identifiers: { apiProxy: "targets.api_proxy_name" },
     handler: async (args, ctx) => {
       const client = ctx.client;
       const query: Record<string, string | number | undefined> = {
@@ -49,7 +57,7 @@ export const operationsTools = [
           break;
       }
 
-      const path = resolvePath("Results", APIM_PATHS.ANALYTICS);
+      const path = resolvePath(`Results${odataKey(args.timeZone ?? "UTC")}/Set`, APIM_PATHS.ANALYTICS);
       const res = await client.get(path, query);
       return ctx.ok(res.data, res.hasMore);
     },
@@ -62,16 +70,23 @@ export const operationsTools = [
       action: z
         .enum(["list_stores", "get_store", "list_certificates"])
         .describe("Action to perform on Certificate Stores"),
-      storeName: z
-        .string()
-        .optional()
-        .describe("Name of the Certificate Store (required for get_store and list_certificates)"),
+      storeName: z.string().optional().describe("Name of the Certificate Store (required for get_store)"),
       storeType: z
         .enum(["KeyStore", "TrustStore"])
         .optional()
         .describe("Filter stores by type (KeyStore or TrustStore)"),
     },
+    identifiers: {
+      storeName: usedBy({ action: ["get_store", "list_certificates"] }, "targets.certificate_store_name"),
+      storeType: usedBy({ action: ["list_stores"] }, "targets.store_type"),
+    },
     handler: async (args, ctx) => {
+      if (args.action === "list_certificates") {
+        return ctx.fail(
+          "NOT_AVAILABLE",
+          "SAP offers no request that lists the certificates of a store. The API Management UI shows them; get_store returns the store itself.",
+        );
+      }
       const client = ctx.client;
 
       if (args.action === "list_stores") {
@@ -94,12 +109,6 @@ export const operationsTools = [
         const path = resolvePath(`CertificateStores${storeKey}`);
         const res = await client.get(path);
         return ctx.ok(res.data);
-      }
-
-      if (args.action === "list_certificates") {
-        const path = resolvePath(`CertificateStores${storeKey}/certificates`);
-        const res = await client.get(path);
-        return ctx.ok(res.data, res.hasMore);
       }
 
       return ctx.fail("INVALID_REQUEST", `Unsupported store action: ${String(args.action)}`);

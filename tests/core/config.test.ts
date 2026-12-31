@@ -25,6 +25,7 @@ describe("environment configuration", () => {
       maxResultBytes: 1024 * 1024,
       maxConcurrentToolCalls: 8,
       exportTool: { enabled: false, maxBytes: 15 * 1024 * 1024 },
+      messageList: false,
       resilience: { timeoutMs: 30_000, retryMaxAttempts: 3, circuitFailureThreshold: 5, maxConcurrency: 16 },
       metrics: { host: "127.0.0.1" },
     });
@@ -54,6 +55,7 @@ describe("environment configuration", () => {
 
   it.each([
     [{ MCP_ENABLE_EXPORT_TOOL: "maybe" }, "exportTool.enabled"],
+    [{ MCP_ENABLE_MESSAGE_LIST: "maybe" }, "messageList"],
     [{ SAP_MAX_RESULTS: "-1" }, "maxResults"],
     [{ MCP_TOOL_PROFILE: "admin" }, "toolProfile"],
     [{ LOG_LEVEL: "verbose" }, "logLevel"],
@@ -75,6 +77,78 @@ describe("environment configuration", () => {
     expect(c.redactSecrets).toBe(false);
     expect(c.emWebhookAllowedHosts).toEqual(["hooks.example.test", "*.corp.example"]);
     expect(c.metrics).toEqual({ port: 9464, host: "0.0.0.0" });
+  });
+
+  it("serves clients of the MCP revisions before 2026-07-28 unless MCP_LEGACY_PROTOCOL=reject", () => {
+    expect(parseEnvConfig({}).legacyProtocol).toBe("serve");
+    expect(parseEnvConfig({ MCP_LEGACY_PROTOCOL: "" }).legacyProtocol).toBe("serve");
+    expect(parseEnvConfig({ MCP_LEGACY_PROTOCOL: "reject" }).legacyProtocol).toBe("reject");
+    expect(() => parseEnvConfig({ MCP_LEGACY_PROTOCOL: "off" })).toThrow(/legacyProtocol/);
+  });
+});
+
+describe("names of a deployment", () => {
+  const names = (env: Record<string, string>) => parseEnvConfig(env).deployment;
+
+  it("are optional, and the tenant is named after the host in SAP_CPI_URL", () => {
+    expect(names({})).toEqual({});
+    expect(names({ MCP_CUSTOMER: "", MCP_TENANT: "", MCP_LANDSCAPE: "" })).toEqual({});
+    expect(names({ SAP_CPI_URL: "https://Acme-Test.it-cpi018.example.test:8443/api/v1" })).toEqual({
+      tenant: "acme-test.it-cpi018.example.test",
+    });
+    expect(
+      names({
+        SAP_CPI_URL: "https://acme-test.example.test",
+        MCP_CUSTOMER: "acme",
+        MCP_TENANT: "acme_test-1.eu10",
+        MCP_LANDSCAPE: "test",
+      }),
+    ).toEqual({ customer: "acme", tenant: "acme_test-1.eu10", landscape: "test" });
+  });
+
+  it("don't guess a tenant from the other services, whose hosts tenants share, or from an address", () => {
+    expect(names({ SAP_APIM_URL: "https://eu10apiportal.example.test" })).toEqual({});
+    expect(names({ SAP_CPI_URL: "http://[::1]:8080/api/v1" })).toEqual({});
+  });
+
+  it.each([
+    ["spaces and signs", { MCP_CUSTOMER: "Acme & Co" }, "deployment.customer", "MCP_CUSTOMER"],
+    ["a sign at the start", { MCP_CUSTOMER: "-acme" }, "deployment.customer", "MCP_CUSTOMER"],
+    ["a line break", { MCP_TENANT: "acme\nprod" }, "deployment.tenant", "MCP_TENANT"],
+    ["more characters than a host name has", { MCP_TENANT: "a".repeat(254) }, "deployment.tenant", "MCP_TENANT"],
+    ["another landscape", { MCP_LANDSCAPE: "production" }, "deployment.landscape", '"prod"'],
+  ])("reject %s without repeating the value", (_case, env, path, hint) => {
+    const start = () => parseEnvConfig(env);
+    expect(start).toThrow(path);
+    expect(start).toThrow(hint);
+    for (const value of Object.values(env)) expect(start).not.toThrow(value);
+  });
+});
+
+describe("the output of audit records", () => {
+  const names = { MCP_CUSTOMER: "acme", MCP_TENANT: "acme-test" };
+  const file = path.resolve("audit.ndjson");
+
+  it("is off by default, and is stderr or the absolute path of a file", () => {
+    expect(parseEnvConfig({}).auditOutput).toBeUndefined();
+    expect(parseEnvConfig({ MCP_AUDIT_OUTPUT: "" }).auditOutput).toBeUndefined();
+    for (const target of ["stderr", file]) {
+      expect(parseEnvConfig({ ...names, MCP_AUDIT_OUTPUT: target }).auditOutput).toBe(target);
+    }
+    for (const target of ["audit.ndjson", "./audit.ndjson", "true", "stdout", "STDERR"]) {
+      expect(() => parseEnvConfig({ ...names, MCP_AUDIT_OUTPUT: target }), target).toThrow(
+        'auditOutput: MCP_AUDIT_OUTPUT is "stderr" or the absolute path of a file',
+      );
+    }
+  });
+
+  it("needs a customer and a tenant, which every record names", () => {
+    const output = { MCP_AUDIT_OUTPUT: "stderr" };
+    expect(() => parseEnvConfig(output)).toThrow(/MCP_CUSTOMER as well(.|\n)*MCP_TENANT as well/);
+    expect(() => parseEnvConfig({ ...output, MCP_CUSTOMER: "acme" })).toThrow("MCP_TENANT as well");
+    // The host of the tenant is its default name, as everywhere else.
+    const config = { ...output, MCP_CUSTOMER: "acme", SAP_CPI_URL: "https://acme-test.example.test" };
+    expect(parseEnvConfig(config).deployment.tenant).toBe("acme-test.example.test");
   });
 });
 

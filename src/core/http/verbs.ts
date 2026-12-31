@@ -26,6 +26,16 @@ export abstract class RequestVerbs implements SapClient {
   }
 }
 
+/** View for what a call reads besides, and can do without. */
+export class OptionalReads extends RequestVerbs {
+  constructor(private readonly client: Pick<SapClient, "request">) {
+    super();
+  }
+  request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
+    return this.client.request<T>({ ...options, canFail: true });
+  }
+}
+
 /** Request-scoped view: same state as the base client, caller's signal and headers. */
 export class ScopedClient extends RequestVerbs {
   constructor(
@@ -34,11 +44,18 @@ export class ScopedClient extends RequestVerbs {
   ) {
     super();
   }
-  request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
+  async request<T = unknown>(options: RequestOptions): Promise<ApiResponse<T>> {
+    const method = (options.method ?? "GET").toUpperCase();
+    // A wrong classification must not end in a change that nobody was asked about or recorded.
+    if (this.context.readOnly && method !== "GET") {
+      throw new Error(`This call is classed as reading, so it can't send ${method}. Nothing was sent.`);
+    }
     return this.base.request<T>({
       ...options,
       signal: options.signal ?? this.context.signal,
       headers: { ...this.context.headers, ...options.headers },
+      log: options.log ?? this.context.log,
+      requests: options.requests ?? this.context.requests,
     });
   }
 }

@@ -12,6 +12,7 @@ export const resources: ResourceDefinition[] = [
     name: "apim-proxies",
     uri: "sap://apim/proxies",
     label: "API proxies",
+    sameAs: ["sap_apim_query_entities"],
     load: async (client) => {
       const path = resolvePath("APIProxies");
       const res = await client.get(path, { $top: 50, $select: "name,title,life_cycle,service_code" });
@@ -23,6 +24,7 @@ export const resources: ResourceDefinition[] = [
     name: "apim-products",
     uri: "sap://apim/products",
     label: "API products",
+    sameAs: ["sap_apim_query_entities"],
     load: async (client) => {
       const path = resolvePath("APIProducts");
       const res = await client.get(path, { $top: 50, $select: "name,title,isPublished,scope,quotaCount" });
@@ -34,6 +36,7 @@ export const resources: ResourceDefinition[] = [
     name: "apim-providers",
     uri: "sap://apim/providers",
     label: "API providers",
+    sameAs: ["sap_apim_query_entities"],
     load: async (client) => {
       const path = resolvePath("APIProviders");
       const res = await client.get(path, { $top: 50, $select: "name,title,host,port,authType,useSSL" });

@@ -16,6 +16,22 @@ fixes are described in the [CHANGELOG](../../CHANGELOG.md).
 | [0007](0007-error-model.md) | Error model with stable codes | Accepted |
 | [0008](0008-output-redaction.md) | Redaction policy for model-facing output | Accepted |
 | [0009](0009-node-lts-policy.md) | Node.js LTS policy | Accepted after spike: Node.js 24 everywhere since 2.0.0 |
-| [0010](0010-generated-code-and-sse.md) | Generated types and the SSE transport | SSE removed in 2.0.0; generated types: proposed |
-| [0011](0011-per-user-identity-toward-sap.md) | Per-user or per-tenant identity toward SAP | Proposed |
-| [0012](0012-major-dependency-upgrades.md) | Zod 4 and MCP SDK v2 upgrades | Zod 4.6.7 via `zod/v3` accepted; v4 API and SDK v2 deferred |
+| [0010](0010-generated-code-and-sse.md) | Generated types and the SSE transport | Accepted: SSE removed in 2.0.0, generated types and generator deleted |
+| [0011](0011-per-user-identity-toward-sap.md) | Per-user or per-tenant identity toward SAP | Accepted: one technical identity per SAP service and deployment |
+| [0012](0012-major-dependency-upgrades.md) | Zod 4, MCP SDK 2 and MCP 2026-07-28 | Accepted: Zod 4 API, SDK 2, both protocol eras on one endpoint |
+| [0013](0013-tool-visibility-and-payload-access.md) | Tool visibility, payload access and diagnostic tools | Accepted |
+| [0014](0014-typescript-7.md) | TypeScript 7, with the TypeScript 6 API for linting | Accepted after spike: identical build output |
+| [0015](0015-published-requests-only.md) | Published requests only | Accepted |
+| [0016](0016-structured-results.md) | Structured results | Accepted |
+| [0017](0017-agent-audit-records.md) | One audit record for every agent call | Accepted |
+| [0018](0018-moving-and-retrying-jms-messages.md) | Moving and retrying JMS messages | Accepted: both stay `write` |
+| [0019](0019-describing-an-integration-flow.md) | Describing an integration flow, and a hash of its content | Accepted |
+| [0020](0020-certificates-and-secret-files.md) | Client certificates, and secrets that change while the server runs | Accepted |
+| [0021](0021-changes-with-approval.md) | Changes with a person's approval | Accepted |
+| [0022](0022-reading-the-content-of-artifacts.md) | Reading the content of artifacts | Accepted |
+| [0023](0023-changing-the-content-of-artifacts.md) | Changing the content of artifacts | Accepted: in no release yet |
+| [0024](0024-checking-and-handing-over.md) | Checking an artifact, and what a deployment leaves behind | Accepted: in no release yet |
+| [0025](0025-streamable-http-only.md) | Streamable HTTP is the only transport | Accepted: STDIO removed in 4.0.0 |
+| [0026](0026-listing-ended-messages.md) | A list of the messages that ended | Accepted: off by default |
+| [0027](0027-messages-of-one-interface.md) | The messages of one interface | Accepted |
+| [0028](0028-reading-an-integration-flow-from-a-file.md) | Reading an integration flow from a file | Accepted |

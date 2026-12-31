@@ -79,7 +79,9 @@ export function toApiResponse<T>(
     return { status: response.status, statusText: response.statusText, headers, data: payload as T, raw: null, url };
   }
 
-  const decoded = decodeBody(bytes, response.headers.get("content-type") || "");
+  // OData's $value is the stored value itself. A messaging request says so in its options.
+  const isContent = response.ok && (options.responseType === "content" || new URL(url).pathname.endsWith("/$value"));
+  const decoded = decodeBody(bytes, response.headers.get("content-type") || "", isContent);
   if (!response.ok) {
     throw new SapApiError({
       message: extractErrorMessage(
@@ -105,7 +107,19 @@ export function toApiResponse<T>(
       code: "UPSTREAM_INVALID_RESPONSE",
     });
   }
-  if (options.skipUnwrap) {
+  if (decoded.isHtml) {
+    // No API in specs/ answers with a page. A logon page after a redirect has status 200.
+    throw new SapApiError({
+      message: `SAP answered with a web page instead of data, as a wrong address or a logon page does: ${String(decoded.data)}`,
+      status: response.status,
+      statusText: response.statusText,
+      url,
+      method,
+      isHtmlError: true,
+      code: "UPSTREAM_INVALID_RESPONSE",
+    });
+  }
+  if (options.skipUnwrap || isContent) {
     return {
       status: response.status,
       statusText: response.statusText,

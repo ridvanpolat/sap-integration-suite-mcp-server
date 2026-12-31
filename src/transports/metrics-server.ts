@@ -5,35 +5,41 @@
  * MCP_METRICS_HOST (default 127.0.0.1). Started only when MCP_METRICS_PORT is
  * set. Endpoints:
  *   GET /metrics  Prometheus text exposition
- *   GET /status   readiness with per-domain circuit state (not on the public port)
+ *   GET /status   readiness with per-domain circuit state and the audit records (not on the public port)
  *   GET /livez    process liveness
  */
 
 import { createServer, type Server } from "node:http";
 import type { Runtime } from "../runtime.js";
+import { listen } from "./listen.js";
 
 export type Readiness = "ready" | "degraded" | "draining";
 
-/** Readiness from cached signals only: draining flag, domain registration and circuit state. */
+/** Readiness from cached signals only: draining flag, domain registration, circuit state and audit records. */
 export function readiness(runtime: Runtime): {
   status: Readiness;
   domains: Array<{ domain: string; circuit: string; registration: "ok" | "failed" }>;
+  /** Whether audit records are written; missing without MCP_AUDIT_OUTPUT. */
+  audit?: "ok" | "failing";
 } {
   const domains = runtime.domains.map((d) => ({
     domain: d.entry.key,
     circuit: d.client.circuitState,
     registration: d.registrationFailed ? ("failed" as const) : ("ok" as const),
   }));
-  if (runtime.lifecycle.draining) return { status: "draining", domains };
-  const degraded = domains.some((d) => d.circuit !== "closed" || d.registration === "failed");
-  return { status: degraded ? "degraded" : "ready", domains };
+  const audit = runtime.agentAudit && (runtime.agentAudit.works ? ("ok" as const) : ("failing" as const));
+  const state = { domains, ...(audit && { audit }) };
+  if (runtime.lifecycle.draining) return { status: "draining", ...state };
+  const degraded = audit === "failing" || domains.some((d) => d.circuit !== "closed" || d.registration === "failed");
+  return { status: degraded ? "degraded" : "ready", ...state };
 }
 
 export async function startMetricsServer(runtime: Runtime): Promise<Server | undefined> {
   const { port, host } = runtime.config.metrics;
   if (port === undefined) return undefined;
   const server = createServer((req, res) => {
-    const path = new URL(req.url ?? "/", "http://localhost").pathname;
+    // There is no path if the address can't be parsed, such as `//`.
+    const path = URL.parse(req.url ?? "/", "http://localhost")?.pathname;
     if (req.method !== "GET") {
       res.writeHead(405).end();
       return;
@@ -56,14 +62,7 @@ export async function startMetricsServer(runtime: Runtime): Promise<Server | und
     }
     res.writeHead(404).end();
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, host, () => resolve());
-  });
-  const address = server.address();
-  runtime.logger.info("server.metrics.listening", {
-    host,
-    port: typeof address === "object" && address ? address.port : port,
-  });
+  const opened = await listen(server, { host, port, setting: "MCP_METRICS_PORT" });
+  runtime.logger.info("server.metrics.listening", { host, port: opened });
   return server;
 }

@@ -7,11 +7,12 @@
  * end-to-end traced tool call with linked spans.
  */
 
+import { once } from "node:events";
+import { request, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { LoggingMessageNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { SpanStatusCode, context, propagation, trace } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
@@ -26,9 +27,10 @@ import { createServer, createSessionLogger } from "../../src/app.js";
 import { createRuntime } from "../../src/runtime.js";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { readiness, startMetricsServer } from "../../src/transports/metrics-server.js";
-import { createLogger } from "../../src/core/logger.js";
+import { createLogger, sdkDiagnostics } from "../../src/core/logger.js";
 import { registerActiveDomains } from "../../src/core/registry.js";
 import { DEFAULT_TOOL_POLICY } from "../../src/core/tools.js";
+import { packageVersion } from "../../src/version.js";
 
 let h: ConnectedHarness | undefined;
 
@@ -157,7 +159,7 @@ describe("MCP log notifications", () => {
     const server = await createServer({ config: parseEnvConfig({}) });
     const client = new Client({ name: "log-test", version: "1.0.0" });
     const received: unknown[] = [];
-    client.setNotificationHandler(LoggingMessageNotificationSchema, (n) => {
+    client.setNotificationHandler("notifications/message", (n) => {
       received.push(n.params);
     });
     const written: string[] = [];
@@ -169,7 +171,7 @@ describe("MCP log notifications", () => {
     logger.warn("server.startup_warning", { message: "before the client is connected" });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-    logger.info("server.connected", { transport: "stdio", domains: ["cloud-integration"] });
+    logger.info("server.draining", { inFlight: 2 });
     logger.warn("sap.circuit", { domain: "cloud-integration", clientSecret: "secret-marker" });
     logger.error("http.error", { message: "Authorization: Bearer token-marker-123" });
     logger.info("tool.call", { toolName: "sap_cpi_query_entities" });
@@ -180,11 +182,7 @@ describe("MCP log notifications", () => {
 
     const source = { logger: "sap-integration-suite" };
     expect(received).toEqual([
-      {
-        ...source,
-        level: "info",
-        data: { event: "server.connected", transport: "stdio", domains: ["cloud-integration"] },
-      },
+      { ...source, level: "info", data: { event: "server.draining", inFlight: 2 } },
       {
         ...source,
         level: "warning",
@@ -227,6 +225,25 @@ describe("audit records", () => {
       targets: { destinationType: "topic", destination: "a/b" },
     });
     expect(out.lines.join("\n")).not.toContain("do-not-log");
+  });
+
+  it("keeps the line short when a caller sends long IDs", async () => {
+    const out = captureStderr();
+    const long = "x".repeat(100_000);
+    try {
+      h = await connectHarness({ ...CHARACTERIZATION_ENV, LOG_LEVEL: "info" });
+      const args = { action: "create", name: "acme", sourceApplicationInstanceIds: [long, "erp"] };
+      await h.client.callTool({ name: "sap_ia_manage_request", arguments: args });
+      await h.client.callTool({ name: "sap_cpi_manage_package", arguments: { action: "get", packageId: long } });
+    } finally {
+      out.restore();
+    }
+    const events = (name: string) => out.records().filter((r) => r["event"] === name);
+    const ids = [`${"x".repeat(200)}…`, "erp"];
+    expect(events("audit")).toMatchObject([{ targets: { name: "acme", sourceApplicationInstanceIds: ids } }]);
+    const read = { toolName: "sap_cpi_manage_package", status: 200, shortened: true };
+    expect(events("sap.request").at(-1)).toMatchObject(read);
+    expect(Math.max(...out.lines.map((line) => Buffer.byteLength(line)))).toBeLessThan(16_000);
   });
 
   it("records calls denied by the read-only profile", async () => {
@@ -294,6 +311,43 @@ describe("metrics", () => {
     } finally {
       server?.close();
     }
+  });
+
+  it("answers an address that can't be parsed on the separate listener as well", async () => {
+    const server = await startMetricsServer(
+      createRuntime(parseEnvConfig({ MCP_METRICS_PORT: "0", LOG_LEVEL: "error" })),
+    );
+    try {
+      const { port } = server?.address() as AddressInfo;
+      // `fetch` would put the address in order.
+      const statusOf = async (path: string) => {
+        const [response] = (await once(request({ host: "127.0.0.1", port, path }).end(), "response")) as [
+          IncomingMessage,
+        ];
+        response.resume();
+        return response.statusCode;
+      };
+      for (const path of ["//", "http://[", "http://", "*", "/%"]) expect(await statusOf(path), path).toBe(404);
+      expect(await statusOf("/livez?x=//")).toBe(200);
+    } finally {
+      server?.close();
+    }
+  });
+
+  it("names the server's version and its deployment in one info metric", () => {
+    const info = (env: Record<string, string>) =>
+      createRuntime(parseEnvConfig({ ...env, MCP_METRICS_PORT: "0" }))
+        .metrics.render()
+        .split("\n")
+        .filter((line) => line.startsWith("mcp_server_info"));
+    const version = packageVersion();
+    expect(
+      info({ SAP_CPI_URL: "https://acme-test.example.test/api/v1", MCP_CUSTOMER: "acme", MCP_LANDSCAPE: "test" }),
+    ).toEqual([
+      `mcp_server_info{version="${version}",customer="acme",tenant="acme-test.example.test",landscape="test"} 1`,
+    ]);
+    // Prometheus reads an empty label as one that isn't there.
+    expect(info({})).toEqual([`mcp_server_info{version="${version}",customer="",tenant="",landscape=""} 1`]);
   });
 
   it("is a no-op unless configured", () => {
@@ -415,5 +469,41 @@ describe("tracing", () => {
       manager.disable();
       await provider.shutdown();
     }
+  });
+});
+
+describe("SDK diagnostics", () => {
+  it("go to the structured log on stderr, never to the console", async () => {
+    const consoleCalls: string[] = [];
+    const spies = (["debug", "log", "info", "warn", "error"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => void consoleCalls.push(method)),
+    );
+    const written: string[] = [];
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    try {
+      const logger = createLogger({ level: "debug", sink: (line) => void written.push(line) });
+      const sink = sdkDiagnostics(logger);
+      sink.debug("probe", { n: 1 });
+      sink.warn("careful", new Error("boom"));
+
+      // Every server of this package hands the sink to the SDK. The SDK warns about a tool name
+      // outside the MCP naming rules when the tool is registered.
+      const runtime = createRuntime(parseEnvConfig({ SAP_CPI_URL: "https://cpi.example.test" }), { logger });
+      const server = await createServer({ runtime });
+      server.registerTool("not a valid name!", { description: "d" }, () => ({ content: [] }));
+      await server.close();
+      expect(stdout).not.toHaveBeenCalled();
+    } finally {
+      stdout.mockRestore();
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(consoleCalls).toEqual([]);
+    const records = written.map((line) => JSON.parse(line) as Record<string, unknown>);
+    const diagnostics = records.filter((r) => r["event"] === "sdk.diagnostic");
+    expect(diagnostics.slice(0, 2)).toEqual([
+      expect.objectContaining({ level: "debug", message: 'probe {"n":1}' }),
+      expect.objectContaining({ level: "warn", message: "careful boom" }),
+    ]);
+    expect(diagnostics.some((r) => String(r["message"]).includes("not a valid name!"))).toBe(true);
   });
 });

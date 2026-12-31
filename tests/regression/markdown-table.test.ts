@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { escapeTableCell } from "../../scripts/markdown.js";
 
 /** Splits a table row as GitHub does: a backslash escapes the character after it. */
@@ -36,9 +36,9 @@ describe("escapeTableCell", () => {
     expect(escapeTableCell(text)).toBe(expected);
   });
 
-  it("keeps any text in one cell that reads back unchanged, apart from line breaks", () => {
+  it("keeps any text in one cell that reads back unchanged, apart from line breaks", async () => {
     const text = fc.string({ unit: fc.constantFrom("\\", "|", "\n", "\r", "`", " ", "a") });
-    fc.assert(
+    await fc.assert(
       fc.property(text, (value) => {
         expect(cells(escapeTableCell(value))).toEqual([value.replace(/\r\n?|\n/g, " ")]);
       }),

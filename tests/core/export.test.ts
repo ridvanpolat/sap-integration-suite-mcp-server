@@ -11,14 +11,15 @@
 import { createHash } from "node:crypto";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { setupServer } from "msw/node";
-import { http, HttpResponse } from "msw";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { STRICT_MSW } from "../support/msw.js";
+import { http, HttpResponse } from "msw/http";
+import { McpServer } from "@modelcontextprotocol/server";
 
 import { createApiClient } from "../../src/core/apiClient.js";
 import {
-  EXPORT_ERROR_MARKERS,
   EXPORT_TOOL_NAME,
   extractNextLink,
+  publishedExportUrl,
   registerExportTool,
   validateExportPath,
   validateNextLink,
@@ -66,7 +67,7 @@ function getHandler(server: McpServer, name: string) {
 }
 
 const mswServer = setupServer();
-beforeAll(() => mswServer.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => mswServer.listen(STRICT_MSW));
 afterEach(() => mswServer.resetHandlers());
 afterAll(() => mswServer.close());
 
@@ -136,6 +137,36 @@ describe("extractNextLink", () => {
 // ---------------------------------------------------------------------------
 // Tool execution
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Published services only (ADR 0015)
+// ---------------------------------------------------------------------------
+
+describe("publishedExportUrl", () => {
+  const HOST = "https://apim.example.test";
+
+  it.each([
+    [HOST, "/apiportal/api/1.0/Management.svc/APIProxies", `${HOST}/apiportal/api/1.0/Management.svc/APIProxies`],
+    // A base URL that names one service still reaches the others.
+    [`${HOST}/apiportal/api/1.0`, "/api/1.0/AnalyticsService", `${HOST}/api/1.0/AnalyticsService`],
+    // A path that continues the configured base URL keeps working.
+    [`${HOST}/apiportal/api/1.0`, "/Management.svc/APIProxies", `${HOST}/apiportal/api/1.0/Management.svc/APIProxies`],
+    [
+      `${HOST}/gw/apiportal/api/1.0`,
+      `${HOST}/gw/apiportal/api/1.0/Management.svc/APIProxies?$skiptoken=1`,
+      `${HOST}/gw/apiportal/api/1.0/Management.svc/APIProxies?$skiptoken=1`,
+    ],
+  ])("%s + %s", (baseUrl, target, expected) => {
+    expect(publishedExportUrl("api-management", baseUrl, target)).toBe(expected);
+  });
+
+  it.each(["/", "/apiportal/admin/Users", "/apiportal/api/1.0/Management.svcX/APIProxies", "/api/2.0/Internal"])(
+    "refuses %s, which belongs to no published service",
+    (path) => {
+      expect(publishedExportUrl("api-management", HOST, path)).toBeUndefined();
+    },
+  );
+});
 
 describe("sap_export_get tool", () => {
   let mcpServer: McpServer;
@@ -240,7 +271,34 @@ describe("sap_export_get tool", () => {
       maxBytes: 1024,
     });
     expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain(EXPORT_ERROR_MARKERS.payloadTooLarge);
+    expect(textOf(result)).toContain("[PAYLOAD_TOO_LARGE]");
+  });
+
+  it("sends nothing to a path outside the services SAP publishes, and names those", async () => {
+    const url = "https://tenant-tmn.hci.eu10.hana.ondemand.com";
+    let sent = 0;
+    const hostOnly = new McpServer({ name: "export-test", version: "1.0.0" });
+    registerExportTool(hostOnly, testConfig({ cpi: { url } }), ["cloud-integration"], undefined, {
+      clientFactory: () =>
+        createApiClient({
+          baseUrl: url,
+          csrfEnabled: false,
+          fetch: () => Promise.resolve(Response.json({ sent: ++sent })),
+        }),
+    });
+    const { handler } = getHandler(hostOnly, EXPORT_TOOL_NAME)!;
+    const refused = (await handler(
+      { domain: "cloud-integration", path: "/itspaces/odata/1.0/workspace.svc/Packages" },
+      {},
+    )) as ToolResult;
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("[NOT_AVAILABLE]");
+    expect(textOf(refused)).toContain("/api/v1");
+    expect(sent).toBe(0);
+
+    const allowed = (await handler({ domain: "cloud-integration", path: "/api/v1/Queues" }, {})) as ToolResult;
+    expect(allowed.isError).toBeFalsy();
+    expect(sent).toBe(1);
   });
 
   it("reports unconfigured domains and invalid requests with stable markers", async () => {
@@ -249,16 +307,16 @@ describe("sap_export_get tool", () => {
       path: "/apiportal/api/1.0/Management.svc/APIProxies",
     });
     expect(notConfigured.isError).toBe(true);
-    expect(textOf(notConfigured)).toContain(EXPORT_ERROR_MARKERS.domainNotConfigured);
+    expect(textOf(notConfigured)).toContain("[DOMAIN_NOT_CONFIGURED]");
 
     const both = await call({ domain: "cloud-integration", path: "/api/v1/x", nextLink: `${CPI_BASE}/x` });
-    expect(textOf(both)).toContain(EXPORT_ERROR_MARKERS.invalidRequest);
+    expect(textOf(both)).toContain("[INVALID_REQUEST]");
 
     const traversal = await call({ domain: "cloud-integration", path: "/api/v1/../../etc/passwd" });
-    expect(textOf(traversal)).toContain(EXPORT_ERROR_MARKERS.invalidRequest);
+    expect(textOf(traversal)).toContain("[INVALID_REQUEST]");
 
     const foreign = await call({ domain: "cloud-integration", nextLink: "https://evil.example.com/api/v1/x" });
-    expect(textOf(foreign)).toContain(EXPORT_ERROR_MARKERS.invalidRequest);
+    expect(textOf(foreign)).toContain("[INVALID_REQUEST]");
   });
 });
 

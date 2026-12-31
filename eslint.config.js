@@ -19,7 +19,7 @@ const RAW_INTERPOLATION = [
 ];
 
 export default tseslint.config(
-  { ignores: ["dist/**", "coverage/**", "node_modules/**", "src/generated/**", "specs/**"] },
+  { ignores: ["dist/**", "coverage/**", "node_modules/**", "specs/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
   {

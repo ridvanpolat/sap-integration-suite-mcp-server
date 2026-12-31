@@ -11,11 +11,12 @@
  *     into the outgoing headers
  */
 
+import { randomBytes } from "node:crypto";
 import { SpanKind, SpanStatusCode, context, propagation, trace, type Attributes, type Span } from "@opentelemetry/api";
 import { redactQuery } from "./redaction.js";
-import { packageVersion } from "../version.js";
+import { packageVersion, PRODUCT_NAME } from "../version.js";
 
-const tracer = () => trace.getTracer("sap-integration-suite-mcp-server", packageVersion());
+const tracer = () => trace.getTracer(PRODUCT_NAME, packageVersion());
 
 function carrierFrom(meta: unknown): Record<string, string> {
   const carrier: Record<string, string> = {};
@@ -28,37 +29,91 @@ function carrierFrom(meta: unknown): Record<string, string> {
   return carrier;
 }
 
-/** Runs `fn` inside a tool span; the span records the outcome and is always ended. */
-export async function withToolSpan<T>(
-  toolName: string,
+const TRACEPARENT = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/;
+
+export interface CallTrace {
+  /** W3C trace id of the call: logged with the call and with each of its SAP requests. */
+  readonly traceId: string;
+  /** `traceparent` to send to SAP when no tracing SDK propagates one. */
+  readonly traceparent?: string;
+}
+
+/** The trace that the caller names in the request `_meta`; undefined without a valid one. */
+export function callerTrace(meta: unknown): CallTrace | undefined {
+  const traceparent = carrierFrom(meta)["traceparent"];
+  const traceId = traceparent ? TRACEPARENT.exec(traceparent)?.[1] : undefined;
+  return traceId && !/^0+$/.test(traceId) ? { traceId, traceparent } : undefined;
+}
+
+/**
+ * The trace a tool call belongs to. With a registered tracing SDK it is the span's trace, and the
+ * SDK injects `traceparent` into each SAP request. Without one, the caller's `traceparent` from the
+ * request `_meta` is passed on unchanged, or a new trace is started, so that a call can always be
+ * followed from the client through this server's logs to SAP.
+ */
+export function traceContextOf(span: Span, meta: unknown): CallTrace {
+  const spanContext = span.spanContext();
+  if (trace.isSpanContextValid(spanContext)) return { traceId: spanContext.traceId };
+  const incoming = callerTrace(meta);
+  if (incoming) return incoming;
+  const started = randomBytes(16).toString("hex");
+  return { traceId: started, traceparent: `00-${started}-${randomBytes(8).toString("hex")}-01` };
+}
+
+/** Runs `fn` inside a SERVER span parented on the caller's trace context; the span is always ended. */
+async function withServerSpan<T>(
+  name: string,
   attributes: Attributes,
   meta: unknown,
   fn: (span: Span) => Promise<T>,
 ): Promise<T> {
   const parent = propagation.extract(context.active(), carrierFrom(meta));
-  return tracer().startActiveSpan(
+  return tracer().startActiveSpan(name, { kind: SpanKind.SERVER, attributes }, parent, async (span) => {
+    try {
+      return await fn(span);
+    } catch (err) {
+      span.recordException(err instanceof Error ? err : new Error(String(err)));
+      span.setStatus({ code: SpanStatusCode.ERROR });
+      throw err;
+    } finally {
+      span.end();
+    }
+  });
+}
+
+/** Runs `fn` inside a tool span; the span records the outcome and is always ended. */
+export function withToolSpan<T>(
+  toolName: string,
+  attributes: Attributes,
+  meta: unknown,
+  fn: (span: Span) => Promise<T>,
+): Promise<T> {
+  return withServerSpan(
     `tools/call ${toolName}`,
     {
-      kind: SpanKind.SERVER,
-      attributes: {
-        "mcp.method.name": "tools/call",
-        "gen_ai.operation.name": "execute_tool",
-        "gen_ai.tool.name": toolName,
-        ...attributes,
-      },
+      "mcp.method.name": "tools/call",
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": toolName,
+      ...attributes,
     },
-    parent,
-    async (span) => {
-      try {
-        return await fn(span);
-      } catch (err) {
-        span.recordException(err instanceof Error ? err : new Error(String(err)));
-        span.setStatus({ code: SpanStatusCode.ERROR });
-        throw err;
-      } finally {
-        span.end();
-      }
-    },
+    meta,
+    fn,
+  );
+}
+
+/** Runs `fn` inside the span of one resource read. */
+export function withResourceSpan<T>(
+  uri: string,
+  attributes: Attributes,
+  meta: unknown,
+  fn: (span: Span) => Promise<T>,
+): Promise<T> {
+  // The URI is an attribute, not part of the span name (OpenTelemetry MCP conventions).
+  return withServerSpan(
+    "resources/read",
+    { "mcp.method.name": "resources/read", "mcp.resource.uri": uri, ...attributes },
+    meta,
+    fn,
   );
 }
 
@@ -100,8 +155,12 @@ export async function withUpstreamSpan<T>(
 }
 
 /** Records the outcome of a tool call on its span. */
-export function recordToolOutcome(span: Span, outcome: "success" | "error" | "denied", errorCode?: string): void {
+export function recordToolOutcome(
+  span: Span,
+  outcome: "success" | "asked" | "error" | "denied",
+  errorCode?: string,
+): void {
   span.setAttribute("mcp.tool.outcome", outcome);
   if (errorCode) span.setAttribute("error.type", errorCode);
-  if (outcome !== "success") span.setStatus({ code: SpanStatusCode.ERROR, message: errorCode });
+  if (outcome === "error" || outcome === "denied") span.setStatus({ code: SpanStatusCode.ERROR, message: errorCode });
 }

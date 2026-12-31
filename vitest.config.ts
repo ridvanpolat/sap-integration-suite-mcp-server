@@ -10,9 +10,9 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
-      // Entry points are one-line process launchers, exercised as subprocesses by
-      // tests/integration (subprocess coverage is not collected).
-      exclude: ["src/generated/**", "src/index.ts", "src/streamable-http.ts"],
+      // The entry point only starts the process. tests/integration runs it as a subprocess,
+      // whose coverage is not collected.
+      exclude: ["src/streamable-http.ts"],
       // Ratchet: raise these when coverage improves; never lower them.
       thresholds: {
         statements: 91,

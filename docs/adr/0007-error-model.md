@@ -17,13 +17,15 @@ redacted, the URL is reduced to method and path with query values masked.
 | `DOMAIN_NOT_CONFIGURED` | export tool targets a domain without base URL |
 | `FORBIDDEN_BY_PROFILE` | read-only profile blocks a write or destructive action |
 | `INSUFFICIENT_SCOPE` | caller's token lacks the scope for the action |
+| `PAYLOAD_ACCESS_DISABLED` | the call returns message bodies or stored content, and `MCP_ALLOW_PAYLOAD_ACCESS` is off (since 3.0.0, [ADR 0013](0013-tool-visibility-and-payload-access.md)) |
 | `PAYLOAD_TOO_LARGE` | upstream body or result exceeds a byte limit |
+| `NOT_AVAILABLE` | SAP doesn't offer the request, in general or on this tenant (since 3.1.0, [ADR 0015](0015-published-requests-only.md)) |
 | `UPSTREAM_BAD_REQUEST` | SAP returned 400 |
 | `UPSTREAM_UNAUTHORIZED` | SAP returned 401 after one token refresh |
 | `UPSTREAM_FORBIDDEN` | SAP returned 403 (after CSRF retry for mutations) |
 | `UPSTREAM_NOT_FOUND` | SAP returned 404 |
 | `UPSTREAM_CONFLICT` | SAP returned 409 or 412 |
-| `UPSTREAM_RATE_LIMITED` | SAP returned 429 and retries were exhausted or not allowed |
+| `UPSTREAM_RATE_LIMITED` | SAP returned 429 and retries were exhausted or not allowed, or a pause after an earlier 429 would take the call past its deadline ([ADR 0005](0005-upstream-resilience.md)) |
 | `UPSTREAM_UNAVAILABLE` | 502, 503, 504 or the domain circuit is open |
 | `UPSTREAM_ERROR` | any other non-success status |
 | `UPSTREAM_TIMEOUT` | deadline exceeded (headers or body) |
@@ -31,8 +33,17 @@ redacted, the URL is reduced to method and path with query values masked.
 | `UPSTREAM_INVALID_RESPONSE` | malformed JSON or missing token fields |
 | `UPSTREAM_URL_REJECTED` | absolute URL outside the configured origin |
 | `CONCURRENCY_LIMIT` | bulkhead queue full |
+| `RATE_LIMITED` | the server's own request rate toward an SAP service is used up and the call's deadline would pass while waiting (since 3.0.0, [ADR 0005](0005-upstream-resilience.md)) |
+| `AUDIT_UNAVAILABLE` | the record that goes before every change can't be written, so SAP wasn't called; only with `MCP_AUDIT_OUTPUT` (since 3.2.0, [ADR 0017](0017-agent-audit-records.md)) |
+| `APPROVAL_REQUIRED` | a change without the approval that `MCP_APPROVAL` asks for; SAP wasn't called (since 3.4.0, [ADR 0021](0021-changes-with-approval.md)) |
+| `APPROVAL_INVALID` | the approval is forged, expired, used, or for another change, client or server; SAP wasn't called (since 3.4.0) |
+| `APPROVAL_DECLINED` | the user said no; nothing was changed (since 3.4.0) |
+| `PLAN_STALE` | SAP has changed since the change was approved; nothing was changed (since 3.4.0) |
 | `CANCELLED` | the MCP request was cancelled |
 | `INTERNAL_ERROR` | unexpected server error |
+
+Since 3.2.0 `structuredContent` carries the same code as `error_code`, with `retryable` and
+`retry_after_seconds` ([ADR 0016](0016-structured-results.md#3-errors-say-whether-to-try-again)).
 
 ## Consequences
 

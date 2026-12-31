@@ -12,7 +12,7 @@
  *   - Data Stores & Variables (Local edge payload stores, variables lifecycle)
  *   - Partner Directory (B2B Partners, alternative partners, authorized users, parameters)
  *
- * Uses build-time extracted metadata from specs/EdgeIntegrationCell.
+ * Requests follow SAP's API definitions in specs/EdgeIntegrationCell.
  */
 
 import { defineDomain } from "../../core/domain.js";
@@ -21,6 +21,7 @@ import { operationsTools } from "./tools/operations.js";
 import { messagesTools } from "./tools/messages.js";
 import { storesTools } from "./tools/stores.js";
 import { partnerDirectoryTools } from "./tools/partner-directory.js";
+import { permissions } from "./permissions.js";
 import { resources } from "./resources.js";
 import { prompts } from "./prompts.js";
 
@@ -29,6 +30,7 @@ export * from "./shared.js";
 const EdgeIntegrationCellDomain = defineDomain({
   domainKey: "edge-integration-cell",
   tools: [...catalogTools, ...operationsTools, ...messagesTools, ...storesTools, ...partnerDirectoryTools],
+  permissions,
   resources,
   prompts,
 });

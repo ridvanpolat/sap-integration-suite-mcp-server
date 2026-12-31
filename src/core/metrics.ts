@@ -4,8 +4,9 @@
  * Minimal Prometheus registry (text exposition format 0.0.4): counters,
  * gauges and histograms with fixed label names. Label values come from
  * bounded sets (tool names, domain keys, outcomes, error codes, methods,
- * status classes). `createMetrics(false)` returns a no-op registry, so
- * telemetry costs nothing unless MCP_METRICS_PORT is configured.
+ * status classes) and from the settings that name the deployment.
+ * `createMetrics(false)` returns a no-op registry, so telemetry costs
+ * nothing unless MCP_METRICS_PORT is configured.
  */
 
 type Labels = Readonly<Record<string, string>>;
@@ -159,6 +160,11 @@ export function createMetrics(enabled: boolean): MetricsRegistry {
 /** The metric families used by the server (one place for names, help texts and labels). */
 export function serverMetrics(registry: MetricsRegistry) {
   return {
+    info: registry.gauge(
+      "mcp_server_info",
+      "Version of the server and names of its deployment; the value is always 1.",
+      ["version", "customer", "tenant", "landscape"],
+    ),
     toolCalls: registry.counter("mcp_tool_calls_total", "Tool calls by outcome (success, error, denied).", [
       "tool",
       "domain",
@@ -187,10 +193,20 @@ export function serverMetrics(registry: MetricsRegistry) {
       "domain",
       "reason",
     ]),
+    rateLimit: registry.counter(
+      "sap_rate_limit_events_total",
+      "Request rate limit events per domain: delayed, rejected, or paused after a 429 from SAP.",
+      ["domain", "event"],
+    ),
     tokenRefresh: registry.counter("sap_oauth_token_refresh_total", "OAuth2 token requests by outcome.", [
       "domain",
       "outcome",
     ]),
+    certificateExpiry: registry.gauge(
+      "sap_client_certificate_expiry_timestamp_seconds",
+      "End of the client certificate in use (SAP_<SERVICE>_CLIENT_CERT_FILE), in seconds since 1970.",
+      ["domain"],
+    ),
     csrfRefresh: registry.counter("sap_csrf_token_refresh_total", "CSRF handshakes by outcome.", ["domain", "outcome"]),
     circuitState: registry.gauge("sap_circuit_state", "Circuit state per domain: 0 closed, 1 half-open, 2 open.", [
       "domain",
@@ -201,6 +217,11 @@ export function serverMetrics(registry: MetricsRegistry) {
       "transport",
       "reason",
     ]),
+    auditRecords: registry.counter(
+      "mcp_audit_records_total",
+      "Audit records of agent calls (MCP_AUDIT_OUTPUT) by result: written or lost.",
+      ["result"],
+    ),
     httpRejections: registry.counter("mcp_http_rejections_total", "HTTP requests rejected before reaching MCP.", [
       "reason",
     ]),

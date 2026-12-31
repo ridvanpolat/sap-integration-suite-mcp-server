@@ -9,16 +9,17 @@
  *     with an absolute, validated `nextLink` for OData pagination;
  *   - can return binary bodies (e.g. iFlow / script collection ZIPs via
  *     `$value`) as base64 MCP resource blobs;
- *   - is strictly GET-only and confined to the configured base URL of each
- *     domain (no traversal, no foreign hosts, no embedded query strings).
+ *   - is strictly GET-only and confined to the services SAP publishes for each
+ *     domain, on the configured host (no traversal, no foreign hosts, no
+ *     embedded query strings).
  *
  * It is registered only when `MCP_ENABLE_EXPORT_TOOL=true`, so interactive LLM
  * clients keep the curated semantic tool surface by default.
  */
 
-import { z } from "zod/v3";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import type { McpServer } from "@modelcontextprotocol/server";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { DEFAULT_EXPORT_MAX_BYTES, domainConfig, type EnvConfig } from "../config/env.js";
 import { DOMAIN_KEYS, manifestEntry, type DomainKey } from "./domains.js";
 import {
@@ -30,6 +31,9 @@ import {
 } from "./apiClient.js";
 import { DEFAULT_TOOL_POLICY, registerTool, type ToolPolicy, type ToolTelemetry } from "./tools.js";
 import { redactSensitive } from "./redaction.js";
+import { mapOf } from "./schema.js";
+import { unwrapODataResponse } from "./http/codec.js";
+import { buildRequestUrl, isPublished, locateServices } from "./http/url.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -42,14 +46,52 @@ export const EXPORT_DOMAINS = DOMAIN_KEYS;
 
 export type ExportDomain = DomainKey;
 
-/** Stable marker prefixes so automated clients can branch on error classes. */
-export const EXPORT_ERROR_MARKERS = {
-  domainNotConfigured: "[DOMAIN_NOT_CONFIGURED]",
-  invalidRequest: "[INVALID_REQUEST]",
-  payloadTooLarge: "[PAYLOAD_TOO_LARGE]",
-} as const;
-
 const MAX_PATH_LENGTH = 2048;
+
+/**
+ * Entity sets (and navigation properties) whose `$value` is a business payload: message bodies,
+ * attachments, traced messages, B2B documents and acknowledgements, stored entries, and log files
+ * (trace logs contain message payloads). Reading them needs payload access.
+ */
+const PAYLOAD_ENTITY_SETS = new Set(
+  [
+    "MessageStoreEntries",
+    "MessageStoreEntryAttachments",
+    "MessageProcessingLogAttachments",
+    "Attachments",
+    "TraceMessages",
+    "BusinessDocumentPayloads",
+    "FunctionalAcknowledgements",
+    "TechnicalAcknowledgements",
+    "DataStoreEntries",
+    "Variables",
+    "MessagingMessages",
+    "LogFiles",
+    "LogFileArchives",
+  ].map((name) => name.toLowerCase()),
+);
+
+/** True when a path (or the path of a pagination link) addresses the `$value` of a payload entity. */
+export function isPayloadPath(pathOrUrl: string): boolean {
+  let pathname = pathOrUrl;
+  try {
+    if (/^https?:\/\//i.test(pathOrUrl)) pathname = new URL(pathOrUrl).pathname;
+  } catch {
+    return false;
+  }
+  const segments = pathname.split("/").filter(Boolean);
+  if (segments.length < 2 || decodeSegment(segments[segments.length - 1]).toLowerCase() !== "$value") return false;
+  const entity = decodeSegment(segments[segments.length - 2]).split("(")[0] ?? "";
+  return PAYLOAD_ENTITY_SETS.has(entity.toLowerCase());
+}
+
+function decodeSegment(segment: string | undefined): string {
+  try {
+    return decodeURIComponent(segment ?? "");
+  } catch {
+    return segment ?? "";
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Validation helpers (exported for unit testing)
@@ -58,6 +100,18 @@ const MAX_PATH_LENGTH = 2048;
 /** Returns the configured base URL for a domain, if any. */
 export function getDomainBaseUrl(domain: ExportDomain, config: EnvConfig): string | undefined {
   return domainConfig(config, manifestEntry(domain)).url;
+}
+
+/**
+ * Absolute URL of an export path or pagination link, or `undefined` when it leaves the services SAP
+ * publishes for the domain (docs/adr/0015). A path may start at the host (`/api/v1/…`) or continue
+ * the configured base URL when that names a service (`…/api/v1` + `/MessageProcessingLogs`).
+ */
+export function publishedExportUrl(domain: ExportDomain, baseUrl: string, target: string): string | undefined {
+  const published = locateServices(baseUrl, manifestEntry(domain).services);
+  return [published.base, baseUrl]
+    .map((from) => buildRequestUrl(from, target))
+    .find((url) => isPublished(url, published));
 }
 
 /**
@@ -156,10 +210,6 @@ export function extractNextLink(body: unknown, requestUrl: string | undefined): 
   }
 }
 
-function errorResult(text: string): CallToolResult {
-  return { content: [{ type: "text", text }], isError: true };
-}
-
 function resourceUri(domain: ExportDomain, requestUrl: string | undefined, fallbackPath: string): string {
   if (requestUrl) {
     try {
@@ -171,6 +221,10 @@ function resourceUri(domain: ExportDomain, requestUrl: string | undefined, fallb
   }
   return `sap-export://${domain}${fallbackPath}`;
 }
+
+/** Where a call reads, for its audit record: the path alone, because a query can hold search values. */
+const auditedPath = (target: string) =>
+  ["targets.path", URL.canParse(target) ? new URL(target).pathname : target.replace(/[?#].*$/s, "")] as const;
 
 // ---------------------------------------------------------------------------
 // Tool registration
@@ -193,6 +247,7 @@ export interface ExportToolDependencies {
  * @param activeDomains - Domain keys with a configured base URL.
  * @param log           - Optional server-safe logger.
  * @param deps          - Optional dependency overrides (tests).
+ * @returns false when the deployment's list of tools (MCP_ALLOWED_TOOLS) leaves it out.
  */
 export function registerExportTool(
   server: McpServer,
@@ -200,7 +255,7 @@ export function registerExportTool(
   activeDomains: readonly string[],
   log?: Logger,
   deps: ExportToolDependencies = {},
-): void {
+): boolean {
   const ceiling = config.exportTool?.maxBytes ?? DEFAULT_EXPORT_MAX_BYTES;
   const clients = new Map<ExportDomain, SapApiClient>();
 
@@ -229,8 +284,7 @@ export function registerExportTool(
       .describe(
         "Absolute pagination link from a previous result's 'nextLink'. Mutually exclusive with path and query.",
       ),
-    query: z
-      .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    query: mapOf(z.union([z.string(), z.number(), z.boolean()]))
       .optional()
       .describe("Query parameters such as $filter, $top, $expand or $select"),
     format: z
@@ -248,7 +302,7 @@ export function registerExportTool(
   const resolveClient = (): SapApiClient => {
     throw new Error("export tool resolves clients per domain");
   };
-  registerTool(
+  return registerTool(
     server,
     { resolveClient, policy, domain: "export", telemetry: deps.telemetry },
     {
@@ -259,46 +313,61 @@ export function registerExportTool(
         "Paths are relative to the configured domain base URL.",
       access: { level: "read" },
       inputSchema: exportShape,
-      handler: async (args): Promise<CallToolResult> => {
-        const M = EXPORT_ERROR_MARKERS;
+      identifiers: { path: auditedPath, nextLink: auditedPath },
+      serviceOf: (args) => args["domain"],
+      handler: async (args, ctx): Promise<CallToolResult> => {
         try {
           if (!activeDomains.includes(args.domain)) {
-            return errorResult(
-              `${M.domainNotConfigured} Domain "${args.domain}" is not configured on this MCP server.`,
-            );
+            return ctx.fail("DOMAIN_NOT_CONFIGURED", `Domain "${args.domain}" is not configured on this MCP server.`);
           }
 
           const hasPath = typeof args.path === "string" && args.path.length > 0;
           const hasNext = typeof args.nextLink === "string" && args.nextLink.length > 0;
           if (hasPath === hasNext) {
-            return errorResult(`${M.invalidRequest} Provide exactly one of 'path' or 'nextLink'.`);
+            return ctx.fail("INVALID_REQUEST", "Provide exactly one of 'path' or 'nextLink'.");
           }
 
-          let target: string;
+          const baseUrl = getDomainBaseUrl(args.domain, config) ?? "";
+          let requested: string;
           let query: Record<string, string | number | boolean> | undefined;
           if (hasNext) {
             if (args.query && Object.keys(args.query).length > 0) {
-              return errorResult(`${M.invalidRequest} 'query' cannot be combined with 'nextLink'.`);
+              return ctx.fail("INVALID_REQUEST", "'query' cannot be combined with 'nextLink'.");
             }
-            const baseUrl = getDomainBaseUrl(args.domain, config);
             const problem = baseUrl
               ? validateNextLink(args.nextLink as string, baseUrl)
               : "domain base URL is not configured";
             if (problem) {
-              return errorResult(`${M.invalidRequest} ${problem}`);
+              return ctx.fail("INVALID_REQUEST", problem);
             }
-            target = args.nextLink as string;
+            requested = args.nextLink as string;
           } else {
             const problem = validateExportPath(args.path as string);
             if (problem) {
-              return errorResult(`${M.invalidRequest} ${problem}`);
+              return ctx.fail("INVALID_REQUEST", problem);
             }
-            target = args.path as string;
+            requested = args.path as string;
             query = args.query;
+          }
+          const target = publishedExportUrl(args.domain, baseUrl, requested);
+          if (!target) {
+            const roots = locateServices(baseUrl, manifestEntry(args.domain).services).services.map((s) => s.root);
+            return ctx.fail(
+              "NOT_AVAILABLE",
+              `SAP publishes no API at this path. Published services of "${args.domain}": ${roots.join(", ")}.`,
+            );
+          }
+
+          if (!policy.payloadAccess && isPayloadPath(target)) {
+            return ctx.fail(
+              "PAYLOAD_ACCESS_DISABLED",
+              `This path returns a message or stored payload; payload access is off on this server (MCP_ALLOW_PAYLOAD_ACCESS=true turns it on).`,
+            );
           }
 
           const limit = Math.min(args.maxBytes ?? ceiling, ceiling);
-          const client = getClient(args.domain);
+          // Request-scoped view: cancellation, correlation and trace headers, caller in the request log.
+          const client = getClient(args.domain).withContext(ctx.request);
 
           if (args.format === "binary") {
             const res = await client.request<BinaryPayload>({
@@ -341,13 +410,15 @@ export function registerExportTool(
             skipUnwrap: true,
             maxResponseBytes: limit,
           });
+          ctx.found(unwrapODataResponse(res.raw, Infinity).data);
           const nextLink = extractNextLink(res.raw, res.url) ?? null;
           const data = redactSensitive(res.data, { enabled: policy.redactSecrets });
           const text = JSON.stringify({ status: res.status, data, nextLink });
           const size = Buffer.byteLength(text, "utf8");
           if (size > limit) {
-            return errorResult(
-              `${M.payloadTooLarge} JSON response is ${size} bytes, above the ${limit} byte export limit. Request a smaller page (e.g. lower $top).`,
+            return ctx.fail(
+              "PAYLOAD_TOO_LARGE",
+              `JSON response is ${size} bytes, above the ${limit} byte export limit. Request a smaller page (e.g. lower $top).`,
             );
           }
           return { content: [{ type: "text", text }] };

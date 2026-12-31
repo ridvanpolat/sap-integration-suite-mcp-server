@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect } from "vitest";
+import { z } from "zod";
 import {
   DEFAULT_SCOPES,
   classifyAccess,
@@ -15,7 +16,14 @@ import {
   type AccessSpec,
 } from "../../src/core/access.js";
 import { authorizeCall, DEFAULT_TOOL_POLICY, runToolCall, defineTool } from "../../src/core/tools.js";
-import { REDACTED, isSensitiveKey, redactSensitive, redactUrl, sanitizeHeaders } from "../../src/core/redaction.js";
+import {
+  REDACTED,
+  isSensitiveKey,
+  maskCredentials,
+  redactSensitive,
+  redactUrl,
+  sanitizeHeaders,
+} from "../../src/core/redaction.js";
 import type { SapApiClient } from "../../src/core/apiClient.js";
 
 const actionSpec: AccessSpec = { field: "action", actions: { get: "read", create: "write", delete: "destructive" } };
@@ -26,6 +34,10 @@ describe("access classification", () => {
     expect(classifyAccess(actionSpec, { action: "delete" })).toBe("destructive");
     expect(classifyAccess(actionSpec, { action: "unknown" })).toBe("destructive");
     expect(classifyAccess(actionSpec, {})).toBe("destructive");
+    // Names that every object has are no actions of the tool.
+    for (const action of ["constructor", "toString", "__proto__"]) {
+      expect(classifyAccess(actionSpec, { action }), action).toBe("destructive");
+    }
   });
 
   it("derives annotations", () => {
@@ -79,7 +91,8 @@ describe("per-call authorization", () => {
     const tool = defineTool({
       name: "t",
       description: "d",
-      inputSchema: {},
+      inputSchema: { action: z.string() },
+      identifiers: {},
       access: actionSpec,
       handler: () => {
         called++;
@@ -101,6 +114,35 @@ describe("per-call authorization", () => {
     expect(result.isError).toBe(true);
     expect(resolved).toBe(0);
     expect(called).toBe(0);
+  });
+});
+
+describe("the structured form of a result", () => {
+  const tool = defineTool({
+    name: "t",
+    description: "d",
+    inputSchema: {},
+    identifiers: {},
+    access: { level: "read" },
+    redactKeys: ["pin"],
+    handler: (_args, ctx) => {
+      const found = { user: "shop", password: "hunter2", pin: "1234" };
+      return Promise.resolve(ctx.ok(found, { structured: { item: { untrusted: found } } }));
+    },
+  });
+  const deps = { resolveClient: () => ({}) as SapApiClient };
+  const call = (redactSecrets: boolean) =>
+    runToolCall(tool, {}, {}, { ...deps, policy: { ...DEFAULT_TOOL_POLICY, redactSecrets } });
+
+  it("masks what the text masks, also in a tool that declares its schema", async () => {
+    const masked = { user: "shop", password: REDACTED, pin: REDACTED };
+    const result = await call(true);
+    expect(result.content).toEqual([{ type: "text", text: JSON.stringify(masked, null, 2) }]);
+    expect(result.structuredContent).toEqual({ source: {}, item: { untrusted: masked } });
+  });
+
+  it("shows the values when the operator switched masking off", async () => {
+    expect(JSON.stringify((await call(false)).structuredContent)).toContain("hunter2");
   });
 });
 
@@ -129,6 +171,65 @@ describe("redaction", () => {
     expect(out).toEqual({ a: { password: REDACTED, list: [{ value: REDACTED, name: "n" }] }, empty: { secret: "" } });
     expect(input.a.password).toBe("p");
     expect(redactSensitive(input, { enabled: false })).toBe(input);
+  });
+
+  it("masks more names where something is made to be passed on, and no number or switch", () => {
+    const secrets = ["secretKey", "aws.secret.key", "accessKey", "account_key", "sharedKey", "signingKey"];
+    const others = ["encryptionKey", "secrets", "refreshTokens", "pass", "jwt", "assertion", "signature"];
+    const input = Object.fromEntries([...secrets, ...others].map((name) => [name, "s3cret"]));
+    const usual = { accessKeyId: "AKIA", keyName: "a", bypass: "no", signatureType: "RSA", compass: "north" };
+    const plain = { ...usual, maxTokens: 5, signature: true, secrets: "" };
+    const lists = { tokens: ["s3cret"], secrets: { a: "s3cret" } };
+    expect(redactSensitive({ input, plain, lists }, { strict: true })).toEqual({
+      input: Object.fromEntries(Object.keys(input).map((name) => [name, REDACTED])),
+      plain,
+      lists: { tokens: REDACTED, secrets: REDACTED },
+    });
+    // The default for results stays as it was (docs/adr/0008).
+    expect(redactSensitive({ input, plain, lists })).toEqual({ input, plain, lists });
+  });
+
+  it.each([
+    ["https://jo:hunter2@erp.acme.example/api", "https://…@erp.acme.example/api"],
+    ["amqps://jo:p/w?x@mq.acme.example", "amqps://jo:p/w?…"],
+    ["jo:hunter2@erp.acme.example:22", "…@erp.acme.example:22"],
+    ["https://erp.acme.example/api?sap-client=100&apikey=hunter2", "https://erp.acme.example/api?…"],
+    ["http://<host>:<port>/idoc?key=hunter2", "http://<host>:<port>/idoc?…"],
+    ["/orders?token=hunter2", "/orders?…"],
+    ["Server=db;User=jo;Password=hunter2;Pool=5", `Server=db;User=jo;Password=${REDACTED};Pool=5`],
+    [
+      "Endpoint=sb://acme/;SharedAccessKeyName=root;SharedAccessKey=aHVudGVyMg==",
+      `Endpoint=sb://acme/;SharedAccessKeyName=root;SharedAccessKey=${REDACTED}`,
+    ],
+    [`{"client_secret": "hunter2 and more", "x": 1}`, `{"client_secret": ${REDACTED}, "x": 1}`],
+    [`{"password": "p\\"hunter2", "x": 1}`, `{"password": ${REDACTED}, "x": 1}`],
+    // The rest of a quotation that was cut.
+    [`{"client_secret": "hunter2 and more`, `{"client_secret": ${REDACTED}`],
+    ["password='hunter2 and more\\", `password=${REDACTED}`],
+    ["pwd: hunter2", `pwd: ${REDACTED}`],
+    ["Basic am86aHVudGVyMg==", `Basic ${REDACTED}`],
+    ["Authorization: Bearer hunterTwoHunterTwo", `Authorization: Bearer ${REDACTED}`],
+    ["x eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl y", `x ${REDACTED} y`],
+    ["-----BEGIN PRIVATE KEY-----\nhunter2\n-----END PRIVATE KEY-----", REDACTED],
+  ])("maskCredentials(%s)", (text, expected) => {
+    expect(maskCredentials(text)).toBe(expected);
+    expect(maskCredentials(text)).not.toMatch(/hunter/i);
+  });
+
+  it.each([
+    "https://erp.acme.example:443/sap/opu/odata/{{Entity}}",
+    "https://${header.host}/orders",
+    "Basic Authentication",
+    "Bearer token",
+    "0 0/5 * ? * MON-FRI",
+    "jo@acme.example",
+    "/orders",
+    "ERP_LOGON",
+    "tokenUrl=https://login.acme.example/oauth/token",
+    "C:\\acme\\in",
+    "",
+  ])("leaves %s as it is", (text) => {
+    expect(maskCredentials(text)).toBe(text);
   });
 
   it("redacts URLs and headers", () => {

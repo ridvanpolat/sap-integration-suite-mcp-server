@@ -17,8 +17,9 @@
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { setupServer } from "msw/node";
-import { http, HttpResponse } from "msw";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { STRICT_MSW } from "../support/msw.js";
+import { http, HttpResponse } from "msw/http";
+import { McpServer } from "@modelcontextprotocol/server";
 
 import EdgeIntegrationCellDomain, { EIC_PATHS } from "../../src/domains/EdgeIntegrationCell/index.js";
 import { createDomainContext } from "../../src/core/domain.js";
@@ -30,10 +31,12 @@ import { DEFAULT_TOOL_POLICY } from "../../src/core/tools.js";
 import { requestTo } from "../support/request-to.js";
 
 const BASE_URL = "https://eic-runtime.edge.internal.corp:8443";
+/** SAP's cloud access to the same runtime: the only place where the partner directory can be changed (ADR 0015). */
+const CLOUD_URL = "https://acme-tmn.hana.ondemand.com/location/edge01";
 
 const server = setupServer();
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen(STRICT_MSW));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
@@ -73,14 +76,30 @@ describe("Edge Integration Cell Tools Execution", () => {
       version: "1.0.0",
     });
 
-    const ctx = createDomainContext({ client: testClient, config: parseEnvConfig({}) });
+    // The payload actions ($value) need payload access (off by default).
+    const ctx = createDomainContext({
+      client: testClient,
+      config: parseEnvConfig({}),
+      policy: { ...DEFAULT_TOOL_POLICY, payloadAccess: true },
+    });
     EdgeIntegrationCellDomain.registerTools(mcpServer, ctx);
     EdgeIntegrationCellDomain.registerResources(mcpServer, ctx);
     EdgeIntegrationCellDomain.registerPrompts(mcpServer);
   });
 
-  function callTool(name: string, args: Record<string, unknown>) {
-    const registeredTools = (mcpServer as unknown as { _registeredTools: Record<string, { handler: Function }> })
+  /** The same tools, configured with SAP's cloud access. */
+  function cloudAccessServer(): McpServer {
+    const cloud = new McpServer({ name: "test-eic-cloud", version: "1.0.0" });
+    const ctx = createDomainContext({
+      client: createApiClient({ baseUrl: CLOUD_URL, csrfEnabled: false }),
+      config: parseEnvConfig({ SAP_EIC_URL: CLOUD_URL }),
+    });
+    EdgeIntegrationCellDomain.registerTools(cloud, ctx);
+    return cloud;
+  }
+
+  function callTool(name: string, args: Record<string, unknown>, on: McpServer = mcpServer) {
+    const registeredTools = (on as unknown as { _registeredTools: Record<string, { handler: Function }> })
       ._registeredTools;
     const tool = registeredTools[name];
     if (!tool) {
@@ -142,9 +161,9 @@ describe("Edge Integration Cell Tools Execution", () => {
       expect(res.content[0].text).toContain("OrderFlow");
     });
 
-    it("queries Partner Directory collections via /api/v1 path", async () => {
+    it("queries Partner Directory collections at the root of the local access", async () => {
       server.use(
-        http.get(`${BASE_URL}${EIC_PATHS.PARTNER_DIRECTORY}/AlternativePartners`, () => {
+        http.get(`${BASE_URL}/local/api/v1/AlternativePartners`, () => {
           return HttpResponse.json({
             d: {
               results: [{ Agency: "AG1", Scheme: "SC1", Id: "ID1", Pid: "PID1" }],
@@ -495,6 +514,66 @@ describe("Edge Integration Cell Tools Execution", () => {
       expect(retryRes.isError).toBe(false);
       expect(retryRes.content[0].text).toContain("RETRY");
     });
+
+    // Without message IDs or filters SAP takes a call for the whole queue, so nothing that limits it may get lost.
+    describe.each([
+      ["move_messages", "MoveMessagingMessages", { sourceQueue: "orders.err", targetQueue: "orders.in" }],
+      ["retry_messages", "RetryMessagingMessages", { queueName: "orders.err" }],
+    ])("the messages that %s is about", (action, operation, queues) => {
+      /** Calls the tool and gives what SAP was sent, if anything. */
+      async function send(selection: Record<string, unknown>) {
+        const bodies: unknown[] = [];
+        server.use(
+          http.post(`${BASE_URL}${EIC_PATHS.LOCAL_CORE}/${operation}`, async ({ request }) => {
+            bodies.push(await request.json());
+            return HttpResponse.json({ operation: "RETRY", processedCount: 1 });
+          }),
+        );
+        const result = await callTool("sap_eic_manage_messaging_queues", { action, ...queues, ...selection });
+        return { bodies, isError: result.isError as boolean, text: result.content[0].text as string };
+      }
+
+      it.each([
+        { correlationId: "AGcorr" },
+        { mplId: "AGmpl" },
+        { sender: "SHOP" },
+        { receiver: "ERP" },
+        { correlationId: "AGcorr", mplId: "AGmpl", sender: "SHOP", receiver: "ERP" },
+      ])("are limited by the filters %j", async (filters) => {
+        const { bodies, isError } = await send(filters);
+        expect(isError).toBe(false);
+        expect(bodies).toEqual([{ ...queues, ...filters }]);
+      });
+
+      it("are limited by message IDs, and empty texts next to them change nothing", async () => {
+        const { bodies } = await send({ jmsMessageId: "x-hex-01", correlationId: "", messageIds: [] });
+        expect(bodies).toEqual([{ ...queues, jmsMessageId: "x-hex-01" }]);
+        expect((await send({ messageIds: ["x-hex-01", "x-hex-02"] })).bodies).toEqual([
+          { ...queues, jmsMessageIds: ["x-hex-01", "x-hex-02"] },
+        ]);
+      });
+
+      it("are all of the queue when the call names no limit", async () => {
+        expect((await send({})).bodies).toEqual([queues]);
+      });
+
+      it.each([{ correlationId: "" }, { messageIds: [] }, { messageIds: [""] }, { jmsMessageId: "", sender: "" }])(
+        "aren't taken for the whole queue when the limit is empty: %j",
+        async (selection) => {
+          const { bodies, isError, text } = await send(selection);
+          expect(bodies).toEqual([]);
+          expect(isError).toBe(true);
+          expect(text).toMatch(/^\[INVALID_REQUEST\].* is empty.*Nothing was sent/s);
+        },
+      );
+
+      it("aren't named by IDs and filters at once, which SAP doesn't take", async () => {
+        const { bodies, isError, text } = await send({ jmsMessageId: "x-hex-01", correlationId: "AGcorr" });
+        expect(bodies).toEqual([]);
+        expect(isError).toBe(true);
+        expect(text).toMatch(/^\[INVALID_REQUEST\].*either by ID.*or by filters/s);
+      });
+    });
   });
 
   // -------------------------------------------------------------------------
@@ -561,64 +640,132 @@ describe("Edge Integration Cell Tools Execution", () => {
   // 8. sap_eic_manage_partner_directory
   // -------------------------------------------------------------------------
   describe("sap_eic_manage_partner_directory", () => {
-    it("performs CRUD operations for partners, users, and parameters", async () => {
+    const changes: Array<[string, Record<string, string>]> = [
+      ["delete_partner", { pid: "PARTNER_A" }],
+      ["create_alternative_partner", { agency: "AG", scheme: "SC", id: "1", pid: "PARTNER_A" }],
+      ["update_alternative_partner", { hexagency: "41", hexscheme: "53", hexid: "31", pid: "PARTNER_A" }],
+      ["delete_alternative_partner", { hexagency: "41", hexscheme: "53", hexid: "31" }],
+      ["create_authorized_user", { user: "eic_user_1", pid: "PARTNER_A" }],
+      ["update_authorized_user", { user: "eic_user_1", pid: "PARTNER_A" }],
+      ["delete_authorized_user", { user: "eic_user_1" }],
+      ["create_string_parameter", { pid: "PARTNER_A", id: "TargetURL", value: "x" }],
+      ["update_string_parameter", { pid: "PARTNER_A", id: "TargetURL", value: "x" }],
+      ["delete_string_parameter", { pid: "PARTNER_A", id: "TargetURL" }],
+      ["create_binary_parameter", { pid: "PARTNER_A", id: "Cert", contentType: "text/plain", value: "eA==" }],
+      ["update_binary_parameter", { pid: "PARTNER_A", id: "Cert", value: "eA==" }],
+      ["delete_binary_parameter", { pid: "PARTNER_A", id: "Cert" }],
+    ];
+    it.each(changes)(
+      "%s answers NOT_AVAILABLE at the edge host, where SAP offers reading only",
+      async (action, args) => {
+        // No handler: a request would fail the test as unhandled.
+        const res = await callTool("sap_eic_manage_partner_directory", { action, ...args });
+        expect(res.isError).toBe(true);
+        expect(res.content[0].text).toMatch(/^\[NOT_AVAILABLE\] .*cloud access/);
+      },
+    );
+
+    it("reads partners at the root of the local access", async () => {
       server.use(
-        http.get(`${BASE_URL}${EIC_PATHS.PARTNER_DIRECTORY}/Partners`, () => {
+        http.get(`${BASE_URL}/local/api/v1/Partners`, () =>
+          HttpResponse.json({ d: { results: [{ Pid: "PARTNER_A" }] } }),
+        ),
+      );
+      const res = await callTool("sap_eic_manage_partner_directory", { action: "list_partners" });
+      expect(res.isError).toBe(false);
+      expect(res.content[0].text).toContain("PARTNER_A");
+    });
+
+    it("performs CRUD operations for partners, users, and parameters through SAP's cloud access", async () => {
+      const cloud = cloudAccessServer();
+      server.use(
+        http.get(`${CLOUD_URL}/api/v1/Partners`, () => {
           return HttpResponse.json({ d: { results: [{ Pid: "PARTNER_A" }] } });
         }),
-        http.delete(requestTo(BASE_URL, `${EIC_PATHS.PARTNER_DIRECTORY}/Partners\\('PARTNER_A'\\)$`), () => {
+        http.delete(requestTo(CLOUD_URL, `/location/edge01/api/v1/Partners\\('PARTNER_A'\\)$`), () => {
           return new HttpResponse(null, { status: 204 });
         }),
-        http.post(`${BASE_URL}${EIC_PATHS.PARTNER_DIRECTORY}/AuthorizedUsers`, () => {
+        http.post(`${CLOUD_URL}/api/v1/AuthorizedUsers`, () => {
           return HttpResponse.json({ d: { User: "eic_user_1", Pid: "PARTNER_A" } });
         }),
-        http.post(`${BASE_URL}${EIC_PATHS.PARTNER_DIRECTORY}/StringParameters`, () => {
+        http.post(`${CLOUD_URL}/api/v1/StringParameters`, () => {
           return HttpResponse.json({ d: { Pid: "PARTNER_A", Id: "TargetURL", Value: "https://partner.com" } });
         }),
-        http.post(`${BASE_URL}${EIC_PATHS.PARTNER_DIRECTORY}/BinaryParameters`, () => {
+        http.post(`${CLOUD_URL}/api/v1/BinaryParameters`, async ({ request }) => {
+          // As the caller wrote it.
+          expect(await request.json()).toMatchObject({ Value: "MIIBIjAN\nBgkq" });
           return HttpResponse.json({ d: { Pid: "PARTNER_A", Id: "ClientCert", ContentType: "application/pkix-cert" } });
         }),
       );
 
-      const listPartnersRes = await callTool("sap_eic_manage_partner_directory", {
-        action: "list_partners",
-      });
+      const listPartnersRes = await callTool(
+        "sap_eic_manage_partner_directory",
+        {
+          action: "list_partners",
+        },
+        cloud,
+      );
       expect(listPartnersRes.isError).toBe(false);
       expect(listPartnersRes.content[0].text).toContain("PARTNER_A");
 
-      const delPartnerRes = await callTool("sap_eic_manage_partner_directory", {
-        action: "delete_partner",
-        pid: "PARTNER_A",
-      });
+      const delPartnerRes = await callTool(
+        "sap_eic_manage_partner_directory",
+        {
+          action: "delete_partner",
+          pid: "PARTNER_A",
+        },
+        cloud,
+      );
       expect(delPartnerRes.isError).toBe(false);
       expect(delPartnerRes.content[0].text).toContain("deletedPartner");
 
-      const createUserRes = await callTool("sap_eic_manage_partner_directory", {
-        action: "create_authorized_user",
-        user: "eic_user_1",
-        pid: "PARTNER_A",
-      });
+      const createUserRes = await callTool(
+        "sap_eic_manage_partner_directory",
+        {
+          action: "create_authorized_user",
+          user: "eic_user_1",
+          pid: "PARTNER_A",
+        },
+        cloud,
+      );
       expect(createUserRes.isError).toBe(false);
       expect(createUserRes.content[0].text).toContain("eic_user_1");
 
-      const createStringRes = await callTool("sap_eic_manage_partner_directory", {
-        action: "create_string_parameter",
-        pid: "PARTNER_A",
-        id: "TargetURL",
-        value: "https://partner.com",
-      });
+      const createStringRes = await callTool(
+        "sap_eic_manage_partner_directory",
+        {
+          action: "create_string_parameter",
+          pid: "PARTNER_A",
+          id: "TargetURL",
+          value: "https://partner.com",
+        },
+        cloud,
+      );
       expect(createStringRes.isError).toBe(false);
       expect(createStringRes.content[0].text).toContain("https://partner.com");
 
-      const createBinRes = await callTool("sap_eic_manage_partner_directory", {
-        action: "create_binary_parameter",
-        pid: "PARTNER_A",
-        id: "ClientCert",
-        contentType: "application/pkix-cert",
-        value: "MIIBIjANBgkq...",
-      });
+      const createBinRes = await callTool(
+        "sap_eic_manage_partner_directory",
+        {
+          action: "create_binary_parameter",
+          pid: "PARTNER_A",
+          id: "ClientCert",
+          contentType: "application/pkix-cert",
+          value: "MIIBIjAN\nBgkq",
+        },
+        cloud,
+      );
       expect(createBinRes.isError).toBe(false);
       expect(createBinRes.content[0].text).toContain("ClientCert");
+
+      // The hexid traversal of the security review: refused, nothing is sent (no handler would match).
+      const crafted = await callTool(
+        "sap_eic_manage_partner_directory",
+        { action: "delete_alternative_partner", hexagency: "41", hexscheme: "53", hexid: "1')/../Partners('V" },
+        cloud,
+      );
+      expect(crafted.isError).toBe(true);
+      expect(crafted.content[0].text).toContain("[INVALID_REQUEST] hexid takes the hex form");
     });
   });
 
@@ -668,21 +815,21 @@ describe("Edge Integration Cell Tools Execution", () => {
       expect(compResource.contents[0].text).toContain("WORKER");
     });
 
-    it("registers prompts and generates prompt messages", () => {
-      const regPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> })
+    it("registers prompts and generates prompt messages", async () => {
+      const regPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { handler: Function }> })
         ._registeredPrompts;
 
       expect(regPrompts["eic-troubleshoot-component"]).toBeDefined();
       expect(regPrompts["eic-troubleshoot-failed-messages"]).toBeDefined();
       expect(regPrompts["eic-audit-edge-node"]).toBeDefined();
 
-      const p1 = regPrompts["eic-troubleshoot-component"]!.callback({ componentId: "WORKER" });
+      const p1 = await regPrompts["eic-troubleshoot-component"]!.handler({ componentId: "WORKER" });
       expect(p1.messages[0].content.text).toContain('component "WORKER"');
 
-      const p2 = regPrompts["eic-troubleshoot-failed-messages"]!.callback({ messageGuid: "msg-777" });
+      const p2 = await regPrompts["eic-troubleshoot-failed-messages"]!.handler({ messageGuid: "msg-777" });
       expect(p2.messages[0].content.text).toContain("msg-777");
 
-      const p3 = regPrompts["eic-audit-edge-node"]!.callback({});
+      const p3 = await regPrompts["eic-audit-edge-node"]!.handler({});
       expect(p3.messages[0].content.text).toContain("Edge Integration Cell operational audit");
     });
   });

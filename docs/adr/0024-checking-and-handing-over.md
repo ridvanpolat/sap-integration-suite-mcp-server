@@ -1,0 +1,100 @@
+# ADR 0024 — Checking an artifact, and what a deployment leaves behind
+
+- Status: Accepted. Critical for security
+- Related: ADR 0003 (access levels), ADR 0015 (published requests), ADR 0016 (structured results), ADR 0019 (content
+  hash), ADR 0021 (approvals), ADR 0023 (changing content)
+
+## Context
+
+Before somebody deploys an integration flow they want to know two things: whether SAP can build it, and whether it
+follows the rules of the company. After the deployment, whoever registers the change wants to know exactly what was
+deployed. SAP has an answer to the first two, and this server has most of the third.
+
+What SAP offers, from `specs/CloudIntegration/IntegrationContent.yaml` and its documentation:
+
+| Fact | Consequence |
+|---|---|
+| `ValidateIntegrationDesigntimeArtifact` answers 202 with a text: "Check execution result: Passed or Failed", and details of the errors | The form of the text isn't described. It has to be read with care |
+| `ExecuteIntegrationDesigntimeArtifactsGuidelines` checks a flow against the [design guidelines](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/IntegrationSettings/design-guidelines-4d1c84f.md) that an administrator has activated. If none is active, SAP answers 500 with a text that says so | That is no failure of SAP, and must not look like one |
+| The result of such a check is stored with the artifact. It has the status, the time, the version, and one entry for each guideline: name, category, severity, whether it applies, whether it is met, whether somebody skipped it and why, and which steps break it | |
+| Script collections have the same guideline operations, and no validation | |
+| A guideline can be skipped through the API, with a reason | See section 1 |
+| "The design guidelines don't disrupt the execution of the existing and new artifact" | A guideline that isn't met doesn't stop a deployment |
+| These checks are `POST` requests. For the validation SAP asks for the permission to deploy | See section 2 |
+
+## Decision
+
+### 1. One tool with three actions
+
+`sap_cpi_check_artifact`:
+
+| Action | Returns |
+|---|---|
+| `validate` | `passed`, `failed` or `unknown`, and SAP's text. For integration flows |
+| `check_guidelines` | Starts the check, and says how to get the result. For integration flows and script collections |
+| `guideline_results` | The latest result, or the one named by `executionId`: status, time and version, how many guidelines are met, not met or skipped, by severity, and the entries that aren't met |
+
+`validate` answers `passed` only if SAP's text says exactly that. Everything else is `failed` or `unknown`, never a
+guess. SAP's texts stand in `untrusted` (ADR 0016).
+
+**The server offers no way to skip a guideline.** SAP asks for a reason and a consent there, which is for a person to
+give.
+
+### 2. A check is no change
+
+None of the three changes an artifact, so they have the access level `read` and need no approval, although two of them
+are `POST` requests. The client that calls SAP lets a reading tool send `GET` only (ADR 0017, section 3). For these two
+paths it makes an exception, which the tool declares and a test compares with SAP's definitions. No other request gets
+through.
+
+`check_guidelines` leaves its result with the artifact, as if somebody had pressed the button in SAP's editor. An
+operator who doesn't want that leaves the action out with `MCP_ALLOWED_TOOLS`.
+
+### 3. A deployment says what it deployed
+
+`deploy` answers with the ID of a task and nothing else, so a program has to put the rest together by itself, and can
+get it wrong. Its result gets everything that the registration of a change needs:
+
+| Field | Meaning |
+|---|---|
+| `source` | customer, tenant and landscape, as in every structured result |
+| `item.untrusted.artifact_id`, `item.untrusted.version` | the artifact, and the number of the version that `active` stood for |
+| `item.content_hash` | `content-hash/v1` of what was saved when the deployment started |
+| `item.task_id` | the ID that `deploy_status` takes, if it has the form of one |
+| `item.guidelines` | status, time and version of the latest guideline check, if there is one for this version |
+
+`sap_cpi_manage_designtime_artifact` declares an output schema for that. Its text keeps SAP's answer, as programs read
+it today, and gets a note after it with the same facts, because some clients pass on only one of the two forms (ADR
+0016).
+
+`deploy_status` returns the same task ID with its status, so the two results together show what was deployed and whether
+it worked.
+
+The version and the hash are read right before the request to SAP. With an approval they have been read anyway (ADR
+0021). Without one, a deployment sends two requests more. If SAP doesn't hand out the content, as for configure-only
+packages, the hash is `null` and `basis` says why. The deployment goes on: it did so before, too.
+
+## Decisions for the owner
+
+| Question | Recommended | Alternative |
+|---|---|---|
+| Which access level do the checks have? | `read` (section 2) | `write`. Then a deployment that only reads can't run them, and with approvals a person has to agree to each check |
+| Does a deployment wait for a validation that passed? | No. The caller decides, and the plan of a deployment shows the latest guideline check | Yes, with a setting. It would be a rule of the server for something that SAP allows |
+
+## Alternatives considered
+
+- **Actions of `sap_cpi_manage_designtime_artifact`.** That tool has five actions already, and its annotation says that
+  it can destroy. A client that asks its user before such tools would then ask before a check.
+- **Run the guidelines and wait for the result in one call.** Nobody knows how long that takes, and SAP doesn't say.
+- **Put the guideline result into the plan as a condition.** Useful for some, and a rule that only the issuer of an
+  approval can know. The plan shows it, and the issuer decides.
+
+## Consequences
+
+- One tool more in `tools/list`, and an output schema for `sap_cpi_manage_designtime_artifact`. Its other actions then
+  have a structured form as well, with SAP's rows in `untrusted`. A client that gives its model only this form shows it
+  in place of the text.
+- The service key needs `WorkspaceArtifactsDeploy` for `validate`. A deployment that only reads gets SAP's refusal, and
+  `--check` says so before.
+- **Not confirmed on a tenant**: the exact text of a validation, what `check_guidelines` answers and when its result can
+  be read, and which role the guideline operations need. SAP's list of permissions doesn't name one.

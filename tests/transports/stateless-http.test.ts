@@ -10,9 +10,9 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
+import { Client } from "@modelcontextprotocol/client";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createStreamableHttpApp, type StreamableHttpApp } from "../../src/transports/http/streamable-app.js";
 import { parseHttpConfig } from "../../src/config/http.js";
 import { createServer } from "../../src/app.js";
@@ -140,6 +140,13 @@ describe("stateless Streamable HTTP (MCP_STATELESS=true)", () => {
         `${CPI}/api/v1/IntegrationPackages('P1')`,
       ]);
     }
+  });
+
+  it("answers a message whose params are null, which MCP doesn't have", async () => {
+    const [a] = replicas as [Replica];
+    const token = await issuer.sign({ sub: "alice", scope: "sap.read" });
+    const answer = await post(a, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping", params: null }), token);
+    expect(answer.status).toBe(400);
   });
 
   it("works with the SDK client, which has no session to keep", async () => {

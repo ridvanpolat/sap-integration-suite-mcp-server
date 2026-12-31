@@ -4,11 +4,11 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-blue.svg?style=flat-square)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D24-green.svg?style=flat-square)](https://nodejs.org/)
 [![Docker](https://img.shields.io/badge/Docker-Node%2024--alpine-blue.svg?style=flat-square)](Dockerfile)
-[![MCP SDK](https://img.shields.io/badge/MCP%20SDK-1.32-orange.svg?style=flat-square)](https://modelcontextprotocol.io/)
+[![MCP](https://img.shields.io/badge/MCP-2026--07--28-orange.svg?style=flat-square)](https://modelcontextprotocol.io/)
 [![CI](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/ridvanpolat/sap-integration-suite-mcp-server/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache--2.0-yellow.svg?style=flat-square)](LICENSE)
 
-A **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. It gives AI clients (Claude Desktop, Cursor, VS Code, Zed, or any MCP client) 46 tools, 21 resources and 17 prompts across six SAP services — Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell — over **STDIO** and **Streamable HTTP**. It is built on the official `@modelcontextprotocol/sdk`.
+A **Model Context Protocol (MCP)** server for the **SAP Integration Suite**. It gives AI clients (Claude, Cursor, VS Code, Zed, your own agent, or any MCP client) 55 tools, 21 resources and 17 prompts across six SAP services — Cloud Integration, API Management, Event Mesh, Integration Assessment, Open Connectors and Edge Integration Cell — over **Streamable HTTP**, with OAuth 2.0 sign-in. It is built on the official MCP TypeScript SDK 2 (`@modelcontextprotocol/server`).
 
 What the server does to make that safe to run is described in [Security & Compliance](#security--compliance) and the [architecture decision records](docs/adr/README.md); how to operate it is in the [operations runbook](docs/operations.md).
 
@@ -18,8 +18,8 @@ What the server does to make that safe to run is described in [Security & Compli
 
 - [Architectural Overview](#architectural-overview)
 - [Supported SAP Domains](#supported-sap-domains)
-- [Multi-Transport Architecture (STDIO, Streamable HTTP)](#multi-transport-architecture-stdio-streamable-http)
-- [Enterprise Resilience & Security Core](#enterprise-resilience--security-core)
+- [Transport: Streamable HTTP](#transport-streamable-http)
+- [Resilience & Security Core](#resilience--security-core)
 - [Environment Configuration & Strict Namespacing](#environment-configuration--strict-namespacing)
   - [Domain Activation Mechanism](#domain-activation-mechanism)
   - [Environment Variables Reference](#environment-variables-reference)
@@ -37,14 +37,16 @@ What the server does to make that safe to run is described in [Security & Compli
   - [Local Development & Typecheck](#local-development--typecheck)
   - [Running the Test Suite](#running-the-test-suite)
   - [Building for Production](#building-for-production)
-  - [Generating Types & Metadata from OpenAPI Specs](#generating-types--metadata-from-openapi-specs)
+  - [SAP API definitions](#sap-api-definitions)
 - [Docker & Containerization](#docker--containerization)
-- [MCP Client Configuration Guide](#mcp-client-configuration-guide)
-  - [Claude Desktop](#claude-desktop)
-  - [Cursor IDE](#cursor-ide)
-  - [VS Code (Cline / Roo Code / Claude Dev)](#vs-code-cline--roo-code--claude-dev)
+- [Connecting MCP Clients](#connecting-mcp-clients)
+  - [Claude Code](#claude-code)
+  - [Claude Desktop and claude.ai](#claude-desktop-and-claudeai)
+  - [Cursor](#cursor)
+  - [VS Code](#vs-code)
   - [Zed Editor](#zed-editor)
-  - [Remote / Network Clients (Streamable HTTP)](#remote--network-clients-streamable-http)
+  - [Your own agent](#your-own-agent)
+- [Reading an Integration Flow from a File](#reading-an-integration-flow-from-a-file)
 - [Security & Compliance](#security--compliance)
 - [Further Documentation](#further-documentation)
 - [License](#license)
@@ -53,23 +55,19 @@ What the server does to make that safe to run is described in [Security & Compli
 
 ## Architectural Overview
 
-Connecting large language models directly to heterogeneous enterprise systems presents significant challenges: complex OData payloads, multiple authentication protocols, stateful CSRF token handshakes, context window limits, and transport pollution.
+Connecting large language models directly to heterogeneous enterprise systems presents significant challenges: complex OData payloads, multiple authentication protocols, stateful CSRF token handshakes, and context window limits.
 
-The **SAP Integration Suite MCP Server** decouples core business logic from transport bindings, acting as a modular, unified protocol gateway:
+The **SAP Integration Suite MCP Server** is one modular gateway in front of them:
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
-│                   AI Clients (Claude, Cursor, Zed, VS Code)            │
+│          AI clients and agents (Claude, Cursor, VS Code, Zed, …)       │
 └───────────────────────────────────▲────────────────────────────────────┘
-                                    │
-                     ┌──────────────┴──────────────┐
-                     │ STDIO (JSON-RPC)            │ Streamable HTTP
-                     ▼                             ▼
-              ┌──────────────┐          ┌─────────────────────┐
-              │ src/index    │          │ src/streamable-http │
-              └──────┬───────┘          └──────────┬──────────┘
-                     │                             │
-                     └──────────────┬──────────────┘
+                                    │ Streamable HTTP, bearer token
+                                    ▼
+                         ┌─────────────────────┐
+                         │ src/streamable-http │
+                         └──────────┬──────────┘
                                     │
                                     ▼
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -104,52 +102,58 @@ The **SAP Integration Suite MCP Server** decouples core business logic from tran
 
 ---
 
-## Multi-Transport Architecture (STDIO, Streamable HTTP)
+## Transport: Streamable HTTP
 
-The server supports two transport modes, allowing flexible deployment across local developer desktops, network gateways, container runtimes, and remote AI workflows:
+The server runs as a service, and clients connect to it by address (`src/streamable-http.ts`). It serves two generations of clients on one endpoint ([ADR 0012](docs/adr/0012-major-dependency-upgrades.md)):
 
-### 1. Standard Input/Output (`STDIO`) — `src/index.ts`
-- **For local AI clients** that start the server as a child process (Claude Desktop, Cursor, VS Code, Zed).
-- **Protocol**: JSON-RPC 2.0 frames over `stdin`/`stdout`. stdout carries nothing else; logs are JSON lines on stderr.
-- **Credentials**: SAP credentials come from the environment, as the MCP authorization specification recommends for STDIO. The process exits when the client closes stdin.
+- **MCP 2026-07-28**: every `POST /mcp` is self-contained. There is no `initialize` and no session; the `Mcp-Method` and `Mcp-Name` headers name the method and the tool, and the server refuses a request whose headers and body disagree. Any replica can answer any request.
+- **MCP 2025-11-25 and earlier**: clients that open with `initialize` get a session, as before. `MCP_LEGACY_PROTOCOL=reject` turns these revisions off.
 
-### 2. Streamable HTTP — `src/streamable-http.ts`
-- **The current MCP HTTP transport** (protocol 2025-11-25 as implemented by the SDK).
-- **Endpoints**: `POST /mcp` (initialize and requests), `GET /mcp` (notification stream), `DELETE /mcp` (end session), `GET /livez`, `GET /readyz`, `GET /health`, and — with authentication — `GET /.well-known/oauth-protected-resource[/mcp]` (RFC 9728).
+What it listens on:
+
+- **Endpoints**: `POST /mcp` (requests; `initialize` for the earlier revisions), `GET /mcp` (notification stream of a session), `DELETE /mcp` (end session), `GET /livez`, `GET /readyz`, `GET /health`, and — with authentication — `GET /.well-known/oauth-protected-resource[/mcp]` (RFC 9728).
 - **Port and bind**: `PORT` or `MCP_PORT` (default `3001`), `HOST` (default `127.0.0.1`; the container image sets `0.0.0.0`).
-- **Several replicas**: with `MCP_STATELESS=true` every request is served without a session, so any replica can answer any request and no session affinity is needed; `GET` and `DELETE /mcp` then answer 405 ([ADR 0004](docs/adr/0004-scale-out-and-session-model.md)).
+- **Several replicas**: requests of MCP 2026-07-28 need no session affinity. For clients of the earlier revisions set `MCP_STATELESS=true`: every request is then served without a session, and `GET` and `DELETE /mcp` answer 405 ([ADR 0004](docs/adr/0004-scale-out-and-session-model.md)).
 
-The older HTTP+SSE transport was removed in 2.0.0 (see [ADR 0010](docs/adr/0010-generated-code-and-sse.md)); clients connect to `/mcp` instead of `/sse`.
+STDIO was removed in 4.0.0 ([ADR 0025](docs/adr/0025-streamable-http-only.md)): a client can't start this server as its child process any more. HTTP+SSE was removed in 2.0.0 ([ADR 0010](docs/adr/0010-generated-code-and-sse.md)): clients connect to `/mcp` instead of `/sse`.
 
-### The HTTP transport refuses to start without authentication
+### The server refuses to start without authentication
 
-The HTTP transport validates OAuth 2.0 bearer tokens (JWT, signature checked against the issuer's JWKS, plus issuer, audience and expiry) and enforce scopes per tool call. Configure `MCP_AUTH_ISSUER` and `MCP_AUTH_AUDIENCE`, or set `MCP_ALLOW_UNAUTHENTICATED=true` to run without authentication (a warning is logged at every start). CORS is off unless `MCP_CORS_ORIGINS` lists origins, a request with any other `Origin` receives 403, and the `Host` header is validated (`MCP_ALLOWED_HOSTS`). Sessions are bound to the token subject, limited per client and evicted when idle. See [ADR 0002](docs/adr/0002-inbound-authentication-http.md).
+The server validates OAuth 2.0 bearer tokens (JWT, signature checked against the issuer's JWKS, plus issuer, audience and expiry) and enforces scopes per tool call. A token issued for another API is refused, and `MCP_AUTH_ALLOWED_CLIENTS` restricts which client applications may call at all. Configure `MCP_AUTH_ISSUER` and `MCP_AUTH_AUDIENCE`, or set `MCP_ALLOW_UNAUTHENTICATED=true` to run without authentication (a warning is logged at every start). CORS is off unless `MCP_CORS_ORIGINS` lists origins, a request with any other `Origin` receives 403, and the `Host` header is validated (`MCP_ALLOWED_HOSTS`). Sessions are bound to the token subject, limited per client and evicted when idle. See [ADR 0002](docs/adr/0002-inbound-authentication-http.md). For Microsoft Entra ID, Azure API Management and the MCP Gateway of SAP Integration Suite, see [Identity providers and gateways](docs/gateways.md).
 
 ---
 
 ## Supported SAP Domains
 
-The server unifies access across six major SAP Integration Suite components:
+The server covers six components of SAP Integration Suite. A component is active once its URL is configured. This is what the tools do; with `MCP_TOOL_PROFILE=read-only` they only read:
 
-1. **Cloud Integration (CPI)**: Full lifecycle management for Cloud Integration tenants. Query integration packages, explore designtime artifacts (iFlows, value mappings, script collections), deploy/undeploy runtime artifacts, monitor Message Processing Logs (MPL) and error runs, query runtime data stores and variables, audit keystores and security material, and manage B2B Partner Directory entries.
-2. **API Management (APIM)**: Complete API governance across API Portal and Developer Portal. Inspect, configure, and manage API Proxies, routing targets, policies, and virtual hosts; package APIs into published API Products; configure backend API Provider destinations and SSL certificates; manage Key-Value Maps (KVM) for environment configurations; track developer applications and subscriptions; and analyze traffic metrics and error rates.
-3. **Event Mesh (SAP Event Mesh / Enterprise Messaging)**: High-performance asynchronous event-driven architecture. Provision, monitor, purge, and manage message queues; bind and subscribe queues to topic filters; publish synchronous messages and CloudEvents; consume queue payloads with auto-acknowledgment; and manage webhook push subscriptions and handshake validations.
-4. **Integration Assessment (IA)**: Architectural governance based on the SAP Integration Solution Advisory Methodology (ISA-M). Discover and document landscape business applications, technology instances, and architectural domains; evaluate integration patterns, styles, and recommendation degrees; initiate and track interface requests; and export/import tenant architecture content.
-5. **Open Connectors (OC)**: Out-of-the-box connectivity to over 170 third-party SaaS systems (CRM, ERP, Helpdesk, Cloud Storage, Finance). Discover connectors in the catalog; manage authenticated connector instances and validate live connectivity; design Virtual Data Resources (VDR / Common Resources) and map vendor field transformations; manage workflow formulas and triggers; and inspect background polling jobs and audit logs.
-6. **Edge Integration Cell (EIC)**: Hybrid on-premise and private cloud runtime deployed within customer-managed Kubernetes environments. Monitor microservice components and pod health statuses, restart counts, events, and metrics; configure diagnostic and maintenance jobs; inspect local Message Processing Logs (MPLs) and persisted message stores; manage the local Solace/JMS message broker, queues, retry, and move operations; manage edge data stores and variables; and govern local Partner Directory entities.
+1. **Cloud Integration (CPI)**: Reads integration packages and their artifacts, deployed artifacts, message processing logs, data stores, variables, keystore entries, credentials (never their secrets) and the B2B Partner Directory. Creates, updates and deletes packages, deploys and undeploys integration flows, and deletes data store entries. Diagnostic tools summarize failures, judge the health of an integration flow, find messages by business key and report expiring certificates. It doesn't edit integration flows, security material or the Partner Directory.
+2. **API Management (APIM)**: Reads API proxies with their endpoints and policies, products, providers, applications, developers, key-value maps, certificate stores, virtual hosts and traffic analytics. Creates and deletes proxies, products, providers and key-value map entries, updates providers, and publishes products.
+3. **Event Mesh**: Creates, updates, purges and deletes queues, manages their topic subscriptions and the webhook subscriptions, publishes messages and CloudEvents, and consumes and acknowledges messages.
+4. **Integration Assessment (IA)**: Reads the catalog of the Integration Solution Advisory Methodology (ISA-M): applications, technologies, domains, styles, patterns and requests. Maintains applications, technologies, characteristics and requests, and exports and imports the content.
+5. **Open Connectors (OC)**: Reads the connector catalog, hubs, jobs and usage analytics. Manages connector instances, virtual data resources with their transformations, and workflow formulas.
+6. **Edge Integration Cell (EIC)**: Reads the components, pods, events and metrics of an edge runtime, its message processing logs, message store, data stores, queues and Partner Directory. Restarts components, manages jobs, and moves, retries and deletes queued messages.
 
 ---
 
 ## Resilience & Security Core
 
-- **Tool guardrails**: every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). `MCP_TOOL_PROFILE=read-only` rejects every write or destructive call before any SAP request. On authenticated HTTP transports each call needs the scope for its level (`sap.read` ⊂ `sap.write` ⊂ `sap.destructive`, names configurable).
+- **Tool guardrails**: every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). `MCP_TOOL_PROFILE=read-only` rejects every write or destructive call before any SAP request. With authentication each call needs the scope for its level (`sap.read` ⊂ `sap.write` ⊂ `sap.destructive`, names configurable).
+- **Reads separated from writes**: a caller is offered only the tools and actions it may use. With a read token or the read-only profile, `delete`, `deploy`, `purge` and the other changing actions are not in the tool list at all, and tools that only change things are not listed. Every call is still checked. `MCP_TOOL_VISIBILITY=all` lists everything. See [ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md).
+- **Only the tools a deployment is for**: `MCP_ALLOWED_TOOLS` names the tools, or single actions of them, that a deployment offers. An agent that watches integration flows then sees four tools instead of 55 ([operations runbook](docs/operations.md#offering-only-some-tools)).
+- **Changes with a person's approval**: `sap_plan_change` shows what a change would do and changes nothing. With `MCP_APPROVAL=confirm` the client asks its user before every change; with `grant` a change needs an approval that your approval service signed for exactly this change in this state. It works once, and the records name who gave it ([operations runbook](docs/operations.md#changes-with-approval), [ADR 0021](docs/adr/0021-changes-with-approval.md)).
+- **Payloads off by default**: calls that return message bodies, attachments or stored entries are refused with `[PAYLOAD_ACCESS_DISABLED]` unless `MCP_ALLOW_PAYLOAD_ACCESS=true`. Metadata, headers and error texts stay available.
+- **Scripts off by default**: the files of integration artifacts are shown only with `MCP_ALLOW_CONTENT_READS=true`. Secrets that somebody wrote into a script are masked in the usual forms ([operations runbook](docs/operations.md#reading-the-content-of-artifacts), [ADR 0022](docs/adr/0022-reading-the-content-of-artifacts.md)).
 - **Safe URLs**: key predicates and `$filter` literals are built with escaping (`O'Brien` → `'O''Brien'`), caller-supplied predicates are parsed and re-serialized, path segments are encoded and `.`/`..` rejected, absolute URLs are only followed to the configured origin, and SAP and token URLs must use HTTPS (loopback hosts excepted for development).
-- **OAuth2 and CSRF**: tokens and CSRF tokens are cached per domain, refreshed single-flight, invalidated only when they fail, and never cached after a failed refresh. A 401 triggers one token refresh; a 403 on a mutation triggers one CSRF refresh.
-- **Upstream resilience**: one deadline per attempt covers headers and body (`SAP_TIMEOUT_MS`); MCP cancellation aborts the SAP request; GET/HEAD are retried with exponential backoff, full jitter and `Retry-After`; a circuit breaker and a concurrency bulkhead protect each domain; bodies are capped while streaming (`SAP_MAX_RESPONSE_BYTES`). See [ADR 0005](docs/adr/0005-upstream-resilience.md).
-- **Context window protection**: collections are truncated to `SAP_MAX_RESULTS` (default 50) with a pagination note, and result text is capped at `MCP_MAX_RESULT_BYTES` (default 1 MiB).
+- **Published requests only**: a test compares every request of every tool with SAP's API definitions, and the server refuses a request to anything SAP doesn't publish with `[NOT_AVAILABLE]` instead of sending it ([ADR 0015](docs/adr/0015-published-requests-only.md)).
+- **OAuth2 and CSRF**: OAuth2 tokens are cached per domain and CSRF tokens per SAP service, refreshed single-flight, invalidated only when they fail, and never cached after a failed refresh. A 401 triggers one token refresh; a 403 on a mutation triggers one CSRF refresh.
+- **Upstream resilience**: one deadline per attempt covers headers and body (`SAP_TIMEOUT_MS`); MCP cancellation aborts the SAP request; GET/HEAD are retried with exponential backoff, full jitter and `Retry-After`; a circuit breaker and a concurrency bulkhead protect each domain; requests to each SAP service are limited to `SAP_RATE_LIMIT_PER_MINUTE` (default 600), and a 429 from SAP pauses all requests to that service until its `Retry-After` has passed; bodies are capped while streaming (`SAP_MAX_RESPONSE_BYTES`). See [ADR 0005](docs/adr/0005-upstream-resilience.md).
+- **Context window protection**: collections are truncated to `SAP_MAX_RESULTS` (default 50) with a pagination note. A result above `MCP_MAX_RESULT_BYTES` (default 1 MiB) is cut between two entries, so its JSON stays valid.
 - **Output redaction**: credential-like fields (passwords, secrets, API keys, tokens) and Key-Value Map values are masked as `[REDACTED]` in tool results; error results keep SAP's message but not query values or raw HTML. `MCP_REDACT_SECRETS=false` opts out. See [ADR 0008](docs/adr/0008-output-redaction.md).
 - **Stable error codes**: every error result starts with a code such as `[UPSTREAM_NOT_FOUND]` or `[FORBIDDEN_BY_PROFILE]` ([ADR 0007](docs/adr/0007-error-model.md)).
-- **Observability**: structured JSON logs on stderr with redaction, audit records for every write and destructive call, optional Prometheus metrics (`MCP_METRICS_PORT`) and OpenTelemetry tracing ([ADR 0006](docs/adr/0006-observability.md)).
+- **Structured results**: the diagnostic tools publish an output schema and return their result as `structuredContent` next to the text, and every error says in it whether the same call can be sent again. Text that other people wrote stands only in objects named `untrusted`, and `source` names the deployment that answered. `MCP_STRUCTURED_RESULTS=all` does the same for every tool ([operations runbook](docs/operations.md#results-for-programs), [ADR 0016](docs/adr/0016-structured-results.md)).
+- **Observability**: structured JSON logs on stderr with redaction, audit records for every write, destructive and refused call, one log record per SAP request that names the caller and the tool call, optional Prometheus metrics (`MCP_METRICS_PORT`) and OpenTelemetry tracing. Every SAP request carries `X-Correlation-ID` and a W3C `traceparent`, so a call can be followed from the client to SAP ([ADR 0006](docs/adr/0006-observability.md)).
+- **Audit records for a SIEM**: with `MCP_AUDIT_OUTPUT` every tool call and resource read leaves a record of who called, for which person, what, on which object and with which outcome, in a [published format](schemas/agent-audit/v1.json). A change is recorded before SAP is called and refused if that isn't possible. Arguments that name no object appear only as a hash ([operations runbook](docs/operations.md#audit-records-of-agent-calls), [ADR 0017](docs/adr/0017-agent-audit-records.md)).
 
 
 ---
@@ -172,6 +176,14 @@ Copy `.env.example` to `.env` in the root of the project to get started:
 cp .env.example .env
 ```
 
+Set who may call the server: `MCP_AUTH_ISSUER` and `MCP_AUTH_AUDIENCE`, or `MCP_ALLOW_UNAUTHENTICATED=true` to try it on your own computer. Without them it doesn't start.
+
+Then check the settings, the service keys and their [roles at SAP](docs/operations.md#roles-at-sap). The report names what is missing, and the exit code is 1 when something can't work ([how to read it](docs/operations.md#checking-a-deployment)):
+
+```bash
+npx -y sap-integration-suite-mcp-server --check
+```
+
 | Environment Variable | Description | Example / Format |
 |---|---|---|
 | **Cloud Integration (CPI)** | | |
@@ -180,7 +192,7 @@ cp .env.example .env
 | `SAP_CPI_CLIENT_ID` | OAuth2 Client ID | `sb-clone-cpi!b1234...` |
 | `SAP_CPI_CLIENT_SECRET` | OAuth2 Client Secret | `secret...` |
 | **API Management (APIM)** | | |
-| `SAP_APIM_URL` | API Management API Portal base URL | `https://<tenant>.apimanagement.<region>.hana.ondemand.com/apiportal/api/1.0` |
+| `SAP_APIM_URL` | API Management: `url` of the service key (plan `apiportal-apiaccess`) | `https://<region>apiportal.cfapps.<region>.hana.ondemand.com` |
 | `SAP_APIM_TOKEN_URL` | OAuth2 Token Endpoint | `https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token` |
 | `SAP_APIM_CLIENT_ID` | OAuth2 Client ID | `sb-clone-apim!b1234...` |
 | `SAP_APIM_CLIENT_SECRET`| OAuth2 Client Secret | `secret...` |
@@ -190,7 +202,7 @@ cp .env.example .env
 | `SAP_EM_CLIENT_ID` | OAuth2 Client ID | `sb-clone-em!b1234...` |
 | `SAP_EM_CLIENT_SECRET` | OAuth2 Client Secret | `secret...` |
 | **Integration Assessment (IA)** | | |
-| `SAP_IA_URL` | Integration Assessment base API URL | `https://<tenant>.integrationsuite.<region>.hana.ondemand.com/api/v1` |
+| `SAP_IA_URL` | Integration Assessment base API URL: the host in `entities` of the service key | `https://intas-api.cfapps.<region>.hana.ondemand.com` |
 | `SAP_IA_TOKEN_URL` | OAuth2 Token Endpoint | `https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token` |
 | `SAP_IA_CLIENT_ID` | OAuth2 Client ID | `sb-clone-ia!b1234...` |
 | `SAP_IA_CLIENT_SECRET` | OAuth2 Client Secret | `secret...` |
@@ -199,24 +211,43 @@ cp .env.example .env
 | `SAP_OC_USER_SECRET` | User Secret (Header: `User <secret>`) | `usr_secret_abc...` |
 | `SAP_OC_ORG_SECRET` | Organization Secret (Header: `Organization <secret>`) | `org_secret_xyz...` |
 | **Edge Integration Cell (EIC)** | | |
-| `SAP_EIC_URL` | Edge Integration Cell host (the server appends `/api/v1/...` and `/local/api/...`) | `https://<edge-node-host>` |
+| `SAP_EIC_URL` | Edge Integration Cell: API virtual host of the runtime (local API access). To change the partner directory, SAP's cloud access instead: `https://<API host>/location/<runtime location>` | `https://<api-virtual-host>` |
 | `SAP_EIC_TOKEN_URL` | OAuth2 Token Endpoint | `https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token` |
 | `SAP_EIC_CLIENT_ID` | OAuth2 Client ID | `sb-clone-eic!b1234...` |
 | `SAP_EIC_CLIENT_SECRET`| OAuth2 Client Secret | `secret...` |
+| **Credentials from files** | | |
+| `SAP_<SERVICE>_CLIENT_CERT_FILE` / `SAP_<SERVICE>_CLIENT_KEY_FILE` | A client certificate in place of the client secret, for every service with a client ID ([runbook](docs/operations.md#credentials-from-files)) | `/etc/sap/tls.crt`, `/etc/sap/tls.key` |
+| `SAP_<SERVICE>_CLIENT_ID_FILE` / `SAP_<SERVICE>_CLIENT_SECRET_FILE` | Files in place of the values. A new secret in the file needs no restart | `/etc/sap/client-secret` |
+| `SAP_OC_USER_SECRET_FILE` / `SAP_OC_ORG_SECRET_FILE` | The same for Open Connectors | `/etc/sap/user-secret` |
 | **Global Settings** | | |
+| `MCP_CUSTOMER` / `MCP_TENANT` / `MCP_LANDSCAPE` | Names of this deployment: customer, tenant (Default: the host in `SAP_CPI_URL`) and `dev`, `test` or `prod` | `acme`, `acme-test`, `test` |
 | `SAP_MAX_RESULTS` | Maximum records returned per array query (Default: `50`) | `50` |
 | `LOG_LEVEL` | Logging verbosity: `debug`, `info`, `warn`, `error` (Default: `info`) | `info` |
 | `MCP_ENABLE_EXPORT_TOOL` | Registers the read-only `sap_export_get` tool for automated pipelines (Default: `false`) | `true` |
 | `SAP_EXPORT_MAX_BYTES` | Maximum response size returned by `sap_export_get`, in bytes (Default: `15728640` = 15 MB) | `15728640` |
+| `MCP_ENABLE_MESSAGE_LIST` | Registers the read-only `sap_cpi_list_ended_messages` tool for a program that keeps message headers (Default: `false`) | `true` |
 | `MCP_TOOL_PROFILE` | `full` (default) or `read-only` (rejects write and destructive calls) | `read-only` |
 | `MCP_REDACT_SECRETS` | Mask credential-like fields in tool output (Default: `true`) | `true` |
+| `MCP_ALLOW_PAYLOAD_ACCESS` | Allow calls that return message bodies, attachments and stored entries (Default: `false`) | `false` |
+| `MCP_ALLOW_CONTENT_READS` | Offer `sap_cpi_read_artifact_content`, which shows scripts, mappings and schemas of integration artifacts (Default: `false`) | `false` |
+| `MCP_TOOL_VISIBILITY` | `permitted` (default) lists only the tools and actions the caller may use; `all` lists everything | `permitted` |
+| `MCP_ALLOWED_TOOLS` | The only tools this deployment offers, as `<tool>` or `<tool>:<action>`, separated by commas (Default: all). An unknown name stops the start | `sap_cpi_get_process_health,sap_cpi_manage_runtime_artifact:list` |
+| `MCP_STRUCTURED_RESULTS` | Results that also have a structured form: `declared` (Default: the tools with an output schema, and every error), `all` or `off` | `all` |
+| `MCP_AUDIT_OUTPUT` | Where audit records of agent calls go: `stderr` or the absolute path of a file (Default: off). Needs `MCP_CUSTOMER` and a tenant | `stderr` |
+| `MCP_APPROVAL` | What a change needs besides its scope: `off` (Default), `confirm` (the client asks its user) or `grant` (a signed approval). See [Changes with approval](docs/operations.md#changes-with-approval) | `confirm` |
+| `MCP_STATE_KEY` or `MCP_STATE_KEY_FILE` | For `confirm`: at least 32 bytes, the same on every replica | output of `openssl rand -base64 48` |
+| `MCP_APPROVAL_ISSUER` / `MCP_APPROVAL_JWKS_URI` | For `grant`: who signs the approvals, and where the public keys are if the issuer publishes no metadata | `https://approvals.example.com` |
+| `SAP_RATE_LIMIT_PER_MINUTE` / `SAP_RATE_LIMIT_BURST` | Requests per minute to each SAP service (Default: `600`, `0` disables) and the burst before the rate applies (Default: `50`) | `300`, `20` |
 | `SAP_EM_WEBHOOK_ALLOWED_HOSTS` | Optional allowlist for Event Mesh webhook endpoints (`*.example.com` allowed); HTTPS only when set | `hooks.example.com` |
 | **HTTP transport** | | |
 | `MCP_AUTH_ISSUER` / `MCP_AUTH_AUDIENCE` | OIDC issuer and accepted token audience(s); required unless `MCP_ALLOW_UNAUTHENTICATED=true` | `https://idp.example.com`, `https://mcp.example.com/mcp` |
+| `MCP_AUTH_SCOPE_CLAIMS` / `MCP_AUTH_SCOPE_PREFIX` | Token claims that carry scopes (Default: `scope,scp`); prefix of the scope names as clients request them | `scp,roles`, `api://<application id>/` |
+| `MCP_AUTH_SUBJECT_CLAIM` / `MCP_AUTH_ALLOWED_CLIENTS` | Claim that names the caller in logs (Default: `sub`); client applications whose tokens are accepted (Default: every client of the issuer) | `oid`, `<client application id>` |
 | `MCP_ALLOW_UNAUTHENTICATED` | Explicit opt-out from inbound authentication (Default: `false`) | `false` |
 | `HOST` / `PORT` | Bind address (Default: `127.0.0.1`) and port (Default: `3001`; the container image uses `3000`) | `0.0.0.0`, `3000` |
 | `MCP_CORS_ORIGINS` / `MCP_ALLOWED_HOSTS` | Browser origins allowed by CORS; accepted `Host` names | `https://console.example.com` |
-| `MCP_STATELESS` | Serve every request without a session, so any replica can answer it (Default: `false`) | `true` |
+| `MCP_STATELESS` | Serve clients of the MCP revisions before 2026-07-28 without a session too, so any replica can answer them (Default: `false`) | `true` |
+| `MCP_LEGACY_PROTOCOL` | `serve` (Default) or `reject` clients of the MCP revisions before 2026-07-28 | `reject` |
 
 Resilience, limit and observability settings (`SAP_TIMEOUT_MS`, `SAP_RETRY_*`, `SAP_CIRCUIT_*`, `SAP_MAX_CONCURRENCY`, `MCP_MAX_RESULT_BYTES`, `MCP_METRICS_PORT`, session limits and more) are listed with their defaults in [`.env.example`](.env.example) and the [operations runbook](docs/operations.md).
 
@@ -243,10 +274,15 @@ Guarantees:
   - A path must start with `/`.
   - It must not contain a host or scheme, traversal segments (`.`, `..`, or percent-encoded variants), `?`, `#`, `\`, whitespace or control characters.
   - Query parameters go through `query`.
+  - It must lie in a service that SAP publishes for the domain; anything else answers `[NOT_AVAILABLE]` and is not sent.
 - **Size caps.** JSON and binary bodies are streamed and rejected once they exceed the limit (`[PAYLOAD_TOO_LARGE]`), before anything is buffered.
 - **Redaction.** JSON output follows the same redaction policy as the other tools; binary archives are returned unchanged.
+- **Payloads need the switch.** `$value` of message store entries, attachments, traced messages, B2B documents, data store entries, variables, JMS messages and log files is refused with `[PAYLOAD_ACCESS_DISABLED]` unless `MCP_ALLOW_PAYLOAD_ACCESS=true`. Design-time archives are not affected.
+- **Traceable.** Requests carry the correlation and trace ids of the tool call and are logged with the caller.
 - **Stable error codes.** `[DOMAIN_NOT_CONFIGURED]`, `[INVALID_REQUEST]`, `[PAYLOAD_TOO_LARGE]` and the other codes of the [error model](docs/adr/0007-error-model.md) prefix error texts so pipelines can branch on them.
 
+> SAP's API Policy forbids systematic and large-scale extraction. When a use of this tool would count as that is described in [SAP's API Policy and this server](docs/sap-api-policy.md#4-reading-in-bulk-and-the-export-tool).
+>
 > Clients that share a server with interactive LLM agents should hide `sap_export_get` from the agent's tool list, because raw pages and base64 archives are not suitable for chat context.
 
 ---
@@ -258,15 +294,33 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 ### 1. Cloud Integration (CPI)
 
 #### Tools
-- `sap_cpi_query_entities`: Generic OData v2 query engine supporting collections: `IntegrationPackages`, `IntegrationDesigntimeArtifacts`, `IntegrationRuntimeArtifacts`, `MessageProcessingLogs`, `DataStores`, `DataStoreEntries`, `Variables`, `KeystoreEntries`, `UserCredentials`, `CertificateUserMappings`, `Partners`, `AuthorizedUsers`, `AlternativePartners`. Supports `$filter`, `$select`, `$orderby`, `$expand`, `$top`, and `$skip`.
-- `sap_cpi_get_entity`: Retrieve a single CPI entity by ID or key predicate.
+- `sap_cpi_query_entities`: Generic OData v2 query engine supporting collections: `IntegrationPackages`, `IntegrationDesigntimeArtifacts`, `IntegrationRuntimeArtifacts`, `MessageProcessingLogs`, `DataStores`, `DataStoreEntries`, `Variables`, `KeystoreEntries`, `UserCredentials`, `CertificateUserMappings`, `Partners`, `AuthorizedUsers`, `AlternativePartners`. Supports `$filter`, `$select`, `$orderby`, `$expand`, `$top`, and `$skip`; SAP offers only paging for data stores, their entries and variables, and lists `IntegrationDesigntimeArtifacts` per package (`sap_cpi_manage_package`).
+- `sap_cpi_get_entity`: Retrieve a single CPI entity by ID, or by key predicate where SAP uses several keys.
 - `sap_cpi_manage_package`: Inspect, create, update, or delete Integration Packages.
-- `sap_cpi_manage_designtime_artifact`: Manage iFlows, value mappings, and script collections (get details, list configurations, deploy artifact).
+- `sap_cpi_manage_designtime_artifact`: Manage iFlows, value mappings, and script collections (get details, list configurations, deploy artifact, see how a deployment went).
 - `sap_cpi_manage_runtime_artifact`: Query worker node deployment status, inspect runtime errors, or undeploy artifacts.
-- `sap_cpi_get_message_processing_logs`: Query MPLs with filtering by status (`COMPLETED`, `FAILED`, `PROCESSING`), time range, or fetch error information, run steps, and attachments.
-- `sap_cpi_manage_data_store`: Query data stores, inspect entries, read message payloads, and manage variables.
+- `sap_cpi_get_message_processing_logs`: List message processing logs (MPL) by status, integration flow and time window, or read one message: summary, error with its text, its runs, attachments and custom header properties.
+- `sap_cpi_manage_data_store`: Query data stores, inspect and delete entries, and manage variables.
 - `sap_cpi_manage_security_material`: Inspect keystore entries, view certificate expiration dates, and list deployed credentials.
-- `sap_cpi_manage_partner_directory`: CRUD operations for B2B Partners, Authorized Users, and Alternative Partners.
+- `sap_cpi_manage_partner_directory`: Read B2B Partners, string and binary Parameters, Authorized Users, and Alternative Partners.
+- `sap_cpi_read_artifact_content`: The files of a saved integration flow, script collection, message mapping or value mapping: a list with sizes and hashes, the text of a script, mapping or schema, and the files that differ between two versions. SAP has the current version only, and blocks the download at present (SAP Note 3869706); the tool says so then. Secrets in them are masked in the usual forms, and the model of a flow isn't shown. Needs `MCP_ALLOW_CONTENT_READS=true` ([ADR 0022](docs/adr/0022-reading-the-content-of-artifacts.md)).
+- `sap_cpi_manage_messaging_queues`: JMS broker capacity, queues with their depth, and the messages in a queue with status, retries and processing log. Moves, retries and deletes messages; a move or a retry has to say which messages it means ([ADR 0018](docs/adr/0018-moving-and-retrying-jms-messages.md)).
+
+Diagnostic tools answer an operations question in one call with a short, structured result. They only read, and they never return message bodies:
+
+- `sap_cpi_find_messages_by_business_key`: Find messages by application message ID, correlation ID, message GUID, or the value of a custom header property such as an order number. With `includeRelated` it follows a document into the other flows that processed it, with status and error. `messageFilter` narrows it to the messages of one interface.
+- `sap_cpi_summarize_failures`: Messages of a time window that failed, were escalated or are being retried, grouped by integration flow, with counts, failure rate, first and last failure and the distinct errors, each with a fingerprint. `messageFilter` narrows it to one interface.
+- `sap_cpi_get_process_health`: Deployment status, message counts by status, failure rate, latest error, how many messages completed since, how many had an error after the last success, the oldest message in process, the messages from before the window that aren't finished, and a verdict (`healthy`, `degraded`, `failing`, `no_messages`, `not_deployed`) for one integration flow. If several interfaces share the flow, `messageFilter` gets the numbers of one of them, by sender, receiver, application message type or a custom header ([One interface of a shared flow](docs/operations.md#one-interface-of-a-shared-flow)).
+- `sap_cpi_check_expiring_security_material`: Keystore entries and certificate-to-user mappings that have expired or expire within a number of days.
+- `sap_cpi_get_inbound_access_log`: The HTTP access log of the runtime node: inbound calls with client, user, path and status, for example every call that was refused. SAP documents this API for Neo; a test tenant on Cloud Foundry has it too, and one without it gets an answer that says what to check instead.
+- `sap_cpi_list_recent_changes`: What was last changed in a time window, newest first: deployed artifacts, keystore entries, user credentials and OAuth2 client credentials. Names and times only; who made a change appears on request.
+- `sap_cpi_describe_integration_flow`: What one integration flow is made of: package, versions, whether a message or a timer starts it, endpoints, channels with adapter, address and credential alias, how its exception subprocesses end, externalized parameters with secrets masked, names of custom headers, how many recent messages have an application message ID, messages per day, and a [hash of its content](docs/content-hash.md).
+
+One tool isn't for a question, but for a program that keeps message headers for longer than SAP does. It is there only with `MCP_ENABLE_MESSAGE_LIST=true`, because SAP's API Policy [restricts reading in bulk](docs/sap-api-policy.md#a-program-that-keeps-message-headers):
+
+- `sap_cpi_list_ended_messages`: The headers of all messages that ended in a time window, up to 1,000 at a time, in a fixed order and without gaps: status, times, IDs, sender, receiver, message type and custom status. On request also the custom header properties you name, up to 100 messages at a time, and error texts with their fingerprints. Every page says which time span it covers, so the next run knows where to start ([Listing every message](docs/operations.md#listing-every-message)).
+
+SAP's log doesn't hold every message on every tenant. The field `basis` says what a result rests on, and why there is no failure rate when the log can't carry one ([What the message diagnostics rest on](docs/operations.md#what-the-message-diagnostics-rest-on)).
 
 #### Resources
 - `sap://cpi/packages`: Summary catalog of all Integration Packages.
@@ -274,7 +328,7 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 - `sap://cpi/failed-messages`: Recent failed message processing logs.
 
 #### Prompts
-- `cpi-troubleshoot-failed-messages`: Root-cause diagnosis workflow for failed executions and stack traces.
+- `cpi-troubleshoot-failed-messages`: Diagnosis of one message or of the recent failures, from the summary down to the single error.
 - `cpi-audit-security-artifacts`: Audit keystore certificates, credentials, and user mappings.
 - `cpi-inspect-package`: Inspect package contents and cross-reference active runtime deployments.
 
@@ -283,14 +337,14 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 ### 2. API Management (APIM)
 
 #### Tools
-- `sap_apim_query_entities`: Query collections: `APIProxies`, `APIProducts`, `APIProviders`, `Applications`, `Developers`, `KeyMapEntries`, `CertificateStores`, `VirtualHosts`, `Subscriptions`, `RatePlans`.
-- `sap_apim_manage_proxy`: Inspect, configure, list policies, or delete API Proxies.
+- `sap_apim_query_entities`: Query collections: `APIProxies`, `APIProducts`, `APIProviders`, `Applications`, `Developers`, `KeyMapEntries`, `CertificateStores`, `VirtualHosts`. SAP offers no request for `Subscriptions` and `RatePlans`; they answer `[NOT_AVAILABLE]`.
+- `sap_apim_manage_proxy`: Inspect API Proxies with their endpoints and policies, create, or delete them.
 - `sap_apim_manage_product`: Manage API Products, bundle proxies, set rate limits and quotas, publish, or delete.
 - `sap_apim_manage_provider`: Manage backend API Provider connectivity destinations, hosts, ports, and SSL settings.
 - `sap_apim_manage_key_value_map`: Inspect and manage Key-Value Maps (KVM) for configurations and environment parameters.
-- `sap_apim_manage_application`: Inspect developer apps, retrieve API keys/credentials, and list subscriptions.
+- `sap_apim_manage_application`: Inspect developer apps, their API Products and their API key.
 - `sap_apim_get_analytics`: Retrieve API traffic volumes, response latency, and HTTP error rate metrics.
-- `sap_apim_manage_certificate_store`: Inspect Keystores, Truststores, and Certificates.
+- `sap_apim_manage_certificate_store`: Inspect Keystores and Truststores. SAP offers no request for the certificates in them.
 
 #### Resources
 - `sap://apim/proxies`: List of registered API Proxies.
@@ -310,7 +364,7 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 - `sap_em_manage_queue`: List queues, inspect queue capacity/unacknowledged message counts, create, update, purge, or delete queues.
 - `sap_em_manage_queue_subscription`: Manage topic subscriptions for queues (subscribe, unsubscribe, list).
 - `sap_em_publish_message`: Publish synchronous messages or CloudEvents to topics or queues.
-- `sap_em_consume_message`: Consume a message from a queue; it stays in the queue unless `autoAcknowledge` is true.
+- `sap_em_consume_message`: Consume a message from a queue; it stays in the queue unless `autoAcknowledge` is true. Returns the message body, so it needs `MCP_ALLOW_PAYLOAD_ACCESS=true`.
 - `sap_em_acknowledge_message`: Acknowledge a consumed message by the `messageId` that `sap_em_consume_message` returned, which removes it from the queue.
 - `sap_em_manage_webhook_subscription`: Manage webhook push subscriptions, check handshake status, pause, or resume.
 
@@ -383,7 +437,9 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 - `sap_eic_manage_message_store`: Inspect persisted message store entries, payloads (`$value`), and attachments.
 - `sap_eic_manage_messaging_queues`: Monitor JMS/Solace broker status, queues, messages, payloads, and execute message move or retry actions.
 - `sap_eic_manage_data_stores`: Inspect edge data stores, entries, variables, and download stored payloads.
-- `sap_eic_manage_partner_directory`: Manage B2B Partner Directory entities and string/binary parameters.
+
+The payload actions of these three tools (`get_entry_payload`, `get_attachment_payload`, `get_message_payload`, `get_variable_payload`) need `MCP_ALLOW_PAYLOAD_ACCESS=true`.
+- `sap_eic_manage_partner_directory`: Read B2B Partner Directory entities and string/binary parameters. SAP offers changes only through its cloud access (`https://<API host>/location/<runtime location>` in `SAP_EIC_URL`).
 
 #### Resources
 - `sap://eic/components`: Overview of Edge microservice components and pods.
@@ -417,21 +473,15 @@ cd sap-integration-suite-mcp-server
 npm install
 ```
 
-Without a clone, run the published package with `npx -y sap-integration-suite-mcp-server` or the [container image](#docker--containerization). The server is listed in the [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.ridvanpolat/sap-integration-suite-mcp-server) as `io.github.ridvanpolat/sap-integration-suite-mcp-server`.
+Without a clone, run the published package with `npx -y sap-integration-suite-mcp-server`, which takes its settings from the environment or from `.env` in the working directory, or the [container image](#docker--containerization). The server is listed in the [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.ridvanpolat/sap-integration-suite-mcp-server) as `io.github.ridvanpolat/sap-integration-suite-mcp-server`.
 
 ### Available Scripts
 
-The project includes purpose-built scripts for development, testing, and production across all transports:
-
-| Command | Transport / Target | Description |
+| Command | Target | Description |
 |---|---|---|
-| `npm run start:stdio` | STDIO (Production) | Runs the compiled server over STDIO (`node dist/index.js`) |
-| `npm run start:streamable-http` | Streamable HTTP (Prod) | Runs compiled server over Streamable HTTP (`node dist/streamable-http.js`) |
-| `npm run dev:stdio` | STDIO (TypeScript) | Runs STDIO mode with `tsx` (`tsx src/index.ts`) |
-| `npm run dev:streamable-http` | Streamable HTTP (TS) | Runs Streamable HTTP mode with `tsx` |
-| `npm run run:stdio` | STDIO (Dev Reload) | Live-reloading STDIO runner (`tsx watch`) |
-| `npm run run:streamable-http` | Streamable HTTP (Reload)| Live-reloading Streamable HTTP runner (`tsx watch`) |
-| `npm run dev` | STDIO (tsx) | Alias of `dev:stdio` |
+| `npm start` | Server | Runs the compiled server (`node dist/streamable-http.js`); same as `start:streamable-http` |
+| `npm run dev` | Server | Runs it from the TypeScript sources with `tsx`; same as `dev:streamable-http` |
+| `npm run run:streamable-http` | Server | The same, and starts it again after each change |
 | `npm test` | Testing | Runs the test suite once (`vitest run`) |
 | `npm run test:coverage` | Testing | Runs the tests with the coverage gates |
 | `npm run test:watch` | Testing | Runs tests in watch mode |
@@ -439,20 +489,19 @@ The project includes purpose-built scripts for development, testing, and product
 | `npm run typecheck:test` | Lint | Type-checks tests and scripts (`tsconfig.test.json`) |
 | `npm run format` / `format:check` | Formatting | Prettier |
 | `npm run verify` | Gate | Lint, type checks, formatting, tests with coverage, build |
-| `npm run build` | Build | Cleans `dist/` and compiles `src/` |
-| `npm run docs:tools` | Docs | Regenerates [`docs/tools.md`](docs/tools.md) from the tool schemas |
+| `npm run build` | Build | Cleans `dist/` and compiles `src/`; then `build:types` writes the types for [programs](#reading-an-integration-flow-from-a-file) |
+| `npm run docs:tools` | Docs | Regenerates [`docs/tools.md`](docs/tools.md) and the role tables of the [runbook](docs/operations.md#roles-at-sap) |
 | `npm run perf` | Performance | Load test against a local stub ([docs/performance.md](docs/performance.md)) |
-| `npm run generate` | Code Generation | Regenerates `src/generated/` from `specs/` (not compiled; see ADR 0010) |
 
 ### Local Development & Typecheck
 
-Run the server directly with TypeScript execution:
+Run the server directly from its TypeScript sources. It takes its settings from `.env`, and needs `MCP_AUTH_*` or `MCP_ALLOW_UNAUTHENTICATED=true` there:
 
 ```bash
-# Start server in development mode (STDIO)
+# Start the server (http://127.0.0.1:3001/mcp)
 npm run dev
 
-# Or run with live-reloading in Streamable HTTP mode
+# Or start it again after each change
 npm run run:streamable-http
 
 # Lint, type checks, formatting, tests with coverage and build — the CI gate
@@ -467,7 +516,7 @@ The tests run with Vitest and never touch the network: a global guard fails any 
 - **Unit and property tests** for the OData builder, error model, redaction, access classification and configuration (`tests/core`).
 - **Security regressions** for each finding of the review (`tests/security`, `tests/regression`).
 - **Fault injection** against a local stub SAP server: 5xx, 429 with `Retry-After`, stalled bodies, slow headers, malformed JSON, oversized bodies, connection resets, token expiry, circuit breaker, bulkhead and cancellation (`tests/resilience`).
-- **Transport integration**: STDIO and Streamable HTTP as child processes, with real JWTs from a local issuer (`tests/integration`, `tests/transports`).
+- **Transport integration**: the server as a child process, with real JWTs from a local issuer (`tests/integration`, `tests/transports`).
 - **Observability**: log schema, secret scanning of all log output, audit records, metrics and an end-to-end trace (`tests/observability`).
 
 ```bash
@@ -488,25 +537,16 @@ Compile TypeScript to JavaScript in the `dist` directory:
 npm run build
 ```
 
-Verify production entry points run cleanly:
+Then start it:
 
 ```bash
-# STDIO entry point
-npm run start:stdio
-
-# Streamable HTTP entry point (http://127.0.0.1:3001/mcp) — needs MCP_AUTH_* or MCP_ALLOW_UNAUTHENTICATED=true
-npm run start:streamable-http
+# http://127.0.0.1:3001/mcp — needs MCP_AUTH_* or MCP_ALLOW_UNAUTHENTICATED=true
+npm start
 ```
 
-### Generating Types & Metadata from OpenAPI Specs
+### SAP API definitions
 
-If you update the OpenAPI/Swagger YAML specifications in the `specs/` directory, regenerate the TypeScript types and metadata constants:
-
-```bash
-npm run generate
-```
-
-This rewrites `src/generated/`. The generated types are not imported by the server and are excluded from the build and the package; whether to keep or delete them is an open owner decision ([ADR 0010](docs/adr/0010-generated-code-and-sse.md)).
+`specs/` holds SAP's published API definitions (OpenAPI and Swagger YAML) for each service. They are the reference for the requests the tools send: `tests/conformance/` compares every request with them, and `npm run verify` fails on one that SAP doesn't publish ([ADR 0015](docs/adr/0015-published-requests-only.md)). They are not compiled or shipped. The types once generated from them were never used and have been deleted ([ADR 0010](docs/adr/0010-generated-code-and-sse.md)).
 
 ---
 
@@ -516,7 +556,7 @@ The multi-stage `Dockerfile`:
 - uses `node:24-alpine` pinned by digest (Dependabot updates it) and applies Alpine security updates while building;
 - installs production dependencies in a build stage and ships only Node.js, the compiled `dist/` and those dependencies: npm, npx, Corepack and Yarn are not in the image;
 - runs as the unprivileged `node` user under `tini`, works with a read-only root filesystem (`--read-only --tmpfs /tmp`), and declares a `HEALTHCHECK` against `/livez`;
-- defaults to Streamable HTTP on port 3000 with `HOST=0.0.0.0`; it still requires authentication or the explicit opt-out.
+- listens on port 3000 with `HOST=0.0.0.0`; it still requires authentication or the explicit opt-out.
 
 ### 1. Pull the Docker Image from GHCR
 
@@ -526,18 +566,7 @@ The server is distributed as a pre-built container image via the GitHub Containe
 docker pull ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:latest
 ```
 
-### 2. Run Container in STDIO Mode
-
-The image's default command starts Streamable HTTP, so name the STDIO entry point explicitly:
-
-```bash
-docker run -i --rm --no-healthcheck \
-  --env-file .env \
-  ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:latest \
-  node dist/index.js
-```
-
-### 3. Run Container in Streamable HTTP Mode (Port 3001)
+### 2. Run the Container (Port 3001)
 
 ```bash
 docker run -d --rm \
@@ -560,194 +589,121 @@ curl http://localhost:3001/readyz
 # {"status":"ready"}
 ```
 
-### 4. Kubernetes
+### 3. Kubernetes
 
 [`deploy/kubernetes`](deploy/kubernetes/README.md) is an example with two stateless replicas in a namespace that enforces the restricted Pod Security Standard: read-only root filesystem, probes, graceful shutdown, a PodDisruptionBudget and a NetworkPolicy. CI deploys it to a kind cluster.
 
 
 ---
 
-## MCP Client Configuration Guide
+## Connecting MCP Clients
 
-Below are production configuration snippets for connecting the server to standard MCP clients. Replace `/path/to/sap-integration-suite-mcp-server` with your absolute repository path.
+Start the server, then give its address to the client: `https://mcp.example.com/mcp` below. TLS ends at the gateway or ingress in front of the server.
 
-### Claude Desktop
+- **Signing in**: every request needs an access token of your issuer (`MCP_AUTH_ISSUER`) for this server (`MCP_AUTH_AUDIENCE`). A client that implements MCP authorization gets one by itself: the server's `401` answer leads it to the issuer, and the user signs in there. What to register at Microsoft Entra ID is in [Identity providers and gateways](docs/gateways.md).
+- **With a token that you already have**, add the header `Authorization: Bearer <access token>` to the entry, and keep the token itself out of the file.
+- **On your own computer**, to try it out: start the server with `MCP_ALLOW_UNAUTHENTICATED=true` and use `http://127.0.0.1:3001/mcp`. Nobody has to sign in then, so leave `HOST` as it is.
 
-Edit your Claude Desktop configuration file:
-- **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
-- **Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
+The entries below come from the documentation of each client (December 2026) and haven't been tried with each of them; the tests connect with the official TypeScript and Python SDKs. If a format has changed, follow the link.
+
+### Claude Code
+
+```bash
+claude mcp add --transport http sap-integration-suite https://mcp.example.com/mcp
+```
+
+Then sign in with `/mcp` ([documentation](https://code.claude.com/docs/en/mcp)). An issuer that knows only registered clients needs `--client-id` and `--callback-port` as well.
+
+### Claude Desktop and claude.ai
+
+Add the server as a custom connector in the settings ([documentation](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)). Claude then connects from Anthropic's cloud and not from your computer. So the address has to be reachable from the internet over HTTPS, or through an MCP tunnel of your organization. The file `claude_desktop_config.json` is for servers that the app starts itself, which this one no longer supports.
+
+### Cursor
+
+`.cursor/mcp.json` in the workspace ([documentation](https://cursor.com/docs/mcp)):
 
 ```json
 {
   "mcpServers": {
-    "sap-integration-suite": {
-      "command": "node",
-      "args": [
-        "/path/to/sap-integration-suite-mcp-server/dist/index.js"
-      ],
-      "env": {
-        "SAP_CPI_URL": "https://<tenant>.it-cpi018.cfapps.<region>.hana.ondemand.com/api/v1",
-        "SAP_CPI_TOKEN_URL": "https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token",
-        "SAP_CPI_CLIENT_ID": "sb-cpi-client",
-        "SAP_CPI_CLIENT_SECRET": "cpi-secret",
-
-        "SAP_APIM_URL": "https://<tenant>.apimanagement.<region>.hana.ondemand.com/apiportal/api/1.0",
-        "SAP_APIM_TOKEN_URL": "https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token",
-        "SAP_APIM_CLIENT_ID": "sb-apim-client",
-        "SAP_APIM_CLIENT_SECRET": "apim-secret",
-
-        "SAP_MAX_RESULTS": "50",
-        "LOG_LEVEL": "info"
-      }
-    }
+    "sap-integration-suite": { "url": "https://mcp.example.com/mcp" }
   }
 }
 ```
 
-> **Tip**: The package also installs a `sap-integration-suite-mcp-server` command (STDIO), so `"command": "npx", "args": ["-y", "sap-integration-suite-mcp-server"]` works without cloning. To run from source without compiling, use `npx tsx`:
-> ```json
-> "command": "npx",
-> "args": ["tsx", "/path/to/sap-integration-suite-mcp-server/src/index.ts"]
-> ```
+### VS Code
 
-### Cursor IDE
-
-Create or update `.cursor/mcp.json` in your workspace or global Cursor settings:
+`.vscode/mcp.json` in the workspace ([documentation](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)):
 
 ```json
 {
-  "mcpServers": {
-    "sap-integration-suite": {
-      "command": "node",
-      "args": [
-        "/path/to/sap-integration-suite-mcp-server/dist/index.js"
-      ],
-      "env": {
-        "SAP_CPI_URL": "https://<tenant>.it-cpi018.cfapps.<region>.hana.ondemand.com/api/v1",
-        "SAP_CPI_TOKEN_URL": "https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token",
-        "SAP_CPI_CLIENT_ID": "your-client-id",
-        "SAP_CPI_CLIENT_SECRET": "your-client-secret"
-      }
-    }
+  "servers": {
+    "sap-integration-suite": { "type": "http", "url": "https://mcp.example.com/mcp" }
   }
 }
 ```
 
-### VS Code (Cline / Roo Code / Claude Dev)
+An issuer that knows only registered clients needs `"oauth": { "clientId": "<client ID>" }` in the entry.
 
-In VS Code with the Cline extension, add the server configuration to your MCP settings file (`claude_mcp_settings.json`):
-
-```json
-{
-  "mcpServers": {
-    "sap-integration-suite": {
-      "command": "node",
-      "args": [
-        "/path/to/sap-integration-suite-mcp-server/dist/index.js"
-      ],
-      "env": {
-        "SAP_CPI_URL": "https://<tenant>.it-cpi018.cfapps.<region>.hana.ondemand.com/api/v1",
-        "SAP_CPI_TOKEN_URL": "https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token",
-        "SAP_CPI_CLIENT_ID": "your-client-id",
-        "SAP_CPI_CLIENT_SECRET": "your-client-secret",
-        "SAP_EM_URL": "https://enterprise-messaging-pubsub.cfapps.<region>.hana.ondemand.com",
-        "SAP_EM_TOKEN_URL": "https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token",
-        "SAP_EM_CLIENT_ID": "your-em-id",
-        "SAP_EM_CLIENT_SECRET": "your-em-secret"
-      },
-      "disabled": false,
-      "autoApprove": []
-    }
-  }
-}
-```
+In the Cline extension, the entry goes under `mcpServers` in `cline_mcp_settings.json`, with `"type": "streamableHttp"` ([documentation](https://docs.cline.bot/mcp/connecting-to-a-remote-server)).
 
 ### Zed Editor
 
-In Zed, add the context server definition to your `settings.json`:
+`settings.json` ([documentation](https://zed.dev/docs/ai/mcp)):
 
 ```json
 {
   "context_servers": {
-    "sap-integration-suite": {
-      "command": {
-        "path": "node",
-        "args": [
-          "/path/to/sap-integration-suite-mcp-server/dist/index.js"
-        ],
-        "env": {
-          "SAP_CPI_URL": "https://<tenant>.it-cpi018.cfapps.<region>.hana.ondemand.com/api/v1",
-          "SAP_CPI_TOKEN_URL": "https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token",
-          "SAP_CPI_CLIENT_ID": "your-client-id",
-          "SAP_CPI_CLIENT_SECRET": "your-client-secret"
-        }
-      }
-    }
+    "sap-integration-suite": { "url": "https://mcp.example.com/mcp" }
   }
 }
 ```
 
-### Remote / Network Clients (Streamable HTTP)
+### Your own agent
 
-When the server runs in a container, a Kubernetes pod or as a service, clients connect over HTTP. Every request must carry `Authorization: Bearer <access token>` issued by the configured issuer for the configured audience; clients that implement MCP authorization discover the issuer from the `401` challenge and the protected-resource metadata. For local experiments only, start the server with `MCP_ALLOW_UNAUTHENTICATED=true`.
+Use an MCP SDK with its transport for Streamable HTTP. [`tests/python/client.py`](tests/python/client.py) shows it in Python, with a bearer token. What programs can rely on in the answers is in [Results for programs](docs/operations.md#results-for-programs).
 
-#### Streamable HTTP Endpoint
+---
 
-Start the server using `npm run start:streamable-http` (port 3001; the Docker image uses 3000):
+## Reading an Integration Flow from a File
 
-```json
-{
-  "mcpServers": {
-    "sap-integration-suite-http": {
-      "url": "http://localhost:3001/mcp",
-      "headers": { "Authorization": "Bearer <access token>" }
-    }
-  }
-}
+A program that has the ZIP archive of an integration flow, for example from a version control system, can read it with the code that `sap_cpi_describe_integration_flow` uses. It needs neither the server nor a connection to SAP:
+
+```ts
+import { readFile } from "node:fs/promises";
+import { readFlowContent } from "sap-integration-suite-mcp-server/flow-content";
+
+const { hash, startedBy, channels, exceptionSubprocesses, notes } = await readFlowContent(
+  await readFile("orders.zip"),
+  new Map([["ERP_Host", "erp.acme.example"]]), // the value for {{ERP_Host}} in a channel
+);
 ```
 
-#### Docker Container (STDIO Pass-Through)
+`notes` says what couldn't be read. The same entry point has `readZip`, which returns the files of an archive within limits that you set, and `namesSecret`, which says whether a parameter with this name may hold a secret. Types are included.
 
-You can also run the containerized server directly through any MCP client supporting child process STDIO:
-
-```json
-{
-  "mcpServers": {
-    "sap-integration-suite": {
-      "command": "docker",
-      "args": [
-        "run",
-        "-i",
-        "--rm",
-        "--no-healthcheck",
-        "--env-file",
-        "/path/to/.env",
-        "ghcr.io/ridvanpolat/sap-integration-suite-mcp-server:latest",
-        "node",
-        "dist/index.js"
-      ]
-    }
-  }
-}
-```
+The version of the package covers these three functions. It doesn't cover the other files below `dist`, although a program can import them ([ADR 0028](docs/adr/0028-reading-an-integration-flow-from-a-file.md)).
 
 ---
 
 ## Security & Compliance
 
-- **Identity model**: each SAP domain uses one technical identity per process (OAuth2 client credentials or Open Connectors secrets). Every authenticated MCP user acts in SAP with that identity; per-user identity toward SAP is not implemented ([ADR 0011](docs/adr/0011-per-user-identity-toward-sap.md)). Grant the SAP service keys only the roles you need, and use `MCP_TOOL_PROFILE=read-only` for monitoring deployments.
-- **Inbound authentication**: the HTTP transport requires OAuth 2.0 bearer tokens or the explicit `MCP_ALLOW_UNAUTHENTICATED=true` opt-out; STDIO relies on the local process boundary.
+- **Who is responsible**: this is community software that you deploy and operate yourself; it is not an SAP product. The split between this project and the operator, and where the server stands on SAP's requirements for third-party MCP servers, is in [section 11 of the operations runbook](docs/operations.md#11-responsibilities).
+- **SAP's API Policy**: which rules SAP sets for calling its APIs, what the server does about each one, and what you have to settle before production use is in [SAP's API Policy and this server](docs/sap-api-policy.md).
+- **Identity model**: each SAP domain uses one technical identity per process (OAuth2 client credentials or Open Connectors secrets). Every authenticated MCP user acts in SAP with that identity; per-user identity toward SAP is not implemented ([ADR 0011](docs/adr/0011-per-user-identity-toward-sap.md)). The caller is named in this server's logs and [audit records](docs/operations.md#audit-records-of-agent-calls), with the correlation and trace ids sent to SAP. Grant the SAP service keys only the [roles you need](docs/operations.md#roles-at-sap), and use `MCP_TOOL_PROFILE=read-only` for monitoring deployments.
+- **Inbound authentication**: the server requires OAuth 2.0 bearer tokens issued for it, or the explicit `MCP_ALLOW_UNAUTHENTICATED=true` opt-out. Keep it on behind a gateway and inside a private network ([gateways](docs/gateways.md)).
+- **Least exposure to the model**: a caller is offered only the tools and actions its token allows, and message bodies and stored entries are returned only with `MCP_ALLOW_PAYLOAD_ACCESS=true` ([ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md)).
 - **No credential storage**: tokens and CSRF state live in process memory only.
 - **Log hygiene**: logs never contain authorization headers, cookies, CSRF tokens, client secrets or request payloads at info level; a test scans all log output for these patterns.
 - **Transport security**: SAP service and token URLs must use HTTPS; plain HTTP is rejected by configuration validation except for loopback hosts (local development).
-- **Model-facing output**: secrets are masked by default and SAP-sourced text is returned as data. Treat tool results as untrusted input in your agent.
+- **Model-facing output**: secrets are masked by default and SAP-sourced text is returned as data. Treat tool results as untrusted input in your agent. [Structured results](docs/operations.md#results-for-programs) keep text by others apart from everything else.
 - **Reporting vulnerabilities**: see [SECURITY.md](SECURITY.md).
 
 ---
 
 ## Further Documentation
 
-- [Operations runbook](docs/operations.md): ports, environment variables, probes, metrics, logs, tracing, scaling and shutdown
+- [Operations runbook](docs/operations.md): ports, environment variables, self-check, roles at SAP, probes, metrics, logs, audit records, tracing, scaling and shutdown
+- [SAP's API Policy and this server](docs/sap-api-policy.md): SAP's rules, rate limits, the route for agents, bulk reads
+- [Identity providers and gateways](docs/gateways.md): Microsoft Entra ID, Azure API Management, the MCP Gateway of SAP Integration Suite
 - [Tool reference](docs/tools.md): every tool with access level, annotations and parameters (generated)
 - [Architecture decision records](docs/adr/README.md)
 - [Performance budgets and capacity model](docs/performance.md)

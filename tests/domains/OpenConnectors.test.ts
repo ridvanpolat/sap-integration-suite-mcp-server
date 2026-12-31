@@ -15,8 +15,9 @@
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { setupServer } from "msw/node";
-import { http, HttpResponse } from "msw";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { STRICT_MSW } from "../support/msw.js";
+import { http, HttpResponse } from "msw/http";
+import { McpServer } from "@modelcontextprotocol/server";
 
 import OpenConnectorsDomain, { OC_PATHS } from "../../src/domains/OpenConnectors/index.js";
 import { createDomainContext } from "../../src/core/domain.js";
@@ -31,7 +32,7 @@ const BASE_URL = "https://api.openconnectors.eu10.hana.ondemand.com";
 
 const server = setupServer();
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen(STRICT_MSW));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
@@ -418,6 +419,8 @@ describe("Open Connectors Tools & Resources Execution", () => {
       const activityRes = await callTool("sap_oc_get_usage_analytics", {
         category: "activity",
         interval: "day",
+        from: "2026-10-01",
+        to: "2026-10-31",
       });
       expect(activityRes.isError).toBe(false);
       expect(activityRes.content[0].text).toContain("120");
@@ -479,15 +482,15 @@ describe("Open Connectors Tools & Resources Execution", () => {
       expect(elementsResource.contents[0].text).toContain("Jira Cloud");
     });
 
-    it("registers prompts and generates prompt messages", () => {
-      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { callback: Function }> })
+    it("registers prompts and generates prompt messages", async () => {
+      const registeredPrompts = (mcpServer as unknown as { _registeredPrompts: Record<string, { handler: Function }> })
         ._registeredPrompts;
 
       expect(registeredPrompts["oc-inspect-connector"]).toBeDefined();
       expect(registeredPrompts["oc-troubleshoot-instance"]).toBeDefined();
       expect(registeredPrompts["oc-design-vdr"]).toBeDefined();
 
-      const promptRes = registeredPrompts["oc-inspect-connector"]!.callback({
+      const promptRes = await registeredPrompts["oc-inspect-connector"]!.handler({
         elementKey: "hubspot",
       });
 

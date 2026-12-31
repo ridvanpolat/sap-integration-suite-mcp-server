@@ -17,8 +17,8 @@
 #   runs for the target platform.
 # - Runs as the unprivileged `node` user under tini; compatible with a read-only
 #   root filesystem (`--read-only --tmpfs /tmp`).
-# - Binds 0.0.0.0 inside the container; the HTTP transport still refuses to start
-#   without inbound authentication unless MCP_ALLOW_UNAUTHENTICATED=true.
+# - Binds 0.0.0.0 inside the container; the server still refuses to start without
+#   inbound authentication unless MCP_ALLOW_UNAUTHENTICATED=true.
 # ==============================================================================
 # ------------------------------------------------------------------------------
 # 1. Build stage: compile TypeScript
@@ -77,11 +77,9 @@ WORKDIR /app
 USER node
 EXPOSE 3000
 
-# Liveness of the HTTP transport. For STDIO use (`node dist/index.js`) run with --no-healthcheck.
+# Liveness of the server.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/livez').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 
 ENTRYPOINT ["/sbin/tini", "--"]
-# Default: Streamable HTTP. For STDIO:
-#   docker run -i --rm --env-file .env <image> node dist/index.js        (STDIO)
 CMD ["node", "dist/streamable-http.js"]
