@@ -26,8 +26,7 @@ All notable changes to this project are documented in this file. The format foll
   ([ADR 0024](docs/adr/0024-checking-and-handing-over.md),
   [runbook](docs/operations.md#checks-before-a-deployment-and-what-to-register-after-it)).
   *Migrate*: the code is `NOT_AVAILABLE` instead of `UPSTREAM_ERROR`, and the error no longer says that the deployment may
-  have started. If SAP doesn't show whether it has the version, the call goes to SAP as before. This has not run against
-  a tenant yet.
+  have started. If SAP doesn't show whether it has the version, the call goes to SAP as before.
 
 ### Fixed
 
