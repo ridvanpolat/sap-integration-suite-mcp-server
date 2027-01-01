@@ -4,7 +4,13 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [4.6.0] - 2027-01-01
+
+For whoever lets a program or an AI model read messages, partners and runtime data. Secrets are masked in results by
+default, and now also where SAP sends the name and the value in two fields, for example the headers of a stored message.
+A masked value can't be saved over the secret by mistake any more, and lists that are too long for a result say so.
+
+No tool, parameter or field is removed or renamed, and `tools/list` is the same as before.
 
 ### Changed
 
