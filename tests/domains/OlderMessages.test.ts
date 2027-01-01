@@ -16,7 +16,8 @@ import {
 } from "../characterization/harness.js";
 import type { SapClient } from "../../src/core/apiClient.js";
 import { RequestCancelledError } from "../../src/core/http/transport.js";
-import { olderUnfinished } from "../../src/domains/CloudIntegration/tools/older-messages.js";
+import { errorFingerprint } from "../../src/domains/CloudIntegration/tools/error-fingerprint.js";
+import { olderInRetry, olderUnfinished } from "../../src/domains/CloudIntegration/tools/older-messages.js";
 import { closed, problemsOf } from "../support/structured-results.js";
 import {
   ended,
@@ -54,6 +55,8 @@ const lists = (part = "") =>
     .map(({ url }) => decodeURIComponent(url).replaceAll("+", " "))
     .filter((url) => url.includes("/MessageProcessingLogs") && url.includes(part));
 const OLDER = "LogStart lt ";
+/** The messages whose error text SAP was asked for. */
+const errorTexts = () => lists("/ErrorInformation/").map((url) => /\('([^']+)'\)/.exec(url)?.[1]);
 
 async function health(log: MessageLogOptions | undefined, args: Record<string, unknown> = {}) {
   if (log) h.recorder.respondWith(sapMessageLog(log));
@@ -164,6 +167,7 @@ it("changes no other number, no rate and no verdict, and takes two requests at t
     expect(text).toEqual({ ...textBefore, olderUnfinished: text["olderUnfinished"] });
     expect(lists()).toHaveLength(usual);
     expect(lists().slice(-2)).toEqual(lists(OLDER));
+    expect(errorTexts()).not.toContain("AGold");
   }
 });
 
@@ -372,17 +376,28 @@ describe("a summary of failures", () => {
   }
   const startedAt = iso(NOW - 9 * DAY);
   const endedAt = iso(NOW - DAY / 2);
+  const FORMAT = "error-fingerprint/v1";
+  const unknownText = (code: string) =>
+    `The error text of the oldest message in RETRY from before the window isn't known: ${code}.`;
+  /** The same answers as this log, but for the error texts. */
+  const withErrorText = (log: MessageLogOptions, answer: () => Response | Promise<Response>) => {
+    const others = sapMessageLog(log);
+    h.recorder.respondWith((request) =>
+      request.url.pathname.includes("/ErrorInformation") ? (answer() as Response) : others(request),
+    );
+  };
 
-  it("shows those that SAP still tries again, of all integration flows, and the flow of the first", async () => {
+  it("shows those that SAP still tries again, of all integration flows, and the flow and error of the first", async () => {
     const older = [
       retried("AGsecond", 6),
-      retried("AGfirst", 9, { flow: "acme_returns" }),
+      retried("AGfirst", 9, { flow: "acme_returns", error: "The queue is full" }),
       waiting("AGwaiting", 30),
       ended(DAY / 2, { guid: "AGfailed", status: "FAILED", ranMs: 20 * DAY, error: "Refused" }),
     ];
     const { summary: counts, items, basis, text } = await summary({ runs: [...older, ...runs(3)] });
     expect(counts).toMatchObject({ failed: 0, retry: 0, all_messages: 3, integration_flows_affected: 0 });
     expect(items).toEqual([]);
+    const fingerprint = errorFingerprint("The queue is full");
     expect(counts.older_unfinished).toEqual({
       retry: {
         messages: 2,
@@ -390,14 +405,150 @@ describe("a summary of failures", () => {
           message_guid: "AGfirst",
           started_at: startedAt,
           ended_at: endedAt,
-          untrusted: { integration_flow_id: "acme_returns" },
+          fingerprint,
+          fingerprint_format: FORMAT,
+          untrusted: { integration_flow_id: "acme_returns", error: "The queue is full" },
         },
       },
     });
+    const oldest = { messageGuid: "AGfirst", integrationFlow: "acme_returns", startedAt, endedAt };
     expect(text["olderUnfinished"]).toEqual({
-      retry: { messages: 2, oldest: { messageGuid: "AGfirst", integrationFlow: "acme_returns", startedAt, endedAt } },
+      retry: {
+        messages: 2,
+        oldest: { ...oldest, error: "The queue is full", fingerprint, fingerprintFormat: FORMAT },
+      },
     });
     expect(basis.notes).toBeUndefined();
+    expect(errorTexts()).toEqual(["AGfirst"]);
+  });
+
+  it("gives the error of the oldest the fingerprint that the same error has in the window", async () => {
+    const older = retried("AGold", 9, { error: "Order 4711 refused by host 10.0.0.1 after 30 s" });
+    const failed = ended(HOUR, {
+      ...{ guid: "AGfailed", status: "FAILED", flow: "acme_invoices" },
+      error: "Order 4712 refused by host 10.0.0.2 after 31 s",
+    });
+    const { summary: counts, items } = await summary({ runs: [older, failed] });
+    const [flow] = items as Array<{ errors: Array<{ fingerprint: string }> }>;
+    expect(flow?.errors).toHaveLength(1);
+    expect(counts.older_unfinished).toMatchObject({
+      retry: { oldest: { fingerprint: flow?.errors[0]?.fingerprint, fingerprint_format: FORMAT } },
+    });
+  });
+
+  it("shortens a long error text like any other", async () => {
+    const long = `${"Start ".repeat(200)}the reason`;
+    const { summary: counts } = await summary({ runs: [retried("AGold", 9, { error: long })] });
+    const { oldest } = counts.older_unfinished.retry as {
+      oldest: { fingerprint: string; untrusted: { error: string } };
+    };
+    expect(oldest.untrusted.error).toMatch(/^Start .* … \[\d+ characters left out\] … .*the reason$/);
+    expect(oldest.untrusted.error.length).toBeLessThan(900);
+    // It goes by the whole text.
+    expect(oldest.fingerprint).toBe(errorFingerprint(long));
+  });
+
+  it("has no error of the oldest if SAP has none", async () => {
+    for (const error of [undefined, " "]) {
+      const { summary: counts, basis, text } = await summary({ runs: [retried("AGold", 9, { error }), ...runs(3)] });
+      expect(counts.older_unfinished).toEqual({
+        retry: {
+          messages: 1,
+          oldest: {
+            ...{ message_guid: "AGold", started_at: startedAt, ended_at: endedAt },
+            untrusted: { integration_flow_id: "acme_orders" },
+          },
+        },
+      });
+      expect(text["olderUnfinished"]).toEqual({
+        retry: { messages: 1, oldest: { messageGuid: "AGold", integrationFlow: "acme_orders", startedAt, endedAt } },
+      });
+      expect(basis.notes).toBeUndefined();
+    }
+  });
+
+  it.each([
+    [500, "UPSTREAM_ERROR"],
+    [429, "UPSTREAM_RATE_LIMITED"],
+    [403, "UPSTREAM_FORBIDDEN"],
+  ])("says so if SAP doesn't give the error of the oldest, and has everything else: %i", async (status, code) => {
+    withErrorText({ runs: [...runs(3), retried("AGold")] }, () => sapError(status));
+    const { summary: counts, basis, text } = await summary(undefined);
+    expect(counts).toMatchObject({ failed: 0, all_messages: 3 });
+    expect(counts.older_unfinished).toEqual({
+      retry: {
+        messages: 1,
+        oldest: {
+          ...{ message_guid: "AGold", started_at: startedAt, ended_at: endedAt },
+          untrusted: { integration_flow_id: "acme_orders" },
+        },
+      },
+    });
+    expect(basis.notes).toEqual([unknownText(code)]);
+    expect(text["basis"]).toMatchObject({ notes: basis.notes });
+    // It isn't worth a second try.
+    expect(errorTexts()).toEqual(["AGold"]);
+  });
+
+  it("has both notes if SAP's log wouldn't show a delivery either", async () => {
+    withErrorText({ runs: [retried("AGold", 9, { level: "ERROR" }), ...runs(3)] }, () => sapError(500));
+    const { basis } = await summary(undefined);
+    expect(basis.notes).toEqual([expect.stringMatching(/may have been delivered\.$/), unknownText("UPSTREAM_ERROR")]);
+  });
+
+  it("reads no error text at all with errorSamples 0", async () => {
+    const failed = ended(HOUR, { guid: "AGfailed", status: "FAILED", error: "Refused" });
+    const { summary: counts, basis } = await summary({ runs: [failed, retried("AGold")] }, { errorSamples: 0 });
+    expect(counts.older_unfinished).toEqual({
+      retry: {
+        messages: 1,
+        oldest: {
+          ...{ message_guid: "AGold", started_at: startedAt, ended_at: endedAt },
+          untrusted: { integration_flow_id: "acme_orders" },
+        },
+      },
+    });
+    expect(basis.notes).toBeUndefined();
+    expect(errorTexts()).toEqual([]);
+  });
+
+  it("waits ten seconds at most for the number and the error together", async () => {
+    const others = sapMessageLog({ runs: [...runs(3), retried("AGold")] });
+    // Both come after six seconds. The stub passes this on like an answer.
+    h.recorder.respondWith((request) => {
+      const isLate = /ErrorInformation|LogStart lt /.test(decodeURIComponent(request.url.href).replaceAll("+", " "));
+      if (!isLate) return others(request);
+      return new Promise((resolve) => {
+        setTimeout(() => resolve(others(request)), 6_000);
+      }) as unknown as Response;
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"], now: NOW });
+    try {
+      let done: Awaited<ReturnType<typeof summary>> | undefined;
+      const asked = summary(undefined).then((report) => (done = report));
+      await vi.advanceTimersByTimeAsync(9_900);
+      expect(done).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(200);
+      const { summary: counts, basis } = await asked;
+      expect(counts).toMatchObject({
+        all_messages: 3,
+        older_unfinished: { retry: { messages: 1, oldest: { message_guid: "AGold" } } },
+      });
+      expect(basis.notes).toEqual([unknownText("UPSTREAM_TIMEOUT")]);
+    } finally {
+      vi.useRealTimers();
+      freezeNondeterminism();
+    }
+  });
+
+  it("ends with the call if it is cancelled while the error is read", async () => {
+    const cancelled = new RequestCancelledError();
+    const list = { d: { results: [{ MessageGuid: "AGold", LogStart: `/Date(${NOW - DAY})/` }], __count: "1" } };
+    const client = {
+      request: ({ path }: { path: string }) =>
+        path.includes("/ErrorInformation") ? Promise.reject(cancelled) : Promise.resolve({ status: 200, data: list }),
+    } as unknown as SapClient;
+    await expect(olderInRetry([client, {}, new Date(NOW), true], { withError: true })).rejects.toBe(cancelled);
   });
 
   it("has those of one integration flow if one is asked for", async () => {
@@ -411,7 +562,7 @@ describe("a summary of failures", () => {
     expect(none.older_unfinished).toEqual({ retry: NONE });
   });
 
-  it("changes no other number, and takes one request at the end", async () => {
+  it("changes no other number, and takes two requests at the end, one without any", async () => {
     const failed = runs(3, { status: "FAILED", error: "Refused" });
     const inRetry = runs(2, { status: "RETRY", error: "Refused" });
     const older = [retried("AGold"), waiting("AGolder", 20)];
@@ -420,15 +571,16 @@ describe("a summary of failures", () => {
       for (const log of logs) {
         const before = await summary({ runs: log }, args);
         const usual = lists().length;
+        expect(lists().at(-1)).toBe(lists(OLDER)[0]);
         const after = await summary({ runs: [...log, ...older] }, args);
         const { older_unfinished: found, ...others } = after.summary;
         expect(found).toMatchObject({ retry: { messages: 1 } });
         expect({ ...others, older_unfinished: { retry: NONE } }).toEqual(before.summary);
         expect([after.items, after.basis]).toEqual([before.items, before.basis]);
         expect(after.text).toEqual({ ...before.text, olderUnfinished: after.text["olderUnfinished"] });
-        expect(lists()).toHaveLength(usual);
+        expect(lists()).toHaveLength(usual + 1);
         expect(lists(OLDER)).toEqual([expect.stringContaining("Status eq 'RETRY'")]);
-        expect(lists().at(-1)).toBe(lists(OLDER)[0]);
+        expect(lists().slice(-2)).toEqual([lists(OLDER)[0], expect.stringContaining("('AGold')/ErrorInformation/")]);
       }
     }
   });
@@ -462,11 +614,19 @@ describe("a summary of failures", () => {
     withOlder({ runs: [] }, () =>
       Response.json({ d: { results: [{ MessageGuid: "AGold", LogStart: started }], __count: "1" } }),
     );
-    const { summary: counts } = await summary(undefined);
+    const { summary: counts, basis } = await summary(undefined);
     expect(counts.older_unfinished.retry).toEqual({
       messages: 1,
       oldest: { message_guid: "AGold", started_at: startedAt, untrusted: {} },
     });
+    expect(basis.notes?.filter((note) => note.includes("error text"))).toEqual([]);
+  });
+
+  it("names no oldest and reads no error if SAP doesn't say when it started", async () => {
+    withOlder({ runs: [] }, () => Response.json({ d: { results: [{ MessageGuid: "AGold" }], __count: "1" } }));
+    const { summary: counts } = await summary(undefined);
+    expect(counts.older_unfinished).toEqual({ retry: { messages: 1 } });
+    expect(errorTexts()).toEqual([]);
   });
 
   it("has only those of the interface with a messageFilter", async () => {

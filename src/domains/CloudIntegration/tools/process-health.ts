@@ -23,7 +23,6 @@ import {
   newestFirst,
   type MplRecord,
 } from "./diagnostics-support.js";
-import { ERROR_FINGERPRINT } from "./error-fingerprint.js";
 import {
   STATE_REQUEST,
   describeBasis,
@@ -33,7 +32,7 @@ import {
   logLevelsOf,
   withNotes,
 } from "./message-basis.js";
-import { errorExcerpt, messageError } from "./message-errors.js";
+import { errorExcerpt, messageError, shownError } from "./message-errors.js";
 import { filterClauses, messageFilterSchema } from "./message-filter.js";
 import { selectMessages, type Found, type MessageSelection } from "./message-selection.js";
 import { olderUnfinished } from "./older-messages.js";
@@ -271,9 +270,7 @@ export const processHealthTools = [
             status: latest.status,
             at: iso(endOf(latest.message)),
             applicationMessageId: latest.message.ApplicationMessageId,
-            error: error?.text,
-            fingerprint: error?.fingerprint,
-            fingerprintFormat: error && ERROR_FINGERPRINT,
+            ...shownError(error),
           }),
         }),
         ...outcomes,

@@ -20,8 +20,16 @@ import {
   flowOf,
   iso,
   type MessageScope,
+  type MplRecord,
 } from "./diagnostics-support.js";
 import { logLevelsOf } from "./message-basis.js";
+import {
+  fingerprintFormatSchema,
+  fingerprintSchema,
+  messageError,
+  shownError,
+  type ShownError,
+} from "./message-errors.js";
 import { findMessages } from "./message-selection.js";
 
 /** So many are read, the earliest first. Fewer need no request of their own for their number. */
@@ -33,8 +41,8 @@ const RETRY_NOT_LOGGED =
 
 interface Older {
   readonly messages: number;
-  /** The one that started first, and for one in RETRY, when its latest attempt ended. */
-  readonly oldest?: {
+  /** The one that started first, and for one in RETRY, when its latest attempt ended and why it failed. */
+  readonly oldest?: ShownError & {
     readonly messageGuid?: string;
     /** In a report on more than one flow. */
     readonly integrationFlow?: string;
@@ -51,10 +59,10 @@ export interface OlderUnfinished {
   readonly processing: Older | null;
 }
 
-/** What was found in one status, or a note that says why nothing is known. */
+/** What was found in one status, and notes that say what isn't known, and why. */
 interface Read {
   readonly found: Older | null;
-  readonly note?: string;
+  readonly notes: readonly string[];
 }
 
 /**
@@ -67,12 +75,26 @@ function readerOf(client: SapClient, { filter, only }: MessageScope, from: Date,
   const provenBy = (scope: MessageScope) =>
     (proof ??= isProven ? Promise.resolve() : assertHeaderApplies(optional, scope));
 
-  return async (status: Unfinished, { namesFlow = false } = {}): Promise<Read> => {
+  const codeOf = (err: unknown) => {
+    if (err instanceof RequestCancelledError) throw err;
+    return errorCodeOf(toErrorResult(err)) ?? "INTERNAL_ERROR";
+  };
+  /** Why SAP tries a message again. Without it, the number of them still says a lot. */
+  const reasonOf = async (message: MplRecord): Promise<{ readonly error?: ShownError; readonly note?: string }> => {
+    try {
+      return { error: shownError(await messageError(optional, message)) };
+    } catch (err) {
+      const code = codeOf(err);
+      return { note: `The error text of the oldest message in RETRY from before the window isn't known: ${code}.` };
+    }
+  };
+
+  return async (status: Unfinished, { namesFlow = false, withError = false } = {}): Promise<Read> => {
     const older = odataAnd(odataEq("Status", status), filter, odataDateCompare("LogStart", "lt", from));
     const scope = { filter: older, only };
     try {
       const { items, total } = await findMessages(optional, scope, EARLIEST, { order: "LogStart" });
-      if (total === 0) return { found: { messages: 0 } };
+      if (total === 0) return { found: { messages: 0 }, notes: [] };
       await provenBy(scope);
       const [first] = [...items].sort(earliestFirst);
       const names = {
@@ -83,22 +105,18 @@ function readerOf(client: SapClient, { filter, only }: MessageScope, from: Date,
       const isRetried = status === "RETRY";
       // The end that SAP's log may give one in process says nothing about it.
       const endedAt = isRetried ? iso(epochMs(first?.LogEnd)) : undefined;
+      const { error, note } = first && startedAt && withError ? await reasonOf(first) : {};
+      const doubt = isRetried && logLevelsOf(items).includes("ERROR") ? RETRY_NOT_LOGGED : undefined;
       return {
-        found: { messages: total, ...(startedAt && { oldest: { ...names, startedAt, endedAt } }) },
-        ...(isRetried && logLevelsOf(items).includes("ERROR") && { note: RETRY_NOT_LOGGED }),
+        found: { messages: total, ...(startedAt && { oldest: { ...names, startedAt, endedAt, ...error } }) },
+        notes: [doubt, note].filter((one) => one !== undefined),
       };
     } catch (err) {
-      if (err instanceof RequestCancelledError) throw err;
-      const code = errorCodeOf(toErrorResult(err)) ?? "INTERNAL_ERROR";
-      return {
-        found: null,
-        note: `How many messages from before the window are still in ${status} isn't known: ${code}.`,
-      };
+      const note = `How many messages from before the window are still in ${status} isn't known: ${codeOf(err)}.`;
+      return { found: null, notes: [note] };
     }
   };
 }
-
-const notesOf = (...reads: readonly Read[]) => reads.flatMap(({ note }) => note ?? []);
 
 /** For a report on one integration flow: those in RETRY and those in PROCESSING. */
 export async function olderUnfinished(
@@ -106,15 +124,19 @@ export async function olderUnfinished(
 ): Promise<{ readonly older: OlderUnfinished; readonly notes: readonly string[] }> {
   const read = readerOf(...scope);
   const [retry, processing] = await Promise.all([read("RETRY"), read("PROCESSING")]);
-  return { older: { retry: retry.found, processing: processing.found }, notes: notesOf(retry, processing) };
+  return { older: { retry: retry.found, processing: processing.found }, notes: [...retry.notes, ...processing.notes] };
 }
 
-/** For a report on errors, of one integration flow or of all: those in RETRY, and which flow the oldest belongs to. */
+/**
+ * For a report on errors, of one integration flow or of all: those in RETRY, which flow the oldest belongs to, and with
+ * `withError` also why SAP has to try it again.
+ */
 export async function olderInRetry(
-  ...scope: Parameters<typeof readerOf>
+  scope: Parameters<typeof readerOf>,
+  { withError }: { readonly withError: boolean },
 ): Promise<{ readonly older: Pick<OlderUnfinished, "retry">; readonly notes: readonly string[] }> {
-  const retry = await readerOf(...scope)("RETRY", { namesFlow: true });
-  return { older: { retry: retry.found }, notes: notesOf(retry) };
+  const { found, notes } = await readerOf(...scope)("RETRY", { namesFlow: true, withError });
+  return { older: { retry: found }, notes };
 }
 
 const oldestSchema = z.object({
@@ -141,9 +163,13 @@ export const olderUnfinishedSchema = z
 
 export const olderInRetrySchema = z
   .object({
-    retry: olderSchemaWith(oldestSchema.extend({ untrusted: untrustedSchema("integration_flow_id") })).describe(
-      IN_RETRY,
-    ),
+    retry: olderSchemaWith(
+      oldestSchema.extend({
+        fingerprint: fingerprintSchema.optional(),
+        fingerprint_format: fingerprintFormatSchema.optional(),
+        untrusted: untrustedSchema("integration_flow_id", "error"),
+      }),
+    ).describe(IN_RETRY),
   })
   .describe(
     "Messages with an error that started before the window and aren't finished at the time of the call. No other field counts them. Null if SAP doesn't answer; basis.notes says why",
@@ -168,6 +194,11 @@ export const olderUnfinishedOf = ({ retry, processing }: OlderUnfinished) => ({
 /** The same for `olderInRetry`. */
 export function olderInRetryOf({ retry }: Pick<OlderUnfinished, "retry">) {
   const found = olderOf(retry);
-  const untrusted = untrustedTexts({ integration_flow_id: flowName(retry?.oldest?.integrationFlow) });
-  return { retry: found && { ...found, oldest: found.oldest && { ...found.oldest, untrusted } } };
+  const { integrationFlow, error, fingerprint, fingerprintFormat } = retry?.oldest ?? {};
+  const more = {
+    fingerprint,
+    fingerprint_format: fingerprintFormat,
+    untrusted: untrustedTexts({ integration_flow_id: flowName(integrationFlow), error }),
+  };
+  return { retry: found && { ...found, oldest: found.oldest && { ...found.oldest, ...more } } };
 }

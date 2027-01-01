@@ -304,7 +304,7 @@ export const messageDiagnosticsTools = [
   defineTool({
     name: "sap_cpi_summarize_failures",
     description:
-      "Summarize the messages with errors in a time window: how many failed, were escalated or are being retried, the failure rate, and per integration flow the counts, first and last failure and the distinct errors of the latest messages, each with a fingerprint that stays the same for the same error. Use it to answer 'what is failing and why' in one call. All of this goes by the messages that started in the window; how many older ones SAP still tries again comes with it. `basis` says when SAP's log can't carry the numbers.",
+      "Summarize the messages with errors in a time window: how many failed, were escalated or are being retried, the failure rate, and per integration flow the counts, first and last failure and the distinct errors of the latest messages, each with a fingerprint that stays the same for the same error. Use it to answer 'what is failing and why' in one call. All of this goes by the messages that started in the window; how many older ones SAP still tries again comes with it, and the error of the oldest. `basis` says when SAP's log can't carry the numbers.",
     access: { level: "read" },
     inputSchema: {
       sinceHours: sinceHoursSchema,
@@ -326,7 +326,9 @@ export const messageDiagnosticsTools = [
         .max(10)
         .optional()
         .default(5)
-        .describe("Integration flows, most affected first, for which error texts are fetched (0-10)"),
+        .describe(
+          "Integration flows, most affected first, for which error texts are fetched (0-10). With 0 none is, also not that of an older message",
+        ),
       messageFilter: messageFilterSchema,
     },
     outputSchema: failureListOutput,
@@ -336,6 +338,7 @@ export const messageDiagnosticsTools = [
       "One with more messages, or all integration flows": "5",
       "All integration flows with a `messageFilter`": "as for one flow",
       "In addition, with exactly 20 messages in RETRY from before the window": "1",
+      "In addition, with any message in RETRY from before the window, unless `errorSamples` is 0": "1",
       "In addition, with `customHeader` in `messageFilter`, if any message fits": "1",
       "In addition, for all integration flows, for each status with exactly `maxMessages` messages": "1",
       "In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default)":
@@ -375,12 +378,10 @@ export const messageDiagnosticsTools = [
       for (const [index, flow] of ranked.slice(0, MAX_FLOWS).entries()) {
         byIntegrationFlow.push(await describeFlow(ctx, flow, index < args.errorSamples));
       }
-      // After everything that the summary needs: this request can't take a place or a pause from it.
+      // After everything that the summary needs: these requests can't take a place or a pause from it.
       const { older, notes } = await olderInRetry(
-        ctx.client,
-        { filter: odataAnd(ofFlow, filterClauses(only)), only },
-        window.from,
-        allMessages > 0,
+        [ctx.client, { filter: odataAnd(ofFlow, filterClauses(only)), only }, window.from, allMessages > 0],
+        { withError: args.errorSamples > 0 },
       );
 
       const result = {

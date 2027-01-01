@@ -240,6 +240,7 @@ describe("sap_cpi_summarize_failures", () => {
       "One with more messages, or all integration flows": "5",
       "All integration flows with a `messageFilter`": "as for one flow",
       "In addition, with exactly 20 messages in RETRY from before the window": "1",
+      "In addition, with any message in RETRY from before the window, unless `errorSamples` is 0": "1",
       "In addition, with `customHeader` in `messageFilter`, if any message fits": "1",
       "In addition, for all integration flows, for each status with exactly `maxMessages` messages": "1",
       "In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default)":
@@ -257,14 +258,21 @@ describe("sap_cpi_summarize_failures", () => {
       const log = { runs: [...FEW, ...statuses.flatMap((status) => runs(5, { status }))] };
       expect(await requestsOf(TOOL, { maxMessages: 5, errorSamples: 0 }, log)).toBe(5 + statuses.length);
     }
-    for (const [older, more] of [
-      [19, 0],
-      [20, 1],
-      [21, 0],
+    for (const [older, forNumber, forError] of [
+      [0, 0, 0],
+      [1, 0, 1],
+      [19, 0, 1],
+      [20, 1, 1],
+      [21, 0, 1],
     ] as const) {
       const log = { runs: [...FEW, ...runs(older, { status: "RETRY", hoursAgo: 90 }, "older")] };
-      expect(await requestsOf(TOOL, {}, log)).toBe(5 + more);
-      expect(await requestsOf(TOOL, ONE, log)).toBe(2 + more);
+      for (const [args, usual] of [
+        [{}, 5],
+        [ONE, 2],
+      ] as const) {
+        expect(await requestsOf(TOOL, args, log)).toBe(usual + forNumber + forError);
+        expect(await requestsOf(TOOL, { ...args, errorSamples: 0 }, log)).toBe(usual + forNumber);
+      }
     }
   });
 
@@ -280,9 +288,9 @@ describe("sap_cpi_summarize_failures", () => {
         expect(await requestsOf(TOOL, { ...own, ...BY_HEADER }, sharing(log))).toBe(requests + 1);
       }
       expect(await requestsOf(TOOL, { ...args, ...BY_HEADER }, { runs: MANY })).toBe(2);
-      // Older messages alone are a reason to ask as well.
+      // Older messages alone are a reason to ask as well. The last is for the error of the oldest.
       const older = sharing(runs(2, { status: "RETRY", hoursAgo: 90 }));
-      expect(await requestsOf(TOOL, { ...args, ...BY_HEADER }, older)).toBe(2 + 1);
+      expect(await requestsOf(TOOL, { ...args, ...BY_HEADER }, older)).toBe(2 + 1 + 1);
     }
   });
 

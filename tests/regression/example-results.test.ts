@@ -196,13 +196,13 @@ const RUNS: readonly Run[] = [
   // A week old. SAP tried them for a day, until the flow was undeployed, and they are still in its queue.
   ...numbered(
     "Returns",
-    [170, 169, 167.5].map((hoursAgo) => ({
+    [170, 169, 167.5].map((hoursAgo, n) => ({
       guid: "",
       flow: "acme_returns",
       status: "RETRY",
       hoursAgo,
       ranMs: (hoursAgo - 144) * HOUR,
-      error: UNAVAILABLE,
+      error: UNAVAILABLE + guid("Returns", n + 1),
     })),
   ),
   // Of the two interfaces of this flow, the payments get through and the orders have failed for two hours.
