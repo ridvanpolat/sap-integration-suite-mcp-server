@@ -31,6 +31,14 @@ All notable changes to this project are documented in this file. The format foll
   Open Connectors, is still a text in `data`, with its secrets masked. It is written anew for that, so spaces and very
   long numbers can differ. With `MCP_REDACT_SECRETS=false` nothing changes. The description of the argument `format`
   differs in `tools/list`.
+- **Moving or retrying a whole queue of an edge runtime has to be said**: `move_messages` and `retry_messages` of
+  `sap_eic_manage_messaging_queues` without a message ID or a filter reached every message of the queue, also if the
+  caller had only forgotten to name one. Then an integration flow processes business documents again. Such a call ends
+  with `[INVALID_REQUEST]` now, and nothing is sent, as in `sap_cpi_manage_messaging_queues`
+  ([ADR 0018](docs/adr/0018-moving-and-retrying-jms-messages.md#2-a-call-says-which-messages-it-means)).
+  *Migrate*: add the new argument `allMessages: true` if the whole queue is meant. 4.7.0 ignores it, so a program can send
+  it before the update. Calls with IDs or filters work as before, and one of spaces only counts as none. Audit records
+  of agent calls show `targets.all_messages`, as for the other tool.
 
 ### Fixed
 

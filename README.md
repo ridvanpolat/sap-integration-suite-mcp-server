@@ -438,7 +438,7 @@ SAP's log doesn't hold every message on every tenant. The field `basis` says wha
 - `sap_eic_manage_job`: Inspect, create, update, or delete background and diagnostic jobs and schedules.
 - `sap_eic_get_message_processing_logs`: Query local Edge MPLs, error stacks, headers, and attachments.
 - `sap_eic_manage_message_store`: Inspect persisted message store entries, payloads (`$value`), and attachments.
-- `sap_eic_manage_messaging_queues`: Monitor JMS/Solace broker status, queues, messages, payloads, and execute message move or retry actions.
+- `sap_eic_manage_messaging_queues`: Monitor JMS/Solace broker status, queues, messages, payloads, and execute message move or retry actions. These take message IDs, filters or `allMessages: true`.
 - `sap_eic_manage_data_stores`: Inspect edge data stores, entries, variables, and download stored payloads.
 
 The payload actions of these three tools (`get_entry_payload`, `get_attachment_payload`, `get_message_payload`, `get_variable_payload`) need `MCP_ALLOW_PAYLOAD_ACCESS=true`.

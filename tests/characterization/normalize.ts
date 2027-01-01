@@ -257,7 +257,7 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
     id: "edge-queue-selection",
     phase: 11,
     justification:
-      "A move or a retry of JMS messages dropped its filters and reached the whole queue. SAP takes message IDs or filters, so a call with both is refused.",
+      "ADR 0018: a move or a retry of JMS messages dropped its filters and reached the whole queue. SAP takes message IDs or filters, so a call with both is refused. One for the whole queue has to say so with the new argument allMessages.",
     assertedBy: "tests/domains/EdgeIntegrationCell.test.ts",
   },
   {
@@ -392,6 +392,7 @@ export const ADDED_PARAMETERS: Readonly<Record<string, Readonly<Record<string, s
   sap_apim_get_analytics: { timeZone: "published-apim-analytics" },
   sap_cpi_get_message_processing_logs: { from: "message-log-filters", to: "message-log-filters" },
   sap_cpi_manage_designtime_artifact: { taskId: "deployment-status", expectedContentHash: "deployment-record" },
+  sap_eic_manage_messaging_queues: { allMessages: "edge-queue-selection" },
 };
 
 /** Values appended to the enum of a parameter since Phase 0. Every other part of the parameter still counts. */

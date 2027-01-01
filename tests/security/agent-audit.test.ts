@@ -683,8 +683,8 @@ const INSTEAD: Readonly<Record<string, readonly (readonly string[])[]>> = {
     ["jmsMessageId", "messageIds", "allMessages"],
   ],
   sap_eic_manage_messaging_queues: [
-    ["mplId", "correlationId"],
-    ["jmsMessageId", "messageIds"],
+    ["mplId", "correlationId", "allMessages"],
+    ["jmsMessageId", "messageIds", "allMessages"],
   ],
 };
 
@@ -882,6 +882,34 @@ describe("what a record says and doesn't say", () => {
       expect(s.output.records().at(-1)?.["targets"], tool).toEqual(targets);
     }
     expect(s.output.text).not.toMatch(/ARGUMENT|user/);
+  });
+
+  it("says that a move or a retry is about the whole queue (ADR 0018)", async () => {
+    await connect();
+    const MOVE = { action: "move_messages", sourceQueue: "in", targetQueue: "aside" };
+    const RETRY = { action: "retry_messages", queueName: "in" };
+    const moved = { source_queue_name: "in", target_queue_name: "aside" };
+    for (const tool of ["sap_cpi_manage_messaging_queues", "sap_eic_manage_messaging_queues"]) {
+      for (const [args, targets] of [
+        [
+          { ...MOVE, allMessages: true },
+          { ...moved, all_messages: "true" },
+        ],
+        [
+          { ...RETRY, allMessages: true },
+          { queue_name: "in", all_messages: "true" },
+        ],
+        [
+          { ...RETRY, jmsMessageId: "x-hex-01" },
+          { queue_name: "in", jms_message_id: "x-hex-01" },
+        ],
+        // Refused, so that it touches nothing.
+        [RETRY, { queue_name: "in" }],
+      ] as const) {
+        await s.call(tool, args);
+        expect(s.output.records().at(-1)?.["targets"], `${tool} ${JSON.stringify(args)}`).toEqual(targets);
+      }
+    }
   });
 
   it("fits into 16,000 bytes, whatever the caller sends", async () => {

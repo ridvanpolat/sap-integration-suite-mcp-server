@@ -826,6 +826,7 @@ describe("the state of single objects", () => {
     const move = { action: "move_messages", sourceQueue: "in", targetQueue: "aside", allMessages: true };
     for (const [tool, args] of [
       ["sap_cpi_manage_messaging_queues", move],
+      ["sap_eic_manage_messaging_queues", move],
       ["sap_eic_manage_messaging_queues", { ...move, allMessages: undefined, messageIds: ["1"] }],
     ] as const) {
       const both = { "/MessagingQueues('in')": queue("in", 7), "/MessagingQueues('aside')": queue("aside", 2) };
