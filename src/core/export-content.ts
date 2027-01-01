@@ -93,7 +93,7 @@ function isUtf16(encoding: "utf-16le" | "utf-16be", bytes: Uint8Array): boolean 
 export function isDataInBinary({ contentType, base64 }: BinaryPayload, pathOrUrl: string): boolean {
   if (base64 === "") return false;
   if (isFieldValue(pathOrUrl)) return true;
-  if (/^\s*text\/|[/+](?:json|xml)\b/i.test(contentType)) return true;
+  if (/^\s*text\//i.test(contentType) || /[/+](?:json|xml)\b/i.test(contentType)) return true;
   // SAP can leave the type out, or send a general one. Then the start decides.
   const start = Buffer.from(base64.slice(0, 4096), "base64");
   return isPlain(start.toString("latin1")) || isUtf16("utf-16le", start) || isUtf16("utf-16be", start);
