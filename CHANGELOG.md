@@ -4,7 +4,16 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [4.8.0] - 2027-01-01
+
+For whoever looks into failed messages, uses the export tool or moves messages in the queues of an edge runtime. A
+summary of failures says why SAP still tries the oldest message again. Two kinds of calls that worked before are refused
+now: data from the export tool in a form in which secrets can't be masked, and a whole queue of an edge runtime that
+moves without the caller saying so. The release also closes a gap in the export tool, which is off by default. That one
+is under *Security* below.
+
+No tool, parameter or field is removed or renamed. A snapshot of `tools/list` differs in `sap_cpi_summarize_failures`,
+`sap_eic_manage_messaging_queues` and, if it is on, `sap_export_get`.
 
 ### Added
 
@@ -40,17 +49,29 @@ All notable changes to this project are documented in this file. The format foll
   it before the update. Calls with IDs or filters work as before, and one of spaces only counts as none. Audit records
   of agent calls show `targets.all_messages`, as for the other tool.
 
-### Fixed
+### Security
 
-- **The export tool takes only an address that has one meaning**: the names in it decide whether an answer is a payload
-  and whether a value is a secret, and servers differ in how they read some characters. An address with an escaped slash,
-  with a `/` inside of a key, or with a character such as `;` or `%25` outside of one ends with `[INVALID_REQUEST]` now,
-  and nothing is sent. The tool also knows a payload by its name behind that of the container (`Container.Set`), and SAP's
-  links to one from another object, such as `/BusinessDocuments('…')/SenderFunctionalAcknowledgement/$value`
-  ([ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md)).
-  *Migrate*: nothing, unless a program uses such an address. No address that SAP publishes has one of these characters
-  there. A payload behind a link needs `MCP_ALLOW_PAYLOAD_ACCESS=true`, like every other payload, and ends with
-  `[PAYLOAD_ACCESS_DISABLED]` otherwise.
+- **The export tool returns payloads only if that is allowed, however their address is written.** Since 3.0.0,
+  `sap_export_get` returns payloads only with `MCP_ALLOW_PAYLOAD_ACCESS=true`
+  ([ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md)). It knows the ones in SAP's definitions by the names
+  in their addresses, and some addresses got past that check:
+  - SAP's links from another object. They lead to the payloads and acknowledgements of a B2B document, such as
+    `/BusinessDocuments('…')/SenderFunctionalAcknowledgement/$value`, and to the entries of a data store
+    (`/DataStores(…)/Entries(…)/$value`).
+  - a name behind that of its container, as in `/Container.MessageStoreEntries('…')/$value`. OData servers such as Apache
+    Olingo 2 take that.
+  - addresses that can be read in more than one way, such as `…/$value;v=1`, `…/$value/x/..;v=1` or one with a slash
+    inside of a key, if SAP's server reads the address of a payload in them. Such an address also got past the masking
+    of secrets in 4.6.0 and 4.7.0 (`/StringParameters;v=1(…)/Value`), and with `..;` it could lead out of the services
+    that the tool is limited to.
+
+  This concerns servers with `MCP_ENABLE_EXPORT_TOOL=true`, which is off by default. The caller needed access to the
+  server, and `sap.read` was enough. The links are in SAP's definitions. None of these addresses has been tried on a
+  tenant.
+  *Migrate*: a program that reads a payload behind such a link or name needs `MCP_ALLOW_PAYLOAD_ACCESS=true` now, and gets
+  `[PAYLOAD_ACCESS_DISABLED]` otherwise. An address with an escaped slash, with a `/` inside of a key, or with a character
+  such as `;` or `%25` outside of one ends with `[INVALID_REQUEST]`, whatever is allowed. No address that SAP publishes
+  has one of these there. Audit records have shown the path of each call of this tool since 3.2.0, in `targets.path`.
 
 ## [4.7.0] - 2027-01-01
 
