@@ -4,7 +4,12 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [4.7.0] - 2027-01-01
+
+For whoever keeps the fingerprints of errors, for example in tickets. The search for a document by its business key
+returns them now as well, so a known error is recognised there without another call.
+
+No tool, parameter or field is removed or renamed.
 
 ### Added
 
