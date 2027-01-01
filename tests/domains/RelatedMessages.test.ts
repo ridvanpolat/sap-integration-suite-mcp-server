@@ -18,6 +18,7 @@ import { sapMessageLog, type MessageLogOptions, type Run } from "../support/sap-
 import { closed, problemsOf } from "../support/structured-results.js";
 
 const TOOL = "sap_cpi_find_messages_by_business_key";
+const FINGERPRINT: unknown = expect.stringMatching(/^[0-9a-f]{12}$/);
 
 let h: ConnectedHarness;
 beforeEach(() => void captureStderr());
@@ -35,6 +36,8 @@ interface Message {
   message_guid: string;
   status: string;
   started_at: string;
+  fingerprint?: string;
+  fingerprint_format?: string;
   untrusted: Record<string, string>;
   related?: Message[];
 }
@@ -51,6 +54,12 @@ async function search(args: Record<string, unknown> = {}) {
   const structured = JSON.parse(JSON.stringify(result.structuredContent)) as Structured;
   expect(problemsOf(closed(schema as Record<string, unknown>), structured)).toBeUndefined();
   const text = JSON.parse(textOf(result)) as { messages: Array<Record<string, unknown>>; complete: boolean };
+  // Every error text has its fingerprint with the name of its rules, and nothing else has one.
+  for (const message of structured.items.flatMap((item) => [item, ...(item.related ?? [])])) {
+    const { message_guid: guid, fingerprint, fingerprint_format: format, untrusted } = message;
+    const expected = untrusted["error"] === undefined ? [undefined, undefined] : [FINGERPRINT, "error-fingerprint/v1"];
+    expect([fingerprint, format], guid).toEqual(expected);
+  }
   return { structured, items: structured.items, text };
 }
 
@@ -98,6 +107,68 @@ describe("related messages", () => {
       messageGuid: "receive",
       related: [{ messageGuid: "map" }, { messageGuid: "post", error: "Partner 100 is locked" }],
     });
+  });
+
+  it("gives an error the fingerprint that it has in other messages and in the other tools", async () => {
+    // Each text names the IDs of its message, and no rule would recognise these: the log of the message has to have them.
+    const locked = (document: string, run: Partial<Run>): Run => ({
+      guid: `post-${document}`,
+      flow: "acme_erp",
+      status: "FAILED",
+      correlationId: `chain-${document}`,
+      orderNumber: `invoice-${document}`,
+      error: `The partner of invoice-${document} in chain-${document} is locked`,
+      ...run,
+    });
+    const order: Run = { guid: "receive", correlationId: "chain-one", orderNumber: "4711", hoursAgo: 5 };
+    await tenant([
+      order,
+      locked("one", { hoursAgo: 4 }),
+      locked("two", { hoursAgo: 3, headers: { order: "4712" } }),
+      { guid: "other", flow: "acme_erp", status: "FAILED", hoursAgo: 2, error: "Timeout" },
+    ]);
+
+    const asRelated = await search();
+    const asHit = await search({ key: "invoice-two" });
+    const byHeader = await search({ key: "4712", searchIn: "custom_header", headerName: "order" });
+    const [{ fingerprint } = {}] = asRelated.items[0]?.related ?? [];
+    expect(fingerprint).toEqual(FINGERPRINT);
+    expect([asHit, byHeader].map(({ items }) => items.map((message) => message.fingerprint))).toEqual([
+      [fingerprint],
+      [fingerprint],
+    ]);
+
+    const summary = await h.client.callTool({ name: "sap_cpi_summarize_failures", arguments: {} });
+    const { items } = summary.structuredContent as { items: Array<{ errors: Array<Record<string, unknown>> }> };
+    expect(items[0]?.errors.map((error) => [error["fingerprint"], error["messages"]])).toEqual([
+      [expect.not.stringMatching(fingerprint ?? ""), 1],
+      [fingerprint, 2],
+    ]);
+
+    // The text says the same.
+    const inText = { fingerprint, fingerprintFormat: "error-fingerprint/v1" };
+    expect(asRelated.text.messages).toEqual([
+      expect.objectContaining({ messageGuid: "receive", related: [expect.objectContaining(inText)] }),
+    ]);
+    expect(asRelated.text.messages[0]).not.toHaveProperty("fingerprint");
+    expect(asHit.text.messages).toEqual([expect.objectContaining({ messageGuid: "post-two", ...inText })]);
+  });
+
+  it("has no fingerprint for an error without a text in SAP's log", async () => {
+    const failed = { status: "FAILED", correlationId: "C1" };
+    await tenant([
+      { guid: "receive", ...failed, orderNumber: "4711", hoursAgo: 5 },
+      { guid: "blank", ...failed, error: " \n", hoursAgo: 4 },
+      { guid: "post", ...failed, error: "Timeout", hoursAgo: 3 },
+    ]);
+    const { items, text } = await search();
+    const chain = items.flatMap((item) => [item, ...(item.related ?? [])]);
+    expect(chain.map((message) => [message.message_guid, message.fingerprint !== undefined])).toEqual([
+      ["receive", false],
+      ["blank", false],
+      ["post", true],
+    ]);
+    for (const name of ["error", "fingerprint", "fingerprintFormat"]) expect(text.messages[0]).not.toHaveProperty(name);
   });
 
   it("asks by the ID alone, so that the limits of the search don't hide a later message", async () => {
@@ -194,6 +265,7 @@ describe("related messages", () => {
       "Error texts were read for 20 of 49 messages.",
     ]);
     expect(items[0]?.related).toHaveLength(49);
+    expect(items[0]?.related?.filter((message) => message.fingerprint !== undefined)).toHaveLength(20);
     expect(structured.page).toMatchObject({ truncated: true, total: 12 });
     expect(text.complete).toBe(false);
   });

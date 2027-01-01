@@ -211,7 +211,7 @@ export const messageDiagnosticsTools = [
         .optional()
         .default(false)
         .describe(
-          "Also list, for each message found, the other messages with the same correlation ID in time order, and the error text of those that failed. Use it when a document may have failed in a later flow than the one that logged its key",
+          "Also list, for each message found, the other messages with the same correlation ID in time order, and for those that failed the error text with its fingerprint. Use it when a document may have failed in a later flow than the one that logged its key",
         ),
       messageFilter: messageFilterSchema,
     },

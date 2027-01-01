@@ -16,7 +16,13 @@ import {
   type DataFor,
 } from "../../../core/results.js";
 import { compact, epochMs, flowName, flowOf, iso } from "./diagnostics-support.js";
-import { basisOf, basisSchema, fingerprintFormatSchema, windowSchema } from "./diagnostics-output.js";
+import {
+  basisOf,
+  basisSchema,
+  fingerprintFormatSchema,
+  fingerprintSchema,
+  windowSchema,
+} from "./diagnostics-output.js";
 import type { EndedMessage, Span } from "./ended-messages-page.js";
 import { ERROR_FINGERPRINT } from "./error-fingerprint.js";
 import type { describeBasis } from "./message-basis.js";
@@ -53,7 +59,7 @@ const endedListSchema = cursorListSchema(
       .describe(
         "Only with headerNames. False: SAP couldn't give the custom header properties of this message. True without custom_headers: it has none of these names",
       ),
-    fingerprint: z.string().optional().describe("The same for the same error, also in other messages"),
+    fingerprint: fingerprintSchema.optional(),
     fingerprint_format: fingerprintFormatSchema.optional(),
     untrusted: untrustedSchema(
       "integration_flow_id",

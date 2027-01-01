@@ -365,7 +365,7 @@ Find message processing logs by a business key: the application message ID, a co
 | `from` | string | no | Start of the time window, ISO 8601 with a zone, e.g. 2026-12-24T08:00:00Z or 2026-12-24T09:00:00+01:00 |
 | `to` | string | no | End of the time window (exclusive), ISO 8601 with a zone; now when omitted |
 | `top` | integer | no | Maximum messages to return (1-50) (default `10`) |
-| `includeRelated` | boolean | no | Also list, for each message found, the other messages with the same correlation ID in time order, and the error text of those that failed. Use it when a document may have failed in a later flow than the one that logged its key (default `false`) |
+| `includeRelated` | boolean | no | Also list, for each message found, the other messages with the same correlation ID in time order, and for those that failed the error text with its fingerprint. Use it when a document may have failed in a later flow than the one that logged its key (default `false`) |
 | `messageFilter` | object | no | Only the messages of one interface, for an integration flow that several share. Compared exactly with SAP's log; if several are given, all must fit |
 | `messageFilter.sender` | string | no | Sender in SAP's log (header SAP_Sender) |
 | `messageFilter.receiver` | string | no | Receiver in SAP's log (header SAP_Receiver). Several are one text there, separated by commas |
@@ -394,6 +394,8 @@ Structured result:
     started_at?: string; // date-time
     ended_at?: string; // date-time
     duration_ms?: number;
+    fingerprint?: string; // The same for the same error, also in other messages
+    fingerprint_format?: "error-fingerprint/v1"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
     untrusted: {
       integration_flow_id?: string;
       custom_status?: string;
@@ -410,6 +412,8 @@ Structured result:
       started_at?: string; // date-time
       ended_at?: string; // date-time
       duration_ms?: number;
+      fingerprint?: string; // The same for the same error, also in other messages
+      fingerprint_format?: "error-fingerprint/v1"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
       untrusted: {
         integration_flow_id?: string;
         custom_status?: string;
