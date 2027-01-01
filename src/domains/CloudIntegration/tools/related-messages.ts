@@ -15,8 +15,7 @@ import { odataEq } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
 import { havingHeader } from "./custom-headers.js";
 import { MPL, MPL_ERROR_STATUSES, MPL_SELECT, summarizeMessage, type MplRecord } from "./diagnostics-support.js";
-import { ERROR_FINGERPRINT } from "./error-fingerprint.js";
-import { messageError } from "./message-errors.js";
+import { messageError, shownError, type ShownError } from "./message-errors.js";
 import { fitsProperties, type MessageFilter } from "./message-filter.js";
 
 /** One request each. */
@@ -24,12 +23,7 @@ const MAX_CORRELATION_IDS = 10;
 const MAX_ERRORS = 20;
 const MESSAGES_PER_ID = 50;
 
-/** The last three are there together, if the text of an error was read. */
-type Message = ReturnType<typeof summarizeMessage> & {
-  readonly error?: string;
-  readonly fingerprint?: string;
-  readonly fingerprintFormat?: typeof ERROR_FINGERPRINT;
-};
+type Message = ReturnType<typeof summarizeMessage> & ShownError;
 export type FoundMessage = Message & { readonly related?: readonly Message[] };
 
 const WITH_ERROR: ReadonlySet<unknown> = new Set(MPL_ERROR_STATUSES);
@@ -89,13 +83,10 @@ export async function withRelated(
   const errors = await Promise.all(read.map((message) => messageError(client, message)));
   const errorOf = new Map(read.map((message, index) => [message, errors[index]]));
 
-  const summary = (message: MplRecord): Message => {
-    const error = errorOf.get(message);
-    return {
-      ...summarizeMessage(message),
-      ...(error && { error: error.text, fingerprint: error.fingerprint, fingerprintFormat: ERROR_FINGERPRINT }),
-    };
-  };
+  const summary = (message: MplRecord): Message => ({
+    ...summarizeMessage(message),
+    ...shownError(errorOf.get(message)),
+  });
   const cut = lists.filter(
     ({ items, total, complete }) => !complete || items.length > MESSAGES_PER_ID || (total ?? 0) > items.length,
   ).length;

@@ -8,7 +8,7 @@ the answer.
 |---|---|
 | `flow-without-errors` | A timer starts the flow, and all of its 48 runs completed. Its exception subprocess ends normally, so `basis.notes` warns that this proves less than it seems |
 | `flow-with-errors` | Of 125 messages, 100 completed until noon, 20 failed in the last hour and 5 have been in process for 20 hours |
-| `flow-not-deployed` | The flow is saved, and SAP runs no version of it. Three messages have been in `RETRY` for a week: only `older_unfinished` has them, because all other numbers are about the last 24 hours |
+| `flow-not-deployed` | The flow is saved, and SAP runs no version of it. Three messages have been in `RETRY` for a week: only `older_unfinished` has them, because all other numbers are about the last 24 hours. The summary has the error of the oldest, with the same `fingerprint` as in `flow-with-errors` |
 | `document-found` | A failed message, found by an order number, and the message of another flow that belongs to it. Its error has the `fingerprint` that the same error has in `flow-with-errors` |
 | `document-not-found` | No message has this number. The notes say why that is no proof that none ran |
 | `one-of-two-interfaces` | Orders and payments share a flow. With a `messageFilter` the results are about the orders alone: 30 got through, then 6 failed. `basis.filtered_by` names the parts of the filter that were used |

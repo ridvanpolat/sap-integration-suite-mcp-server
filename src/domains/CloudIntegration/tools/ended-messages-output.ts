@@ -16,15 +16,10 @@ import {
   type DataFor,
 } from "../../../core/results.js";
 import { compact, epochMs, flowName, flowOf, iso } from "./diagnostics-support.js";
-import {
-  basisOf,
-  basisSchema,
-  fingerprintFormatSchema,
-  fingerprintSchema,
-  windowSchema,
-} from "./diagnostics-output.js";
+import { basisOf, basisSchema, windowSchema } from "./diagnostics-output.js";
 import type { EndedMessage, Span } from "./ended-messages-page.js";
 import { ERROR_FINGERPRINT } from "./error-fingerprint.js";
+import { fingerprintFormatSchema, fingerprintSchema } from "./message-errors.js";
 import type { describeBasis } from "./message-basis.js";
 import type { MessageError } from "./message-errors.js";
 import { describeWindow } from "./time-window.js";

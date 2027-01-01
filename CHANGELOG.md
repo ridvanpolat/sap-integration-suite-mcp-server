@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Why SAP still tries an old message again**: SAP can try a message again for days. If it started before the window,
+  it is in none of the numbers of `sap_cpi_summarize_failures`. So far the summary said how many there are and which one
+  is the oldest. Now it also has the error text of the oldest with its fingerprint, in `older_unfinished.retry.oldest`:
+  `untrusted.error`, `fingerprint` and `fingerprint_format` (in the text `error`, `fingerprint` and `fingerprintFormat`
+  in `olderUnfinished.retry.oldest`; [runbook](docs/operations.md#what-the-message-diagnostics-rest-on)).
+  *Migrate*: nothing. A summary sends one more request if there is such a message. With `errorSamples: 0` it reads no
+  error text and sends as many requests as before. The output schema has the new fields and two descriptions differ, so
+  a snapshot of `tools/list` does, too.
+
 ## [4.7.0] - 2027-01-01
 
 For whoever keeps the fingerprints of errors, for example in tickets. The search for a document by its business key

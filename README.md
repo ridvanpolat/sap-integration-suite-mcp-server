@@ -310,7 +310,7 @@ Instead of creating hundreds of brittle 1:1 endpoint mappings, the server provid
 Diagnostic tools answer an operations question in one call with a short, structured result. They only read, and they never return message bodies:
 
 - `sap_cpi_find_messages_by_business_key`: Find messages by application message ID, correlation ID, message GUID, or the value of a custom header property such as an order number. With `includeRelated` it follows a document into the other flows that processed it, with status, error and the fingerprint of the error. `messageFilter` narrows it to the messages of one interface.
-- `sap_cpi_summarize_failures`: Messages of a time window that failed, were escalated or are being retried, grouped by integration flow, with counts, failure rate, first and last failure and the distinct errors, each with a fingerprint. It also counts the messages from before the window that SAP still tries again. `messageFilter` narrows it to one interface.
+- `sap_cpi_summarize_failures`: Messages of a time window that failed, were escalated or are being retried, grouped by integration flow, with counts, failure rate, first and last failure and the distinct errors, each with a fingerprint. It also counts the messages from before the window that SAP still tries again, and has the error of the oldest. `messageFilter` narrows it to one interface.
 - `sap_cpi_get_process_health`: Deployment status, message counts by status, failure rate, latest error, how many messages completed since, how many had an error after the last success, the oldest message in process, the messages from before the window that aren't finished, and a verdict (`healthy`, `degraded`, `failing`, `no_messages`, `not_deployed`) for one integration flow. If several interfaces share the flow, `messageFilter` gets the numbers of one of them, by sender, receiver, application message type or a custom header ([One interface of a shared flow](docs/operations.md#one-interface-of-a-shared-flow)).
 - `sap_cpi_check_expiring_security_material`: Keystore entries and certificate-to-user mappings that have expired or expire within a number of days.
 - `sap_cpi_get_inbound_access_log`: The HTTP access log of the runtime node: inbound calls with client, user, path and status, for example every call that was refused. SAP documents this API for Neo; a test tenant on Cloud Foundry has it too, and one without it gets an answer that says what to check instead.
@@ -605,7 +605,7 @@ Start the server, then give its address to the client: `https://mcp.example.com/
 - **With a token that you already have**, add the header `Authorization: Bearer <access token>` to the entry, and keep the token itself out of the file.
 - **On your own computer**, to try it out: start the server with `MCP_ALLOW_UNAUTHENTICATED=true` and use `http://127.0.0.1:3001/mcp`. Nobody has to sign in then, so leave `HOST` as it is.
 
-The entries below come from the documentation of each client (December 2026) and haven't been tried with each of them; the tests connect with the official TypeScript and Python SDKs. If a format has changed, follow the link.
+The entries below come from the documentation of each client (December 2026). The one for Claude Code has been tried, with version 4.7.0 and without signing in. The others haven't been tried; the tests connect with the official TypeScript and Python SDKs. If a format has changed, follow the link.
 
 ### Claude Code
 

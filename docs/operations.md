@@ -731,7 +731,9 @@ One JSON object per line on **stderr**; nothing goes to stdout. `LOG_LEVEL` is `
 `info` (default), `warn` or `error`. Common fields: `timestamp`, `level`, `event`, `message`.
 Credentials, cookies, tokens, authorization headers and query values are masked before a line is
 written; payloads are never logged at `info` or above. `sessionId` is a SHA-256 prefix of the MCP
-session id.
+session id. A request without a session (MCP 2026-07-28, or any client with `MCP_STATELESS=true`) gets a
+random identifier of its own in its place. So every call of such a client has another `sessionId`; to find all
+calls of one caller, search for `subject` and `clientId`.
 
 | Event | Level | Fields / meaning |
 |---|---|---|
@@ -1108,9 +1110,10 @@ the day on which it started. So a flow can have `no_messages` while old ones sti
 `PROCESSING` (`processing`), and which of them started first, and when. It shows the state at the time of the call, also
 if the window lies in the past, and the counts, the failure rate and the verdict leave it out.
 
-A summary of failures has the field with `retry` alone, because a message in process has no error. It names the
-integration flow of the oldest message as well. For the others, call `sap_cpi_get_message_processing_logs` with the
-`status` `RETRY` and the start of the window as `to`.
+A summary of failures has the field with `retry` alone, because a message in process has no error. Of the oldest
+message it also names the integration flow and has the error text with its fingerprint, unless `errorSamples` is `0`.
+For the others, call `sap_cpi_get_message_processing_logs` with the `status` `RETRY` and the start of the window as
+`to`.
 
 A message can keep the status `RETRY` although SAP doesn't try it any more:
 
@@ -1125,7 +1128,8 @@ attempts, look at the message, for example with `sap_cpi_get_message_processing_
 
 Both reports come without these numbers rather than not at all. SAP is asked for them last, and requests of other
 calls get a free slot first ([ADR 0005](adr/0005-upstream-resilience.md)). If one of them fails, or they take longer than
-ten seconds together, that part is `null`, and `basis.notes` has the code of the error.
+ten seconds together, that part is `null`, and `basis.notes` has the code of the error. If only the error text of the
+oldest message can't be read, the rest is there, and a note says so.
 
 `other` counts the messages that neither completed nor have an error and aren't in process. Three of these
 [statuses](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/message-status-733a57b.md)

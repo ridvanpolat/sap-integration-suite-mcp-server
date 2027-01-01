@@ -22,6 +22,7 @@ import {
 } from "../../../core/results.js";
 import { MPL_ERROR_STATUSES, flowName } from "./diagnostics-support.js";
 import { ERROR_FINGERPRINT } from "./error-fingerprint.js";
+import { fingerprintFormatSchema, fingerprintSchema } from "./message-errors.js";
 import { FILTERS } from "./message-filter.js";
 import type { describeBasis } from "./message-basis.js";
 import {
@@ -56,12 +57,6 @@ const filteredBasisSchema = basisSchema
       ),
   })
   .describe(BASIS);
-
-export const fingerprintSchema = z.string().describe("The same for the same error, also in other messages");
-
-export const fingerprintFormatSchema = z
-  .literal(ERROR_FINGERPRINT)
-  .describe("Fingerprints of one format can be compared. It stays the same within a major version of the server");
 
 const rateSchema = z.number().nullable().describe("Null when SAP's log can't carry a rate; basis.notes says why");
 

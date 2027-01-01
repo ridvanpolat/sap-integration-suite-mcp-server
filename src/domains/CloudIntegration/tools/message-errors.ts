@@ -5,16 +5,33 @@
  * query strings masked, and with a fingerprint that tells whether two messages hit the same error.
  */
 
+import { z } from "zod";
 import type { SapClient } from "../../../core/apiClient.js";
 import { odataKey } from "../../../core/odata.js";
 import { MPL, TEXT_ACCEPT, isMissing, maskQueries, type MplRecord } from "./diagnostics-support.js";
-import { errorFingerprint } from "./error-fingerprint.js";
+import { ERROR_FINGERPRINT, errorFingerprint } from "./error-fingerprint.js";
 
 export interface MessageError {
   /** Shortened text. */
   readonly text: string;
   readonly fingerprint: string;
 }
+
+/** What the text form of a result has of an error: all three, or none if no text was read. */
+export interface ShownError {
+  readonly error?: string;
+  readonly fingerprint?: string;
+  readonly fingerprintFormat?: typeof ERROR_FINGERPRINT;
+}
+
+export const shownError = (error: MessageError | undefined): ShownError =>
+  error ? { error: error.text, fingerprint: error.fingerprint, fingerprintFormat: ERROR_FINGERPRINT } : {};
+
+export const fingerprintSchema = z.string().describe("The same for the same error, also in other messages");
+
+export const fingerprintFormatSchema = z
+  .literal(ERROR_FINGERPRINT)
+  .describe("Fingerprints of one format can be compared. It stays the same within a major version of the server");
 
 /**
  * The start and the end of an error text. A Java exception chain names its root cause last, so a cut

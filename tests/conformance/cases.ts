@@ -81,7 +81,10 @@ const sharedFlow = sapMessageLog({
 const byHeader = { sender: "acme_shop", customHeader: { name: "interface", value: "ORDERS" } };
 /** The same interface with nothing but messages that started before the window. */
 const olderOnly = sapMessageLog({
-  runs: runs(20, { status: "RETRY", sender: "acme_shop", headers: { interface: "ORDERS" }, hoursAgo: 90 }),
+  runs: runs(20, {
+    ...{ status: "RETRY", error: "Refused", hoursAgo: 90 },
+    ...{ sender: "acme_shop", headers: { interface: "ORDERS" } },
+  }),
 });
 
 const FLOW_ARCHIVE = zipOf([{ path: "META-INF/MANIFEST.MF", content: "Bundle-Version: 1.0.7" }]);
@@ -152,6 +155,7 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
   call("sap_cpi_get_process_health", { integrationFlowId: "acme_orders", messageFilter: byHeader }, sharedFlow),
   call("sap_cpi_get_process_health", { integrationFlowId: "acme_orders", messageFilter: byHeader }, olderOnly),
   call("sap_cpi_summarize_failures", { messageFilter: byHeader }, sharedFlow),
+  call("sap_cpi_summarize_failures", { sinceHours: 48, messageFilter: byHeader }, olderOnly),
   call(
     "sap_cpi_summarize_failures",
     { messageFilter: { receiver: "ERP", applicationMessageType: "ORDERS" } },

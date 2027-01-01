@@ -431,7 +431,7 @@ Structured result:
 
 ### `sap_cpi_summarize_failures`
 
-Summarize the messages with errors in a time window: how many failed, were escalated or are being retried, the failure rate, and per integration flow the counts, first and last failure and the distinct errors of the latest messages, each with a fingerprint that stays the same for the same error. Use it to answer 'what is failing and why' in one call. All of this goes by the messages that started in the window; how many older ones SAP still tries again comes with it. `basis` says when SAP's log can't carry the numbers.
+Summarize the messages with errors in a time window: how many failed, were escalated or are being retried, the failure rate, and per integration flow the counts, first and last failure and the distinct errors of the latest messages, each with a fingerprint that stays the same for the same error. Use it to answer 'what is failing and why' in one call. All of this goes by the messages that started in the window; how many older ones SAP still tries again comes with it, and the error of the oldest. `basis` says when SAP's log can't carry the numbers.
 
 - **Annotations**: read-only
 - **Access**: read
@@ -442,6 +442,7 @@ Summarize the messages with errors in a time window: how many failed, were escal
 | One with more messages, or all integration flows | 5 |
 | All integration flows with a `messageFilter` | as for one flow |
 | In addition, with exactly 20 messages in RETRY from before the window | 1 |
+| In addition, with any message in RETRY from before the window, unless `errorSamples` is 0 | 1 |
 | In addition, with `customHeader` in `messageFilter`, if any message fits | 1 |
 | In addition, for all integration flows, for each status with exactly `maxMessages` messages | 1 |
 | In addition, for each integration flow whose error texts are read, up to `errorSamples` (5 by default) | 1 to 3 |
@@ -454,7 +455,7 @@ Summarize the messages with errors in a time window: how many failed, were escal
 | `to` | string | no | End of the time window (exclusive), ISO 8601 with a zone; now when omitted |
 | `integrationFlowId` | string | no | Only this integration flow (technical ID) |
 | `maxMessages` | integer | no | Most recent messages to analyse, per status (1-1000, defaults to 200) (default `200`) |
-| `errorSamples` | integer | no | Integration flows, most affected first, for which error texts are fetched (0-10) (default `5`) |
+| `errorSamples` | integer | no | Integration flows, most affected first, for which error texts are fetched (0-10). With 0 none is, also not that of an older message (default `5`) |
 | `messageFilter` | object | no | Only the messages of one interface, for an integration flow that several share. Compared exactly with SAP's log; if several are given, all must fit |
 | `messageFilter.sender` | string | no | Sender in SAP's log (header SAP_Sender) |
 | `messageFilter.receiver` | string | no | Receiver in SAP's log (header SAP_Receiver). Several are one text there, separated by commas |
@@ -489,8 +490,11 @@ Structured result:
           message_guid?: string;
           started_at: string; // date-time
           ended_at?: string; // date-time. In RETRY: when the latest attempt ended
+          fingerprint?: string; // The same for the same error, also in other messages
+          fingerprint_format?: "error-fingerprint/v1"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
           untrusted: {
             integration_flow_id?: string;
+            error?: string;
           };
         };
       } | null;
