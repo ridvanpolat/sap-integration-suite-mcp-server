@@ -20,30 +20,38 @@ interface SelectionArgs {
   readonly mplId?: string;
   readonly sender?: string;
   readonly receiver?: string;
+  readonly allMessages?: boolean;
 }
+
+/** A blank value could be read as no limit at all, so it counts as none. */
+const isLimit = (value: string | undefined) => value !== undefined && value.trim() !== "";
 
 /**
  * The messages that a move or a retry is about, as SAP takes them: by ID, or by filters
  * (specs/EdgeIntegrationCell/sap-int-eic-message-store-v1.yaml). Without either SAP takes the whole
- * queue, so a limit that can't be sent on refuses the call instead of getting lost.
+ * queue, so that has to be said (docs/adr/0018, section 2): a call that forgot its limit looks the same.
  */
 function selectionOf(args: SelectionArgs): Record<string, unknown> {
   const { jmsMessageId, correlationId, mplId, sender, receiver } = args;
-  const messageIds = args.messageIds?.filter(Boolean);
-  const ids = { ...(messageIds?.length && { jmsMessageIds: messageIds }), ...(jmsMessageId && { jmsMessageId }) };
+  const messageIds = args.messageIds?.filter(isLimit);
+  const ids = {
+    ...(messageIds?.length && { jmsMessageIds: messageIds }),
+    ...(isLimit(jmsMessageId) && { jmsMessageId }),
+  };
   const filters = Object.fromEntries(
-    Object.entries({ correlationId, mplId, sender, receiver }).filter(([, value]) => value),
+    Object.entries({ correlationId, mplId, sender, receiver }).filter(([, value]) => isLimit(value)),
   );
   const [byId, byFilter] = [ids, filters].map((way) => Object.keys(way).length > 0);
-  if (byId && byFilter) {
-    throw new ToolInputError(
-      "Name the messages either by ID (jmsMessageId, messageIds) or by filters (correlationId, mplId, sender, receiver): SAP doesn't take both. Nothing was sent.",
-    );
-  }
   const given = [jmsMessageId, args.messageIds, correlationId, mplId, sender, receiver];
   if (!byId && !byFilter && given.some((value) => value !== undefined)) {
     throw new ToolInputError(
-      "The message ID or filter is empty, and SAP would take the call for the whole queue. Give it a value, or leave it out if the whole queue is meant. Nothing was sent.",
+      "The message ID or filter is empty. Give it a value, or leave it out and set allMessages: true if the whole queue is meant. Nothing was sent.",
+    );
+  }
+  const ways = [byId, byFilter, args.allMessages].filter(Boolean).length;
+  if (ways !== 1) {
+    throw new ToolInputError(
+      `${ways === 0 ? "Say which messages are meant" : "Say in one way only which messages are meant"}: jmsMessageId or messageIds; or filters (correlationId, mplId, sender, receiver); or allMessages: true for every message of the queue. Nothing was sent.`,
     );
   }
   return { ...ids, ...filters };
@@ -276,6 +284,10 @@ export const messagesTools = [
       sender: z.string().optional().describe("Sender filter"),
       receiver: z.string().optional().describe("Receiver filter"),
       mplId: z.string().optional().describe("MPL GUID filter"),
+      allMessages: z
+        .boolean()
+        .optional()
+        .describe("Set to true to move or retry every message of the queue; needed when no ID and no filter is given"),
       pageSize: z.number().int().min(1).max(50).optional().describe("Capped page size"),
       expand: z.string().optional().describe("OData expand property"),
     },
@@ -310,6 +322,7 @@ export const messagesTools = [
       sourceQueue: usedBy({ action: ["move_messages"] }, "targets.source_queue_name"),
       targetQueue: usedBy({ action: ["move_messages"] }, "targets.target_queue_name"),
       messageIds: usedBy({ action: ["move_messages", "retry_messages"] }, "targets.jms_message_ids"),
+      allMessages: usedBy({ action: ["move_messages", "retry_messages"] }, "targets.all_messages"),
       mplId: usedBy({ action: ["list_messages", "move_messages", "retry_messages"] }, sapObject.message),
       correlationId: usedBy({ action: ["list_messages", "move_messages", "retry_messages"] }, sapObject.correlation),
     },

@@ -503,6 +503,7 @@ describe("Edge Integration Cell Tools Execution", () => {
         action: "move_messages",
         sourceQueue: "orders.err",
         targetQueue: "orders.in",
+        allMessages: true,
       });
       expect(moveRes.isError).toBe(false);
       expect(moveRes.content[0].text).toContain("MOVE");
@@ -510,6 +511,7 @@ describe("Edge Integration Cell Tools Execution", () => {
       const retryRes = await callTool("sap_eic_manage_messaging_queues", {
         action: "retry_messages",
         queueName: "orders.err",
+        allMessages: true,
       });
       expect(retryRes.isError).toBe(false);
       expect(retryRes.content[0].text).toContain("RETRY");
@@ -546,32 +548,67 @@ describe("Edge Integration Cell Tools Execution", () => {
       });
 
       it("are limited by message IDs, and empty texts next to them change nothing", async () => {
-        const { bodies } = await send({ jmsMessageId: "x-hex-01", correlationId: "", messageIds: [] });
-        expect(bodies).toEqual([{ ...queues, jmsMessageId: "x-hex-01" }]);
+        for (const empty of ["", " "]) {
+          const { bodies } = await send({ jmsMessageId: "x-hex-01", correlationId: empty, messageIds: [empty] });
+          expect(bodies).toEqual([{ ...queues, jmsMessageId: "x-hex-01" }]);
+        }
         expect((await send({ messageIds: ["x-hex-01", "x-hex-02"] })).bodies).toEqual([
           { ...queues, jmsMessageIds: ["x-hex-01", "x-hex-02"] },
         ]);
       });
 
-      it("are all of the queue when the call names no limit", async () => {
-        expect((await send({})).bodies).toEqual([queues]);
+      it("are all of the queue if the call says so, which SAP isn't told", async () => {
+        const { bodies, isError } = await send({ allMessages: true });
+        expect(isError).toBe(false);
+        expect(bodies).toEqual([queues]);
       });
 
-      it.each([{ correlationId: "" }, { messageIds: [] }, { messageIds: [""] }, { jmsMessageId: "", sender: "" }])(
-        "aren't taken for the whole queue when the limit is empty: %j",
+      it.each([{}, { allMessages: false }])(
+        "have to be named, also if all of them are meant: %j",
         async (selection) => {
           const { bodies, isError, text } = await send(selection);
           expect(bodies).toEqual([]);
           expect(isError).toBe(true);
-          expect(text).toMatch(/^\[INVALID_REQUEST\].* is empty.*Nothing was sent/s);
+          expect(text).toMatch(
+            /^\[INVALID_REQUEST\] Say which messages are meant: .*allMessages: true.*Nothing was sent/s,
+          );
         },
       );
 
-      it("aren't named by IDs and filters at once, which SAP doesn't take", async () => {
-        const { bodies, isError, text } = await send({ jmsMessageId: "x-hex-01", correlationId: "AGcorr" });
+      it.each([
+        { correlationId: "" },
+        { messageIds: [] },
+        { messageIds: [""] },
+        { jmsMessageId: "", sender: "" },
+        { jmsMessageId: " " },
+        { messageIds: [" ", "\n"] },
+        { correlationId: "\u00a0", mplId: " ", receiver: "\t" },
+        { allMessages: true, correlationId: "" },
+        { allMessages: true, sender: " " },
+        { allMessages: true, messageIds: [] },
+      ])("aren't taken for the whole queue when the limit is empty: %j", async (selection) => {
+        const { bodies, isError, text } = await send(selection);
         expect(bodies).toEqual([]);
         expect(isError).toBe(true);
-        expect(text).toMatch(/^\[INVALID_REQUEST\].*either by ID.*or by filters/s);
+        expect(text).toMatch(/^\[INVALID_REQUEST\].* is empty.*Nothing was sent/s);
+      });
+
+      it.each([
+        // SAP doesn't take these two together.
+        { jmsMessageId: "x-hex-01", correlationId: "AGcorr" },
+        { jmsMessageId: "x-hex-01", allMessages: true },
+        { messageIds: ["x-hex-01"], allMessages: true },
+        { sender: "SHOP", allMessages: true },
+        { jmsMessageId: "x-hex-01", sender: "SHOP", allMessages: true },
+      ])("aren't named in two ways at once: %j", async (selection) => {
+        const { bodies, isError, text } = await send(selection);
+        expect(bodies).toEqual([]);
+        expect(isError).toBe(true);
+        expect(text).toMatch(/^\[INVALID_REQUEST\] Say in one way only which messages are meant: .*Nothing was sent/s);
+      });
+
+      it("are named next to `allMessages: false`, which says nothing", async () => {
+        expect((await send({ sender: "SHOP", allMessages: false })).bodies).toEqual([{ ...queues, sender: "SHOP" }]);
       });
     });
   });

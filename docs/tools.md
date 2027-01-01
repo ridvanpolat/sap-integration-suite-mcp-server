@@ -1756,6 +1756,7 @@ Monitor JMS/Solace broker status, queues, messages, payloads, and execute messag
 | `sender` | string | no | Sender filter |
 | `receiver` | string | no | Receiver filter |
 | `mplId` | string | no | MPL GUID filter |
+| `allMessages` | boolean | no | Set to true to move or retry every message of the queue; needed when no ID and no filter is given |
 | `pageSize` | integer | no | Capped page size |
 | `expand` | string | no | OData expand property |
 
