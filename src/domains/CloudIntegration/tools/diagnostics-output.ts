@@ -57,6 +57,8 @@ const filteredBasisSchema = basisSchema
   })
   .describe(BASIS);
 
+export const fingerprintSchema = z.string().describe("The same for the same error, also in other messages");
+
 export const fingerprintFormatSchema = z
   .literal(ERROR_FINGERPRINT)
   .describe("Fingerprints of one format can be compared. It stays the same within a major version of the server");
@@ -82,6 +84,8 @@ const messageSchema = z.object({
   started_at: timeSchema().optional(),
   ended_at: timeSchema().optional(),
   duration_ms: z.number().optional(),
+  fingerprint: fingerprintSchema.optional(),
+  fingerprint_format: fingerprintFormatSchema.optional(),
   untrusted: untrustedSchema(
     "integration_flow_id",
     "custom_status",
@@ -120,6 +124,8 @@ const messageRow = (message: FoundMessage) => ({
   started_at: message.start,
   ended_at: message.end,
   duration_ms: numeric(message.durationMs),
+  fingerprint: message.fingerprint,
+  fingerprint_format: message.fingerprintFormat,
   untrusted: untrustedTexts({
     integration_flow_id: flowName(message.integrationFlow),
     custom_status: message.customStatus,
@@ -166,7 +172,7 @@ const failureListSchema = listSchema(
     errors: z
       .array(
         z.object({
-          fingerprint: z.string().describe("The same for the same error, also in other messages"),
+          fingerprint: fingerprintSchema,
           fingerprint_format: fingerprintFormatSchema,
           status: z.string().optional(),
           message_guid: z.string().optional(),

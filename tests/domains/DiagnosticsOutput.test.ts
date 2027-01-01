@@ -81,6 +81,7 @@ const tenant: StubResponder = (request) => {
 
 const CALLS: ReadonlyArray<[string, Record<string, unknown>]> = [
   ["sap_cpi_find_messages_by_business_key", { key: "AGfailed", searchIn: "message_guid" }],
+  ["sap_cpi_find_messages_by_business_key", { key: "AGfailed", searchIn: "message_guid", includeRelated: true }],
   ["sap_cpi_find_messages_by_business_key", { key: "4711", searchIn: "custom_header", headerName: "order" }],
   ["sap_cpi_summarize_failures", {}],
   ["sap_cpi_get_process_health", { integrationFlowId: "acme_orders" }],

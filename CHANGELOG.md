@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **The fingerprint of an error in the search by a business key**: with `includeRelated`,
+  `sap_cpi_find_messages_by_business_key` returns `fingerprint` and `fingerprint_format` (in the text
+  `fingerprintFormat`) next to the error text of a message, also of a related one. They are the same as in
+  `sap_cpi_summarize_failures`, `sap_cpi_get_process_health` and `sap_cpi_list_ended_messages`. So whoever keeps
+  fingerprints recognises a known error when looking for one document ([runbook](docs/operations.md#what-the-message-diagnostics-rest-on)).
+  *Migrate*: nothing. A call sends as many requests as before. Both fields are missing where there is no error text: the
+  message has no error, SAP has no text for it, or it isn't one of the 20 whose text is read. The output schema has the
+  new fields, so a snapshot of `tools/list` differs.
+
 ## [4.6.0] - 2027-01-01
 
 For whoever lets a program or an AI model read messages, partners and runtime data. Secrets are masked in results by
