@@ -13,7 +13,7 @@ redacted, the URL is reduced to method and path with query values masked.
 
 | Code | Meaning |
 |---|---|
-| `INVALID_REQUEST` | arguments rejected before any upstream call |
+| `INVALID_REQUEST` | arguments rejected before any upstream call. In the export tool also a format that turns out not to fit SAP's answer (since 4.8.0, [ADR 0008](0008-output-redaction.md#the-export-tool-returns-data-as-json-only)) |
 | `DOMAIN_NOT_CONFIGURED` | export tool targets a domain without base URL |
 | `FORBIDDEN_BY_PROFILE` | read-only profile blocks a write or destructive action |
 | `INSUFFICIENT_SCOPE` | caller's token lacks the scope for the action |

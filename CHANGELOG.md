@@ -17,6 +17,33 @@ All notable changes to this project are documented in this file. The format foll
   error text and sends as many requests as before. The output schema has the new fields and two descriptions differ, so
   a snapshot of `tools/list` does, too.
 
+### Changed
+
+- **The export tool returns data as JSON only while secrets are masked**: they are masked by the names of their fields,
+  and only JSON has those. So `sap_export_get`, which is off by default, returned them unmasked in the format `binary`,
+  in XML (`$format=xml`) and as the text of a single value (`…/Value/$value`), as the README said. Such a call ends with
+  `[INVALID_REQUEST]` now, and the error says how to ask instead
+  ([ADR 0008](docs/adr/0008-output-redaction.md#the-export-tool-returns-data-as-json-only)).
+  *Migrate*: ask for data with `format: json`, without `/$value` at the end of the path and without `$format`. Archives
+  and other files, binary parameters of a partner, payloads, error texts, certificates, public keys, `$count` and
+  `$metadata` are returned as before. Only a file at an address that doesn't end with `/$value` needs `format: binary`
+  now: with `json` it came garbled. JSON that SAP gives another type, such as the values of the steps of a formula in
+  Open Connectors, is still a text in `data`, with its secrets masked. It is written anew for that, so spaces and very
+  long numbers can differ. With `MCP_REDACT_SECRETS=false` nothing changes. The description of the argument `format`
+  differs in `tools/list`.
+
+### Fixed
+
+- **The export tool takes only an address that has one meaning**: the names in it decide whether an answer is a payload
+  and whether a value is a secret, and servers differ in how they read some characters. An address with an escaped slash,
+  with a `/` inside of a key, or with a character such as `;` or `%25` outside of one ends with `[INVALID_REQUEST]` now,
+  and nothing is sent. The tool also knows a payload by its name behind that of the container (`Container.Set`), and SAP's
+  links to one from another object, such as `/BusinessDocuments('…')/SenderFunctionalAcknowledgement/$value`
+  ([ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md)).
+  *Migrate*: nothing, unless a program uses such an address. No address that SAP publishes has one of these characters
+  there. A payload behind a link needs `MCP_ALLOW_PAYLOAD_ACCESS=true`, like every other payload, and ends with
+  `[PAYLOAD_ACCESS_DISABLED]` otherwise.
+
 ## [4.7.0] - 2027-01-01
 
 For whoever keeps the fingerprints of errors, for example in tickets. The search for a document by its business key

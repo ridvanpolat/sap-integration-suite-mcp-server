@@ -17,6 +17,8 @@ import {
 import { generateCases, MANUAL_CASES, type ListedTool } from "../characterization/cases.js";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { createDomainApiClient } from "../../src/core/apiClient.js";
+import { isContentPath, isPayloadPath } from "../../src/core/export-content.js";
+import { isClear } from "../../src/core/http/address.js";
 import { DOMAIN_MANIFEST } from "../../src/core/domains.js";
 import type { PermissionCalls, SapPermission } from "../../src/core/permissions.js";
 import { loadDomainModule } from "../../src/core/registry.js";
@@ -24,7 +26,7 @@ import { allTools } from "../support/tools.js";
 import { EXTRA_CASES, type ConformanceCase } from "./cases.js";
 import { requestCallSites, traceCallSites } from "./call-sites.js";
 import { checkRequest, type Finding } from "./check.js";
-import { loadOperations } from "./definitions.js";
+import { loadLinks, loadOperations } from "./definitions.js";
 import { OPTION_EXCEPTIONS, REQUEST_EXCEPTIONS } from "./exceptions.js";
 import { INCLUDED, permissionFor } from "./sap-permissions.js";
 
@@ -152,6 +154,79 @@ describe("ADR 0015: the server sends published requests only", () => {
       expect(exception.reason.length).toBeGreaterThan(40);
       expect(exception.documentation).toMatch(/^https:\/\/(api\.sap\.com|help\.sap\.com|github\.com\/SAP-docs)\//);
     }
+  });
+});
+
+describe("ADR 0008: the export tool knows what SAP publishes as a file, a payload or a text of its own", () => {
+  it("and takes everything else for data, in which secrets are masked", () => {
+    const values = operations.filter(({ method, template }) => method === "GET" && /\/\$value$/i.test(template));
+    expect(values.length).toBeGreaterThan(30);
+    expect(
+      values.filter(({ template }) => !isContentPath(`/api/v1${template}`)).map(({ template }) => template),
+    ).toEqual([]);
+    // Each of them has the value of the whole entry. None is that of one property, which could be a secret.
+    const ofProperties = values
+      .filter(({ segments }) => !segments.at(-2)?.key)
+      .map(({ segments }) => segments.at(-2)?.name);
+    expect([...new Set(ofProperties)].sort()).toEqual([
+      ...["Certificate", "ChainResource", "ErrorInformation", "SigningRequest", "Size", "Sshkey"],
+    ]);
+  });
+});
+
+describe("ADR 0015: the export tool takes each address that SAP publishes", () => {
+  it("because there is one way only to read it", () => {
+    const addresses = operations.filter(({ method }) => method === "GET").map(({ template }) => template);
+    expect(addresses.length).toBeGreaterThan(400);
+    expect(addresses.filter((address) => !isClear(address))).toEqual([]);
+  });
+});
+
+describe("ADR 0013: the export tool knows each address of a payload", () => {
+  /** Links to objects without a payload of their own. Look at a new one in SAP's definitions before you add it here. */
+  const WITHOUT = [
+    ...["AdapterAttributes", "ApiDefinitions", "Broker", "BusinessDocument", "BusinessDocumentExtFields"],
+    ...["BusinessDocumentNotes", "BusinessDocumentProcessingEvent", "BusinessDocumentProcessingEvents"],
+    ...["BusinessDocumentProtocolHeaders", "BusinessDocumentRelations", "ChainCertificates", "Configurations"],
+    ...["CustomHeaderProperties", "CustomObjects", "CustomTags", "DefaultValMaps", "EntryPoints", "ErrorDetails"],
+    ...[
+      "FromId2s",
+      "LastErrorDetails",
+      "OrphanedInterchange",
+      "Properties",
+      "Runs",
+      "ToIds",
+      "ValMapSchema",
+      "ValMaps",
+    ],
+  ];
+
+  it("which is every address with a value in SAP's definitions, except for these", () => {
+    const withoutSwitch = operations
+      .filter(({ method, template }) => method === "GET" && /\/\$value$/i.test(template))
+      .filter(({ template }) => !isPayloadPath(`/api/v1${template}`))
+      .map(({ segments }) => segments.at(-2)?.name);
+    expect([...new Set(withoutSwitch)].sort()).toEqual([
+      ...["Certificate", "ChainResource", "CustomTagConfigurations", "DataTypeDesigntimeArtifacts"],
+      ...["DesignGuidelineExecutionResults", "ErrorInformation", "FaultMessageTypeDesigntimeArtifacts"],
+      ...["IntegrationDesigntimeArtifacts", "IntegrationPackages", "MessageMappingDesigntimeArtifacts"],
+      ...["MessageTypeDesigntimeArtifacts", "Resources", "ScriptCollectionDesigntimeArtifacts"],
+      ...["ServiceInterfaceDesigntimeArtifacts", "SigningRequest", "Size", "Sshkey"],
+      "ValueMappingDesigntimeArtifacts",
+    ]);
+  });
+
+  it("also where SAP links to one from another object", () => {
+    const withValue = new Set(
+      operations.filter(({ template }) => template.endsWith("/$value")).map(({ file }) => file),
+    );
+    const links = new Set(loadLinks().flatMap(({ file, name }) => (withValue.has(file) ? [name] : [])));
+    const at = (name: string) => `/api/v1/Any('1')/${name}/$value`;
+    expect([...links].filter((name) => isPayloadPath(at(name)))).toEqual(
+      expect.arrayContaining(["Attachments", "BusinessDocumentPayload", "Entries", "SenderFunctionalAcknowledgement"]),
+    );
+    // A text or a file that is no payload is one of those that the test above is about.
+    expect([...links].filter((name) => !isContentPath(at(name))).sort()).toEqual(WITHOUT);
   });
 });
 

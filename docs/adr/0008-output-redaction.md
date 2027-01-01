@@ -1,6 +1,7 @@
 # ADR 0008 — Redaction policy for model-facing output
 
-- Status: Accepted. Changed on 2026-12-31: values with their name in another field, and no mask is written back
+- Status: Accepted. Changed on 2026-12-31: values with their name in another field, and no mask is written back; on
+  2027-01-01: the export tool returns data as JSON only
 - Findings: S6 (OWASP API3)
 
 ## Policy
@@ -54,9 +55,39 @@ the name in the other one decides. One rule in `src/core/redaction.ts` does this
   its form. So it can show an `Authorization` that is just the name of a method.
 - **This finds the usual cases, not all.** A password in a header with the name `X-Login` is shown.
 
-Fields can be masked in JSON only. The export tool, which is off by default, returns everything else as SAP sends it:
-all that is asked for in its format `binary`, also if it is JSON, and the text of a single value at an address that ends
-with `/$value`. So the archive of an integration flow has the values of all parameters.
+### The export tool returns data as JSON only
+
+Fields can be masked in JSON only. The export tool, which is off by default, also has a format `binary`, and its caller
+can ask SAP for XML or for the text of a single value. Up to 4.7.0 it returned all of these as SAP sent them, so every
+secret could be read that way. While masking is on, it now refuses data in another form than JSON with
+`[INVALID_REQUEST]`, in both of its formats:
+
+| What | For example |
+|---|---|
+| JSON in the format `binary` | `…/StringParameters` |
+| XML | `…/Configurations` with `$format=xml`, which SAP offers for the parameters of an integration flow |
+| The text of a single value | `…/StringParameters(Pid='acme',Id='db_password')/Value/$value` |
+
+What is no data is returned as SAP sends it, because it is of use only as a whole or holds no secret:
+
+- archives of artifacts and packages, files in them, and every other answer that is no text. So the archive of an
+  integration flow has the values of all parameters
+- payloads, which have a switch of their own ([ADR 0013](0013-tool-visibility-and-payload-access.md))
+- the binary parameters of a partner. They hold files, such as a mapping, and aren't masked in JSON either
+- error texts, certificates, public keys and the size of a keystore, and also `$count` and `$metadata`
+
+One of these that SAP sends with the type of JSON is masked like any other JSON in the format `json`, and not in
+`binary`. With another type it is returned as it is, also if it is JSON, for example the body of a JMS message.
+
+SAP gives some data in JSON another type, too, for example a download of Open Connectors. In the format `json` it stays
+a text, and the secrets in it are masked. The text is written anew for that, so spaces and very long numbers can differ.
+A single value is refused whatever it looks like, also if it is JSON itself: a key can be, and nothing in it is called a
+secret.
+
+`tests/conformance/published-requests.test.ts` compares this list with every address that ends with `/$value` in SAP's
+definitions. For all other addresses, what SAP answers decides, since an address doesn't say what comes back: SAP sends
+a file from some that don't end with `/$value`. So the request is sent, and only its result is withheld. Such a file is
+returned in the format `binary` only. In the format `json` it was garbled before, and is refused now.
 
 ### No mask is written back
 

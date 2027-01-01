@@ -181,9 +181,22 @@ function examplesOf(parameters: readonly RawParameter[]): BatchPart[] {
   }));
 }
 
-function readDefinition(domain: string, name: string): Operation[] {
+const files = new Map<string, { readonly text: string; readonly content: unknown }>();
+
+/** A file under specs/. Parsing all of them takes seconds, so each is parsed once. */
+function fileOf(domain: string, name: string) {
+  const key = `${domain}/${name}`;
+  const known = files.get(key);
+  if (known) return known;
   const text = readFileSync(path.join(SPECS_ROOT, domain, name), "utf8");
-  const definition = parse(text) as RawDefinition;
+  const file = { text, content: parse(text) as unknown };
+  files.set(key, file);
+  return file;
+}
+
+function readDefinition(domain: string, name: string): Operation[] {
+  const { text, content } = fileOf(domain, name);
+  const definition = content as RawDefinition;
   const csrf = /x-csrf-token/i.test(text);
   const file = `${domain}/${name}`;
   const servers = serverPaths(definition);
@@ -251,7 +264,7 @@ function fieldsOf(file: Node, { properties, $ref: ref, allOf }: Node, depth = 0)
 /** Every object with fields in every definition file, wherever it stands. */
 export const loadRowTypes = (): RowType[] =>
   fromEachFile((domain, name) => {
-    const file = parse(readFileSync(path.join(SPECS_ROOT, domain, name), "utf8")) as Node;
+    const file = fileOf(domain, name).content as Node;
     const seen = new Set<unknown>();
     const walk = (node: unknown, type = ""): RowType[] => {
       if (!isNode(node) || seen.has(node)) return [];
@@ -262,6 +275,24 @@ export const loadRowTypes = (): RowType[] =>
       return [...own, ...Object.entries(node).flatMap(([field, child]) => walk(child, field))];
     };
     return walk(file);
+  });
+
+/** Names that lead from one object to another: in published addresses, and in the links of SAP's examples. */
+export const loadLinks = (): Array<{ readonly file: string; readonly name: string }> =>
+  fromEachFile((domain, name) => {
+    const file = fileOf(domain, name).content as Node;
+    const addresses = Object.keys((file["paths"] as Node | undefined) ?? {});
+    const walk = (node: unknown): void => {
+      if (!isNode(node)) return;
+      const link = node["__deferred"];
+      if (isNode(link) && typeof link["uri"] === "string") addresses.push(link["uri"].replace(/^https?:\/\/[^/]*/, ""));
+      Object.values(node).forEach(walk);
+    };
+    walk(file);
+    const links = addresses
+      .map((address) => parsePath(decodeURIComponent(address)))
+      .flatMap((parts) => parts.filter((part, i) => parts[i - 1]?.key && !part.name.startsWith("$")));
+    return [...new Set(links.map((part) => part.name))].map((link) => ({ file: `${domain}/${name}`, name: link }));
   });
 
 export interface SentRequest {

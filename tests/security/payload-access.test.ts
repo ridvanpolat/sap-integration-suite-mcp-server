@@ -10,7 +10,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { connectHarness, textOf, CHARACTERIZATION_ENV, type ConnectedHarness } from "../characterization/harness.js";
 import { captureStderr } from "../support/capture-stderr.js";
 import { returnsPayload } from "../../src/core/access.js";
-import { isPayloadPath } from "../../src/core/export.js";
+import { isPayloadPath } from "../../src/core/export-content.js";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { DEFAULT_TOOL_POLICY } from "../../src/core/tools.js";
 import { expectRefused } from "../support/refused.js";
@@ -43,11 +43,19 @@ const EXPORT_PAYLOAD_PATHS = [
   "/api/v1/MessageProcessingLogs('g1')/Attachments('a1')/$value",
   "/api/v1/TraceMessages(7875L)/$value",
   "/api/v1/BusinessDocumentPayloads('p1')/$value",
+  "/api/v1/FunctionalAcknowledgements('a1')/$value",
+  "/api/v1/TechnicalAcknowledgements('a1')/$value",
+  "/api/v1/MessagingMessages(jmsMessageId='ID:1',queueName='Q1')/$value",
   "/api/v1/DataStoreEntries(Id='e1',DataStoreName='DS',IntegrationFlow='F1',Type='')/$value",
   "/api/v1/Variables(VariableName='V1',IntegrationFlow='F1')/$value",
   "/api/v1/LogFiles(Name='ljs_trace.log',Application='it-rt')/$value",
   "/api/v1/LogFileArchives(Scope='all',LogFileType='trace',NodeScope='worker')/$value",
   "/api/v1/messagestoreentries('e1')/%24value",
+  // SAP's links from one object to another.
+  "/api/v1/BusinessDocuments('d1')/SenderFunctionalAcknowledgement/$value",
+  "/api/v1/BusinessDocuments('d1')/ReceiverTechnicalAcknowledgement/$value",
+  "/api/v1/BusinessDocumentProcessingEvents('p1')/BusinessDocumentPayload/$value",
+  "/api/v1/DataStores(DataStoreName='DS',IntegrationFlow='F1',Type='')/Entries(Id='e1')/$value",
 ];
 
 describe("the body of a message", () => {
@@ -153,9 +161,9 @@ describe("payload access turned on", () => {
 });
 
 describe("export tool", () => {
-  const exportCall = (path: string) => ({
+  const exportCall = (path: string, format = "binary") => ({
     name: "sap_export_get",
-    arguments: { domain: "cloud-integration", path, format: "binary" },
+    arguments: { domain: "cloud-integration", path, format },
   });
 
   it.each(EXPORT_PAYLOAD_PATHS)("refuses the payload path %s while payload access is off", async (path) => {
@@ -190,12 +198,12 @@ describe("export tool", () => {
 
   it("still exports design-time content and entity metadata", async () => {
     h = await connectHarness(OFF);
-    for (const path of [
-      "/api/v1/IntegrationDesigntimeArtifacts(Id='Flow_1',Version='active')/$value",
-      "/api/v1/MessageStoreEntries('e1')",
-      "/api/v1/MessageProcessingLogs('g1')/ErrorInformation/$value",
-    ]) {
-      const result = await h.client.callTool(exportCall(path));
+    for (const [path, format] of [
+      ["/api/v1/IntegrationDesigntimeArtifacts(Id='Flow_1',Version='active')/$value", "binary"],
+      ["/api/v1/MessageStoreEntries('e1')", "json"],
+      ["/api/v1/MessageProcessingLogs('g1')/ErrorInformation/$value", "binary"],
+    ] as const) {
+      const result = await h.client.callTool(exportCall(path, format));
       expect(result.isError, `${path}: ${textOf(result)}`).not.toBe(true);
     }
     expect(h.recorder.calls.filter((c) => c.kind === "api")).toHaveLength(3);

@@ -1882,6 +1882,6 @@ Read-only raw GET export for automated pipelines. Returns untruncated JSON bodie
 | `path` | string | no | Path relative to the domain base URL, e.g. /api/v1/IntegrationDesigntimeArtifacts(Id='Flow_1',Version='active')/$value. Mutually exclusive with nextLink. |
 | `nextLink` | string | no | Absolute pagination link from a previous result's 'nextLink'. Mutually exclusive with path and query. |
 | `query` | object | no | Query parameters such as $filter, $top, $expand or $select |
-| `format` | `json` \| `binary` | no | json: full body as text ({status, data, nextLink}); binary: base64 resource blob plus metadata (default `"json"`) |
+| `format` | `json` \| `binary` | no | json: full body as text ({status, data, nextLink}); binary: base64 resource blob plus metadata, for files and payloads. Data is returned as json only while this server masks secrets (default `"json"`) |
 | `maxBytes` | integer | no | Optional response size limit in bytes (capped by SAP_EXPORT_MAX_BYTES) |
 
