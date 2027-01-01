@@ -264,7 +264,7 @@ The semantic tools are tuned for LLM context windows: they truncate arrays to `S
 | `path` | Path relative to the domain base URL, e.g. `/api/v1/IntegrationDesigntimeArtifacts(Id='Flow_1',Version='active')/$value`. Mutually exclusive with `nextLink`. |
 | `nextLink` | Absolute pagination link from a previous result. It must share the domain's origin and base path. |
 | `query` | Query parameters (`$filter`, `$top`, `$expand`, `$select`, …). Not allowed together with `nextLink`. |
-| `format` | `json` (default) returns `{ status, data, nextLink }` as text with the untruncated body; `binary` returns a base64 MCP `resource` blob plus `{ status, contentType, sizeBytes, sha256 }` metadata. |
+| `format` | `json` (default) returns `{ status, data, nextLink }` as text with the untruncated body; `binary` is for files and payloads and returns a base64 MCP `resource` blob plus `{ status, contentType, sizeBytes, sha256 }` metadata. |
 | `maxBytes` | Optional per-call size limit, capped by `SAP_EXPORT_MAX_BYTES`. |
 
 Guarantees:
@@ -274,9 +274,11 @@ Guarantees:
   - A path must start with `/`.
   - It must not contain a host or scheme, traversal segments (`.`, `..`, or percent-encoded variants), `?`, `#`, `\`, whitespace or control characters.
   - Query parameters go through `query`.
+  - It must have one meaning only. Servers differ in how they read an escaped slash, a `/` inside of a key, and characters such as `;` or `%25` outside of one. Such an address is refused, also as a `nextLink`.
   - It must lie in a service that SAP publishes for the domain; anything else answers `[NOT_AVAILABLE]` and is not sent.
 - **Size caps.** JSON and binary bodies are streamed and rejected once they exceed the limit (`[PAYLOAD_TOO_LARGE]`), before anything is buffered.
-- **Redaction.** JSON output follows the same redaction policy as the other tools. Everything else is returned unchanged: what you ask for with `format: binary`, also if it is JSON, and the text of a single value (`$value`). So the archive of an integration flow has the values of all its parameters.
+- **Redaction.** JSON output follows the same redaction policy as the other tools. Secrets are masked by the names of their fields, and only JSON has those. So while `MCP_REDACT_SECRETS` is on (the default), data is returned as JSON only. JSON with `format: binary`, XML (`$format=xml`) and the text of a single value (`…/Value/$value`) end with `[INVALID_REQUEST]`; ask for the entry with `format: json` instead.
+- **Files and payloads stay whole.** Archives and other files, binary parameters of a partner, payloads, error texts, certificates, public keys, `$count` and `$metadata` are returned as SAP sends them. Ask for files with `format: binary`. The archive of an integration flow has the values of all its parameters. Only if SAP sends such a file or payload with the type of JSON, and you ask for it with `format: json`, are the secrets in it masked as well.
 - **Payloads need the switch.** `$value` of message store entries, attachments, traced messages, B2B documents, data store entries, variables, JMS messages and log files is refused with `[PAYLOAD_ACCESS_DISABLED]` unless `MCP_ALLOW_PAYLOAD_ACCESS=true`. Design-time archives are not affected.
 - **Traceable.** Requests carry the correlation and trace ids of the tool call and are logged with the caller.
 - **Stable error codes.** `[DOMAIN_NOT_CONFIGURED]`, `[INVALID_REQUEST]`, `[PAYLOAD_TOO_LARGE]` and the other codes of the [error model](docs/adr/0007-error-model.md) prefix error texts so pipelines can branch on them.

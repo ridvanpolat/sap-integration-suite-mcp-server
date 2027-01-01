@@ -906,11 +906,18 @@ describe("a result that is too long for MCP_MAX_RESULT_BYTES", () => {
 
   it("becomes a shorter page, and not one with messages cut off", async () => {
     await connect(env);
+    const longer = (runs: Run[]) => runs.map((run, i) => ({ ...run, orderNumber: "n".repeat(((i * 131) % 9) * 150) }));
     const long = fc.record({
-      runs: messages.map((runs) => runs.map((run, i) => ({ ...run, orderNumber: "n".repeat(((i * 131) % 9) * 150) }))),
+      runs: messages.map(longer),
       pageSize: fc.constant(100),
       top: fc.integer({ min: 5, max: 40 }),
     });
+    // Chance alone can draw short logs only. Each of these has at least one page that is too long.
+    const tooLong = Array.from({ length: 12 }, (_, i) => ({
+      runs: longer(inSecond(T + (i % 8) * 1000, 30)),
+      pageSize: 100,
+      top: 15 + i,
+    }));
     let shortened = 0;
     await fc.assert(
       fc.asyncProperty(long, async ({ top, ...log }) => {
@@ -923,7 +930,7 @@ describe("a result that is too long for MCP_MAX_RESULT_BYTES", () => {
           expect(items.length).toBeLessThanOrEqual(top);
         }
       }),
-      { numRuns: 40 },
+      { numRuns: tooLong.length + 40, examples: tooLong.map((log) => [log]) },
     );
     expect(shortened).toBeGreaterThan(10);
   }, 60_000);

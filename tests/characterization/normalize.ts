@@ -350,6 +350,13 @@ export const JUSTIFIED_DIFFERENCES: JustifiedDifference[] = [
       "ADR 0024: a deployment reads the version and its content hash right before it starts and its latest guideline check afterwards, and names them in a second text. SAP's answer stays the first one. For its fields the tool declares an output schema. Whoever names the hash of the content that was read deploys that or nothing.",
     assertedBy: "tests/domains/Deployment.test.ts",
   },
+  {
+    id: "export-json-only",
+    phase: 16,
+    justification:
+      "ADR 0008: while secrets are masked, sap_export_get returns data as JSON only, because they can't be masked in another form. Files, payloads and texts that hold no secret are returned as before. The description of the format says so.",
+    assertedBy: "tests/security/export-content.test.ts",
+  },
 ];
 
 /** Tools added after Phase 0: left out of the golden comparison and asserted by their own tests. */
@@ -438,6 +445,7 @@ export const REWORDED_PARAMETERS: Readonly<Record<string, Readonly<Record<string
   },
   sap_oc_manage_vdr: { targetVdrName: "updates-as-named" },
   sap_eic_manage_job: { action: "updates-as-named" },
+  sap_export_get: { format: "export-json-only" },
 };
 
 /** Optional parameters whose `default` isn't published any more: only some actions have one. */

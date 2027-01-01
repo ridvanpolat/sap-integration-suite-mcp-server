@@ -9,6 +9,8 @@
  *     and values of Key-Value Maps
  */
 
+import { namesIn } from "./http/address.js";
+
 export const REDACTED = "[REDACTED]";
 
 /** Header names whose values must never be logged or echoed. */
@@ -198,12 +200,11 @@ const MAP_ENTRIES = /keymapentryvalues/i;
 
 /** What an address says about rows that don't say it themselves: the list that they are from, and that it is a map. */
 function sourceOf(address: string) {
-  const path = address
-    .replace(/\?[^]*/, "")
-    .replace(/%([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-  // A key can stand in brackets or in a part of its own: `Partners('acme')/StringParameters`, `RuntimeParameters/PROXY`.
-  const parts = path.split("/").map((part) => part.replace(/\([^]*/, ""));
-  return { list: parts.filter((part) => NAMED_VALUES.test(part)).at(-1), isMap: MAP_ENTRIES.test(path) };
+  const names = namesIn(address);
+  return {
+    list: names.filter((name) => NAMED_VALUES.test(name)).at(-1),
+    isMap: names.some((name) => MAP_ENTRIES.test(name)),
+  };
 }
 
 export interface RedactOptions {

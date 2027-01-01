@@ -9,6 +9,8 @@
  *     with an absolute, validated `nextLink` for OData pagination;
  *   - can return binary bodies (e.g. iFlow / script collection ZIPs via
  *     `$value`) as base64 MCP resource blobs;
+ *   - returns data as JSON only while the server masks secrets, so that they
+ *     can be masked in it (export-content.ts);
  *   - is strictly GET-only and confined to the services SAP publishes for each
  *     domain, on the configured host (no traversal, no foreign hosts, no
  *     embedded query strings).
@@ -30,6 +32,8 @@ import {
   type SapApiClient,
 } from "./apiClient.js";
 import { DEFAULT_TOOL_POLICY, registerTool, type ToolPolicy, type ToolTelemetry } from "./tools.js";
+import { asSent, isContentPath, isDataInBinary, isPayloadPath, maskableJson, NOT_MASKABLE } from "./export-content.js";
+import { isClear } from "./http/address.js";
 import { redactSensitive } from "./redaction.js";
 import { mapOf } from "./schema.js";
 import { unwrapODataResponse } from "./http/codec.js";
@@ -48,50 +52,8 @@ export type ExportDomain = DomainKey;
 
 const MAX_PATH_LENGTH = 2048;
 
-/**
- * Entity sets (and navigation properties) whose `$value` is a business payload: message bodies,
- * attachments, traced messages, B2B documents and acknowledgements, stored entries, and log files
- * (trace logs contain message payloads). Reading them needs payload access.
- */
-const PAYLOAD_ENTITY_SETS = new Set(
-  [
-    "MessageStoreEntries",
-    "MessageStoreEntryAttachments",
-    "MessageProcessingLogAttachments",
-    "Attachments",
-    "TraceMessages",
-    "BusinessDocumentPayloads",
-    "FunctionalAcknowledgements",
-    "TechnicalAcknowledgements",
-    "DataStoreEntries",
-    "Variables",
-    "MessagingMessages",
-    "LogFiles",
-    "LogFileArchives",
-  ].map((name) => name.toLowerCase()),
-);
-
-/** True when a path (or the path of a pagination link) addresses the `$value` of a payload entity. */
-export function isPayloadPath(pathOrUrl: string): boolean {
-  let pathname = pathOrUrl;
-  try {
-    if (/^https?:\/\//i.test(pathOrUrl)) pathname = new URL(pathOrUrl).pathname;
-  } catch {
-    return false;
-  }
-  const segments = pathname.split("/").filter(Boolean);
-  if (segments.length < 2 || decodeSegment(segments[segments.length - 1]).toLowerCase() !== "$value") return false;
-  const entity = decodeSegment(segments[segments.length - 2]).split("(")[0] ?? "";
-  return PAYLOAD_ENTITY_SETS.has(entity.toLowerCase());
-}
-
-function decodeSegment(segment: string | undefined): string {
-  try {
-    return decodeURIComponent(segment ?? "");
-  } catch {
-    return segment ?? "";
-  }
-}
+const NOT_CLEAR =
+  "can be read in more than one way. Between two slashes, write a name, or a name with its key in brackets behind it. Neither can have a '/' or '\\' in it, and the name can't have ';', '%25', '%3F', '%23' or a control character.";
 
 // ---------------------------------------------------------------------------
 // Validation helpers (exported for unit testing)
@@ -290,7 +252,9 @@ export function registerExportTool(
     format: z
       .enum(["json", "binary"])
       .default("json")
-      .describe("json: full body as text ({status, data, nextLink}); binary: base64 resource blob plus metadata"),
+      .describe(
+        "json: full body as text ({status, data, nextLink}); binary: base64 resource blob plus metadata, for files and payloads. Data is returned as json only while this server masks secrets",
+      ),
     maxBytes: z
       .number()
       .int()
@@ -358,6 +322,9 @@ export function registerExportTool(
             );
           }
 
+          // The rules below go by the names in the address, so SAP has to read the same ones.
+          if (!isClear(target)) return ctx.fail("INVALID_REQUEST", `${hasNext ? "nextLink" : "path"} ${NOT_CLEAR}`);
+
           if (!policy.payloadAccess && isPayloadPath(target)) {
             return ctx.fail(
               "PAYLOAD_ACCESS_DISABLED",
@@ -365,6 +332,7 @@ export function registerExportTool(
             );
           }
 
+          const mustBeJson = policy.redactSecrets && !isContentPath(target);
           const limit = Math.min(args.maxBytes ?? ceiling, ceiling);
           // Request-scoped view: cancellation, correlation and trace headers, caller in the request log.
           const client = getClient(args.domain).withContext(ctx.request);
@@ -379,6 +347,7 @@ export function registerExportTool(
               maxResponseBytes: limit,
             });
             const payload = res.data;
+            if (mustBeJson && isDataInBinary(payload, target)) return ctx.fail("INVALID_REQUEST", NOT_MASKABLE);
             return {
               content: [
                 {
@@ -410,14 +379,17 @@ export function registerExportTool(
             skipUnwrap: true,
             maxResponseBytes: limit,
           });
+          const isEmpty = res.data === null || res.data === "";
+          const json = mustBeJson && !isEmpty ? maskableJson(res.data, target) : res.data;
+          if (json === undefined) return ctx.fail("INVALID_REQUEST", NOT_MASKABLE);
           ctx.found(unwrapODataResponse(res.raw, Infinity).data);
           const nextLink = extractNextLink(res.raw, res.url) ?? null;
-          const data = redactSensitive(res.data, {
+          const masked = redactSensitive(json, {
             enabled: policy.redactSecrets,
             address: target,
             isBody: isPayloadPath(target),
           });
-          const text = JSON.stringify({ status: res.status, data, nextLink });
+          const text = JSON.stringify({ status: res.status, data: asSent(res.data, masked), nextLink });
           const size = Buffer.byteLength(text, "utf8");
           if (size > limit) {
             return ctx.fail(

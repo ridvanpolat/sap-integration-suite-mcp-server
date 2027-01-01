@@ -40,9 +40,22 @@ argument. Such a call is refused with `[PAYLOAD_ACCESS_DISABLED]` before any req
 | `sap_em_consume_message` | every call |
 | `sap_export_get` | `$value` of message store entries and attachments, message processing log attachments, traced messages, B2B documents and acknowledgements, data store entries, variables, JMS messages, log files and log file archives |
 
-The export tool takes a free path, so it decides from the path: the last segment is `$value` and
-the entity before it is in the list in [`src/core/export.ts`](../../src/core/export.ts). Design-time
-content (integration flow and script archives) and error texts are not payloads.
+The export tool takes a free path, so it decides from the names in the path: the last one is `$value` and
+the one before it is in the list in [`src/core/export-content.ts`](../../src/core/export-content.ts).
+The list also has SAP's links from one object to another, such as
+`/BusinessDocuments('…')/SenderFunctionalAcknowledgement`, and
+`tests/conformance/published-requests.test.ts` looks for them in SAP's definitions. OData servers also take a
+name behind its container, as in `Container.MessageStoreEntries('…')`
+([Apache Olingo 2](https://github.com/apache/olingo-odata2/blob/bed23e77f9735c0094b5784aa0d7e3ee972018be/odata2-lib/odata-core/src/main/java/org/apache/olingo/odata2/core/uri/UriParserImpl.java#L80),
+for example), so the part of a name in front of a dot or behind it counts as well.
+Design-time content (integration flow and script archives) and error texts are not payloads.
+
+So this server and SAP's have to read the same names in an address. Servers differ in some details: whether
+a `;` ends a name, whether a key can have a `/` in it, and how often an address is decoded. An address in
+which that matters is refused with `[INVALID_REQUEST]` before any request is made
+([`src/core/http/address.ts`](../../src/core/http/address.ts)). That doesn't depend on payload access,
+because the masking of secrets goes by the same names ([ADR 0008](0008-output-redaction.md)). No address
+that SAP publishes is among them.
 
 Metadata stays available: message processing logs, headers, custom header properties, entry lists,
 attachment names and sizes, error texts. A header that is named like a secret is there without its value
