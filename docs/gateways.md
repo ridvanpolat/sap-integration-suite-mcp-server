@@ -51,17 +51,25 @@ Entra access tokens differ from RFC 9068 tokens in four ways that the server has
 
 | Entra | Option |
 |---|---|
-| Scopes are requested as `api://<application id>/<name>` and issued in `scp` as `<name>` | `MCP_AUTH_SCOPE_PREFIX=api://<application id>/` |
+| Scopes are requested as `<application ID URI>/<name>` and issued in `scp` as `<name>` | `MCP_AUTH_SCOPE_PREFIX=<application ID URI>/` |
 | Application tokens carry app roles in `roles`, not scopes | `MCP_AUTH_SCOPE_CLAIMS=scp,roles` |
 | The client application is in `azp` (v2 tokens) or `appid` (v1 tokens) | read automatically; restrict with `MCP_AUTH_ALLOWED_CLIENTS` |
 | `sub` differs per application for the same user; `oid` does not | `MCP_AUTH_SUBJECT_CLAIM=oid` |
 
 ### Set-up
 
-1. **Register an application for the server.** Under *Expose an API*, set the application ID URI
-   to `api://<application id>` and add three scopes: `sap.read`, `sap.write` and `sap.destructive`.
-   For callers without a user (services, scheduled agents), also add three app roles with the same
-   values and "Applications" as allowed member type.
+1. **Register an application for the server.** Under *Expose an API*, set the application ID URI to
+   the address of the server, as
+   [Microsoft recommends](https://learn.microsoft.com/en-us/entra/agent-id/secure-mcp-server-with-entra-id):
+   `https://<public host>/mcp`. Its domain has to be
+   [verified in your tenant](https://learn.microsoft.com/en-us/entra/identity-platform/identifier-uri-restrictions).
+   Add three scopes: `sap.read`, `sap.write` and `sap.destructive`.
+
+   For callers without a user (services, scheduled agents), also add three app roles with
+   "Applications" as allowed member type. Entra refuses a role that has the value of a scope ("It
+   contains duplicate value"), so put the application ID URI in front:
+   `https://<public host>/mcp/sap.read`, and the same for the other two. The server takes this
+   prefix off.
 2. **Ask for v2 access tokens**: set `requestedAccessTokenVersion` to `2` in the application
    manifest. The tokens then have `iss` `https://login.microsoftonline.com/<tenant id>/v2.0` and
    `aud` `<application id>`.
@@ -74,7 +82,7 @@ Entra access tokens differ from RFC 9068 tokens in four ways that the server has
    MCP_AUTH_ISSUER=https://login.microsoftonline.com/<tenant id>/v2.0
    MCP_AUTH_AUDIENCE=<application id>
    MCP_PUBLIC_URL=https://<public host>/mcp
-   MCP_AUTH_SCOPE_PREFIX=api://<application id>/
+   MCP_AUTH_SCOPE_PREFIX=https://<public host>/mcp/
    MCP_AUTH_SCOPE_CLAIMS=scp,roles
    MCP_AUTH_SUBJECT_CLAIM=oid
    MCP_AUTH_ALLOWED_CLIENTS=<client application id>,<another client application id>
@@ -84,10 +92,28 @@ What the server then accepts: tokens signed by your tenant, issued for this appl
 of the listed client applications, with at least `sap.read`. A token of the same tenant for
 Microsoft Graph or for another API is refused because its audience differs, whatever scopes it has.
 
+What was tried with Entra ID on 2 January 2027, with versions 5.0.0 and 5.0.1 and a stand-in for SAP:
+
+| Application ID URI | Caller | Result |
+|---|---|---|
+| the address of the server | a person with a device code, who names this address as `resource` | works |
+| `api://<application id>` | a person with a device code, and a service with the app role `api://<application id>/sap.read` | works |
+| `api://<application id>` | both, if they name the address of the server as `resource` | Entra refuses with `AADSTS9010010` |
+
+The callers could read and change nothing. A token for Microsoft Graph, one from a client that isn't
+listed and one with a changed role were refused. The audit records named the client, and the person
+who had delegated the access. Not tried: an MCP client that signs in by itself, and a service whose
+role starts with the address.
+
 Notes:
 
+- **`api://<application id>` as the application ID URI** is enough for services and device codes. An
+  MCP client that signs in by itself has to name the address of the server as `resource`
+  ([MCP specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization#resource-parameter-implementation)),
+  which Entra refuses then. With this form, `MCP_AUTH_SCOPE_PREFIX` and the values of the app roles
+  start with `api://<application id>/`. To change from one form to the other, change all three.
 - With v1 tokens the values are `MCP_AUTH_ISSUER=https://sts.windows.net/<tenant id>/` (with the
-  trailing slash) and `MCP_AUTH_AUDIENCE=api://<application id>`. `MCP_AUTH_AUDIENCE` takes a
+  trailing slash) and `MCP_AUTH_AUDIENCE=<application ID URI>`. `MCP_AUTH_AUDIENCE` takes a
   comma-separated list when both forms are in use.
 - The issuer is one tenant. The multi-tenant endpoints (`common`, `organizations`) are not
   supported, because the issuer of a token must match the configured one exactly.
