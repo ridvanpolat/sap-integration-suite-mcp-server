@@ -2,7 +2,8 @@
 
 - Status: Accepted (owner decision of 2026-12-19, after an external review of the server; section 6
   added on 2026-12-24, the number of requests in section 5 on 2026-12-26). Since 2026-12-27 a tool can need a setting of
-  its own ([ADR 0026](0026-listing-ended-messages.md))
+  its own ([ADR 0026](0026-listing-ended-messages.md)). Since 2027-01-02 more data needs payload access
+  (section 1)
 - Related: ADR 0002 (scopes), ADR 0003 (access classification), ADR 0008 (redaction)
 
 ## Context
@@ -39,6 +40,8 @@ argument. Such a call is refused with `[PAYLOAD_ACCESS_DISABLED]` before any req
 | `sap_cpi_manage_messaging_queues` (since 3.3) | `get_message_payload` |
 | `sap_em_consume_message` | every call |
 | `sap_export_get` | `$value` of message store entries and attachments, message processing log attachments, traced messages, B2B documents and acknowledgements, data store entries, variables, JMS messages, log files and log file archives |
+| `sap_export_get` (since 5.0) | a `$value` behind a name that has none in SAP's definitions; the exchange properties of a traced message; in Open Connectors the runs of a formula and the events of a connector |
+| every tool of Cloud Integration and the Edge Integration Cell with an argument `expand` (since 5.0) | one that leads to the exchange properties of traced messages |
 
 The export tool takes a free path, so it decides from the names in the path: the last one is `$value` and
 the one before it is in the list in [`src/core/export-content.ts`](../../src/core/export-content.ts).
@@ -50,6 +53,40 @@ name behind its container, as in `Container.MessageStoreEntries('…')`
 for example), so the part of a name in front of a dot or behind it counts as well.
 Design-time content (integration flow and script archives) and error texts are not payloads.
 
+SAP can have more than it publishes, and nobody can tell what a `$value` that isn't in its definitions returns. So while
+payload access is off, the tool reads a `$value` only behind a name that it knows: the files of artifacts, packages
+and partners, error texts, certificates, public keys and the like. Of these only the file of a partner
+(`BinaryParameters(…)/Value/$value`) isn't in SAP's definitions. A single field can be read as JSON, without `/$value`.
+As a text it also needs `MCP_REDACT_SECRETS=false` ([ADR 0008](0008-output-redaction.md#the-export-tool-returns-data-as-json-only)).
+
+Some payloads are in SAP's JSON:
+
+- **Exchange properties of a traced message.** SAP
+  [counts them to the content of a message](https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/tracing-the-execution-of-an-integration-flow-4ec27d3.md),
+  and one can hold the whole body. They have an address of their own, and `$expand` puts them into the answer to another
+  one. So the export tool looks for their name in both, and the other tools look for it in `expand`. Servers read queries
+  differently, so every tool also finds the name with escaped letters, an option behind a `;`, and an `expand` in the
+  value of another option, such as `filter`. What a change saves is no query, and it can have such an address in it. Only
+  Cloud Integration and the Edge Integration Cell trace messages. Elsewhere a queue or an object can have this name.
+- **What the steps of a formula have sent and received**
+  ([reference of the formulas](https://cloud-elements.github.io/docs/guides/formulasC2/reference)). It has addresses of
+  its own, and it can be in a run. [SAP's definition](../../specs/OpenConnectors/SAPOpenConnectorsPlatformAPI.yaml)
+  describes a run with its steps and without, and only the second has addresses. As long as nobody has seen which one SAP
+  returns, the export tool refuses every run, also in a list.
+- **Events of a connector.** They hold the record as the other system sent it (`notifiedData` and `providerData`). Whether
+  an event was delivered and how many there were is none.
+
+`tests/conformance/published-requests.test.ts` compares the last two with every address in SAP's definitions.
+
+`sap_oc_manage_formula` returns the runs of a formula in any case, because they say whether it works. It knows the form of
+a run, and the export tool returns whatever SAP sends. If the steps are in a run, the tool says how each went while
+payload access is off: its status code, method and path, its error and whether it goes on. In place of every other value
+stands `[PAYLOAD_ACCESS_DISABLED]`, next to the name of the value. So it does for a part of a body or of what started the
+run, whatever its name (`trigger.args.error`), for a text in a field that SAP doesn't publish, and for an answer that
+isn't JSON. No change can send the mark back to SAP as a value
+([ADR 0008](0008-output-redaction.md#no-mask-is-written-back)). If SAP returns a run without its steps, they can be read
+at their own addresses with the export tool and payload access only.
+
 So this server and SAP's have to read the same names in an address. Servers differ in some details: whether
 a `;` ends a name, whether a key can have a `/` in it, and how often an address is decoded. An address in
 which that matters is refused with `[INVALID_REQUEST]` before any request is made
@@ -57,8 +94,8 @@ which that matters is refused with `[INVALID_REQUEST]` before any request is mad
 because the masking of secrets goes by the same names ([ADR 0008](0008-output-redaction.md)). No address
 that SAP publishes is among them.
 
-Metadata stays available: message processing logs, headers, custom header properties, entry lists,
-attachment names and sizes, error texts. A header that is named like a secret is there without its value
+Metadata stays available: message processing logs, headers (also those of a traced message), custom header properties,
+entry lists, attachment names and sizes, error texts. A header that is named like a secret is there without its value
 ([ADR 0008](0008-output-redaction.md#values-with-their-name-in-another-field)).
 
 ### 2. A caller is offered only what it may use

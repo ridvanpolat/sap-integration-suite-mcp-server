@@ -13,6 +13,9 @@ import { namesIn } from "./http/address.js";
 
 export const REDACTED = "[REDACTED]";
 
+/** Stands for data that needs payload access (docs/adr/0013). A call for such data alone is refused with this code. */
+export const NOT_SHOWN = "[PAYLOAD_ACCESS_DISABLED]";
+
 /** Header names whose values must never be logged or echoed. */
 const SENSITIVE_HEADERS = new Set([
   "authorization",
@@ -159,7 +162,7 @@ const PARAMETER_FIELDS = new Set(["ParameterKey", "ParameterValue", "DataType", 
  * What a step of a formula in Open Connectors says about how it went. Each of its values has the name of the step in
  * front, such as `getToken.response.code` (https://cloud-elements.github.io/docs/guides/formulasC2/reference).
  */
-const COURSE_OF_STEP = /\.(?:response\.code|request\.(?:method|path)|error|continue)$/i;
+export const COURSE_OF_STEP = /\.(?:response\.code|request\.(?:method|path)|error|continue)$/i;
 
 /** The type of a row in SAP's definitions. OData 2 has it in the metadata, and OData 4 in a field. */
 function typeOf({ __metadata: metadata, "@odata.type": type }: Fields): string | undefined {
@@ -248,7 +251,7 @@ export function redactSensitive<T>(value: T, options: RedactOptions = {}): T {
           isStrict(key, child) ||
           isNamed(key, child, node as Fields) ||
           (isMap && key === "value");
-        const masked = sensitive && child !== null && child !== undefined && child !== "";
+        const masked = sensitive && child !== null && child !== undefined && child !== "" && child !== NOT_SHOWN;
         return [key, masked ? REDACTED : walk(child, depth + 1, isMap || MAP_ENTRIES.test(key))];
       }),
     );
@@ -256,12 +259,15 @@ export function redactSensitive<T>(value: T, options: RedactOptions = {}): T {
   return walk(value, 0, source.isMap) as T;
 }
 
-/** A value that is the mark and nothing else, also in a text that is JSON itself. */
-const MARK_ALONE = /"\[REDACTED\]\\*"/;
+/** A value that is a mark of this server and nothing else, also in a text that is JSON itself. */
+const MARK_ALONE = {
+  [REDACTED]: /"\[REDACTED\]\\*"/,
+  [NOT_SHOWN]: /"\[PAYLOAD_ACCESS_DISABLED\]\\*"/,
+};
 
-/** Names of the arguments with the mark of this server in place of a value. */
-export const markedArguments = (args: Readonly<Record<string, unknown>>): string[] =>
-  Object.keys(args).filter((name) => MARK_ALONE.test(JSON.stringify(args[name]) ?? ""));
+/** Names of the arguments with this mark in place of a value. */
+export const markedArguments = (args: Readonly<Record<string, unknown>>, mark: keyof typeof MARK_ALONE): string[] =>
+  Object.keys(args).filter((name) => MARK_ALONE[mark].test(JSON.stringify(args[name]) ?? ""));
 
 const PAYLOAD_KEYS =
   /^(payload|body|content|data|value|configuration|config|fields|steps|triggers?|parameters|schedule|transformationPayload|contentZipBase64|cloudEventOptions|description|filter|where|select|expand|orderBy|query)$/i;

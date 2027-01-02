@@ -277,9 +277,9 @@ Guarantees:
   - It must have one meaning only. Servers differ in how they read an escaped slash, a `/` inside of a key, and characters such as `;` or `%25` outside of one. Such an address is refused, also as a `nextLink`.
   - It must lie in a service that SAP publishes for the domain; anything else answers `[NOT_AVAILABLE]` and is not sent.
 - **Size caps.** JSON and binary bodies are streamed and rejected once they exceed the limit (`[PAYLOAD_TOO_LARGE]`), before anything is buffered.
-- **Redaction.** JSON output follows the same redaction policy as the other tools. Secrets are masked by the names of their fields, and only JSON has those. So while `MCP_REDACT_SECRETS` is on (the default), data is returned as JSON only. JSON with `format: binary`, XML (`$format=xml`) and the text of a single value (`…/Value/$value`) end with `[INVALID_REQUEST]`; ask for the entry with `format: json` instead.
+- **Redaction.** JSON output follows the same redaction policy as the other tools. Secrets are masked by the names of their fields, and only JSON has those. So while `MCP_REDACT_SECRETS` is on (the default), data is returned as JSON only. JSON with `format: binary`, XML (`$format=xml`) and the text of a single value (`…/Value/$value`) end with an error; ask for the entry with `format: json` instead.
 - **Files and payloads stay whole.** Archives and other files, binary parameters of a partner, payloads, error texts, certificates, public keys, `$count` and `$metadata` are returned as SAP sends them. Ask for files with `format: binary`. The archive of an integration flow has the values of all its parameters. Only if SAP sends such a file or payload with the type of JSON, and you ask for it with `format: json`, are the secrets in it masked as well.
-- **Payloads need the switch.** `$value` of message store entries, attachments, traced messages, B2B documents, data store entries, variables, JMS messages and log files is refused with `[PAYLOAD_ACCESS_DISABLED]` unless `MCP_ALLOW_PAYLOAD_ACCESS=true`. Design-time archives are not affected.
+- **Payloads need the switch.** `$value` of message store entries, attachments, traced messages, B2B documents, data store entries, variables, JMS messages and log files is refused with `[PAYLOAD_ACCESS_DISABLED]` unless `MCP_ALLOW_PAYLOAD_ACCESS=true`. So are the exchange properties of a traced message, in Open Connectors the runs of a formula and the events of a connector, and a `$value` behind a name that has none in SAP's definitions, because it could be a payload. Design-time archives and the files of partners are not affected.
 - **Traceable.** Requests carry the correlation and trace ids of the tool call and are logged with the caller.
 - **Stable error codes.** `[DOMAIN_NOT_CONFIGURED]`, `[INVALID_REQUEST]`, `[PAYLOAD_TOO_LARGE]` and the other codes of the [error model](docs/adr/0007-error-model.md) prefix error texts so pipelines can branch on them.
 
@@ -412,7 +412,7 @@ SAP's log doesn't hold every message on every tenant. The field `basis` says wha
 - `sap_oc_manage_connector`: Discover connectors in the catalog, inspect configuration parameters, authentication types, supported objects, and OpenAPI docs.
 - `sap_oc_manage_instance`: Manage connector instances (create, update, delete, disable, and perform live ping validation).
 - `sap_oc_manage_vdr`: Manage Virtual Data Resources (VDR / Common Resources) and vendor transformations.
-- `sap_oc_manage_formula`: Manage workflow formulas, triggers, instances, and execution logs.
+- `sap_oc_manage_formula`: Manage workflow formulas, triggers, instances, and execution logs. If SAP returns the steps with a run, the tool says how each went. What a step has sent and received needs `MCP_ALLOW_PAYLOAD_ACCESS=true`.
 - `sap_oc_manage_hub`: Explore functional connector hubs (CRM, Finance, Helpdesk, Documents).
 - `sap_oc_manage_job`: Inspect scheduled background jobs and detect suspended event polling.
 - `sap_oc_get_usage_analytics`: Query usage records, execution latency, error counts, and security audit logs.

@@ -277,6 +277,54 @@ export const loadRowTypes = (): RowType[] =>
     return walk(file);
   });
 
+/** What SAP says about the answer of an operation that reads, and the names of the fields in it, at any depth. */
+export interface Answer {
+  readonly template: string;
+  readonly summary: string;
+  readonly fields: ReadonlySet<string>;
+}
+
+/** What a part of a file refers to, at any depth: the objects themselves, and the names of their fields. */
+function reachedFrom(file: Node, start: unknown) {
+  const objects = new Set<unknown>();
+  const fields = new Set<string>();
+  const referred = (ref: string) =>
+    ref.split("/").reduce<unknown>((at, part) => (part === "#" ? at : isNode(at) && at[part]), file);
+  const walk = (node: unknown): void => {
+    if (!isNode(node) || objects.has(node)) return;
+    objects.add(node);
+    const { $ref: ref, properties } = node;
+    if (isNode(properties)) Object.keys(properties).forEach((name) => fields.add(name));
+    if (typeof ref === "string") walk(referred(ref));
+    Object.values(node).forEach(walk);
+  };
+  walk(start);
+  return { objects, fields };
+}
+
+export const loadAnswers = (): Answer[] =>
+  fromEachFile((domain, name) => {
+    const file = fileOf(domain, name).content as Node;
+    return Object.entries((file["paths"] as Node | undefined) ?? {}).flatMap(([template, item]) => {
+      const operation = isNode(item) ? item["get"] : undefined;
+      if (!isNode(operation)) return [];
+      const { summary, responses } = operation;
+      const { fields } = reachedFrom(file, responses);
+      return [{ template, summary: typeof summary === "string" ? summary : "", fields }];
+    });
+  });
+
+/** Objects that a file describes and no address refers to, with the names of their fields at any depth. */
+export const loadUnused = (): Array<{ readonly type: string; readonly fields: ReadonlySet<string> }> =>
+  fromEachFile((domain, name) => {
+    const file = fileOf(domain, name).content as Node;
+    const { objects } = reachedFrom(file, file["paths"]);
+    const described = file["definitions"] ?? (file["components"] as Node | undefined)?.["schemas"] ?? {};
+    return Object.entries(described as Node)
+      .filter(([, node]) => !objects.has(node))
+      .map(([type, node]) => ({ type, fields: reachedFrom(file, node).fields }));
+  });
+
 /** Names that lead from one object to another: in published addresses, and in the links of SAP's examples. */
 export const loadLinks = (): Array<{ readonly file: string; readonly name: string }> =>
   fromEachFile((domain, name) => {

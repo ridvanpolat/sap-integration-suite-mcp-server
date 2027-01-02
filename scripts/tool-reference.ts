@@ -110,7 +110,9 @@ const SWITCHES: Readonly<Record<keyof ContentAccess | "none", string | undefined
 
 /** The calls of a tool that return business payloads, or undefined when none does. */
 function describePayload(name: string, spec: AccessSpec | undefined): string | undefined {
-  if (name === "sap_export_get") return "`$value` paths of messages, attachments, stored entries and log files";
+  if (name === "sap_export_get") {
+    return "`$value` of messages, attachments, stored entries, log files and behind a name that has none in SAP's definitions; exchange properties of traced messages; in Open Connectors runs of formulas and events of connectors";
+  }
   if (!spec?.payload) return undefined;
   return spec.payload === true ? "every call" : spec.payload.values.map((v) => `\`${v}\``).join(", ");
 }
@@ -155,8 +157,9 @@ export async function toolReference(): Promise<string> {
     "This is the whole catalogue. A caller is offered the tools and actions it may use: actions above its access",
     "level are left out of the `action` values, and tools with nothing left are not listed",
     "(`MCP_TOOL_VISIBILITY=all` lists everything). Calls marked **Payload access** return message bodies or stored",
-    "content and need `MCP_ALLOW_PAYLOAD_ACCESS=true`. A tool marked **Switched on by** isn't offered to anybody",
-    "without that setting. A deployment offers only the tools and actions in `MCP_ALLOWED_TOOLS`, if that is set. See",
+    "content and need `MCP_ALLOW_PAYLOAD_ACCESS=true`. In every tool, so does an `expand` that leads to the exchange",
+    "properties of traced messages. A tool marked **Switched on by** isn't offered to anybody without that setting. A",
+    "deployment offers only the tools and actions in `MCP_ALLOWED_TOOLS`, if that is set. See",
     "[ADR 0013](adr/0013-tool-visibility-and-payload-access.md).",
     "",
     "The role at SAP that each tool needs is in the [operations runbook](operations.md#roles-at-sap).",

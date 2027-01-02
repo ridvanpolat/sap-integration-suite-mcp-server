@@ -32,6 +32,24 @@ All notable changes to this project are documented in this file. The format foll
   and in a list, all of them are sent as they are.
   *Migrate*: leave the argument out, and say `allMessages: true` if the whole queue is meant.
 
+### Changed
+
+- **More data needs payload access**: without `MCP_ALLOW_PAYLOAD_ACCESS=true`, `sap_export_get` ends with
+  `[PAYLOAD_ACCESS_DISABLED]` for the following, and nothing is sent to SAP
+  ([ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md#1-payload-access-is-off-by-default)):
+  - a `/$value` behind a name that has none in SAP's definitions, because nobody can tell what it returns. The files of
+    partners (`BinaryParameters(…)/Value/$value`) are returned as before.
+  - the exchange properties of a traced message, also through `$expand`. The other tools with an argument `expand` don't
+    follow this link either.
+  - in Open Connectors the events of a connector and the runs of a formula, single or as a list.
+
+  `sap_oc_manage_formula` still shows the runs. If SAP returns their steps with them, it says how each went: its status
+  code, method and path, its error and whether it goes on. In place of whatever else a step has sent and received stands
+  `[PAYLOAD_ACCESS_DISABLED]` now. A change that has this mark as a value is refused, as one with `[REDACTED]` is.
+  *Migrate*: read a single field as JSON, without `/$value` at the end, and the runs of a formula with
+  `sap_oc_manage_formula`. If a program needs the rest, set `MCP_ALLOW_PAYLOAD_ACCESS=true`, which allows message bodies
+  in every tool. A single value as a text also needs `MCP_REDACT_SECRETS=false`, as in 4.8.0. `tools/list` is the same.
+
 ## [4.8.0] - 2027-01-01
 
 For whoever looks into failed messages, uses the export tool or moves messages in the queues of an edge runtime. A

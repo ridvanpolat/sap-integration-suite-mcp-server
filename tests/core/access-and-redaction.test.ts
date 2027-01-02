@@ -19,6 +19,7 @@ import { authorizeCall, DEFAULT_TOOL_POLICY, runToolCall, defineTool } from "../
 import {
   isSensitiveKey,
   markedArguments,
+  NOT_SHOWN,
   maskCredentials,
   namesSecret,
   REDACTED,
@@ -308,24 +309,29 @@ describe("redaction", () => {
   });
 
   it.each([
-    [{ value: REDACTED }, ["value"]],
-    [
-      {
-        pid: "acme",
-        parameters: [
-          { Name: "a", Value: "b" },
-          { Name: "db_password", Value: REDACTED },
-        ],
-      },
-      ["parameters"],
-    ],
-    [{ payload: JSON.stringify({ user: "anna", password: REDACTED }) }, ["payload"]],
-    [{ payload: JSON.stringify({ body: JSON.stringify({ password: REDACTED }) }) }, ["payload"]],
-    [{ a: REDACTED, b: "x", c: { d: REDACTED } }, ["a", "c"]],
-    // Somebody's text about such a mark, and no value.
-    [{ text: `The password is ${REDACTED} here`, note: `${REDACTED} was left out`, other: undefined, none: null }, []],
-  ])("finds the arguments with its own mark in place of a value: %j", (args, names) => {
-    expect(markedArguments(args)).toEqual(names);
+    [REDACTED, NOT_SHOWN],
+    [NOT_SHOWN, REDACTED],
+  ] as const)("finds the arguments with %s in place of a value, and not those with %s", (mark, other) => {
+    const rows = [
+      { Name: "a", Value: "b" },
+      { Name: "db_password", Value: mark },
+    ];
+    for (const [args, names] of [
+      [{ value: mark }, ["value"]],
+      [{ pid: "acme", parameters: rows }, ["parameters"]],
+      [{ payload: JSON.stringify({ user: "anna", password: mark }) }, ["payload"]],
+      [{ payload: JSON.stringify({ body: JSON.stringify({ password: mark }) }) }, ["payload"]],
+      [{ a: mark, b: "x", c: { d: mark }, e: other }, ["a", "c"]],
+      // Somebody's text about such a mark, and no value.
+      [{ text: `The password is ${mark} here`, note: `${mark} was left out`, other: undefined, none: null }, []],
+    ] as const) {
+      expect(markedArguments(args, mark), JSON.stringify(args)).toEqual(names);
+    }
+  });
+
+  it("leaves the mark of a value that needs payload access, because it says what to do", () => {
+    const row = { key: "getToken.response.body", value: NOT_SHOWN, password: NOT_SHOWN };
+    expect(redactSensitive(row)).toEqual(row);
   });
 
   it("goes by the technical name of a setting, not by its label", () => {

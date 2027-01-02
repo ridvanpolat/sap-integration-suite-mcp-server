@@ -25,6 +25,12 @@ const MISPLACED = /^(?:\(|\$(?!\w+$)|[^(]+\$value)/i;
 const decoded = (part: string) =>
   part.replace(/%(?!c[01])([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
 
+const decodedOnce = (text: string) =>
+  text.replace(/%([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+
+/** A query without its escapes, also where one server behind another decodes it again: `%50` and `%2550` are a `P`. */
+export const unescaped = (query: string): string => decodedOnce(decodedOnce(query));
+
 /** What stands between the slashes of a path or a URL, without the host, the query and spaces at its ends. */
 const partsOf = (address: string): string[] =>
   address
