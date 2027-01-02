@@ -65,11 +65,27 @@ export function authorizeCall(
   return undefined;
 }
 
-/** True if a query leads to exchange properties. What a change saves is none: a script can have such an address in it. */
-function followsLink(spec: AccessSpec, { expand, ...others }: Readonly<Record<string, unknown>>): boolean {
+/** The tools of the services that trace messages. `sap_export_get` looks at the address and its query by itself. */
+const TRACING = /^sap_(?:cpi|eic)_/;
+
+/** The texts in an argument, also those in a filter that is an object. */
+const textsIn = (value: unknown): string[] => {
+  if (typeof value === "string") return [value];
+  return typeof value === "object" && value !== null ? Object.values(value).flatMap(textsIn) : [];
+};
+
+/**
+ * True if the query of a call leads to exchange properties. What a change saves is no query: a script can have such an
+ * address in it. Nor is `contains`, which this server looks for by itself in what SAP returns.
+ */
+function followsLink(
+  tool: string,
+  spec: AccessSpec,
+  { expand, contains: _contains, ...others }: Readonly<Record<string, unknown>>,
+): boolean {
+  if (!TRACING.test(tool)) return false;
   if (typeof expand === "string" && namesExchangeProperties(expand)) return true;
-  if (classifyAccess(spec, others) !== "read") return false;
-  return Object.values(others).some((value) => typeof value === "string" && expandsToProperties(value));
+  return classifyAccess(spec, others) === "read" && textsIn(others).some(expandsToProperties);
 }
 
 /** Rejects a call that returns business payloads while payload access is off. */
@@ -81,7 +97,7 @@ export function authorizePayload(
   policy: ToolPolicy,
 ): McpToolResult | undefined {
   if (policy.payloadAccess) return undefined;
-  const isLink = followsLink(spec, args);
+  const isLink = followsLink(tool, spec, args);
   if (!isLink && !returnsPayload(spec, args)) return undefined;
   const what = isLink
     ? "returns with this 'expand' the exchange properties of traced messages, which can hold their bodies"

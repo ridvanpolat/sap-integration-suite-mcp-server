@@ -41,7 +41,7 @@ argument. Such a call is refused with `[PAYLOAD_ACCESS_DISABLED]` before any req
 | `sap_em_consume_message` | every call |
 | `sap_export_get` | `$value` of message store entries and attachments, message processing log attachments, traced messages, B2B documents and acknowledgements, data store entries, variables, JMS messages, log files and log file archives |
 | `sap_export_get` (since 5.0) | a `$value` behind a name that has none in SAP's definitions; the exchange properties of a traced message; in Open Connectors the runs of a formula and the events of a connector |
-| every tool with an argument `expand` (since 5.0) | one that leads to the exchange properties of traced messages |
+| every tool of Cloud Integration and the Edge Integration Cell with an argument `expand` (since 5.0) | one that leads to the exchange properties of traced messages |
 
 The export tool takes a free path, so it decides from the names in the path: the last one is `$value` and
 the one before it is in the list in [`src/core/export-content.ts`](../../src/core/export-content.ts).

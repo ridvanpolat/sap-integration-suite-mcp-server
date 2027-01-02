@@ -457,13 +457,58 @@ describe("links that lead to a payload", () => {
     expect(h.recorder.calls.filter(({ kind }) => kind === "api")).toHaveLength(options.length);
   });
 
+  it("aren't followed from a filter that is an object", async () => {
+    h = await connectHarness(OFF);
+    for (const text of [`SHOP&$expand=${expand}`, `SHOP%26%24expand%3D${expand}`]) {
+      for (const messageFilter of [{ sender: text }, { customHeader: { name: "Type", value: text } }]) {
+        for (const [name, args] of [
+          ["sap_cpi_summarize_failures", {}],
+          ["sap_cpi_get_process_health", { integrationFlowId: "Flow_1" }],
+          ["sap_cpi_find_messages_by_business_key", { key: "4711" }],
+        ] as const) {
+          const result = await h.client.callTool({ name, arguments: { ...args, messageFilter } });
+          expect(textOf(result), name).toMatch(/^\[PAYLOAD_ACCESS_DISABLED\] .*exchange properties/);
+        }
+      }
+    }
+    expect(h.recorder.calls).toHaveLength(0);
+  });
+
+  it("can stand in a text that this server looks for", async () => {
+    h = await connectHarness(OFF);
+    const args = { fileName: "http_access.log", application: "node", contains: `TraceMessages(1L)?$expand=${expand}` };
+    const result = await h.client.callTool({ name: "sap_cpi_get_inbound_access_log", arguments: args });
+    expect(textOf(result)).not.toContain("PAYLOAD_ACCESS_DISABLED");
+    const sent = h.recorder.calls.filter(({ kind }) => kind === "api").map(({ url }) => url);
+    expect(sent).toHaveLength(1);
+    expect(sent.join()).not.toMatch(/expand/);
+  });
+
+  it("lead to something else in the services that trace no messages", async () => {
+    h = await connectHarness(OFF);
+    for (const [name, args] of [
+      ["sap_apim_query_entities", { entity: "APIProxies", expand: "exchangeProperties" }],
+      [
+        "sap_export_get",
+        { domain: "api-management", path: "/apiportal/api/1.0/Management.svc/APIProxies?$expand=exchangeProperties" },
+      ],
+      ["sap_export_get", { domain: "open-connectors", path: "/elements/api-v2/orders?expand=exchangeProperties" }],
+    ] as const) {
+      const result = await h.client.callTool({ name, arguments: args });
+      expect(textOf(result), name).not.toContain("PAYLOAD_ACCESS_DISABLED");
+      expect(h.recorder.calls.at(-1)?.url, name).toContain("expand=exchangeProperties");
+    }
+  });
+
   it("can stand in what a change saves", async () => {
     h = await connectHarness(OFF);
     const description = `Reads https://cpi.example.test/api/v1/MessageProcessingLogs?$top=1&$expand=${expand}`;
-    const args = { action: "create", name: "Log", description };
-    const result = await h.client.callTool({ name: "sap_oc_manage_formula", arguments: args });
-    expect(result.isError, textOf(result)).not.toBe(true);
-    expect(h.recorder.calls.filter(({ kind }) => kind === "api")).toHaveLength(1);
+    for (const action of ["create", "update"]) {
+      const args = { action, packageId: "Log", name: "Log", description };
+      const result = await h.client.callTool({ name: "sap_cpi_manage_package", arguments: args });
+      expect(result.isError, textOf(result)).not.toBe(true);
+    }
+    expect(h.recorder.calls.filter(({ kind, method }) => kind === "api" && method.startsWith("P"))).toHaveLength(2);
   });
 
   it("are in the same argument of every tool", async () => {
