@@ -4,7 +4,17 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [5.0.0] - 2027-01-02
+
+For programs that recognise errors by their fingerprint, and for whoever moves or retries messages in queues. A
+fingerprint keeps the codes of an error now, so the ones that were stored before don't match any more. That is why this
+is a major version. A retry in a queue of an edge runtime can be limited to the time of an outage. A time such as 1970
+no longer lets a whole queue through, and a day that doesn't exist is refused. The release also closes a gap: some
+payloads were returned although payload access was off. That one is under *Security* below.
+
+No tool, parameter or field is removed or renamed. A snapshot of `tools/list` differs in
+`sap_eic_manage_messaging_queues`, which has four more arguments, and in the format of fingerprints in the output
+schemas of four tools.
 
 ### Added
 
@@ -43,21 +53,33 @@ All notable changes to this project are documented in this file. The format foll
   converted, because one of them can stand for several errors. Keep `fingerprint_format` with every fingerprint, and store
   the new one when the error occurs again. In the output schemas `fingerprint_format` is now `error-fingerprint/v2`.
   `sap_cpi_summarize_failures` can list more errors of an integration flow than before.
-- **More data needs payload access**: without `MCP_ALLOW_PAYLOAD_ACCESS=true`, `sap_export_get` ends with
-  `[PAYLOAD_ACCESS_DISABLED]` for the following, and nothing is sent to SAP
-  ([ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md#1-payload-access-is-off-by-default)):
-  - a `/$value` behind a name that has none in SAP's definitions, because nobody can tell what it returns. The files of
-    partners (`BinaryParameters(…)/Value/$value`) are returned as before.
-  - the exchange properties of a traced message, also through `$expand`. The other tools with an argument `expand` don't
-    follow this link either.
-  - in Open Connectors the events of a connector and the runs of a formula, single or as a list.
 
-  `sap_oc_manage_formula` still shows the runs. If SAP returns their steps with them, it says how each went: its status
-  code, method and path, its error and whether it goes on. In place of whatever else a step has sent and received stands
-  `[PAYLOAD_ACCESS_DISABLED]` now. A change that has this mark as a value is refused, as one with `[REDACTED]` is.
+### Security
+
+- **Payloads in SAP's JSON are returned only if that is allowed.** Since 3.0.0 the server returns payloads only with
+  `MCP_ALLOW_PAYLOAD_ACCESS=true`
+  ([ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md#1-payload-access-is-off-by-default)). Up to 4.8.0 some
+  of them were returned without it, because SAP has them in its JSON and not as a raw value:
+  - **What the steps of a formula in Open Connectors have sent and received**, with the bodies, if SAP has it in a run:
+    by `sap_oc_manage_formula` (`get_execution`, `list_executions` and `execute`) and by `sap_export_get`.
+  - **The exchange properties of a traced message**, one of which can hold the whole body: by `sap_cpi_query_entities`,
+    `sap_cpi_get_entity`, `sap_eic_query_entities` and `sap_eic_get_message_processing_logs` with a link to them in
+    `expand`, and by `sap_export_get`. SAP records them only while the log level of an integration flow is *Trace*, and
+    deletes them after 60 minutes.
+  - **The events of a connector**, with the records of the other system: by `sap_export_get`.
+
+  The caller needed access to the server, and `sap.read` was enough, except for `execute`. Secrets in these answers were
+  masked by their names, as everywhere. `sap_export_get` is off by default. None of this has been tried on a tenant.
+
+  Without payload access, `sap_export_get` now ends with `[PAYLOAD_ACCESS_DISABLED]` for all of these, and for a
+  `/$value` behind a name that has none in SAP's definitions, because nobody can tell what it returns. The other tools
+  don't follow a link to exchange properties. `sap_oc_manage_formula` still shows the runs. If SAP returns their steps
+  with them, it says how each went: its status code, method and path, its error and whether it goes on. In place of
+  whatever else a step has sent and received stands `[PAYLOAD_ACCESS_DISABLED]`. A change that has this mark as a value
+  is refused, as one with `[REDACTED]` is.
   *Migrate*: read a single field as JSON, without `/$value` at the end, and the runs of a formula with
   `sap_oc_manage_formula`. If a program needs the rest, set `MCP_ALLOW_PAYLOAD_ACCESS=true`, which allows message bodies
-  in every tool. A single value as a text also needs `MCP_REDACT_SECRETS=false`, as in 4.8.0. `tools/list` is the same.
+  in every tool. A single value as a text also needs `MCP_REDACT_SECRETS=false`, as in 4.8.0.
 
 ## [4.8.0] - 2027-01-01
 
