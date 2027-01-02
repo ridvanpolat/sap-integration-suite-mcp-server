@@ -35,3 +35,4 @@ fixes are described in the [CHANGELOG](../../CHANGELOG.md).
 | [0026](0026-listing-ended-messages.md) | A list of the messages that ended | Accepted: off by default |
 | [0027](0027-messages-of-one-interface.md) | The messages of one interface | Accepted |
 | [0028](0028-reading-an-integration-flow-from-a-file.md) | Reading an integration flow from a file | Accepted |
+| [0029](0029-codes-in-error-fingerprints.md) | Codes stay in the fingerprint of an error | Accepted |

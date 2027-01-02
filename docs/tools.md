@@ -396,7 +396,7 @@ Structured result:
     ended_at?: string; // date-time
     duration_ms?: number;
     fingerprint?: string; // The same for the same error, also in other messages
-    fingerprint_format?: "error-fingerprint/v1"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
+    fingerprint_format?: "error-fingerprint/v2"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
     untrusted: {
       integration_flow_id?: string;
       custom_status?: string;
@@ -414,7 +414,7 @@ Structured result:
       ended_at?: string; // date-time
       duration_ms?: number;
       fingerprint?: string; // The same for the same error, also in other messages
-      fingerprint_format?: "error-fingerprint/v1"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
+      fingerprint_format?: "error-fingerprint/v2"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
       untrusted: {
         integration_flow_id?: string;
         custom_status?: string;
@@ -492,7 +492,7 @@ Structured result:
           started_at: string; // date-time
           ended_at?: string; // date-time. In RETRY: when the latest attempt ended
           fingerprint?: string; // The same for the same error, also in other messages
-          fingerprint_format?: "error-fingerprint/v1"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
+          fingerprint_format?: "error-fingerprint/v2"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
           untrusted: {
             integration_flow_id?: string;
             error?: string;
@@ -516,7 +516,7 @@ Structured result:
     last_message_guid?: string;
     errors: { // The distinct errors of the latest messages; the latest failed message comes first
       fingerprint: string; // The same for the same error, also in other messages
-      fingerprint_format: "error-fingerprint/v1"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
+      fingerprint_format: "error-fingerprint/v2"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
       status?: string;
       message_guid?: string;
       at?: string; // date-time
@@ -616,7 +616,7 @@ Structured result:
       status?: string;
       at?: string; // date-time
       fingerprint?: string;
-      fingerprint_format?: "error-fingerprint/v1"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
+      fingerprint_format?: "error-fingerprint/v2"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
       untrusted: {
         application_message_id?: string;
         error?: string;
@@ -963,7 +963,7 @@ Structured result:
     error_read?: boolean; // Only for a message with an error. False: its text wasn't asked for, or SAP couldn't give it. True without a text: SAP has none
     custom_headers_read?: boolean; // Only with headerNames. False: SAP couldn't give the custom header properties of this message. True without custom_headers: it has none of these names
     fingerprint?: string; // The same for the same error, also in other messages
-    fingerprint_format?: "error-fingerprint/v1"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
+    fingerprint_format?: "error-fingerprint/v2"; // Fingerprints of one format can be compared. It stays the same within a major version of the server
     untrusted: {
       integration_flow_id?: string;
       custom_status?: string;

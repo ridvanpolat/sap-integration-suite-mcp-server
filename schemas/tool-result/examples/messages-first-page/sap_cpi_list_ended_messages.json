@@ -31,8 +31,8 @@
         "ended_at": "2025-12-31T23:41:01.000Z",
         "error_read": true,
         "custom_headers_read": true,
-        "fingerprint": "e14fa50c08cd",
-        "fingerprint_format": "error-fingerprint/v1",
+        "fingerprint": "ef3e9d4b6688",
+        "fingerprint_format": "error-fingerprint/v2",
         "untrusted": {
           "integration_flow_id": "acme_orders",
           "application_message_id": "PO-4705",
@@ -55,8 +55,8 @@
         "ended_at": "2025-12-31T23:44:01.000Z",
         "error_read": true,
         "custom_headers_read": true,
-        "fingerprint": "e14fa50c08cd",
-        "fingerprint_format": "error-fingerprint/v1",
+        "fingerprint": "ef3e9d4b6688",
+        "fingerprint_format": "error-fingerprint/v2",
         "untrusted": {
           "integration_flow_id": "acme_orders",
           "application_message_id": "PO-4706",

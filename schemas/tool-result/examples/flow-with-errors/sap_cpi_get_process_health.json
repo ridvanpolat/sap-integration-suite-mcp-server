@@ -37,8 +37,8 @@
         "message_guid": "AGOrdersFailed--------000020",
         "status": "FAILED",
         "at": "2025-12-31T23:59:01.000Z",
-        "fingerprint": "e14fa50c08cd",
-        "fingerprint_format": "error-fingerprint/v1",
+        "fingerprint": "ef3e9d4b6688",
+        "fingerprint_format": "error-fingerprint/v2",
         "untrusted": {
           "application_message_id": "PO-4711",
           "error": "org.apache.camel.component.ahc.AhcOperationFailedException: HTTP operation failed invoking https://erp.acme.example/orders with statusCode: 503, The MPL ID for the failed message is : AGOrdersFailed--------000020"

@@ -1,6 +1,7 @@
 # ADR 0016 — Structured results
 
-- Status: Accepted (the format of fingerprints added to section 1 on 2026-12-27, and a `cursor` in `page.next`)
+- Status: Accepted (the format of fingerprints added to section 1 on 2026-12-27, and a `cursor` in `page.next`; new
+  rules for fingerprints in [ADR 0029](0029-codes-in-error-fingerprints.md))
 - Related: ADR 0007 (error model), ADR 0008 (redaction), ADR 0012 (published schemas), ADR 0013
   (diagnostic tools)
 
@@ -65,8 +66,9 @@ published schemas don't forbid others.
 
 A value that programs keep, to compare it with a later one, stands next to the name of its rules:
 `content_hash_format` ([content-hash.md](../content-hash.md)) and `fingerprint_format`, which is
-`error-fingerprint/v1`. Otherwise a known error would stop matching without a sign when the rules change. Those of
-fingerprints have been the same since 3.1.0. Others get another name, and come with a major version only.
+`error-fingerprint/v2`. Otherwise a known error would stop matching without a sign when the rules change. Other rules
+get another name, and come with a major version only, as in 5.0.0
+([ADR 0029](0029-codes-in-error-fingerprints.md)).
 
 The JSON Schema of the envelope is [`schemas/tool-result/v1.json`](../../schemas/tool-result/v1.json).
 

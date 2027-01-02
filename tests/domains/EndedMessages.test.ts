@@ -610,7 +610,7 @@ describe("what a message has", () => {
         error_read: true,
         custom_headers_read: true,
         fingerprint,
-        fingerprint_format: "error-fingerprint/v1",
+        fingerprint_format: "error-fingerprint/v2",
         untrusted: {
           integration_flow_id: "acme_orders",
           custom_status: "Order rejected",
@@ -645,7 +645,7 @@ describe("what a message has", () => {
           errorRead: true,
           error,
           fingerprint,
-          fingerprintFormat: "error-fingerprint/v1",
+          fingerprintFormat: "error-fingerprint/v2",
           customHeadersRead: true,
           customHeaders: [{ name: "OrderNo", value: "4711" }],
         },

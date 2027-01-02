@@ -57,7 +57,7 @@ async function search(args: Record<string, unknown> = {}) {
   // Every error text has its fingerprint with the name of its rules, and nothing else has one.
   for (const message of structured.items.flatMap((item) => [item, ...(item.related ?? [])])) {
     const { message_guid: guid, fingerprint, fingerprint_format: format, untrusted } = message;
-    const expected = untrusted["error"] === undefined ? [undefined, undefined] : [FINGERPRINT, "error-fingerprint/v1"];
+    const expected = untrusted["error"] === undefined ? [undefined, undefined] : [FINGERPRINT, "error-fingerprint/v2"];
     expect([fingerprint, format], guid).toEqual(expected);
   }
   return { structured, items: structured.items, text };
@@ -146,7 +146,7 @@ describe("related messages", () => {
     ]);
 
     // The text says the same.
-    const inText = { fingerprint, fingerprintFormat: "error-fingerprint/v1" };
+    const inText = { fingerprint, fingerprintFormat: "error-fingerprint/v2" };
     expect(asRelated.text.messages).toEqual([
       expect.objectContaining({ messageGuid: "receive", related: [expect.objectContaining(inText)] }),
     ]);

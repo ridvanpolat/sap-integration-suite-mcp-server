@@ -182,7 +182,7 @@ describe("messages in RETRY", () => {
       errors: [
         {
           fingerprint: expect.stringMatching(/^[0-9a-f]{12}$/),
-          fingerprintFormat: "error-fingerprint/v1",
+          fingerprintFormat: "error-fingerprint/v2",
           status: "RETRY",
           messageGuid: "RETRY0",
           at: "2025-12-31T23:00:01.000Z",
