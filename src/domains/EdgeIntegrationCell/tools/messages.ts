@@ -10,7 +10,7 @@ import { messageState, moveState, queueState } from "../../../core/change-plan/j
 import { ToolInputError } from "../../../core/errors.js";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
-import { epochMilliseconds } from "../../../core/point-in-time.js";
+import { epochMilliseconds, requireLimit } from "../../../core/queue-times.js";
 import { listOf } from "../../../core/schema.js";
 import { EIC_PATHS } from "../shared.js";
 
@@ -66,6 +66,7 @@ function selectionOf(args: SelectionArgs): Record<string, unknown> {
       `${ways === 0 ? "Say which messages are meant" : "Say in one way only which messages are meant"}: jmsMessageId or messageIds; or filters (${FILTERS.join(", ")}); or allMessages: true for every message of the queue. Nothing was sent.`,
     );
   }
+  if (byFilter) requireLimit(filters);
   return { ...ids, ...filters };
 }
 

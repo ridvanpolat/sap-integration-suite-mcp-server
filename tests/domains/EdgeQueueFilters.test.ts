@@ -14,21 +14,39 @@ afterEach(async () => {
   h = undefined;
 });
 
-it.each(["sap_eic_manage_messaging_queues", "sap_cpi_manage_messaging_queues"])(
-  "%s takes no time for a limit that leaves the whole queue",
-  async (name) => {
-    h = await connectHarness(CHARACTERIZATION_ENV);
-    for (const time of ["0001-01-01T00:00:00Z", "1970-01-01T00:00:00Z"]) {
-      for (const limit of ["createdAfter", "createdBefore"]) {
-        const args = { action: "retry_messages", queueName: "orders.err", [limit]: time };
-        const text = textOf(await h.client.callTool({ name, arguments: args }));
-        expect(text).toMatch(/^\[INVALID_REQUEST\]/);
-        expect(text).toContain(`${limit} must be later than 1970`);
-      }
+describe.each(["sap_eic_manage_messaging_queues", "sap_cpi_manage_messaging_queues"])("%s", (name) => {
+  const RETRY = { action: "retry_messages", queueName: "orders.err" };
+  const MOVE = { action: "move_messages", sourceQueue: "orders.err", targetQueue: "orders.in" };
+  const NO_LIMITS = [
+    { createdAfter: "1970-01-01T00:00:00Z" },
+    { createdBefore: "9999-12-31T23:59:59Z" },
+    { createdAfter: "0001-01-01T00:00:00Z", createdBefore: "9999-12-31T23:59:59Z" },
+  ];
+  const send = async (args: Record<string, unknown>) => {
+    h ??= await connectHarness(CHARACTERIZATION_ENV);
+    h.recorder.respondWith(() => Response.json({ d: { results: [] } }));
+    return textOf(await h.client.callTool({ name, arguments: args }));
+  };
+
+  it.each([RETRY, MOVE])("takes no time for a limit that leaves the whole queue: %j", async (call) => {
+    for (const times of NO_LIMITS) {
+      expect(await send({ ...call, ...times })).toMatch(
+        /^\[INVALID_REQUEST\].*created(After|Before): .*doesn't say which messages are meant/,
+      );
     }
-    expect(h.recorder.calls).toHaveLength(0);
-  },
-);
+    expect(h?.recorder.calls).toHaveLength(0);
+  });
+
+  it.each([
+    { action: "list_messages", queueName: "orders.err" },
+    { ...RETRY, sender: "SHOP" },
+    { ...MOVE, sender: "SHOP" },
+  ])("sends such a time all the same where it can't do that: %j", async (call) => {
+    for (const times of NO_LIMITS) expect(await send({ ...call, ...times })).not.toMatch(/^\[[A-Z]/);
+    const sent = h?.recorder.calls.filter(({ kind }) => kind === "api") ?? [];
+    expect(sent.length).toBeGreaterThanOrEqual(NO_LIMITS.length);
+  });
+});
 
 describe.each(["messageType", "applicationId", "createdAfter", "createdBefore"])("an empty %s", (name) => {
   it.each([

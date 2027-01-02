@@ -28,15 +28,3 @@ export function pointInTime(name: string, value: string | undefined): Date | und
   if (!isDay(day)) throw new ToolInputError(`${name} has a day that doesn't exist: ${day}`);
   return new Date(ms);
 }
-
-/**
- * The same as SAP's queues take it: in milliseconds since 1970. Some programs send the year 1 or 1970 for "no time". As a
- * limit that would leave the whole queue.
- */
-export function epochMilliseconds(name: string, value: string | undefined): string | undefined {
-  const ms = pointInTime(name, value)?.getTime();
-  if (ms !== undefined && ms <= 0) {
-    throw new ToolInputError(`${name} must be later than 1970-01-01T00:00:00Z: SAP counts the milliseconds since then`);
-  }
-  return ms?.toString();
-}

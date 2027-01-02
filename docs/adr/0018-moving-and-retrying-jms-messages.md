@@ -77,5 +77,8 @@ and a retry that found nothing says that SAP retries failed messages only.
   call for the whole queue needs `allMessages: true`. Until then one without any limit reached the whole queue. Since
   5.0.0 it has the other four filters as well, and refuses an empty one. One difference stays: an empty value of an older
   filter, next to another limit, is refused in the cloud and left out by the Edge tool, because programs may send it.
+- Since 5.0.0 a time in 1970 or before, or one that is still to come, isn't counted as a limit of a move or a retry, in
+  both tools. Some programs send the year 1, 1970 or 9999 when they have no time, and a time in the wrong zone can be
+  hours ahead. As the only limit, each of them could leave the whole queue without anybody saying so.
 - On 2026-12-30 a test tenant gave the broker status, the queues and a list of messages as documented. Moving, retrying
   and deleting have not run against a tenant.

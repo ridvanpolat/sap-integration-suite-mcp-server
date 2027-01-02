@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { epochMilliseconds, pointInTime } from "../../src/core/point-in-time.js";
+import { pointInTime } from "../../src/core/point-in-time.js";
 
 describe("a point in time", () => {
   it.each([
@@ -40,21 +40,5 @@ describe("a point in time", () => {
 
   it("is left out if the caller gives none", () => {
     expect(pointInTime("from", undefined)).toBeUndefined();
-    expect(epochMilliseconds("createdAfter", undefined)).toBeUndefined();
   });
-
-  it("is written in the milliseconds since 1970", () => {
-    expect(epochMilliseconds("createdAfter", "2026-12-24T09:00:00.250+01:00")).toBe("1798099200250");
-    expect(epochMilliseconds("createdAfter", "1970-01-01T00:00:00.001Z")).toBe("1");
-  });
-
-  // Some programs send the first two for "no time". The last one is half an hour before 1970.
-  it.each(["0001-01-01T00:00:00Z", "1970-01-01T00:00:00Z", "1970-01-01T00:30:00+01:00"])(
-    "is no limit if nothing can be before it: %s",
-    (text) => {
-      expect(() => epochMilliseconds("createdAfter", text)).toThrow(
-        "createdAfter must be later than 1970-01-01T00:00:00Z",
-      );
-    },
-  );
 });
