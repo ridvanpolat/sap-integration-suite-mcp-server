@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **The steps for Microsoft Entra ID** in [docs/gateways.md](docs/gateways.md), after a trial with Entra ID. The
+  application ID URI is the address of the server now: with another one, Entra refuses an MCP client that signs in by
+  itself. An app role has this URI in front of its value: Entra refuses a role that has the value of a scope. The server
+  took both before.
+  *Migrate*: nothing. A set-up with `api://<application id>` keeps working for services and device codes.
+
 ## [5.0.1] - 2027-01-02
 
 For servers that show the content of artifacts to clients (`MCP_ALLOW_CONTENT_READS=true`, off by default). A script

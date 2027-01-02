@@ -241,7 +241,7 @@ npx -y sap-integration-suite-mcp-server --check
 | `SAP_EM_WEBHOOK_ALLOWED_HOSTS` | Optional allowlist for Event Mesh webhook endpoints (`*.example.com` allowed); HTTPS only when set | `hooks.example.com` |
 | **HTTP transport** | | |
 | `MCP_AUTH_ISSUER` / `MCP_AUTH_AUDIENCE` | OIDC issuer and accepted token audience(s); required unless `MCP_ALLOW_UNAUTHENTICATED=true` | `https://idp.example.com`, `https://mcp.example.com/mcp` |
-| `MCP_AUTH_SCOPE_CLAIMS` / `MCP_AUTH_SCOPE_PREFIX` | Token claims that carry scopes (Default: `scope,scp`); prefix of the scope names as clients request them | `scp,roles`, `api://<application id>/` |
+| `MCP_AUTH_SCOPE_CLAIMS` / `MCP_AUTH_SCOPE_PREFIX` | Token claims that carry scopes (Default: `scope,scp`); prefix of the scope names as clients request them | `scp,roles`, `https://mcp.example.com/mcp/` |
 | `MCP_AUTH_SUBJECT_CLAIM` / `MCP_AUTH_ALLOWED_CLIENTS` | Claim that names the caller in logs (Default: `sub`); client applications whose tokens are accepted (Default: every client of the issuer) | `oid`, `<client application id>` |
 | `MCP_ALLOW_UNAUTHENTICATED` | Explicit opt-out from inbound authentication (Default: `false`) | `false` |
 | `HOST` / `PORT` | Bind address (Default: `127.0.0.1`) and port (Default: `3001`; the container image uses `3000`) | `0.0.0.0`, `3000` |

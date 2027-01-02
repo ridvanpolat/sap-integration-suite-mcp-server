@@ -113,6 +113,13 @@ describe("JwtAccessTokenVerifier with Entra-shaped tokens", () => {
     expect(info.scopes).toEqual(expect.arrayContaining(["sap.read", "sap.write", "sap.destructive"]));
   });
 
+  it.each([PREFIX, `${PUBLIC_URL}/`])("accepts a role with the prefix %s", async (prefix) => {
+    // Entra refuses a role that has the value of a scope.
+    const token = await issuer.sign({ scope: undefined, roles: [`${prefix}sap.read`], azp: AGENT_APP });
+    const { scopes } = await verify(token, { MCP_AUTH_SCOPE_PREFIX: prefix });
+    expect([...scopes].sort()).toEqual([`${prefix}sap.read`, "sap.read"]);
+  });
+
   it("ignores roles unless the claim is configured", async () => {
     const token = await issuer.sign({ scope: undefined, roles: ["sap.destructive"], azp: AGENT_APP });
     expect((await verify(token, { MCP_AUTH_SCOPE_CLAIMS: "scope,scp" })).scopes).toEqual([]);
