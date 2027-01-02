@@ -22,13 +22,14 @@ All notable changes to this project are documented in this file. The format foll
 - **A day that doesn't exist is refused**: a time such as `2026-11-31T23:59:59Z` was read as 1 December. Then a report, a
   list or a retry in a queue had another limit than the call said. Such a call ends with `[INVALID_REQUEST]` now, and
   nothing is sent to SAP. This goes for `createdAfter` and `createdBefore` of the tools for queues, and for `from` and
-  `to` of the tools that read message processing logs. `sap_oc_get_usage_analytics` still sends its times as they are.
+  `to` of the tools for Cloud Integration. `sap_oc_get_usage_analytics` still sends its times as they are.
   *Migrate*: nothing, unless a program sends such days.
 - **A time that can leave a whole queue is no limit**: some programs send the year 1, 1970 or 9999 when they have no time.
   For a move or a retry that left every message of the queue, without `allMessages: true`. So
-  `sap_cpi_manage_messaging_queues` and `sap_eic_manage_messaging_queues` no longer count a time in 1970 or before, or one
-  that is still to come, as a limit. A move or a retry without another one ends with `[INVALID_REQUEST]`, and nothing is
-  sent. Next to another limit, and in a list, such a time is sent as it is.
+  `sap_cpi_manage_messaging_queues` and `sap_eic_manage_messaging_queues` no longer count a time before 2010, or one that
+  is more than five minutes ahead, as a limit. A move or a retry without another one ends with `[INVALID_REQUEST]`, and
+  nothing is sent. `createdBefore` with the present time is a limit, but not next to such a time. Next to another limit,
+  and in a list, all of them are sent as they are.
   *Migrate*: leave the argument out, and say `allMessages: true` if the whole queue is meant.
 
 ## [4.8.0] - 2027-01-01
