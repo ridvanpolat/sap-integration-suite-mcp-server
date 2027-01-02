@@ -517,6 +517,42 @@ describe("Edge Integration Cell Tools Execution", () => {
       expect(retryRes.content[0].text).toContain("RETRY");
     });
 
+    it("lists the messages that all of SAP's filters leave, and sends no empty one", async () => {
+      const queries: Array<Record<string, string>> = [];
+      server.use(
+        http.get(
+          requestTo(BASE_URL, `${EIC_PATHS.LOCAL_CORE}/MessagingQueues\\('orders\\.err'\\)/MessagingMessages`),
+          (sent) => {
+            queries.push(Object.fromEntries(new URL(sent.request.url).searchParams));
+            return HttpResponse.json({ d: { results: [] } });
+          },
+        ),
+      );
+      const list = (args: Record<string, unknown>) =>
+        callTool("sap_eic_manage_messaging_queues", { action: "list_messages", queueName: "orders.err", ...args });
+      const texts = { jmsMessageId: "x-hex-01", correlationId: "AGcorr", mplId: "AGmpl", sender: "SHOP" };
+      const more = { receiver: "ERP", messageType: "ORDERS", applicationId: "4711" };
+      const times = { createdAfter: "2026-12-24T08:00:00Z", createdBefore: "2026-12-24T10:00:00+01:00" };
+      const all = { ...texts, ...more, ...times };
+      await list({ ...all, pageSize: 50 });
+      await list(Object.fromEntries(Object.keys(all).map((name) => [name, ""])));
+      expect(queries).toEqual([
+        {
+          ...texts,
+          ...more,
+          createdAfter: String(Date.UTC(2026, 11, 24, 8)),
+          createdBefore: String(Date.UTC(2026, 11, 24, 9)),
+          pageSize: "50",
+        },
+        {},
+      ]);
+      const refused = await list({ createdAfter: "2026-12-24" });
+      expect(refused.content[0].text).toMatch(
+        /^\[INVALID_REQUEST\].* createdAfter must be an ISO 8601 time with a zone/s,
+      );
+      expect(queries).toHaveLength(2);
+    });
+
     // Without message IDs or filters SAP takes a call for the whole queue, so nothing that limits it may get lost.
     describe.each([
       ["move_messages", "MoveMessagingMessages", { sourceQueue: "orders.err", targetQueue: "orders.in" }],
@@ -540,11 +576,36 @@ describe("Edge Integration Cell Tools Execution", () => {
         { mplId: "AGmpl" },
         { sender: "SHOP" },
         { receiver: "ERP" },
+        { messageType: "ORDERS" },
+        { applicationId: "4711" },
         { correlationId: "AGcorr", mplId: "AGmpl", sender: "SHOP", receiver: "ERP" },
       ])("are limited by the filters %j", async (filters) => {
         const { bodies, isError } = await send(filters);
         expect(isError).toBe(false);
         expect(bodies).toEqual([{ ...queues, ...filters }]);
+      });
+
+      it("are limited by times, which SAP takes in milliseconds", async () => {
+        const createdAfter = String(Date.UTC(2026, 11, 24, 8));
+        expect((await send({ createdAfter: "2026-12-24T09:00:00+01:00" })).bodies).toEqual([
+          { ...queues, createdAfter },
+        ]);
+        const both = { createdAfter: "2026-12-24T08:00:00Z", createdBefore: "2026-12-24T08:00:00.250Z" };
+        expect((await send({ ...both, sender: "SHOP" })).bodies).toEqual([
+          { ...queues, sender: "SHOP", createdAfter, createdBefore: String(Number(createdAfter) + 250) },
+        ]);
+      });
+
+      it.each([
+        { createdAfter: "2026-12-24T08:00:00" },
+        { createdBefore: "1798099200000" },
+        { createdBefore: " ", sender: "SHOP" },
+        { createdAfter: "yesterday", jmsMessageId: "x-hex-01" },
+      ])("aren't guessed from a time that isn't clear: %j", async (selection) => {
+        const { bodies, isError, text } = await send(selection);
+        expect(bodies).toEqual([]);
+        expect(isError).toBe(true);
+        expect(text).toMatch(/^\[INVALID_REQUEST\].* created(After|Before) must be an ISO 8601 time with a zone/s);
       });
 
       it("are limited by message IDs, and empty texts next to them change nothing", async () => {
@@ -583,7 +644,10 @@ describe("Edge Integration Cell Tools Execution", () => {
         { jmsMessageId: " " },
         { messageIds: [" ", "\n"] },
         { correlationId: "\u00a0", mplId: " ", receiver: "\t" },
+        { messageType: "", applicationId: " " },
+        { createdAfter: "", createdBefore: "" },
         { allMessages: true, correlationId: "" },
+        { allMessages: true, createdAfter: "" },
         { allMessages: true, sender: " " },
         { allMessages: true, messageIds: [] },
       ])("aren't taken for the whole queue when the limit is empty: %j", async (selection) => {
@@ -599,6 +663,8 @@ describe("Edge Integration Cell Tools Execution", () => {
         { jmsMessageId: "x-hex-01", allMessages: true },
         { messageIds: ["x-hex-01"], allMessages: true },
         { sender: "SHOP", allMessages: true },
+        { createdBefore: "2026-12-24T08:00:00Z", allMessages: true },
+        { jmsMessageId: "x-hex-01", messageType: "ORDERS" },
         { jmsMessageId: "x-hex-01", sender: "SHOP", allMessages: true },
       ])("aren't named in two ways at once: %j", async (selection) => {
         const { bodies, isError, text } = await send(selection);

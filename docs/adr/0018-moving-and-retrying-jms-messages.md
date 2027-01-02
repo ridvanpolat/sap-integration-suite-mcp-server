@@ -1,6 +1,6 @@
 # ADR 0018 — Moving and retrying JMS messages
 
-- Status: Accepted. Changed on 2027-01-01: section 2 goes for both tools
+- Status: Accepted. Changed on 2027-01-01: section 2 goes for both tools. On 2027-01-02: with the same filters
 - Related: ADR 0003 (access levels), ADR 0013 (payload access), ADR 0015 (published requests), ADR 0016 (structured results), ADR 0017 (audit records)
 
 ## Context
@@ -44,8 +44,7 @@ The danger is less in the action than in its reach. A call that leaves out the m
 forgot it or misspelled the parameter, would reach the whole queue. So both tools accept exactly one of:
 
 - `jmsMessageId` or `messageIds`,
-- filters: `correlationId`, `mplId`, `sender`, `receiver`, and in the cloud also `messageType`, `applicationId`,
-  `createdAfter`, `createdBefore`,
+- filters: `correlationId`, `mplId`, `sender`, `receiver`, `messageType`, `applicationId`, `createdAfter`, `createdBefore`,
 - `allMessages: true`.
 
 Anything else is `INVALID_REQUEST`, and nothing is sent. An empty text or list is refused too, because it
@@ -73,10 +72,10 @@ and a retry that found nothing says that SAP retries failed messages only.
 ## Consequences
 
 - The levels of the Edge tool stay as they are.
-- The Edge tool follows section 2 in two steps. Since 3.2.1 it sends the filters `correlationId`, `mplId`, `sender` and
+- The Edge tool follows section 2 in three steps. Since 3.2.1 it sends the filters `correlationId`, `mplId`, `sender` and
   `receiver`, which it dropped before, and refuses empty IDs and filters, and IDs together with filters. Since 4.8.0 a
-  call for the whole queue needs `allMessages: true`. Until then one without any limit reached the whole queue. One
-  difference stays: an empty value next to another limit is refused in the cloud, and left out by the Edge tool, because
-  programs may send it.
+  call for the whole queue needs `allMessages: true`. Until then one without any limit reached the whole queue. Since
+  5.0.0 it has the other four filters as well. One difference stays: an empty value next to another limit is refused in
+  the cloud, and left out by the Edge tool, because programs may send it.
 - On 2026-12-30 a test tenant gave the broker status, the queues and a list of messages as documented. Moving, retrying
   and deleting have not run against a tenant.

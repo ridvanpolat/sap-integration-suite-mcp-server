@@ -17,6 +17,7 @@ import { messageState, moveState, queueState } from "../../../core/change-plan/j
 import { ToolInputError } from "../../../core/errors.js";
 import { odataKey } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
+import { pointInTime } from "../../../core/point-in-time.js";
 import { defineTool } from "../../../core/tools.js";
 import { compact } from "./diagnostics-support.js";
 import {
@@ -29,7 +30,6 @@ import {
   queueMessageList,
   queuesOutput,
 } from "./queues-output.js";
-import { pointInTime } from "./time-window.js";
 
 const BROKER = "/api/v1/JmsBrokers('Broker1')";
 const QUEUES = "/api/v1/MessagingQueues";

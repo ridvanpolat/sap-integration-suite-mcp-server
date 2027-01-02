@@ -271,6 +271,7 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
   ...[
     { messageIds: ["x-hex-01"] },
     { correlationId: "AGcorr", mplId: "AGmpl", sender: "shop", receiver: "erp" },
+    { messageType: "ORDERS", applicationId: "4711", createdAfter: "2026-12-24T08:00:00Z" },
     { allMessages: true },
   ].flatMap((selection) => [
     call("sap_eic_manage_messaging_queues", {
@@ -281,6 +282,19 @@ export const EXTRA_CASES: readonly ConformanceCase[] = [
     }),
     call("sap_eic_manage_messaging_queues", { action: "retry_messages", queueName: "acme.orders", ...selection }),
   ]),
+  call("sap_eic_manage_messaging_queues", {
+    action: "list_messages",
+    queueName: "acme.orders",
+    jmsMessageId: "x-hex-01",
+    correlationId: "AGcorr",
+    mplId: "AGmpl",
+    sender: "shop",
+    receiver: "erp",
+    messageType: "ORDERS",
+    applicationId: "4711",
+    createdAfter: "2026-12-24T08:00:00Z",
+    createdBefore: "2026-12-24T09:00:00Z",
+  }),
 
   // Edge Integration Cell takes the hex keys as its lists show them.
   ...["get", "update", "delete"].map((verb) =>

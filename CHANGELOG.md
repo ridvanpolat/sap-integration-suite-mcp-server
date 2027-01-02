@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **More filters for the queues of an edge runtime**: `list_messages`, `move_messages` and `retry_messages` of
+  `sap_eic_manage_messaging_queues` also take `messageType`, `applicationId`, `createdAfter` and `createdBefore`, as
+  `sap_cpi_manage_messaging_queues` does. So a retry can be limited to the messages that came in during an outage. The
+  times need a zone, for example `2026-12-24T08:00:00Z`; the server sends them to SAP in milliseconds
+  ([ADR 0018](docs/adr/0018-moving-and-retrying-jms-messages.md#2-a-call-says-which-messages-it-means)).
+  *Migrate*: nothing. `tools/list` shows four more arguments of this tool.
+
 ## [4.8.0] - 2027-01-01
 
 For whoever looks into failed messages, uses the export tool or moves messages in the queues of an edge runtime. A

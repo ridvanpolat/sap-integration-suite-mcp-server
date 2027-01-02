@@ -1756,6 +1756,10 @@ Monitor JMS/Solace broker status, queues, messages, payloads, and execute messag
 | `sender` | string | no | Sender filter |
 | `receiver` | string | no | Receiver filter |
 | `mplId` | string | no | MPL GUID filter |
+| `messageType` | string | no | Only messages with this application message type (list, move, retry) |
+| `applicationId` | string | no | Only messages with this application message ID (list, move, retry) |
+| `createdAfter` | string | no | Only messages stored after this time, ISO 8601 with a zone, e.g. 2026-12-24T08:00:00Z (list, move, retry) |
+| `createdBefore` | string | no | Only messages stored before this time, ISO 8601 with a zone (list, move, retry) |
 | `allMessages` | boolean | no | Set to true to move or retry every message of the queue; needed when no ID and no filter is given |
 | `pageSize` | integer | no | Capped page size |
 | `expand` | string | no | OData expand property |
