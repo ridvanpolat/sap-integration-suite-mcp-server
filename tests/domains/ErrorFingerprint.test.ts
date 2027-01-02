@@ -171,7 +171,7 @@ describe("error-fingerprint/v2", () => {
     const values = texts.map((text) => errorFingerprint(text)).join("\n");
     // Pinned like the values above. A new text belongs there, because this value would change with it.
     expect(createHash("sha256").update(values).digest("hex")).toBe(
-      "581f9cc880ea20abd6e10b6da95dc7d3417d0840e2279a19233b537492bc0cb5",
+      "214eddee02664dd8314384d63d11335cc97003e389df75b38e2f1f41901c0936",
     );
   });
 

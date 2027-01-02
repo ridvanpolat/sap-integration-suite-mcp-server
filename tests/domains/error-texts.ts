@@ -746,6 +746,10 @@ export const SAME: readonly Group[] = [
     ].map((host) => `Refused [${host}]`),
   ],
   [
+    "Microsoft 365 in front",
+    ["FR0P281CA0123.DEUP281.PROD.OUTLOOK.COM: refused", "AM0PR02CA0097.eurprd02.prod.outlook.com: refused"],
+  ],
+  [
     "the diagnosis of Microsoft 365",
     ["0.35250:0A00CF84, 1.36674:0A000000", "16.55847:EE0F0000, 17.43559:000000009400000000000000, 20.52:000F578B"].map(
       (numbers) => `Refused; [BeginDiagnosticData]Denied. ${numbers}[EndDiagnosticData]`,

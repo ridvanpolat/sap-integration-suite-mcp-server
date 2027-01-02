@@ -60,14 +60,14 @@ ADR 0016 says that other rules get another name, and come with a major version o
 
 ## What the rules were checked with
 
-`tests/domains/error-texts.ts` has 681 groups of different errors and 466 groups of texts that are one error, in the
+`tests/domains/error-texts.ts` has 681 groups of different errors and 467 groups of texts that are one error, in the
 forms of SAP's adapters, Camel, Java, databases, mail servers, banks and scripts:
 
 | Rules | Different errors told apart | One error recognised as one |
 |---|---|---|
-| v1: no number stays | 8 of 681 | 232 of 466 |
-| Every number of up to four digits stays | 632 of 681 | 19 of 466 |
-| v2 | 681 of 681 | 466 of 466 |
+| v1: no number stays | 8 of 681 | 232 of 467 |
+| Every number of up to four digits stays | 632 of 681 | 19 of 467 |
+| v2 | 681 of 681 | 467 of 467 |
 
 These texts were collected while the rules were written. They show what the rules are for, and not how often they are
 right about a text that nobody has seen yet. For that, a reviewer wrote texts of their own, three times, each time before
@@ -84,7 +84,7 @@ What is still wrong there is under *Consequences*. Three more checks:
 
 - SAP's API definitions in `specs/` have 25,922 numbers in 12,050 lines. 351 of them stay, and all of these are status
   codes.
-- Every part of the rules is needed. Each word, condition and limit was taken out or moved by one, 1,935 times. At least
+- Every part of the rules is needed. Each word, condition and limit was taken out or moved by one, 1,937 times. At least
   one of the pinned texts got another value, except for 18 times. Those can't change a result, and half of them keep long
   texts fast, which other tests notice.
 - No text was found that makes the rules slow. An expression can take exponential time if it can read the same text in

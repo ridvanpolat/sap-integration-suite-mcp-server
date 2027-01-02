@@ -64,8 +64,9 @@ const IDS_AND_TIMES: readonly RegExp[] = [
   ),
   // Akamai, in front of many cloud systems: `Reference #18.5e3d1702.1735793694.1a2b3c4`
   /#\d+(?:\.[\da-f]+){3}/g,
-  // Who answers a mail: a server of Microsoft 365, with the numbers of its diagnosis, or Gmail with an ID
-  /(?<![\w.-])(?:[A-Z\d-]+\.){1,2}prod\.(?:outlook|exchangelabs|protection\.outlook)\.com/gi,
+  // Who answers a mail: a server of Microsoft 365, with the numbers of its diagnosis, or Gmail with an ID. The first has a
+  // `^`, because CodeQL takes the name of a host without an anchor for an incomplete check of an address.
+  /(?<=^|[^\w.-])(?:[A-Z\d-]+\.){1,2}prod\.(?:outlook|exchangelabs|protection\.outlook)\.com/gi,
   /\b\d+\.\d+:[\dA-F]{8,}\b/g,
   /(?<![\w.-])[\w.-]+(?= - gsmtp)/g,
   // The connection to a broker of Solace
