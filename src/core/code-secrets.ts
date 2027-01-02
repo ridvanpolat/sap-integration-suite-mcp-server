@@ -87,7 +87,7 @@ const NO_SECRET = /^(?:null|none|undefined|true|false|string|basic|bearer|digest
 /** The name of a field or a constant next to a word with `key`: `accountKey = "BUKRS"`. */
 const IS_NAME = /^[A-Z][A-Z_]*$/;
 /** The mark before it closes a text here, and code follows: `"password='" + password + "'"`. */
-const IS_JOINED = /^\s*["'`]?\s*[+,)]/;
+const IS_JOINED = /^\s*(?:["'`]\s*)?[+,)]/;
 
 /** The characters of keys and tokens: Base64, digits of a hash, parts with a dot or a colon between them. */
 const OF_A_KEY = /^[\w+/=.:~%-]+$/;
@@ -191,11 +191,17 @@ const QUOTE = `("""|'''|\\\\?["'\`])`;
 /** Goes on with a further part: `"abc" + "def"`. */
 const NEXT_PART = new RegExp(`\\s{0,40}\\+\\s{0,40}${QUOTE}`, "y");
 
+interface Quoted {
+  readonly from: number;
+  readonly quote: string;
+  readonly name: string;
+  readonly isSecret: Test;
+  /** The parts that were added to another text, as far as they have been looked at. */
+  readonly seen: Set<string>;
+}
+
 /** The text in quotes that starts at `from`, and those that are added to it. */
-function* quotedFrom(
-  text: string,
-  { from, quote, name, isSecret }: { from: number; quote: string; name: string; isSecret: Test },
-): Iterable<Range> {
+function* quotedFrom(text: string, { from, quote, name, isSecret, seen }: Quoted): Iterable<Range> {
   let [start, mark] = [from, quote];
   for (let first = true; ; first = false) {
     const end = endOfQuote(text, start, mark);
@@ -206,6 +212,12 @@ function* quotedFrom(
     const next = isOne ? NEXT_PART.exec(text)?.[1] : undefined;
     if (next === undefined) return;
     [start, mark] = [NEXT_PART.lastIndex, next];
+    // A secret in front of this one may have come here already. If both names stand for a pass phrase, or neither does,
+    // everything from here on is the same for both. Without this, each secret in a long row of parts would go through the
+    // rest of it again.
+    const part = `${start} ${NAMES_PHRASE.test(name)}`;
+    if (seen.has(part)) return;
+    seen.add(part);
   }
 }
 
@@ -215,6 +227,7 @@ const VALUE = `\\s{0,20}(?<quote>"""|'''|\\\\?["'\`])`;
 
 /** A text in quotes after what the pattern finds, which ends with the quotation mark. */
 function* inQuotes(text: string, pattern: RegExp, isSecret: Test): Iterable<Range> {
+  const seen = new Set<string>();
   for (const match of text.matchAll(pattern)) {
     const { name: found, closed, quote = "" } = match.groups ?? {};
     const inFront = found ? nameBefore(text, match.index + match[0].indexOf(found)) : "";
@@ -223,7 +236,7 @@ function* inQuotes(text: string, pattern: RegExp, isSecret: Test): Iterable<Rang
     // In "…&password=" the mark closes the text that the name stands in.
     const before = text[match.index - inFront.length - 1] ?? "";
     if (found && !closed && match[0].endsWith(`=${quote}`) && /[?&"'`]/.test(before)) continue;
-    yield* quotedFrom(text, { from: match.index + match[0].length, quote, name, isSecret });
+    yield* quotedFrom(text, { from: match.index + match[0].length, quote, name, isSecret, seen });
   }
 }
 

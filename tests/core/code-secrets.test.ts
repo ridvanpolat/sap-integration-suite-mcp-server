@@ -35,6 +35,11 @@ const MASKED: ReadonlyArray<readonly [string, string]> = [
   [`if (apiKey == "${S}") return`, `if (apiKey == "${M}") return`],
   [`if (!token.equals("${S}"))`, `if (!token.equals("${M}"))`],
   [`password = "acme" + "4711" + suffix`, `password = "${M}" + "${M}" + suffix`],
+  // Only a pass phrase has blanks. The second secret stands in a part that is added to the first one, which is none.
+  [
+    `"{\\"apiKey\\":\\"${S}" + "{\\"password\\":\\"${S}" + "a phrase of four"`,
+    `"{\\"apiKey\\":\\"${M}" + "${M}" + "${M}"`,
+  ],
   // What is filled in when the code runs is no part of the secret.
   [`token = "\${tenant}-${S}"`, `token = "\${tenant}${M}"`],
   [`token = "acme-\${tenants.find { it.id == 1 }}-${S}"`, `token = "${M}\${tenants.find { it.id == 1 }}${M}"`],
@@ -148,6 +153,16 @@ const VISIBLE = [
   `{ "name": "password", "type": "string" }`,
   `def date = "2026-01-01T00:00:00Z"`,
 ];
+
+/** In milliseconds, the shortest of three, because other programs can take the processor in between. */
+function fastest(text: string): number {
+  const once = () => {
+    const started = performance.now();
+    maskCode(text);
+    return performance.now() - started;
+  };
+  return Math.min(once(), once(), once());
+}
 
 describe("a secret in code", () => {
   it.each(MASKED)("is masked: %s", (written, shown) => {
@@ -285,19 +300,18 @@ describe("any text", () => {
     "acmeAcme".repeat(8) + " ",
     " password=acme4711",
     '"a password=acme4711 ',
+    '"{\\"password\\":\\"abcd" + ',
+    '"a1b2c3d4-Basic"+',
   ])("takes time in proportion to its length: %s", (repeated) => {
-    // The shortest of three, because other programs can take the processor in between.
-    const time = (length: number) => {
-      const text = repeated.repeat(Math.ceil(length / repeated.length));
-      const once = () => {
-        const started = performance.now();
-        maskCode(text);
-        return performance.now() - started;
-      };
-      return Math.min(once(), once(), once());
-    };
-    time(50_000);
+    const text = (length: number) => repeated.repeat(Math.ceil(length / repeated.length));
+    fastest(text(50_000));
     // Eight times the length. With the square of it, the time would be 64 times as long.
-    expect(time(400_000)).toBeLessThan(30 * Math.max(time(50_000), 5));
+    expect(fastest(text(400_000))).toBeLessThan(30 * Math.max(fastest(text(50_000)), 5));
+  });
+
+  it("takes time in proportion to the blanks in a text", () => {
+    const text = (blanks: number) => `password = '${" ".repeat(blanks)}"${" ".repeat(blanks)}x'`;
+    fastest(text(5_000));
+    expect(fastest(text(40_000))).toBeLessThan(30 * Math.max(fastest(text(5_000)), 5));
   });
 });
