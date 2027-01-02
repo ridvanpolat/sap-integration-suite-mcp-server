@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Masking a script takes time in proportion to its length**, whatever the script has in it. What is masked stays the
+  same.
+  *Migrate*: nothing.
+
 ## [5.0.0] - 2027-01-02
 
 For programs that recognise errors by their fingerprint, and for whoever moves or retries messages in queues. A
