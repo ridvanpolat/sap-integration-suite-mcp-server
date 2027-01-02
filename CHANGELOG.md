@@ -13,7 +13,20 @@ All notable changes to this project are documented in this file. The format foll
   `sap_cpi_manage_messaging_queues` does. So a retry can be limited to the messages that came in during an outage. The
   times need a zone, for example `2026-12-24T08:00:00Z`; the server sends them to SAP in milliseconds
   ([ADR 0018](docs/adr/0018-moving-and-retrying-jms-messages.md#2-a-call-says-which-messages-it-means)).
-  *Migrate*: nothing. `tools/list` shows four more arguments of this tool.
+  An empty one is refused.
+  *Migrate*: a call that already has one of these arguments is limited by it now. Until 4.8.0 the server left them out
+  without a word. `tools/list` shows four more arguments of this tool.
+
+### Fixed
+
+- **A day that doesn't exist is refused**: a time such as `2026-11-31T23:59:59Z` was read as 1 December. Then a report, a
+  list or a retry in a queue had another limit than the call said. Such a call ends with `[INVALID_REQUEST]` now, and
+  nothing is sent to SAP. This goes for `from`, `to`, `createdAfter` and `createdBefore` in every tool that has them.
+  *Migrate*: nothing, unless a program sends such days.
+- **A time in or before the first second of 1970 is no limit for a queue**: some programs send `0001-01-01T00:00:00Z` or
+  `1970-01-01T00:00:00Z` when they have no time. As `createdAfter` that left the whole queue for a move or a retry, without
+  `allMessages: true`. Now `sap_cpi_manage_messaging_queues` and `sap_eic_manage_messaging_queues` refuse it.
+  *Migrate*: leave the argument out, and say `allMessages: true` if the whole queue is meant.
 
 ## [4.8.0] - 2027-01-01
 

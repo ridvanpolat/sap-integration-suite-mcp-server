@@ -10,7 +10,7 @@ import { messageState, moveState, queueState } from "../../../core/change-plan/j
 import { ToolInputError } from "../../../core/errors.js";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
-import { pointInTime } from "../../../core/point-in-time.js";
+import { epochMilliseconds } from "../../../core/point-in-time.js";
 import { listOf } from "../../../core/schema.js";
 import { EIC_PATHS } from "../shared.js";
 
@@ -27,14 +27,14 @@ interface SelectionArgs extends FilterArgs {
   readonly allMessages?: boolean;
 }
 
+/** An empty one would lift a limit without a word. The older filters take one all the same, because programs may send it. */
+const filter = (description: string) => z.string().regex(/\S/, "must not be blank").optional().describe(description);
+
 /** The filters as SAP takes them, with times in milliseconds. An empty one is none. */
 function filtersOf(args: FilterArgs): Record<string, string> {
-  const given = <T extends keyof FilterArgs>(names: readonly T[]) =>
-    names.flatMap((name) => (args[name] ? [[name, args[name]] as const] : []));
-  return Object.fromEntries([
-    ...given(TEXT_FILTERS),
-    ...given(TIME_FILTERS).map(([name, value]) => [name, String(pointInTime(name, value).getTime())] as const),
-  ]);
+  const texts = TEXT_FILTERS.map((name) => [name, args[name]] as const);
+  const times = TIME_FILTERS.map((name) => [name, epochMilliseconds(name, args[name])] as const);
+  return Object.fromEntries([...texts, ...times].flatMap(([name, value]) => (value ? [[name, value]] : [])));
 }
 
 /** A blank value could be read as no limit at all, so it counts as none. */
@@ -296,24 +296,12 @@ export const messagesTools = [
       sender: z.string().optional().describe("Sender filter"),
       receiver: z.string().optional().describe("Receiver filter"),
       mplId: z.string().optional().describe("MPL GUID filter"),
-      messageType: z
-        .string()
-        .optional()
-        .describe("Only messages with this application message type (list, move, retry)"),
-      applicationId: z
-        .string()
-        .optional()
-        .describe("Only messages with this application message ID (list, move, retry)"),
-      createdAfter: z
-        .string()
-        .optional()
-        .describe(
-          "Only messages stored after this time, ISO 8601 with a zone, e.g. 2026-12-24T08:00:00Z (list, move, retry)",
-        ),
-      createdBefore: z
-        .string()
-        .optional()
-        .describe("Only messages stored before this time, ISO 8601 with a zone (list, move, retry)"),
+      messageType: filter("Only messages with this application message type (list, move, retry)"),
+      applicationId: filter("Only messages with this application message ID (list, move, retry)"),
+      createdAfter: filter(
+        "Only messages stored after this time, ISO 8601 with a zone, e.g. 2026-12-24T08:00:00Z (list, move, retry)",
+      ),
+      createdBefore: filter("Only messages stored before this time, ISO 8601 with a zone (list, move, retry)"),
       allMessages: z
         .boolean()
         .optional()

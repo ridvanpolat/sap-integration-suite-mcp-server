@@ -17,7 +17,7 @@ import { messageState, moveState, queueState } from "../../../core/change-plan/j
 import { ToolInputError } from "../../../core/errors.js";
 import { odataKey } from "../../../core/odata.js";
 import { readCollection } from "../../../core/odata-pages.js";
-import { pointInTime } from "../../../core/point-in-time.js";
+import { epochMilliseconds } from "../../../core/point-in-time.js";
 import { defineTool } from "../../../core/tools.js";
 import { compact } from "./diagnostics-support.js";
 import {
@@ -66,7 +66,6 @@ interface SelectionArgs extends FilterArgs {
 /** SAP's named filters, the same for lists, moves and retries. */
 function filtersOf(args: FilterArgs): Record<string, string> {
   const { correlationId, mplId, sender, receiver, messageType, applicationId } = args;
-  const milliseconds = (name: "createdAfter" | "createdBefore") => pointInTime(name, args[name])?.getTime().toString();
   return compact({
     correlationId,
     mplId,
@@ -74,8 +73,8 @@ function filtersOf(args: FilterArgs): Record<string, string> {
     receiver,
     messageType,
     applicationId,
-    createdAfter: milliseconds("createdAfter"),
-    createdBefore: milliseconds("createdBefore"),
+    createdAfter: epochMilliseconds("createdAfter", args.createdAfter),
+    createdBefore: epochMilliseconds("createdBefore", args.createdBefore),
   });
 }
 

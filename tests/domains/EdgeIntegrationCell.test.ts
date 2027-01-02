@@ -535,7 +535,7 @@ describe("Edge Integration Cell Tools Execution", () => {
       const times = { createdAfter: "2026-12-24T08:00:00Z", createdBefore: "2026-12-24T10:00:00+01:00" };
       const all = { ...texts, ...more, ...times };
       await list({ ...all, pageSize: 50 });
-      await list(Object.fromEntries(Object.keys(all).map((name) => [name, ""])));
+      await list({ jmsMessageId: "", correlationId: "", mplId: "", sender: "", receiver: "" });
       expect(queries).toEqual([
         {
           ...texts,
@@ -599,13 +599,18 @@ describe("Edge Integration Cell Tools Execution", () => {
       it.each([
         { createdAfter: "2026-12-24T08:00:00" },
         { createdBefore: "1798099200000" },
-        { createdBefore: " ", sender: "SHOP" },
         { createdAfter: "yesterday", jmsMessageId: "x-hex-01" },
       ])("aren't guessed from a time that isn't clear: %j", async (selection) => {
         const { bodies, isError, text } = await send(selection);
         expect(bodies).toEqual([]);
         expect(isError).toBe(true);
         expect(text).toMatch(/^\[INVALID_REQUEST\].* created(After|Before) must be an ISO 8601 time with a zone/s);
+      });
+
+      it("aren't those of another day when the day of a limit doesn't exist", async () => {
+        const { bodies, text } = await send({ sender: "SHOP", createdBefore: "2026-11-31T23:59:59Z" });
+        expect(bodies).toEqual([]);
+        expect(text).toMatch(/^\[INVALID_REQUEST\].* createdBefore has a day that doesn't exist: 2026-11-31/s);
       });
 
       it("are limited by message IDs, and empty texts next to them change nothing", async () => {
@@ -644,10 +649,7 @@ describe("Edge Integration Cell Tools Execution", () => {
         { jmsMessageId: " " },
         { messageIds: [" ", "\n"] },
         { correlationId: "\u00a0", mplId: " ", receiver: "\t" },
-        { messageType: "", applicationId: " " },
-        { createdAfter: "", createdBefore: "" },
         { allMessages: true, correlationId: "" },
-        { allMessages: true, createdAfter: "" },
         { allMessages: true, sender: " " },
         { allMessages: true, messageIds: [] },
       ])("aren't taken for the whole queue when the limit is empty: %j", async (selection) => {
