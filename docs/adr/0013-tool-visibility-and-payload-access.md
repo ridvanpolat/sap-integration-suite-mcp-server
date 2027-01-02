@@ -66,8 +66,8 @@ Some payloads are in SAP's JSON:
   and one can hold the whole body. They have an address of their own, and `$expand` puts them into the answer to another
   one. So the export tool looks for their name in both, and the other tools look for it in `expand`. Servers read queries
   differently, so every tool also finds the name with escaped letters, an option behind a `;`, and an `expand` in the
-  value of another option, such as `filter`. Only Cloud Integration and the Edge Integration Cell trace messages.
-  Elsewhere a queue or an object can have this name.
+  value of another option, such as `filter`. What a change saves is no query, and it can have such an address in it. Only
+  Cloud Integration and the Edge Integration Cell trace messages. Elsewhere a queue or an object can have this name.
 - **What the steps of a formula have sent and received**
   ([reference of the formulas](https://cloud-elements.github.io/docs/guides/formulasC2/reference)). It has addresses of
   its own, and it can be in a run. [SAP's definition](../../specs/OpenConnectors/SAPOpenConnectorsPlatformAPI.yaml)

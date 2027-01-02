@@ -49,7 +49,9 @@ it("names both times if neither says it", () => {
     ...limit("createdAfter", "1970-01-01T00:00:00Z"),
     ...limit("createdBefore", "9999-12-31T00:00:00Z"),
   };
-  expect(() => requireLimit(filters)).toThrow("createdAfter and createdBefore: a time before 2010");
+  expect(() => requireLimit(filters)).toThrow(
+    /^createdAfter and createdBefore: a time before 2010, or one that is still to come, doesn't say which messages are meant\. /,
+  );
 });
 
 it.each(NO_TIMES)("takes the present time for the other end of an empty period that starts with %s", (time) => {
@@ -57,7 +59,9 @@ it.each(NO_TIMES)("takes the present time for the other end of an empty period t
     requireLimit({ ...limit("createdAfter", time), ...limit("createdBefore", end) });
   };
   for (const now of ["2026-12-24T11:55:00Z", "2026-12-24T12:00:00Z", "2026-12-24T12:05:00Z"]) {
-    expect(until(now), now).toThrow("createdAfter and createdBefore: a time before 2010");
+    expect(until(now), now).toThrow(
+      /^createdAfter: a time before 2010.* nor does createdBefore with the present time next to it\..* allMessages: true instead/,
+    );
   }
   // All that is older than that can be meant.
   expect(until("2026-12-24T11:54:59.999Z")).not.toThrow();

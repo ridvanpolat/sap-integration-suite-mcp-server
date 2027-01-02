@@ -32,7 +32,8 @@ export function requireLimit(filters: Readonly<Record<string, string>>): void {
   const isUntilNow = (name: string) => name === "createdBefore" && aheadMs(name) >= -TOLERANCE_MS;
   const limits = names.filter((name) => !isNoTime(name));
   if (limits.some((name) => limits.length === names.length || !isUntilNow(name))) return;
+  const untilNow = limits.length > 0 ? ", nor does createdBefore with the present time next to it" : "";
   throw new ToolInputError(
-    `${names.join(" and ")}: a time before 2010, or one that is still to come, doesn't say which messages are meant. Some programs send one when they have none. Give another limit, or leave it out and set allMessages: true if the whole queue is meant. Nothing was sent.`,
+    `${names.filter(isNoTime).join(" and ")}: a time before 2010, or one that is still to come, doesn't say which messages are meant${untilNow}. Some programs send one when they have none. Give another limit, or allMessages: true instead if the whole queue is meant. Nothing was sent.`,
   );
 }
