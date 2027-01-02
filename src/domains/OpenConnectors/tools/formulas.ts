@@ -54,6 +54,9 @@ export const formulasTools = [
       }),
     },
     openWorld: true,
+    details: [
+      "If SAP returns the steps of a run with it, `get_execution`, `list_executions` and `execute` say how each went: its status code, method and path, its error and whether it goes on. Whatever else a step has sent and received needs `MCP_ALLOW_PAYLOAD_ACCESS=true`. Without it `[PAYLOAD_ACCESS_DISABLED]` stands in its place, and a change that has these characters as a value is refused.",
+    ],
     inputSchema: {
       action: z
         .enum([

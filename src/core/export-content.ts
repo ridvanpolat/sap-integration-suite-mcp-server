@@ -1,13 +1,17 @@
 /**
  * src/core/export-content.ts
  *
- * What the export tool may return the way SAP sends it. Secrets are masked by the names of their fields, and only JSON
- * has those. So while the server masks them, whatever isn't JSON is returned only if it is no data: a payload, which has
- * a switch of its own (docs/adr/0013), a file, or something that holds no secret (docs/adr/0008-output-redaction.md).
+ * What the export tool may return, and in which form. Payloads have a switch of their own, and a `$value` that SAP
+ * doesn't publish counts as one (docs/adr/0013). Secrets are masked by the names of their fields, and only JSON has those.
+ * So while the server masks them, whatever isn't JSON is returned only if it is no data: a payload, a file, or something
+ * that holds no secret (docs/adr/0008-output-redaction.md).
  */
 
+import { expandsToProperties, namesExchangeProperties } from "./access.js";
+import type { DomainKey } from "./domains.js";
 import { isFieldValue, namesIn } from "./http/address.js";
 import type { BinaryPayload } from "./http/types.js";
+import type { QueryParams } from "./http/url.js";
 
 const setOf = (...names: readonly string[]): ReadonlySet<string> => new Set(names.map((name) => name.toLowerCase()));
 
@@ -72,6 +76,49 @@ export function isContentPath(pathOrUrl: string): boolean {
   // The binary parameters of a partner are files. Masking leaves them alone in JSON, too.
   const isFileOfPartner = owner === "value" && list === "binaryparameters";
   return PAYLOADS.has(owner) || OTHERS.has(owner) || ARTIFACT.test(owner) || isFileOfPartner;
+}
+
+/**
+ * Open Connectors has payloads in its JSON. The steps of a formula's run have the bodies that they sent and received. SAP
+ * describes a run with its steps and without, so in doubt it has them, also in a list.
+ */
+const isRunOfFormula = (names: readonly string[]) => names.includes("formulas") && names.includes("executions");
+
+/** Lists of a connector whose entries get their names from people, so that `events` can be one of them. */
+const NAMED_BY_PEOPLE = setOf("objects", "transformations", "docs", "configuration");
+
+/** The others are the events of a connector, with the records of the other system. Their number and delivery are none. */
+const isEventOfConnector = (names: readonly string[]) =>
+  names.some((name, i) => {
+    const [list, owner = ""] = [names[i - 2], names[i - 1]];
+    const isItsList = owner === "instances" || (list === "instances" && !NAMED_BY_PEOPLE.has(owner));
+    return name === "events" && isItsList && !["analytics", "dispositions"].includes(names[i + 1] ?? "");
+  });
+
+/** Where SAP traces messages. Elsewhere a queue or an object can have the name of their exchange properties. */
+const TRACING: ReadonlySet<DomainKey> = new Set(["cloud-integration", "edge-integration-cell"]);
+
+/** All options of a query. A pagination link has them in its address. */
+const queryOf = (address: string, query: QueryParams) =>
+  [...address.split("?").slice(1), ...Object.entries(query).map(([name, value]) => `${name}=${value}`)].join("&");
+
+const IS_OFF = "payload access is off on this server (MCP_ALLOW_PAYLOAD_ACCESS=true turns it on).";
+
+/** Why an address isn't read while payload access is off, or undefined if it is. In doubt it isn't. */
+export function payloadRefusal(domain: DomainKey, address: string, query: QueryParams = {}): string | undefined {
+  if (isPayloadPath(address)) return `This path returns a message or stored payload; ${IS_OFF}`;
+  const isOfTrace = namesExchangeProperties(namesIn(address).join()) || expandsToProperties(queryOf(address, query));
+  if (TRACING.has(domain) && isOfTrace) {
+    return `This returns the exchange properties of a traced message, which can hold its body; ${IS_OFF}`;
+  }
+  // Some servers leave out an ending such as `.json`.
+  const names = namesIn(address).map((name) => name.toLowerCase().replace(/\..*/s, ""));
+  if (isRunOfFormula(names)) {
+    return `The runs of a formula can have the bodies that its steps sent and received; ${IS_OFF} sap_oc_manage_formula (list_executions, get_execution) shows the runs without them.`;
+  }
+  if (isEventOfConnector(names)) return `The events of a connector have the records of the other system; ${IS_OFF}`;
+  if (lastNames(address)[0] !== "$value" || isContentPath(address)) return undefined;
+  return `SAP's definitions have no '/$value' at this path, so it could return a message or a stored payload; ${IS_OFF} Read a single field as JSON, without '/$value' at the end.`;
 }
 
 /** Files have control characters right at their start, texts have none. */

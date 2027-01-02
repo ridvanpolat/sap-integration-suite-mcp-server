@@ -9,8 +9,9 @@ authenticated HTTP sessions each level needs its scope (`sap.read` ⊂ `sap.writ
 This is the whole catalogue. A caller is offered the tools and actions it may use: actions above its access
 level are left out of the `action` values, and tools with nothing left are not listed
 (`MCP_TOOL_VISIBILITY=all` lists everything). Calls marked **Payload access** return message bodies or stored
-content and need `MCP_ALLOW_PAYLOAD_ACCESS=true`. A tool marked **Switched on by** isn't offered to anybody
-without that setting. A deployment offers only the tools and actions in `MCP_ALLOWED_TOOLS`, if that is set. See
+content and need `MCP_ALLOW_PAYLOAD_ACCESS=true`. In every tool, so does an `expand` that leads to the exchange
+properties of traced messages. A tool marked **Switched on by** isn't offered to anybody without that setting. A
+deployment offers only the tools and actions in `MCP_ALLOWED_TOOLS`, if that is set. See
 [ADR 0013](adr/0013-tool-visibility-and-payload-access.md).
 
 The role at SAP that each tool needs is in the [operations runbook](operations.md#roles-at-sap).
@@ -1571,6 +1572,8 @@ Manage workflow formulas and automated executions in SAP Open Connectors: list f
 - **Annotations**: mutating, destructive, open world
 - **Access**: read: `list`, `get`, `list_instances`, `list_executions`, `get_execution`; write: `create`, `update`, `create_instance`, `set_active`, `execute`; destructive: `delete`, `delete_instance`
 
+If SAP returns the steps of a run with it, `get_execution`, `list_executions` and `execute` say how each went: its status code, method and path, its error and whether it goes on. Whatever else a step has sent and received needs `MCP_ALLOW_PAYLOAD_ACCESS=true`. Without it `[PAYLOAD_ACCESS_DISABLED]` stands in its place, and a change that has these characters as a value is refused.
+
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `action` | `list` \| `get` \| `create` \| `update` \| `delete` \| `list_instances` \| `create_instance` \| `set_active` \| `delete_instance` \| `execute` \| `list_executions` \| `get_execution` | yes | Formula action to perform |
@@ -1879,7 +1882,7 @@ Read-only raw GET export for automated pipelines. Returns untruncated JSON bodie
 
 - **Annotations**: read-only
 - **Access**: read
-- **Payload access**: `$value` paths of messages, attachments, stored entries and log files
+- **Payload access**: `$value` of messages, attachments, stored entries, log files and behind a name that has none in SAP's definitions; exchange properties of traced messages; in Open Connectors runs of formulas and events of connectors
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

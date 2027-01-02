@@ -1,7 +1,8 @@
 # ADR 0008 — Redaction policy for model-facing output
 
 - Status: Accepted. Changed on 2026-12-31: values with their name in another field, and no mask is written back; on
-  2027-01-01: the export tool returns data as JSON only
+  2027-01-01: the export tool returns data as JSON only; on 2027-01-02: the mark of data that needs payload access isn't
+  written back either
 - Findings: S6 (OWASP API3)
 
 ## Policy
@@ -46,7 +47,8 @@ the name in the other one decides. One rule in `src/core/redaction.ts` does this
   only as a whole, and an empty value, because it is worth knowing that nobody has set a password.
 - **How a step of a formula went is shown**, whatever the step is called: its status code, its method and path, its
   error and whether it goes on. Open Connectors puts the name of the step in front of each name, as in
-  `getToken.response.code`. Otherwise nobody would see why a step with such a name fails.
+  `getToken.response.code`. Otherwise nobody would see why a step with such a name fails. Since 5.0 whatever else a step
+  has sent and received needs payload access ([ADR 0013](0013-tool-visibility-and-payload-access.md)).
 - **In the body of a message, a `Value` or `value` next to a name is shown.** The form of a body isn't SAP's, so the two
   can mean anything, and what is masked in a message that has just left its queue is lost. The names of its own fields
   count, and so do the pairs that only SAP has: `ParameterKey` with `ParameterValue`, and `key` with `propertyValue` or
@@ -66,7 +68,7 @@ secret could be read that way. While masking is on, it now refuses data in anoth
 |---|---|
 | JSON in the format `binary` | `…/StringParameters` |
 | XML | `…/Configurations` with `$format=xml`, which SAP offers for the parameters of an integration flow |
-| The text of a single value | `…/StringParameters(Pid='acme',Id='db_password')/Value/$value` |
+| The text of a single value | `…/StringParameters(Pid='acme',Id='db_password')/Value/$value`. While payload access is off, it's refused before, because SAP publishes no such address ([ADR 0013](0013-tool-visibility-and-payload-access.md)) |
 
 What is no data is returned as SAP sends it, because it is of use only as a whole or holds no secret:
 
@@ -97,6 +99,10 @@ in place of the secret, and SAP would report a success. So a change with these c
 depth, and for one in a text that is JSON itself. A text that only mentions the mark is sent. `MCP_REDACT_SECRETS=false`
 doesn't turn this off, because plans are masked all the same. For the content of artifacts,
 [ADR 0023](0023-changing-the-content-of-artifacts.md) refuses the mark anywhere in a text.
+
+`[PAYLOAD_ACCESS_DISABLED]` is refused in the same way, also while payload access is on. It stands for what a step of a
+formula has sent and received ([ADR 0013](0013-tool-visibility-and-payload-access.md)), and a formula that is started
+with it would work with these characters.
 
 ## Consequences
 

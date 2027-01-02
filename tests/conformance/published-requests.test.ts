@@ -17,7 +17,7 @@ import {
 import { generateCases, MANUAL_CASES, type ListedTool } from "../characterization/cases.js";
 import { parseEnvConfig } from "../../src/config/env.js";
 import { createDomainApiClient } from "../../src/core/apiClient.js";
-import { isContentPath, isPayloadPath } from "../../src/core/export-content.js";
+import { isContentPath, isPayloadPath, payloadRefusal } from "../../src/core/export-content.js";
 import { isClear } from "../../src/core/http/address.js";
 import { DOMAIN_MANIFEST } from "../../src/core/domains.js";
 import type { PermissionCalls, SapPermission } from "../../src/core/permissions.js";
@@ -26,11 +26,18 @@ import { allTools } from "../support/tools.js";
 import { EXTRA_CASES, type ConformanceCase } from "./cases.js";
 import { requestCallSites, traceCallSites } from "./call-sites.js";
 import { checkRequest, type Finding } from "./check.js";
-import { loadLinks, loadOperations } from "./definitions.js";
+import { loadAnswers, loadLinks, loadOperations, loadUnused } from "./definitions.js";
 import { OPTION_EXCEPTIONS, REQUEST_EXCEPTIONS } from "./exceptions.js";
 import { INCLUDED, permissionFor } from "./sap-permissions.js";
 
 const operations = loadOperations();
+
+/** Why the export tool doesn't read an address while payload access is off. */
+const refusalOf = ({ domain }: { readonly domain: string }, address: string) => {
+  const entry = DOMAIN_MANIFEST.find(({ module }) => module === domain);
+  if (!entry) throw new Error(`no domain has the definitions in ${domain}`);
+  return payloadRefusal(entry.key, address);
+};
 
 /** The caller names the path; the client keeps it inside the published services (tests/core/export.test.ts). */
 const CALLER_NAMES_THE_PATH = "sap_export_get";
@@ -204,7 +211,7 @@ describe("ADR 0013: the export tool knows each address of a payload", () => {
   it("which is every address with a value in SAP's definitions, except for these", () => {
     const withoutSwitch = operations
       .filter(({ method, template }) => method === "GET" && /\/\$value$/i.test(template))
-      .filter(({ template }) => !isPayloadPath(`/api/v1${template}`))
+      .filter((operation) => refusalOf(operation, `/api/v1${operation.template}`) === undefined)
       .map(({ segments }) => segments.at(-2)?.name);
     expect([...new Set(withoutSwitch)].sort()).toEqual([
       ...["Certificate", "ChainResource", "CustomTagConfigurations", "DataTypeDesigntimeArtifacts"],
@@ -214,6 +221,40 @@ describe("ADR 0013: the export tool knows each address of a payload", () => {
       ...["ServiceInterfaceDesigntimeArtifacts", "SigningRequest", "Size", "Sshkey"],
       "ValueMappingDesigntimeArtifacts",
     ]);
+  });
+
+  it("and without a value only what the steps of a formula and the events of a connector hold", () => {
+    const withoutValue = ({ template }: { readonly template: string }) => !/\/\$value$/i.test(template);
+    const hasPayload = ({ fields }: { readonly fields: ReadonlySet<string> }) =>
+      fields.has("stepExecutionValues") || fields.has("notifiedData");
+    const inJson = loadAnswers()
+      .filter(withoutValue)
+      .filter((answer) => hasPayload(answer) || /step execution values/i.test(answer.summary))
+      .map(({ template }) => template);
+    expect(inJson).toHaveLength(10);
+    // SAP's file also describes a run with its steps, and no address refers to that. In doubt it is what these return.
+    expect(
+      loadUnused()
+        .filter(hasPayload)
+        .map(({ type }) => type),
+    ).toEqual(["GetFormulaExecution"]);
+    const runs = [
+      "/formulas/instances/executions/{executionId}",
+      "/formulas/instances/{instanceId}/executions",
+      "/formulas/{id}/instances/{instanceId}/executions",
+    ];
+    const expected = [...inJson, ...runs].sort();
+
+    const reads = operations.filter(({ method }) => method === "GET").filter(withoutValue);
+    // People give some objects their names, so they can have the names of SAP's lists. So can the path of a gateway.
+    for (const word of ["17", "events", "executions"]) {
+      for (const base of ["/api/v1", "/instances/acme/api/v1"]) {
+        const at = (template: string) =>
+          base + template.replace(/\{\w*(?:Name|[kK]ey\w*|operationId)\}/g, word).replace(/\{[^}]*\}/g, "17");
+        const refused = reads.filter((operation) => refusalOf(operation, at(operation.template)) !== undefined);
+        expect(refused.map(({ template }) => template).sort(), at("/{objectName}")).toEqual(expected);
+      }
+    }
   });
 
   it("also where SAP links to one from another object", () => {

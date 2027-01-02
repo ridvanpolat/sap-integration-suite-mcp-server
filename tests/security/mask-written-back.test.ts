@@ -1,8 +1,9 @@
 /**
  * tests/security/mask-written-back.test.ts
  *
- * ADR 0008: a result shows `[REDACTED]` in place of a secret. If a caller sent that back in a change, SAP would save it
- * and the secret would be gone. So no change and no plan with it gets as far as SAP.
+ * ADR 0008: a result shows `[REDACTED]` in place of a secret, and `[PAYLOAD_ACCESS_DISABLED]` in place of data that needs
+ * payload access. If a caller sent one back in a change, SAP would take it for the value. So no change and no plan with it
+ * gets as far as SAP.
  */
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -15,6 +16,7 @@ import { generateCases, type ListedTool } from "../characterization/cases.js";
 import { allTools } from "../support/tools.js";
 
 const MASK = "[REDACTED]";
+const NOT_SHOWN = "[PAYLOAD_ACCESS_DISABLED]";
 const EDGE = { ...CHARACTERIZATION_ENV, SAP_EIC_URL: "https://eic.example.test/location/edge01" };
 
 let h: ConnectedHarness | undefined;
@@ -92,6 +94,30 @@ describe("a masked value never goes back to SAP", () => {
     }
   });
 
+  it.each(["true", "false"])("nor does data that isn't shown, with MCP_ALLOW_PAYLOAD_ACCESS=%s", async (access) => {
+    h = await connectHarness({ ...CHARACTERIZATION_ENV, MCP_ALLOW_PAYLOAD_ACCESS: access });
+    const started = { action: "execute", instanceId: 9 };
+    const message = { destinationType: "queue", destination: "orders" };
+    for (const [tool, args, argument] of [
+      ["sap_oc_manage_formula", { ...started, trigger: { args: NOT_SHOWN } }, "trigger"],
+      ["sap_oc_manage_formula", { ...started, trigger: { order: { items: [{ id: NOT_SHOWN }] } } }, "trigger"],
+      ["sap_em_publish_message", { ...message, payload: JSON.stringify({ name: NOT_SHOWN }) }, "payload"],
+    ] as const) {
+      for (const [name, given] of [
+        [tool, args],
+        ["sap_plan_change", { tool, arguments: args }],
+      ] as const) {
+        const { text, isError } = await call(name, given);
+        expect(isError, name).toBe(true);
+        expect(text).toMatch(
+          /^\[INVALID_REQUEST\] \w+: "\[PAYLOAD_ACCESS_DISABLED\]" stands for data .* nothing was sent\./,
+        );
+        expect(text).toContain(`${argument}: "${NOT_SHOWN}"`);
+      }
+    }
+    expect(sent()).toEqual([]);
+  });
+
   it("in no change of any tool", async () => {
     const definitions = new Map((await allTools()).map((tool) => [tool.name, tool]));
     h = await connectHarness(CHARACTERIZATION_ENV);
@@ -102,8 +128,13 @@ describe("a masked value never goes back to SAP", () => {
       if (!definition || classifyAccess(definition.access, args) === "read") continue;
       // The generated text of an argument is its name with a number.
       for (const name of Object.keys(args).filter((key) => args[key] === `${key}-1`)) {
-        const { text } = await call(tool, { ...args, [name]: MASK });
-        expect(text, id).toContain(`[INVALID_REQUEST] ${name}: "${MASK}" stands for a secret`);
+        for (const [mark, meaning] of [
+          [MASK, "a secret"],
+          [NOT_SHOWN, "data"],
+        ]) {
+          const { text } = await call(tool, { ...args, [name]: mark });
+          expect(text, id).toContain(`[INVALID_REQUEST] ${name}: "${mark}" stands for ${meaning}`);
+        }
         changed.add(tool);
       }
     }

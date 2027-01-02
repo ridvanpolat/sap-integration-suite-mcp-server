@@ -8,6 +8,7 @@
  */
 
 import type { ToolAnnotations } from "@modelcontextprotocol/server";
+import { unescaped } from "./http/address.js";
 
 export type AccessLevel = "read" | "write" | "destructive";
 
@@ -87,6 +88,25 @@ export function isAllowed(tools: AllowedTools | undefined, name: string, action?
   const actions = tools ? tools.get(name) : "all";
   return actions === "all" || (typeof action === "string" && actions?.has(action) === true);
 }
+
+/**
+ * True when a link or an address leads to the exchange properties of a traced message. SAP counts them to its content
+ * (https://github.com/SAP-docs/btp-integration-suite/blob/main/docs/ISuite_Integrations_APIs/tracing-the-execution-of-an-integration-flow-4ec27d3.md),
+ * and one can hold the whole body. OData has them as JSON, also in the answer to another address with `$expand`.
+ */
+export const namesExchangeProperties = (names: string): boolean => /exchangepropert/i.test(unescaped(names));
+
+/**
+ * True when `$expand` in a query leads to these properties, also from within the value of another option. Some servers start
+ * an option at `;`, and behind one that decodes the query too early it starts at an escaped `&`.
+ */
+export const expandsToProperties = (query: string): boolean =>
+  unescaped(query)
+    .split(/[&;]/)
+    .some((option) => {
+      const [name = "", ...links] = option.split("=");
+      return /expand/i.test(name) && namesExchangeProperties(links.join());
+    });
 
 /** What a caller may do: the highest access level, whether payloads may be returned, and with which tools. */
 export interface AccessLimits {

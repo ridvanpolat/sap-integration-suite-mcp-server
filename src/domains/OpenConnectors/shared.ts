@@ -8,6 +8,7 @@ import { unchecked } from "../../core/change-plan/state.js";
 import type { SapClient } from "../../core/http/types.js";
 import type { ToolContext } from "../../core/tools.js";
 import type { McpToolResult } from "../../core/errors.js";
+import { COURSE_OF_STEP, NOT_SHOWN } from "../../core/redaction.js";
 
 // ---------------------------------------------------------------------------
 // Base Paths & Path Resolution
@@ -78,6 +79,52 @@ async function savedFormula(client: SapClient, path: string): Promise<Record<str
   );
 }
 
+/** An object with other values in its fields. Where there is nothing, it stays. */
+const withValues = (row: object, show: (field: string, value: unknown) => unknown) =>
+  Object.fromEntries(
+    Object.entries(row).map(([field, value]: [string, unknown]) => [
+      field,
+      value === null || value === "" ? value : show(field, value),
+    ]),
+  );
+
+/** `getContact.response.code`, but not `trigger.args.error`, which is a part of what started the run. */
+function saysHowItWent(name: unknown, step: unknown): boolean {
+  if (typeof name !== "string" || !COURSE_OF_STEP.test(name)) return false;
+  const owner = name.replace(COURSE_OF_STEP, "");
+  return owner === step || !owner.includes(".");
+}
+
+/** A value of a step with its name. The value itself is there only if it says how the step went. */
+const valueOfStep = (step: unknown) => (row: unknown) => {
+  if (typeof row !== "object" || row === null) return NOT_SHOWN;
+  const shown = ["id", "key", ...(saysHowItWent((row as { readonly key?: unknown }).key, step) ? ["value"] : [])];
+  return withValues(row, (field, value) => (shown.includes(field) ? value : NOT_SHOWN));
+};
+
+/** What a run and its steps have in SAP's definition, next to the values. */
+const FIELDS_OF_RUN = ["id", "formulaInstanceId", "stepName", "status", "createdDate", "updatedDate"];
+
+/** A run of a formula, a step of it, or a list of them: how it went, but not what a step has sent and received. */
+function courseOf(run: unknown): unknown {
+  if (Array.isArray(run)) return run.map(courseOf);
+  if (typeof run !== "object" || run === null) return typeof run === "string" && run !== "" ? NOT_SHOWN : run;
+  const { stepName } = run as { readonly stepName?: unknown };
+  return withValues(run, (field, value) => {
+    if (field === "stepExecutions") return courseOf(value);
+    if (field === "stepExecutionValues" && Array.isArray(value)) return value.map(valueOfStep(stepName));
+    const isCourse = typeof value === "string" ? FIELDS_OF_RUN.includes(field) : typeof value !== "object";
+    return isCourse ? value : NOT_SHOWN;
+  });
+}
+
+/**
+ * Runs of a formula as this server may show them. The values of their steps are what a step has sent and received, with
+ * the bodies, so most of them need payload access (docs/adr/0013). So does what SAP's definition doesn't have in a run.
+ */
+const shownRuns = ({ config }: ToolContext, answer: unknown): unknown =>
+  config?.payloadAccess ? answer : courseOf(answer);
+
 export async function executeFormulaAction(ctx: ToolContext, args: FormulaArgs): Promise<McpToolResult> {
   const client = ctx.client;
   // Only for lists: a change doesn't look at it, so that its plan can say that it doesn't count.
@@ -108,17 +155,17 @@ export async function executeFormulaAction(ctx: ToolContext, args: FormulaArgs):
         resolveOcPath(`formulas/instances/${args.instanceId}/executions`),
         args.trigger ?? {},
       );
-      return ctx.ok(res.data);
+      return ctx.ok(shownRuns(ctx, res.data));
     }
     case "list_executions": {
       if (!args.instanceId) return ctx.fail("INVALID_REQUEST", "instanceId is required for list_executions");
       const res = await client.get(resolveOcPath(`formulas/instances/${args.instanceId}/executions`), listQuery());
-      return ctx.ok(res.data, res.hasMore);
+      return ctx.ok(shownRuns(ctx, res.data), res.hasMore);
     }
     case "get_execution": {
       if (!args.executionId) return ctx.fail("INVALID_REQUEST", "executionId is required for get_execution");
       const res = await client.get(resolveOcPath(`formulas/instances/executions/${args.executionId}`));
-      return ctx.ok(res.data);
+      return ctx.ok(shownRuns(ctx, res.data));
     }
     case "set_active": {
       if (!args.formulaId || !args.instanceId || args.active === undefined) {

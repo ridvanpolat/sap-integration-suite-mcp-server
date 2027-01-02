@@ -32,7 +32,15 @@ import {
   type SapApiClient,
 } from "./apiClient.js";
 import { DEFAULT_TOOL_POLICY, registerTool, type ToolPolicy, type ToolTelemetry } from "./tools.js";
-import { asSent, isContentPath, isDataInBinary, isPayloadPath, maskableJson, NOT_MASKABLE } from "./export-content.js";
+import {
+  asSent,
+  isContentPath,
+  isDataInBinary,
+  isPayloadPath,
+  maskableJson,
+  NOT_MASKABLE,
+  payloadRefusal,
+} from "./export-content.js";
 import { isClear } from "./http/address.js";
 import { redactSensitive } from "./redaction.js";
 import { mapOf } from "./schema.js";
@@ -325,12 +333,8 @@ export function registerExportTool(
           // The rules below go by the names in the address, so SAP has to read the same ones.
           if (!isClear(target)) return ctx.fail("INVALID_REQUEST", `${hasNext ? "nextLink" : "path"} ${NOT_CLEAR}`);
 
-          if (!policy.payloadAccess && isPayloadPath(target)) {
-            return ctx.fail(
-              "PAYLOAD_ACCESS_DISABLED",
-              `This path returns a message or stored payload; payload access is off on this server (MCP_ALLOW_PAYLOAD_ACCESS=true turns it on).`,
-            );
-          }
+          const refusal = policy.payloadAccess ? undefined : payloadRefusal(args.domain, target, query);
+          if (refusal) return ctx.fail("PAYLOAD_ACCESS_DISABLED", refusal);
 
           const mustBeJson = policy.redactSecrets && !isContentPath(target);
           const limit = Math.min(args.maxBytes ?? ceiling, ceiling);
