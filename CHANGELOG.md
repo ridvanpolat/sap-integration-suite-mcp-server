@@ -4,13 +4,23 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [5.0.1] - 2027-01-02
 
-### Fixed
+For servers that show the content of artifacts to clients (`MCP_ALLOW_CONTENT_READS=true`, off by default). A script
+could keep such a server busy for a long time, see *Security* below. Nothing else changes.
 
-- **Masking a script takes time in proportion to its length**, whatever the script has in it. What is masked stays the
-  same.
-  *Migrate*: nothing.
+### Security
+
+- **A script no longer keeps the server busy.** `sap_cpi_read_artifact_content` masks secrets in the files that it
+  shows. From 4.1.0 to 5.0.0 that could take time and memory with the square of the length of a file, if a value had
+  very many blanks in it, or if many texts with a secret were added to each other. 80,000 characters could take more
+  than ten seconds and half a gigabyte of memory, and a file can have a million. In this time the server answers nobody,
+  and it can run out of memory. Now a million characters take less than half a second. What is masked stays the same.
+
+  The tool is off by default. Somebody has to save such a file in the tenant, and a client has to read it. Since 4.4.0,
+  `sap_cpi_check_artifact` masks SAP's answers in the same way, but in pieces of at most 20,000 characters. Such a piece
+  could take two seconds.
+  *Migrate*: nothing. If you can't update yet, turn the first tool off with `MCP_ALLOW_CONTENT_READS=false`.
 
 ## [5.0.0] - 2027-01-02
 
