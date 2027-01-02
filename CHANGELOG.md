@@ -34,6 +34,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- **The fingerprint of an error keeps its codes** (`error-fingerprint/v2`): two errors that differ in a status or in
+  another code have different fingerprints now, for example `statusCode: 401` and `statusCode: 503`. Before, every number
+  was left out. The words in a name made of words and numbers, such as `IF0012_Order_Outbound`, count as well. Texts that
+  differ only in a list of items, a hexadecimal ID, a `Request ID`, an IBAN, an IPv6 address, a duration or a date in
+  German or Turkish are one error now ([ADR 0029](docs/adr/0029-codes-in-error-fingerprints.md)).
+  *Migrate*: fingerprints that you stored are of the format `error-fingerprint/v1` and don't match any more. They can't be
+  converted, because one of them can stand for several errors. Keep `fingerprint_format` with every fingerprint, and store
+  the new one when the error occurs again. In the output schemas `fingerprint_format` is now `error-fingerprint/v2`.
+  `sap_cpi_summarize_failures` can list more errors of an integration flow than before.
 - **More data needs payload access**: without `MCP_ALLOW_PAYLOAD_ACCESS=true`, `sap_export_get` ends with
   `[PAYLOAD_ACCESS_DISABLED]` for the following, and nothing is sent to SAP
   ([ADR 0013](docs/adr/0013-tool-visibility-and-payload-access.md#1-payload-access-is-off-by-default)):

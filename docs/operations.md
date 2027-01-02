@@ -1153,13 +1153,19 @@ takes these three requests.
 
 A summary reads the error texts of the three latest messages of a flow and lists each distinct error once;
 `messages` says how many of the three it hit. Its `fingerprint` is the same wherever the same error occurs,
-because IDs, numbers and times are left out, so alerts and tickets can refer to it. Other tools give it next to the
-error text of a message, too: `sap_cpi_get_process_health`, `sap_cpi_find_messages_by_business_key` with
-`includeRelated`, and `sap_cpi_list_ended_messages` with `errorTexts`. So the error of one document can be found in a
-summary, and the other way round. `fingerprintFormat` names the rules, `error-fingerprint/v1`. They have been the same
-since 3.1.0, and only a major version can bring others, under another name. Whoever keeps fingerprints can keep the name
-with them, and sees then that the old ones don't match any more. Error texts are shortened to their first 300 and last
-500 characters; `sap_cpi_get_message_processing_logs` with `detail: "error_info"` returns up to 6,000.
+because IDs, times and numbers are left out, so alerts and tickets can refer to it. Only a number that is a code by the
+words around it stays: `statusCode: 401` and `statusCode: 503` are two errors, `order 4711` and `order 4712` are one
+([ADR 0029](adr/0029-codes-in-error-fingerprints.md)). Other tools give it next to the error text of a message, too:
+`sap_cpi_get_process_health`, `sap_cpi_find_messages_by_business_key` with `includeRelated`, and
+`sap_cpi_list_ended_messages` with `errorTexts`. So the error of one document can be found in a summary, and the other way
+round.
+
+`fingerprintFormat` names the rules, `error-fingerprint/v2`. Only a major version can bring others, under another name.
+Whoever keeps fingerprints can keep the name with them, and sees then that the old ones don't match any more. That goes
+for those of 4.x and before, whose format was `error-fingerprint/v1`.
+
+Error texts are shortened to their first 300 and last 500 characters; `sap_cpi_get_message_processing_logs` with
+`detail: "error_info"` returns up to 6,000.
 
 ### One interface of a shared flow
 

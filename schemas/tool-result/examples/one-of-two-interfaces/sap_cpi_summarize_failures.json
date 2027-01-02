@@ -44,8 +44,8 @@
         "last_message_guid": "AGRouterOrders--------000036",
         "errors": [
           {
-            "fingerprint": "e14fa50c08cd",
-            "fingerprint_format": "error-fingerprint/v1",
+            "fingerprint": "ef3e9d4b6688",
+            "fingerprint_format": "error-fingerprint/v2",
             "status": "FAILED",
             "message_guid": "AGRouterOrders--------000036",
             "at": "2025-12-31T22:56:16.000Z",

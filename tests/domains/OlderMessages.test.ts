@@ -376,7 +376,7 @@ describe("a summary of failures", () => {
   }
   const startedAt = iso(NOW - 9 * DAY);
   const endedAt = iso(NOW - DAY / 2);
-  const FORMAT = "error-fingerprint/v1";
+  const FORMAT = "error-fingerprint/v2";
   const unknownText = (code: string) =>
     `The error text of the oldest message in RETRY from before the window isn't known: ${code}.`;
   /** The same answers as this log, but for the error texts. */

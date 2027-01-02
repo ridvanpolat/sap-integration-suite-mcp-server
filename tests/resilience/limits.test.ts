@@ -277,7 +277,7 @@ describe("the longest answers that the diagnostic tools can give", () => {
             messages: count,
             oldest: {
               ...{ messageGuid: guid, integrationFlow: text, startedAt: time, endedAt: time },
-              ...{ error: text, fingerprint, fingerprintFormat: "error-fingerprint/v1" },
+              ...{ error: text, fingerprint, fingerprintFormat: "error-fingerprint/v2" },
             },
           },
         },
