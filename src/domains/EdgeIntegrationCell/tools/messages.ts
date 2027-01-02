@@ -10,17 +10,31 @@ import { messageState, moveState, queueState } from "../../../core/change-plan/j
 import { ToolInputError } from "../../../core/errors.js";
 import { defineTool } from "../../../core/tools.js";
 import { odataKey } from "../../../core/odata.js";
+import { epochMilliseconds, requireLimit } from "../../../core/queue-times.js";
 import { listOf } from "../../../core/schema.js";
 import { EIC_PATHS } from "../shared.js";
 
-interface SelectionArgs {
+/** SAP's named filters, the same for lists, moves and retries. */
+const TEXT_FILTERS = ["correlationId", "sender", "receiver", "mplId", "messageType", "applicationId"] as const;
+const TIME_FILTERS = ["createdAfter", "createdBefore"] as const;
+const FILTERS = [...TEXT_FILTERS, ...TIME_FILTERS];
+
+type FilterArgs = Readonly<Partial<Record<(typeof FILTERS)[number], string>>>;
+
+interface SelectionArgs extends FilterArgs {
   readonly jmsMessageId?: string;
   readonly messageIds?: readonly string[];
-  readonly correlationId?: string;
-  readonly mplId?: string;
-  readonly sender?: string;
-  readonly receiver?: string;
   readonly allMessages?: boolean;
+}
+
+/** An empty one would lift a limit without a word. The older filters take one all the same, because programs may send it. */
+const filter = (description: string) => z.string().regex(/\S/, "must not be blank").optional().describe(description);
+
+/** The filters as SAP takes them, with times in milliseconds. An empty one is none. */
+function filtersOf(args: FilterArgs): Record<string, string> {
+  const texts = TEXT_FILTERS.map((name) => [name, args[name]] as const);
+  const times = TIME_FILTERS.map((name) => [name, epochMilliseconds(name, args[name])] as const);
+  return Object.fromEntries([...texts, ...times].flatMap(([name, value]) => (value ? [[name, value]] : [])));
 }
 
 /** A blank value could be read as no limit at all, so it counts as none. */
@@ -32,17 +46,15 @@ const isLimit = (value: string | undefined) => value !== undefined && value.trim
  * queue, so that has to be said (docs/adr/0018, section 2): a call that forgot its limit looks the same.
  */
 function selectionOf(args: SelectionArgs): Record<string, unknown> {
-  const { jmsMessageId, correlationId, mplId, sender, receiver } = args;
+  const { jmsMessageId } = args;
   const messageIds = args.messageIds?.filter(isLimit);
   const ids = {
     ...(messageIds?.length && { jmsMessageIds: messageIds }),
     ...(isLimit(jmsMessageId) && { jmsMessageId }),
   };
-  const filters = Object.fromEntries(
-    Object.entries({ correlationId, mplId, sender, receiver }).filter(([, value]) => isLimit(value)),
-  );
+  const filters = Object.fromEntries(Object.entries(filtersOf(args)).filter(([, value]) => isLimit(value)));
   const [byId, byFilter] = [ids, filters].map((way) => Object.keys(way).length > 0);
-  const given = [jmsMessageId, args.messageIds, correlationId, mplId, sender, receiver];
+  const given = [jmsMessageId, args.messageIds, ...FILTERS.map((name) => args[name])];
   if (!byId && !byFilter && given.some((value) => value !== undefined)) {
     throw new ToolInputError(
       "The message ID or filter is empty. Give it a value, or leave it out and set allMessages: true if the whole queue is meant. Nothing was sent.",
@@ -51,9 +63,10 @@ function selectionOf(args: SelectionArgs): Record<string, unknown> {
   const ways = [byId, byFilter, args.allMessages].filter(Boolean).length;
   if (ways !== 1) {
     throw new ToolInputError(
-      `${ways === 0 ? "Say which messages are meant" : "Say in one way only which messages are meant"}: jmsMessageId or messageIds; or filters (correlationId, mplId, sender, receiver); or allMessages: true for every message of the queue. Nothing was sent.`,
+      `${ways === 0 ? "Say which messages are meant" : "Say in one way only which messages are meant"}: jmsMessageId or messageIds; or filters (${FILTERS.join(", ")}); or allMessages: true for every message of the queue. Nothing was sent.`,
     );
   }
+  if (byFilter) requireLimit(filters);
   return { ...ids, ...filters };
 }
 
@@ -284,6 +297,12 @@ export const messagesTools = [
       sender: z.string().optional().describe("Sender filter"),
       receiver: z.string().optional().describe("Receiver filter"),
       mplId: z.string().optional().describe("MPL GUID filter"),
+      messageType: filter("Only messages with this application message type (list, move, retry)"),
+      applicationId: filter("Only messages with this application message ID (list, move, retry)"),
+      createdAfter: filter(
+        "Only messages stored after this time, ISO 8601 with a zone, e.g. 2026-12-24T08:00:00Z (list, move, retry)",
+      ),
+      createdBefore: filter("Only messages stored before this time, ISO 8601 with a zone (list, move, retry)"),
       allMessages: z
         .boolean()
         .optional()
@@ -360,13 +379,11 @@ export const messagesTools = [
         }
         case "list_messages": {
           if (!qName) return ctx.fail("INVALID_REQUEST", "queueName is required");
-          const q: Record<string, string | number | undefined> = {};
-          if (args.jmsMessageId) q["jmsMessageId"] = args.jmsMessageId;
-          if (args.correlationId) q["correlationId"] = args.correlationId;
-          if (args.sender) q["sender"] = args.sender;
-          if (args.receiver) q["receiver"] = args.receiver;
-          if (args.mplId) q["mplId"] = args.mplId;
-          if (args.pageSize !== undefined) q["pageSize"] = args.pageSize;
+          const q = {
+            jmsMessageId: args.jmsMessageId === "" ? undefined : args.jmsMessageId,
+            ...filtersOf(args),
+            pageSize: args.pageSize,
+          };
           return ctx.answer(await client.get(`${base}/MessagingQueues${odataKey(qName)}/MessagingMessages`, q));
         }
         case "get_message":

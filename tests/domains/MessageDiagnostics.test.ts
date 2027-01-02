@@ -425,6 +425,7 @@ describe("from and to", () => {
     [{ from: "2025-12-31T09:00:00" }, "from must be an ISO 8601 time with a zone"],
     [{ to: "yesterday" }, "to must be an ISO 8601 time with a zone"],
     [{ from: "2025-13-31T09:00:00Z" }, "from must be an ISO 8601 time with a zone"],
+    [{ to: "2025-11-31T09:00:00Z" }, "to has a day that doesn't exist: 2025-11-31"],
     [{ from: "2026-01-02T00:00:00Z" }, "from must be earlier than to"],
     [{ from: "2025-12-31T12:00:00Z", to: "2025-12-31T12:00:00Z" }, "from must be earlier than to"],
   ])("refuses %j before anything is sent", async (args, message) => {

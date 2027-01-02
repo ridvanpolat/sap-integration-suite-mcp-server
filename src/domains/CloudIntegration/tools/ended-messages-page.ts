@@ -15,9 +15,10 @@ import { ToolInputError } from "../../../core/errors.js";
 import type { QueryParams } from "../../../core/http/url.js";
 import { readCollection } from "../../../core/odata-pages.js";
 import { odataAnd, odataDateCompare } from "../../../core/odata.js";
+import { isPlainTime, pointInTime } from "../../../core/point-in-time.js";
 import { sapGuid } from "../../../core/results.js";
 import { MPL, MPL_SELECT, epochMs, iso, unusable, type MplRecord } from "./diagnostics-support.js";
-import { HOUR_MS, isPlainTime, pointInTime } from "./time-window.js";
+import { HOUR_MS } from "./time-window.js";
 
 /** What SAP returns at once. */
 const SAP_PAGE = 1000;

@@ -8,6 +8,7 @@
 import { SapApiError, type SapClient } from "../../../core/apiClient.js";
 import { ToolInputError } from "../../../core/errors.js";
 import { readCollection, type Collection } from "../../../core/odata-pages.js";
+import { isPlainTime } from "../../../core/point-in-time.js";
 import { truncateText } from "../../../core/redaction.js";
 import {
   assertFits,
@@ -17,7 +18,6 @@ import {
   withFilter,
   type MessageFilter,
 } from "./message-filter.js";
-import { isPlainTime } from "./time-window.js";
 
 export const MPL = "/api/v1/MessageProcessingLogs";
 /** Statuses a search can be narrowed to. */

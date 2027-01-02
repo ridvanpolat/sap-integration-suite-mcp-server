@@ -4,6 +4,34 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **More filters for the queues of an edge runtime**: `list_messages`, `move_messages` and `retry_messages` of
+  `sap_eic_manage_messaging_queues` also take `messageType`, `applicationId`, `createdAfter` and `createdBefore`, as
+  `sap_cpi_manage_messaging_queues` does. So a retry can be limited to the messages that came in during an outage. The
+  times need a zone, for example `2026-12-24T08:00:00Z`; the server sends them to SAP in milliseconds
+  ([ADR 0018](docs/adr/0018-moving-and-retrying-jms-messages.md#2-a-call-says-which-messages-it-means)).
+  An empty one is refused.
+  *Migrate*: a call that already has one of these arguments is limited by it now. Until 4.8.0 the server left them out
+  without a word. `tools/list` shows four more arguments of this tool.
+
+### Fixed
+
+- **A day that doesn't exist is refused**: a time such as `2026-11-31T23:59:59Z` was read as 1 December. Then a report, a
+  list or a retry in a queue had another limit than the call said. Such a call ends with `[INVALID_REQUEST]` now, and
+  nothing is sent to SAP. This goes for `createdAfter` and `createdBefore` of the tools for queues, and for `from` and
+  `to` of the tools for Cloud Integration. `sap_oc_get_usage_analytics` still sends its times as they are.
+  *Migrate*: nothing, unless a program sends such days.
+- **A time that can leave a whole queue is no limit**: some programs send the year 1, 1970 or 9999 when they have no time.
+  For a move or a retry that left every message of the queue, without `allMessages: true`. So
+  `sap_cpi_manage_messaging_queues` and `sap_eic_manage_messaging_queues` no longer count a time before 2010, or one that
+  is more than five minutes ahead, as a limit. A move or a retry without another one ends with `[INVALID_REQUEST]`, and
+  nothing is sent. `createdBefore` with the present time is a limit, but not next to such a time. Next to another limit,
+  and in a list, all of them are sent as they are.
+  *Migrate*: leave the argument out, and say `allMessages: true` if the whole queue is meant.
+
 ## [4.8.0] - 2027-01-01
 
 For whoever looks into failed messages, uses the export tool or moves messages in the queues of an edge runtime. A

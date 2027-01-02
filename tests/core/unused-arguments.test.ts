@@ -40,7 +40,10 @@ const SELECTIONS: ReadonlyArray<readonly [tool: string, ways: readonly Fields[]]
     "sap_cpi_manage_messaging_queues",
     [{ jmsMessageId: "m-1", messageIds: ["m-2"] }, { ...FILTERS, ...MORE_FILTERS }, { allMessages: true }],
   ],
-  ["sap_eic_manage_messaging_queues", [{ jmsMessageId: "m-1", messageIds: ["m-2"] }, FILTERS, { allMessages: true }]],
+  [
+    "sap_eic_manage_messaging_queues",
+    [{ jmsMessageId: "m-1", messageIds: ["m-2"] }, { ...FILTERS, ...MORE_FILTERS }, { allMessages: true }],
+  ],
 ];
 const PARTNER = { hexagency: "61", hexscheme: "62", hexid: "63", pid: "p-1", filter: "x", id: "i-1", user: "ann" };
 const MORE_CASES: ToolCase[] = [
